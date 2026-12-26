@@ -1,5 +1,5 @@
-"""One large body at a time before the app that parses it (``docs/work/M13-34.md``, decisions 1
-and 5).
+"""A few large bodies at a time before the app that parses them (``docs/work/M13-34.md``, decisions
+1 and 5, and ``docs/work/M13-37.md``).
 
 An MCP server of the platform has one event loop, and the SDK parses a body on it, as well as what
 is around the arguments of a tool. So of many large bodies that are there at once each would hold
@@ -7,14 +7,17 @@ back whatever else the process answers. The edge of a server gives them to the S
 (:func:`serve_in_turn`), and the turn is over as soon as the body has been parsed: when the handler
 of a tool begins (:func:`body_is_parsed`), when the answer begins, or when the request ends.
 
-What makes the line is the edge's: :class:`Line`, or one with a pause (``brain.operations``).
+Only a client that is still there stands in the line: who leaves is out of it, and nobody waits for
+his turn. What makes the line is the edge's: :class:`Line`, or one with a pause
+(``brain.operations``).
 """
 
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 from collections.abc import AsyncIterator, Callable
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
 from typing import Final
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -22,10 +25,8 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from brain.core.asgi_edge import Gone
 
 _END: Final = "brain.core.body_turns.end"
-LOOK_ROUNDS: Final = 10
-"""How long :func:`still_there` looks. The server's word that the client has left needs 5 rounds to
-come through the operator app (counted): its middleware asks for it in a group of tasks of its own.
-The readers' server has no middleware there."""
+AGAIN: Final = 0.25
+"""The seconds after which a client that waits in the line is asked again whether it is there."""
 
 End = Callable[[], None]
 """Ends a turn before its request does."""
@@ -48,12 +49,12 @@ def once(act: Callable[[], None]) -> End:
 
 
 class Line:
-    """Built once per app. One at a time, in the order in which they came; who has waited for
-    ``longest`` seconds gets :class:`NoTurn`."""
+    """Built once per app. ``places`` have a turn at once, in the order in which they came; who has
+    waited for ``longest`` seconds gets :class:`NoTurn`."""
 
-    def __init__(self, longest: float) -> None:
+    def __init__(self, longest: float, places: int) -> None:
         self._longest = longest
-        self._line = asyncio.Lock()
+        self._line = asyncio.Semaphore(places)
 
     @asynccontextmanager
     async def turn(self) -> AsyncIterator[End]:
@@ -76,51 +77,137 @@ class Line:
             end()
 
 
-@asynccontextmanager
-async def still_there(receive: Receive) -> AsyncIterator[Receive]:
-    """:class:`Gone` when the client of a request, whose body has been read, has left; else the
-    ``receive`` to use for the rest of the request in place of the given one. It does not wait for
-    the client: the look takes :data:`LOOK_ROUNDS` rounds of the event loop at most.
+class _Client:
+    """The client of a request whose body has been read: whether it has left, asked ahead of the
+    app. No question is taken back before the request ends, since its answer can be on its way
+    through a middleware: the app gets the answers, in the order in which they came.
 
-    The question of the look is not taken back, since its answer can be on its way through a
-    middleware: whoever asks first gets it, an error too, and only then the given one is asked
-    again."""
-    asked = asyncio.ensure_future(receive())
+    **One question is not enough.** When a byte comes behind the body the server stops reading the
+    connection, and with it the word that the client has left, until somebody asks again."""
+
+    def __init__(self, receive: Receive) -> None:
+        self._receive = receive
+        self._questions: list[asyncio.Task[None]] = []
+        self._answers: deque[Message] = deque()
+
+    def ask(self) -> asyncio.Task[None]:
+        self._questions.append(asyncio.create_task(self._question()))
+        return self._questions[-1]
+
+    async def _question(self) -> None:
+        self._answers.append(await self._receive())
+
+    def has_answered(self) -> bool:
+        """Or a question has failed, which says nothing about the client."""
+        return any(question.done() for question in self._questions)
+
+    def has_left(self) -> bool:
+        return any(answer["type"] == "http.disconnect" for answer in self._answers)
+
+    def was_cancelled(self) -> bool:
+        return any(question.cancelled() for question in self._questions)
+
+    async def receive(self) -> Message:
+        """For the app. When a question failed, whoever asks gets its error, each time."""
+        while not self._answers:
+            for question in self._questions:
+                if question.done():
+                    question.result()
+            waiting = [question for question in self._questions if not question.done()]
+            if not waiting:
+                return await self._receive()
+            await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
+        return self._answers.popleft()
+
+    async def end(self) -> None:
+        for question in self._questions:
+            question.cancel()
+        await asyncio.wait(self._questions)
+        for question in self._questions:
+            if not question.cancelled():
+                question.exception()  # read, or asyncio logs it
+
+
+async def _enter(
+    held: AsyncExitStack, turn: AbstractAsyncContextManager[End], client: _Client
+) -> End:
+    """The ``turn``, for ``held`` to leave; :class:`Gone` as soon as the ``client`` is known to have
+    left. Then the wait is cancelled, and a turn that comes at the same moment is given back by
+    whoever makes the line. The client is asked at once, and again after :data:`AGAIN` seconds,
+    after twice as long and so on: a few times for the longest wait."""
+    loop = asyncio.get_running_loop()
+    timer: asyncio.TimerHandle | None = None
+    waits = True
+
+    def answered(_: object) -> None:
+        if waits and client.has_left():
+            line.reschedule(0)  # over now
+
+    def ask(again: float) -> None:
+        nonlocal timer
+        if not client.has_answered():
+            client.ask().add_done_callback(answered)
+            timer = loop.call_later(again, ask, 2 * again)
+
     try:
-        for _ in range(LOOK_ROUNDS):
-            if asked.done():
-                break
-            await asyncio.sleep(0)
-        if asked.done() and not asked.exception() and asked.result()["type"] == "http.disconnect":
-            raise Gone
-        first = [asked]
-
-        async def after() -> Message:
-            if first:
-                message = await asyncio.shield(asked)  # who asks may be cancelled and ask again
-                if first:
-                    first.clear()
-                    return message
-            return await receive()
-
-        yield after
+        # No limit of time: it tells the cancel of ``answered`` from one of the request itself.
+        async with asyncio.timeout(None) as line:
+            ask(AGAIN)
+            return await held.enter_async_context(turn)
+    except TimeoutError:
+        raise Gone from None
     finally:
-        asked.cancel()
-        await asyncio.wait([asked])
-        if not asked.cancelled():
-            asked.exception()  # read, or asyncio logs it
+        waits = False
+        if timer is not None:
+            timer.cancel()
+
+
+@asynccontextmanager
+async def in_turn(
+    turn: AbstractAsyncContextManager[End], receive: Receive, look: int
+) -> AsyncIterator[tuple[End, Receive]]:
+    """The ``turn`` of a request whose body has been read: what ends it early, and the ``receive``
+    to use for the rest of the request in place of the given one. :class:`Gone` when the client has
+    left before the turn, or by then.
+
+    The client is asked when its body joins the line, and while it waits there. With a ``look`` it
+    is asked once more when the turn has come, and has so many rounds of the event loop at most for
+    its answer: as many as the server's word needs through the middleware of the app."""
+    client = _Client(receive)
+    try:
+        async with AsyncExitStack() as held:
+            end = await _enter(held, turn, client)
+            if look and not client.has_answered():
+                client.ask()
+            for _ in range(look):
+                if client.has_answered():
+                    break
+                await asyncio.sleep(0)
+            if client.was_cancelled():
+                raise asyncio.CancelledError  # by whoever ends the server's side of the request
+            if client.has_left():
+                raise Gone
+            yield end, client.receive
+    finally:
+        await client.end()
 
 
 async def serve_in_turn(
-    turn: AbstractAsyncContextManager[End], app: ASGIApp, scope: Scope, receive: Receive, send: Send
+    turn: AbstractAsyncContextManager[End],
+    app: ASGIApp,
+    scope: Scope,
+    receive: Receive,
+    send: Send,
+    *,
+    look: int,
 ) -> None:
     """``app`` with the request ``scope``, whose body is there, when its ``turn`` has come. It
     writes its key into ``scope``, which must be the one that the app is given.
 
-    :class:`Gone` when the client has left by then. Such a body is not parsed:
-    clients that leave and come again at once would fill the line with bodies that nobody waits
-    for."""
-    async with turn as end:
+    :class:`Gone` when the client has left by then (:func:`in_turn`, also for ``look``). Such a body
+    is not parsed: clients that leave and come again at once would fill the line with bodies that
+    nobody waits for."""
+    async with in_turn(turn, receive, look) as (end, receive_after):
 
         async def send_and_end(message: Message) -> None:
             # Before the message goes on: ``send`` waits for as long as a client does not read.
@@ -128,9 +215,8 @@ async def serve_in_turn(
                 end()
             await send(message)
 
-        async with still_there(receive) as receive_after:
-            scope[_END] = end
-            await app(scope, receive_after, send_and_end)
+        scope[_END] = end
+        await app(scope, receive_after, send_and_end)
 
 
 def body_is_parsed(scope: Scope) -> None:

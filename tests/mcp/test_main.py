@@ -27,7 +27,7 @@ def test_it_is_served_as_the_api_is(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("BRAIN_HTTP_HOST", "127.0.0.1")
     monkeypatch.setenv("BRAIN_HTTP_PORT", "8123")
     entry.main()
-    assert captured == {**server_options(Settings()), "ws": "none"}
+    assert captured == {**server_options(Settings()), "ws": "none", "backlog": 64}
     assert captured["port"] == 8123
     # the peer's address is what the rate limit counts by: no second reading of the proxy's header
     assert captured["proxy_headers"] is False

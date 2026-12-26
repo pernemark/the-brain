@@ -8,10 +8,11 @@ a client), there is exactly one well-formed bearer token (the read API's 401), t
 :data:`MAX_ENVELOPE_BYTES` (413). Only then does the SDK see the request, its body already read.
 
 **A body of more than** :data:`SMALL_BODY_BYTES` **takes a turn** for the last check and for the
-SDK's parse (``docs/work/M13-34.md`` decision 5): one at a time, in the order in which they came,
-without a pause, so that a small call and the health routes go on between two of them. The turn is
-over before the read API is asked (``brain.core.body_turns``), so no reader waits for another's
-search. Whoever has waited for :data:`LONGEST_WAIT` seconds gets 503, and nothing was asked.
+SDK's parse (``docs/work/M13-34.md`` decision 5, ``docs/work/M13-37.md``): at most
+:data:`TURNS_AT_ONCE` at a time, in the order in which they came, without a pause, so that a small
+call and the health routes go on between them. The turn is over before the read API is asked
+(``brain.core.body_turns``), so no reader waits for another's search. A client that leaves is out of
+the line. Whoever has waited for :data:`LONGEST_WAIT` seconds gets 503, and nothing was asked.
 
 The token is not verified here: a tool call passes it on to the read API, and nothing else that the
 SDK answers depends on the caller. When the read API refuses the caller, the tool notes the status
@@ -50,12 +51,16 @@ from brain.core.identity import MAX_CREDENTIAL_LENGTH
 PATH: Final = "/mcp"
 HEALTH: Final = frozenset({"/healthz", "/readyz"})
 MAX_BODY_BYTES: Final = 16 * 1024
-"""The SDK parses a body before anything verifies the token. The longest call that the read API's
-routes accept has about 12 KB in UTF-8."""
+"""The SDK parses a body before anything verifies the token. It is enough for every ordinary call:
+the longest one has about 12 KB in UTF-8. The read API's routes accept a few longer ones, such as a
+``read`` with 100 sources and a revision of control characters (19.9 KB)."""
 MAX_ENVELOPE_BYTES: Final = 4 * 1024
 """The name of the client, its capabilities and the id: an ordinary one has a few hundred bytes."""
 SMALL_BODY_BYTES: Final = 2 * 1024
 """The largest body that waits for no turn: an ordinary call has less."""
+TURNS_AT_ONCE: Final = 4
+"""The larger bodies that have a turn at once. One at a time, a client that floods with small and
+large bodies shut out the large ones of everybody else; without a bound, the health routes."""
 LONGEST_WAIT: Final = 10.0
 
 _log = logging.getLogger("brain.mcp.edge")
@@ -107,7 +112,7 @@ class Edge:
     def __init__(self, tools: ASGIApp, api: ASGIApp) -> None:
         self._tools = tools
         self._api = api
-        self._line = Line(LONGEST_WAIT)
+        self._line = Line(LONGEST_WAIT, TURNS_AT_ONCE)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":  # the listener serves no WebSocket
@@ -153,8 +158,9 @@ class Edge:
 
     async def _ask_in_turn(self, body: bytes, scope: Scope, receive: Receive, send: Send) -> None:
         try:
-            app = partial(self._ask, body)
-            await serve_in_turn(self._line.turn(), app, scope, receive, send)
+            app, turn = partial(self._ask, body), self._line.turn()
+            # No look: there is no middleware before this app, so what is known by now decides.
+            await serve_in_turn(turn, app, scope, receive, send, look=0)
             return
         except NoTurn:
             pass
