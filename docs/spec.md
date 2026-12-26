@@ -190,7 +190,7 @@ Taken by the Architect. The sections above stand; this amendment adds to them.
 
 D4 has results cited by revision, and D5 decides who may see an item. Neither says who may read an older revision that the platform still holds. Until now the evidence of today decided for it, so somebody who is let in today could read what the item said before.
 
-- **D5, added: an older revision is given only to somebody who may see the item now and was named by its permission evidence while that revision was the current one.** For everybody else it is unavailable, in the words used for a revision that does not exist.
+- **D5, added: an older revision is given only to somebody who may see the item now and was named by the last permission evidence that was recorded for that revision, while it was the current one and the item was not deleted.** An older revision for which none was recorded is unavailable to everybody. For everybody else it is unavailable, in the words used for a revision that does not exist.
 - **It holds for every source,** also for one that shows its readers a history: the platform does not know whether that history still has this text. Whether readers want more there is a question for the owner in `docs/status.md`.
 - The current revision is decided as before. A right that was withdrawn opens nothing, neither the item nor an older revision (D13).
 
