@@ -73,11 +73,17 @@ def test_settings_that_change_and_change_back(
     person.store()
     person.says("The credential is stored.")
     person.pass_()
+    state = row.source_state
     person.confirm()
     person.says("Request 42 is confirmed.")
     assert [body for _, body in person.sent()] == [
-        {"expected_digest": row.digest, "unconfirmed_shown": True, "value": "again"},
-        {"shown_digest": row.digest, "asked_at": asked.asked_at},
+        {
+            "expected_digest": row.digest,
+            "shown_state": state,
+            "unconfirmed_shown": True,
+            "value": "again",
+        },
+        {"shown_digest": row.digest, "shown_state": state, "asked_at": asked.asked_at},
     ]
 
 

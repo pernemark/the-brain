@@ -36,7 +36,7 @@ from brain.core.catalog import source_confirmation
 from brain.core.catalog.sources import Source
 from brain.operations import draft_bounds, onboard
 from brain.operations.console_answer_calc import SourceFacts, detail_answer
-from brain.operations.console_body_policy import CHANGED, SHOWN
+from brain.operations.console_body_policy import CHANGED, SHOWN, SHOWN_STATE, STATED
 from brain.operations.console_reads import CredentialDirectory, read_source
 from brain.operations.console_settings_policy import source_digest, stored_settings
 from brain.operations.onboard import Shown
@@ -45,6 +45,7 @@ from brain.operations.onboard_source import NOT_FOUND, Refused, locked
 from brain.operations.operator_access import CONSOLE
 from brain.operations.operator_read import Budget, Operator, OperatorReads
 from brain.operations.read_snapshot import Connection
+from brain.operations.source_state import state_of
 
 Answer = tuple[int, dict[str, Any]]
 OK: Final = 200
@@ -151,15 +152,27 @@ class Actions:
     async def unchanged(self, conn: Connection, ask: Ask) -> Source:
         """The live source, its row locked, whose settings are those the operator saw. The digest
         is computed from the locked row and compared before anything else."""
-        return self.same(await locked(conn, ask.id), ask)
+        return await self.same(conn, await locked(conn, ask.id), ask)
 
     @staticmethod
-    def same(row: Source, ask: Ask) -> Source:
-        """The locked row, when its settings are those the operator saw. For settings that nobody
-        has confirmed a person's page has to say that it showed them as such: one that is older
-        than its server has the right digest and shows nothing (``docs/work/M13-31.md``
-        decision 3)."""
+    async def same(conn: Connection, row: Source, ask: Ask) -> Source:
+        """The locked row, when its settings are those the operator saw.
+
+        For a person's request that approves, or whose answer renews what the page holds, the
+        source is also in the state that the page showed: settings that were changed and changed
+        back have the same digest, and the credential that is stored may be for the others
+        (``docs/work/M13-40.md`` decision 3).
+
+        For settings that nobody has confirmed a person's page has to say that it showed them as
+        such: one that is older than its server has the right digest and shows nothing
+        (``docs/work/M13-31.md`` decision 3)."""
         if ask.body["expected_digest"] != source_digest(row):
+            raise Refused(CHANGED, CHANGED)
+        if (
+            ask.person
+            and ask.action in STATED
+            and ask.body.get(SHOWN_STATE) != await state_of(conn, row)
+        ):
             raise Refused(CHANGED, CHANGED)
         if ask.person and row.unconfirmed and ask.body.get(SHOWN) is not True:
             raise Refused(CHANGED, CHANGED)

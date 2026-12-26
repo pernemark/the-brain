@@ -36,6 +36,8 @@ GOOD: dict[str, dict[str, Any]] = {
 # The five requests by which the mark of settings that nobody has confirmed goes (M13-31).
 SHOWS = (rules.EDIT, rules.CREDENTIAL, rules.APPROVE, rules.TEST, rules.ENABLE)
 
+STATED = (rules.EDIT, rules.CREDENTIAL, rules.APPROVE, rules.ENABLE)  # M13-40
+
 
 def refused(action: str, raw: bytes) -> Refused:
     with pytest.raises(Refused) as found:
@@ -71,6 +73,23 @@ def test_whether_it_was_shown_is_true_false_or_left_out(action: str) -> None:
     others: list[object] = [None, 0, 1, "true", [], {}]
     for wrong in others:
         assert refused(action, json.dumps({**good, rules.SHOWN: wrong}).encode()).field is None
+
+
+@pytest.mark.parametrize("action", [*GOOD, rules.CHECK, rules.REMOVE])
+def test_the_state_that_was_shown_is_text_in_the_four_that_compare_it(action: str) -> None:
+    """Left out it stays away: a person's request is ``changed`` then (M13-40 criterion 6)."""
+    good = GOOD.get(action, GOOD[rules.ADD] if action == rules.CHECK else {})
+    raw = json.dumps({**good, rules.SHOWN_STATE: "s"}).encode()
+    if action in STATED:
+        assert rules.parse(action, raw)[rules.SHOWN_STATE] == "s"
+        assert rules.SHOWN_STATE not in rules.parse(action, json.dumps(good).encode())
+    else:
+        assert refused(action, raw).field is None
+    others: list[object] = [None, 0, True, [], {}]
+    for wrong in others:
+        assert refused(action, json.dumps({**good, rules.SHOWN_STATE: wrong}).encode()).field is (
+            None
+        )
 
 
 @pytest.mark.parametrize("action", GOOD)

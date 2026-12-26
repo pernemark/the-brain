@@ -17,7 +17,7 @@ from brain.core import secret_refs
 from brain.core.secret_ahead import SecretThreads
 from brain.operations import console_reads, dry_run, onboard_source
 from tests.operations.console_support import ActiveConnections, Before, BlockedListing
-from tests.operations.console_write_support import VALUE, Bench, posted, seen
+from tests.operations.console_write_support import VALUE, Bench, posted, seen, stated
 from tests.operations.support import NOW, UNAVAILABLE_BODY, run
 from tests.operations.test_console_cost import Counted
 from tests.operations.test_console_unreadable import FORMS, spoil
@@ -62,7 +62,7 @@ async def make(bench: Bench, credential: bool, *, on: bool = False) -> dict[str,
         await bench.ready("wiki", held) if credential else await bench.add("wiki", held)
     )
     if on:
-        await bench.post(source, "enable")
+        source = (await bench.post(source, "enable"))["source"]
     return source
 
 
@@ -93,7 +93,7 @@ async def test_settings_that_were_changed_are_not_switched_on_or_tested(
     first = await make(bench, credential)
     current = await elsewhere(bench, first)
     path = f"/{first['id']}/{action}"
-    assert await bench.refused("POST", path, seen(first)) == CHANGED
+    assert await bench.refused("POST", path, posted(first, action)) == CHANGED
     assert (await is_on(bench), bench.connector.sources, opened) == (False, [], [])
     found = await bench.post(current, action)
     if action == "enable":
@@ -111,14 +111,16 @@ async def test_settings_that_were_changed_are_not_switched_on_or_tested(
 async def test_a_changed_schedule_counts_too(bench: Bench, schedule: str, action: str) -> None:
     source = await bench.add("wiki", {"url": A})
     await bench.edited(source, {"url": A}, **{schedule: "0 1 * * *"})
-    assert await bench.refused("POST", f"/{source['id']}/{action}", seen(source)) == CHANGED
+    assert (
+        await bench.refused("POST", f"/{source['id']}/{action}", posted(source, action)) == CHANGED
+    )
 
 
 async def test_a_source_that_is_on_is_compared_too(bench: Bench) -> None:
     source = await make(bench, True, on=True)
     current = await elsewhere(bench, source)
     path = f"/{source['id']}/enable"
-    assert await bench.refused("POST", path, seen(source)) == CHANGED
+    assert await bench.refused("POST", path, stated(source)) == CHANGED
     before = await bench.everything()
     assert (await bench.post(current, "enable"))["source"]["state"] == "on"
     assert await bench.everything() == before  # on already: no write
@@ -129,7 +131,8 @@ async def test_changed_comes_before_every_other_refusal_but_removed(
 ) -> None:
     source = await bench.add("wiki", {"credential_ref": "console:token"})
     old, path = {"expected_digest": "0" * 64}, f"/{source['id']}"
-    assert await bench.refused("POST", f"{path}/enable", old) == CHANGED  # and not `not_ready`
+    enable = {**stated(source), **old}
+    assert await bench.refused("POST", f"{path}/enable", enable) == CHANGED  # and not `not_ready`
     # The directory is listed before the comparison: accepted (docs/work/M13-26.md, amendment 4).
     absent = bench.rebuilt(source_secrets_dir=bench.entered / "absent")
     off = (409, "credential_entry_off", None)
@@ -137,8 +140,8 @@ async def test_changed_comes_before_every_other_refusal_but_removed(
     await bench.rows("UPDATE sources SET connector_type = 'gone'")
     assert await bench.refused("POST", f"{path}/test", old) == CHANGED  # and not `invalid`
     await bench.ok("DELETE", path)
-    for action in ("enable", "test"):
-        found = await bench.refused("POST", f"{path}/{action}", old)
+    for action, body in (("enable", enable), ("test", old)):
+        found = await bench.refused("POST", f"{path}/{action}", body)
         assert found == (409, "removed", None)
     assert bench.connector.sources == []
 
@@ -157,7 +160,7 @@ async def test_a_switch_on_that_waited_for_an_edit_is_changed(
         async with other.transaction():
             await onboard_source.locked(other, UUID(source["id"]))
             waiting = asyncio.create_task(
-                bench.send("POST", f"/{source['id']}/enable", seen(source))
+                bench.send("POST", f"/{source['id']}/enable", stated(source))
             )
             await waits_for_a_lock(bench)
             await other.execute("UPDATE sources SET schedule = '0 1 * * *'")
@@ -270,16 +273,17 @@ async def test_without_exactly_a_digest_nothing_is_done(
     others: list[object] = [None, 0, 1, "true", []]
     for body in (
         {},
-        {**seen(source), "other": 1},
+        {**posted(source, action), "other": 1},
         {"digest": source["settings_digest"]},
-        {"expected_digest": None},
-        {"expected_digest": 7},
-        {"expected_digest": [source["settings_digest"]]},
-        *({**seen(source), "unconfirmed_shown": wrong} for wrong in others),
+        {**posted(source, action), "expected_digest": None},
+        {**posted(source, action), "expected_digest": 7},
+        {**posted(source, action), "expected_digest": [source["settings_digest"]]},
+        *({**posted(source, action), "unconfirmed_shown": wrong} for wrong in others),
     ):
         assert await bench.refused("POST", path, body) == (422, "invalid", None), body
     for text in ("", source["settings_digest"].upper(), source["settings_digest"] + " "):
-        assert await bench.refused("POST", path, {"expected_digest": text}) == CHANGED
+        body = {**posted(source, action), "expected_digest": text}
+        assert await bench.refused("POST", path, body) == CHANGED
     assert (await is_on(bench), bench.connector.sources, opened) == (False, [], [])
 
 

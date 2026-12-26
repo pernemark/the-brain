@@ -16,6 +16,7 @@ from tests.console import review_check
 
 TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z")
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+DIGITS = re.compile(r"[0-9a-f]{64}")
 CONSOLE = re.compile(r"console:[a-z][a-z0-9_]{0,63}")
 STATES = ("draft", "on", "off", "removed")
 CREDENTIAL_STATES = ("not_needed", "missing", "outdated", "unapproved", "ready")
@@ -102,6 +103,7 @@ number = _of(int, "a whole number")
 time = _match(TIME, "a UTC time")
 array = _of(list, "a list")
 obj = _of(dict, "an object")
+state = _match(DIGITS, "64 hexadecimal characters")
 
 RUN: dict[str, Check] = {
     "kind": _one_of(KINDS),
@@ -126,12 +128,14 @@ SOURCE: dict[str, Check] = {
     "last_sync_success_at": _or_null(time),
     "last_reconcile_success_at": _or_null(time),
     "settings_digest": _or_null(filled),  # null: they cannot be read, or removed
+    "source_state": _or_null(state),  # null with the digest
     "unconfirmed": flag,  # no person has confirmed the settings
 }
 DETAIL: dict[str, Check] = {
     **SOURCE,
     "settings": obj,
     "settings_digest": filled,
+    "source_state": state,
     "references": array,
     "review": obj,
     "credentials_left": flag,
@@ -175,6 +179,8 @@ def _source(value: Any, checks: dict[str, Check], where: str) -> list[str]:
             found += _keys(value[key], RUN, f"{where}.{key}")
     if value["settings_digest"] is None and value["credential_state"] != "outdated":
         found.append(f"{where}.settings_digest is null for settings that can be read")
+    if (value["settings_digest"] is None) != (value["source_state"] is None):
+        found.append(f"{where}.source_state does not fit settings_digest")
     if (value["state"] == "removed") != (value["removed_at"] is not None):
         found.append(f"{where}.removed_at does not fit the state")
     for key, schedule in (

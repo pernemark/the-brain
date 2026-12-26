@@ -6,6 +6,8 @@ import { nameOf } from "./references.js";
 import { boxed } from "./review_box.js";
 
 const ALOUD = "A screen reader may read this value aloud.";
+const UNAPPROVED = "Stored, not approved for these settings. If you do not know for which address it "
+  + "was entered, enter it again.";
 const CHOSEN = "Whoever wrote the settings chose this name. Never enter the token of this console.";
 
 function labelOf(field) {
@@ -19,7 +21,7 @@ export class CredentialField {
   /** `field` is the checked name after `console:`; `changed` is called when the text changes. With
    *  `numbered` a client may have chosen the name: then the label is a number (`number`), and the
    *  name stands in a box of its own, so that it asks for nothing in the page's words. */
-  constructor(field, stored, changed, numbered = false) {
+  constructor(field, stored, changed, numbered = false, approved = true) {
     this.field = field;
     this.element = make("div", "field");
     const label = make("label", "", numbered ? "" : labelOf(field));
@@ -55,7 +57,7 @@ export class CredentialField {
     this.error = new FieldError(input, hints.map(identify).join(" "));
     within(this.element, within(line, this.entered), ...name, input, this.hint, aloud,
       this.error.element);
-    this.setStored(stored);
+    this.setStored(stored, approved);
   }
 
   /** The label of a numbered field: "Credential 1 of 2". */
@@ -67,10 +69,12 @@ export class CredentialField {
     setText(this.entered, this.input.value === "" ? "" : "Entered");
   }
 
-  setStored(stored) {
+  /** `approved` is false when it is not approved for the settings: then nobody can say here for
+   *  which address the stored value was entered (`docs/work/M13-40.md` decision 4). */
+  setStored(stored, approved = true) {
     this.stored = stored;
-    setText(this.hint, stored ? "Stored. Enter a value to replace it."
-      : "Nothing is stored yet. Enter the value.");
+    if (!stored) setText(this.hint, "Nothing is stored yet. Enter the value.");
+    else setText(this.hint, approved ? "Stored. Enter a value to replace it." : UNAPPROVED);
   }
 
   get filled() {

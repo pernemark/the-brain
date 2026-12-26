@@ -6,7 +6,8 @@ import { closeDialog } from "./confirm_dialog.js";
 import { isWaiting, make, setText, setWaiting } from "./dom.js";
 import { ENTRY_OFF, FormCredentials } from "./form_credentials.js";
 import { approveCard, credentialCard, sourceCard } from "./form_fields.js";
-import { adopt, fingerprint, pinned, saveAndApprove, shownFirst, writes } from "./form_save.js";
+import { CHANGED, adopt, fingerprint, isApproved, pinned, saveAndApprove, shownFirst, take, tested,
+  writes } from "./form_save.js";
 import { inSentence, settingsText, typeLabel } from "./format.js";
 import { lossy, readObject } from "./json_scan.js";
 import { load } from "./load.js";
@@ -24,7 +25,7 @@ const LOSSY = "These settings hold a number or a key that this page would change
 export function openForm(shell, id) {
   const box = make("div", "handoff fx");
   const content = make("div", "content stack");
-  const form = { id: null, name: "", digest: "", saved: null, state: "draft", now: "",
+  const form = { id: null, name: "", digest: "", sourceState: "", saved: null, state: "draft", now: "",
     credentialState: "", nextSync: null, stored: new Set(), type: "", unconfirmed: false, shown: null };
   const filled = {}; // each schedule as the server has it, and as its field shows it
   let proposed = "";
@@ -111,7 +112,7 @@ export function openForm(shell, id) {
     if (view.closed || failure === null) return;
     if (!(failure instanceof Failure)) throw failure;
     if (failure.code === "changed") { stale = true; setStep(SAVE); }
-    warn(failure.message);
+    warn(failure.code === "changed" ? CHANGED : failure.message);
     let place = failure.field === "references" ? "settings" : failure.field;
     if (failure.code === "name_taken") place = "name";
     if (place === "value" || (place === null && credential !== null && failure.code !== "changed")) {
@@ -157,7 +158,7 @@ export function openForm(shell, id) {
     third.skip.hidden = true;
     third.report.running();
     try {
-      const report = await testSource(which, form.id, pinned(form));
+      const report = await testSource(which, form.id, tested(form));
       form.unconfirmed = false; // the person confirmed them by it
       third.report.show(report);
       if (report.passed === true) setStep(form.state === "on" ? DONE : SWITCH);
@@ -170,8 +171,7 @@ export function openForm(shell, id) {
 
   const switchOn = () => onStored(ACTS.enable, async (which) => {
     const answer = await switchSource(which, form.id, true, pinned(form));
-    form.state = answer.source.state;
-    form.unconfirmed = false;
+    take(form, answer);
     say(switched(inSentence(form.name), answer.source, answer.now));
     if (form.state === "on") setStep(DONE);
   });
@@ -210,7 +210,7 @@ export function openForm(shell, id) {
    *  setting does not lose a typed credential. */
   function showReferences() {
     const { value } = parsed();
-    if (value !== undefined) credentials.show(references(value), form.stored);
+    if (value !== undefined) credentials.show(references(value), form.stored, isApproved(form));
   }
 
   function build(types, entry, unconfirmed) {

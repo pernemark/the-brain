@@ -1656,6 +1656,11 @@ uv run python -m brain.worker.console                                          #
   - **No button to go on:** the page says what it cannot show (an address that cannot be read, more entries than are shown, or
     something that this version of the page does not know). Change the settings in the form, or remove the source.
   - **"Cancel" changes nothing.** A test counts as going on: it confirms the settings too.
+- **"This source has changed since this form was filled"** (M13-40): somebody edited, approved or switched the source since the form got its
+  last answer, or the answer to your own request was lost. Nothing was saved, approved or switched on. "Load the current settings" shows
+  what is there now. **"Stored, not approved for these settings"** at a credential means that a value is there, and the page cannot know
+  for which address it was entered: when you do not know either, enter it again before you approve. A tab that was in the background
+  reads again as soon as you are back at it, but not while a dialog is open or text is typed in a form.
 - **Requests** (M13-19, M13-30). What a client may not do by itself it asks for, and a person decides. "Requests (3)" at the top of each view says
   how many wait. The link has no number when the page could not read it. Deciding on a request needs the routes of M13-18, and until then no client can make one that waits. Nothing opens or sounds when a request comes in.
   - **The list** has two filters, "Waiting" and "All", newest first, 50 at a time. It is read again every 30 seconds without moving a
@@ -2084,6 +2089,11 @@ The console process ("Operator console", above) serves these routes: `create_ope
 | `POST /api/sources/{id}/sync` | Queues a sync unless one waits |
 | `DELETE /api/sources/{id}` | Removes the source for good, then its credential files |
 
+- **The state that was shown** (`source_state`, M13-40). Every answer for a source has it beside `settings_digest`. An edit, a stored
+  credential, an approval and a switch-on send it back as `shown_state`; every other value, and none, is 409 `changed`. It is another
+  one after each edit, approval, `unapprove` and switch, also when the settings are the same again: then the stored credential can be
+  one that somebody entered for another address. So take it from the last answer, never from an older one: each write answers with the
+  source as it is then. A connection test does not take it. A page that was open over the update to this version has to be reloaded.
 - **Settings that no person has confirmed** (`unconfirmed`, M13-28) are those that a client wrote over MCP. The answers for one source have
   `review`: from where the platform will read, who will see it, and which other sources use the same credentials. An edit, a stored
   credential, an approval, a test and a switch-on by a person confirm the settings with the digest that was sent; switching off, a sync and
@@ -2151,8 +2161,9 @@ spaces = ["TEAM"]
 ```bash
 uv run python -m brain.worker.onboard check wiki.toml                 # validate; writes nothing
 uv run python -m brain.worker.onboard add wiki.toml                   # create the source, disabled; prints the digest
-uv run python -m brain.worker.onboard show team-wiki                  # digest, referenced names and their places, binding
+uv run python -m brain.worker.onboard show team-wiki                  # digest, state, referenced names and their places, binding
 uv run python -m brain.worker.onboard bind team-wiki --digest D --secret team_wiki_token   # exactly these names
+uv run python -m brain.worker.onboard bind team-wiki --digest D --source-state S --secret ui.ID.token   # one entered in the console
 uv run python -m brain.worker.onboard dry-run team-wiki               # drive the connector once; prints counts
 uv run python -m brain.worker.onboard enable team-wiki                # switch it on
 uv run python -m brain.worker.onboard update team-wiki wiki.toml      # new configuration or schedules
@@ -2170,6 +2181,10 @@ uv run python -m brain.worker.onboard disable team-wiki               # switch i
   no secret until you bind again with the new digest. A change of only the schedules keeps the binding.
 - **`bind`** takes the digest that `add`, `update` or `show` printed, so it binds only what you reviewed. A platform secret (the database
   password, a content store key, the embeddings credential and so on) is refused by name, in a definition too.
+- **A credential that was entered in the console** (`ui.<id>.<field>`) is bound only with `--source-state`, the `source_state` that `show`
+  prints (M13-40); for a file in `BRAIN_SECRETS_DIR` it can be left out, and is compared when it is there. When somebody has changed
+  the source since, also there and back again, `bind` is refused: run `show` again. `show` has a `note` while such a credential is not
+  approved for the settings: when you do not know for which address it was entered, enter it again in the console first.
 - **`enable`** needs a binding that is current and covers every referenced name. The dry run is advisory: `enable` does not ask for it.
 - **`disable` is the emergency stop** (M13-35). It asks nothing back and has no option but `--json`, and it needs the database alone: no
   console, no MCP server, no worker. It works for every source that is not removed, also for one whose settings cannot be read. In the

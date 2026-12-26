@@ -99,7 +99,7 @@ def test_nothing_is_sent_before_the_person_goes_on(
     done(page, view)
     page.quiet()
     assert operator.write_lines() == [SENDS[view]]
-    assert operator.writes()[0].json == confirming(digest)
+    assert operator.said()[0] == confirming(digest)
     assert not row.unconfirmed
     # A confirmed test is followed by one reading, since its report does not say it.
     assert lines(operator, row)[1:] == {"list": [ENABLE], "detail": [], "test": [READ]}[view]
@@ -108,7 +108,7 @@ def test_nothing_is_sent_before_the_person_goes_on(
     if view == "test":
         act(operator, view, row)
         operator.idle()
-        assert operator.writes()[-1].json == confirming(digest, shown=False)
+        assert operator.said()[-1] == confirming(digest, shown=False)
 
 
 @VIEWS
@@ -172,7 +172,7 @@ def test_the_list_shows_and_sends_what_it_read_on_the_click(
     assert "wiki.example.org" not in text
     go_on(page)
     done(page, "list")
-    assert [each.json for each in operator.writes()] == [confirming(row.digest)]
+    assert operator.said() == [confirming(row.digest)]
     assert row.digest != old
 
 
@@ -198,7 +198,7 @@ def test_a_refresh_changes_neither_the_dialog_nor_what_is_sent(
     assert opened(page) == before
     go_on(page)
     page.wait_text(TOLD if checks else "Test passed" if view == "test" else "client-draft is on.")
-    assert [each.json for each in operator.writes()] == [confirming(digest)]
+    assert operator.said() == [confirming(digest)]
     assert row.digest != digest
 
 
@@ -227,7 +227,7 @@ def test_after_changed_only_the_source_is_read_and_the_next_click_asks_anew(
     assert len(operator.writes()) == 1
     go_on(page)
     done(page, view)
-    assert operator.writes()[-1].json == confirming(row.digest)
+    assert operator.said()[-1] == confirming(row.digest)
 
 
 def test_one_that_somebody_confirmed_meanwhile_needs_no_dialog(
@@ -238,7 +238,7 @@ def test_one_that_somebody_confirmed_meanwhile_needs_no_dialog(
     act(operator, "list", row)
     done(page, "list")
     assert not page.exists("dialog")
-    assert [each.json for each in operator.writes()] == [confirming(row.digest, shown=False)]
+    assert operator.said() == [confirming(row.digest, shown=False)]
 
 
 def test_other_settings_that_somebody_confirmed_meanwhile_are_not_switched_on(
@@ -254,7 +254,7 @@ def test_other_settings_that_somebody_confirmed_meanwhile_are_not_switched_on(
     page.quiet()
     operator.idle()
     assert not page.exists("dialog")
-    assert [each.json for each in operator.writes()] == [confirming(old, shown=False)]
+    assert operator.said() == [confirming(old, shown=False)]
     assert (row.state, switch(page, "list")) == ("draft", (False, "Draft"))
 
 
@@ -289,7 +289,7 @@ def test_switching_off_needs_no_dialog(operator: Operator, page: Page, row: Row)
     shows(operator, "list", row)
     act(operator, "list", row)
     page.wait_text("client-draft is off.")
-    assert [each.json for each in operator.writes()] == [{}]
+    assert operator.said() == [{}]
     assert row.unconfirmed
 
 
@@ -400,7 +400,7 @@ def test_a_credential_for_another_address_needs_a_hold(
     assert end_hold(page) == 1
     gone(page)
     done(page, view)
-    assert [each.json for each in operator.writes()] == [confirming(row.digest)]
+    assert operator.said() == [confirming(row.digest)]
 
 
 def test_a_dialog_that_ends_during_a_hold_sends_nothing(
@@ -451,7 +451,7 @@ def test_a_click_that_no_hold_can_precede_asks_once_more(
             operator.idle()
             assert operator.writes() == []
     done(page, view)
-    assert [each.json for each in operator.writes()] == [confirming(row.digest)]
+    assert operator.said() == [confirming(row.digest)]
 
 
 @pytest.mark.parametrize("use", ["own", "approved", "known", "first"])
@@ -533,7 +533,7 @@ def test_the_keyboard_can_confirm(held: bool, operator: Operator, page: Page, ro
         assert end_hold(page) == 1
         page.key("Enter", down=False)
     done(page, "detail")
-    assert [each.json for each in operator.writes()] == [confirming(row.digest)]
+    assert operator.said() == [confirming(row.digest)]
 
 
 def test_settings_of_64_kib_can_be_read_to_their_end(
