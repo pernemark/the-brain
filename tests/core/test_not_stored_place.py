@@ -128,6 +128,18 @@ async def test_an_item_that_is_hidden_and_not_read_moves_too(
     await check(hold.rig)
 
 
+async def test_an_item_with_an_entry_applied_before_in_the_batch_moves_too(
+    hold: HoldRig, store: Refusing
+) -> None:
+    """It is hidden unread (M12-95, the amendment's point 8)."""
+    hold.edit(B1)
+    store.script = [False, True]
+    await refused_sync(hold, change(hold, B1, "k1"), change(hold, B1, "k2", collection_id="A"))
+    assert await is_current(hold, B1)  # the first was applied
+    assert await is_in(hold, B1, "A")
+    assert await hold.seen_by(B1) == []
+
+
 async def test_an_item_hidden_since_the_snapshot_moves_too(hold: HoldRig, store: Refusing) -> None:
     """A reconcile leaves what somebody else hid (``left_hidden``)."""
     hold.quietly(lambda: hold.move(B1, "A"))
@@ -144,24 +156,25 @@ async def test_an_item_hidden_since_the_snapshot_moves_too(hold: HoldRig, store:
     assert await hold.seen_by(B1) == []
 
 
-@pytest.mark.parametrize("second", ["changed", "refused", "deleted"])
+@pytest.mark.parametrize("second", ["changed", "refused", "deleted", "refused deletion"])
 @pytest.mark.parametrize(("first", "last"), [("A", "B"), ("B", "A")])
 async def test_the_last_entry_of_a_batch_says_where_the_item_is(
     hold: HoldRig, store: Refusing, first: str, last: str, second: str
 ) -> None:
     """The second entry is left out. Mutations: the first of two counts, for each kind of entry; a
-    deletion moves the item back. It names no collection, so the first counts there."""
-    entries = [
-        change(hold, B1, "k1", collection_id=first),
-        change(hold, B1, "k2", "deleted" if second == "deleted" else "changed"),
-    ]
-    if second != "deleted":
-        entries[1] = change(hold, B1, "k2", collection_id=last)
+    deletion moves the item back. A deletion places nothing, so the first counts there."""
+    if second == "deleted":
+        behind = change(hold, B1, "k2", "deleted")
+    elif second == "refused deletion":
+        behind = refused(Change("deleted", B1, "k2", collection_id=last))
+    else:
+        behind = change(hold, B1, "k2", collection_id=last)
     if second == "refused":
-        refused(entries[1])
+        refused(behind)
+    entries = (change(hold, B1, "k1", collection_id=first), behind)
     store.everything = True
     await refused_sync(hold, *entries)
-    named, other = (first, last) if second == "deleted" else (last, first)
+    named, other = (first, last) if "delet" in second else (last, first)
     assert await is_in(hold, B1, named)
     assert await hold.seen_by(B1) == (ALL if second == "changed" else [])
     await hold.retire(other)
