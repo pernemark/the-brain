@@ -63,7 +63,6 @@ import psycopg
 
 from brain.core.catalog import assets, evidence, replays, retired_reads, snapshot
 from brain.core.catalog.errors import CatalogError, UnknownAsset
-from brain.core.catalog.snapshot import AssetState
 from brain.core.connector_refusals import RefusedItem
 from brain.core.engine_counts import Counts
 from brain.core.engine_reasons import CONTRACT_VIOLATION, reason_of
@@ -76,6 +75,7 @@ from brain.core.item_writes import (
 )
 from brain.core.job_types import read_clock
 from brain.core.reconcile_calc import CHANGED, DELETED, FAILED, run_key
+from brain.core.reconcile_evidence import evidence_only, hidden_since, retired
 from brain.core.reconcile_unit import Unit, Writer, change_of
 
 __all__ = ["Unit", "Writer", "write_unit"]
@@ -93,60 +93,20 @@ async def write_unit(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit) 
         unit.old = current
     stale = snapshot.changed(unit.old, current)
     if (hold is not None or unit.held) and (stale or not unit.delete):
-        await _retired(w, conn, current, hide=hold != retired_reads.HELD)
+        await retired(w, conn, current, hide=hold != retired_reads.HELD)
     elif stale:
         w.counts.add("skipped_concurrent")
         if unit.read is not None and current is not None and current.live:
-            if await _hidden_since(conn, unit.old, current):
+            if await hidden_since(conn, unit.old, current):
                 w.counts.add("left_hidden")
             else:
-                await _evidence_only(w, conn, unit.read, current)
+                await evidence_only(w, conn, unit.read, current)
     elif unit.delete:
         await _delete(w, conn, unit)
     elif unit.refused is not None:
         await _refused(w, conn, unit, unit.refused)
     else:
-        await _write(w, conn, unit, hidden=await _hidden_since(conn, unit.old, current))
-
-
-async def _hidden_since(
-    conn: psycopg.AsyncConnection[Any], old: AssetState | None, current: AssetState | None
-) -> bool:
-    """Whether the live asset, locked and as it is before this write, got ``error`` evidence after
-    the snapshot."""
-    if current is None or not current.live or current.evidence is None:
-        return False
-    if old is not None and old.evidence == current.evidence:
-        return False
-    return await evidence.is_error(conn, current.evidence)
-
-
-async def _retired(
-    w: Writer, conn: psycopg.AsyncConnection[Any], current: AssetState | None, *, hide: bool
-) -> None:
-    if hide and current is not None and current.live:
-        w.identified = current.external_id
-        await evidence.record_unreadable(conn, current.id, "error", read_clock(w.env.clock))
-        w.identified = None
-    w.counts.add("retired")
-
-
-async def _evidence_only(
-    w: Writer, conn: psycopg.AsyncConnection[Any], read: Read, current: AssetState
-) -> None:
-    item = Counts()
-    try:
-        async with conn.transaction():
-            await record_read(conn, current.id, read, item)
-    except UnknownAsset:
-        return
-    except CatalogError:
-        w.identified = current.external_id
-        async with conn.transaction():
-            await evidence.record_unreadable(conn, current.id, "error", read_clock(w.env.clock))
-        w.identified = None
-        return
-    w.counts.merge(item)
+        await _write(w, conn, unit, hidden=await hidden_since(conn, unit.old, current))
 
 
 async def _delete(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit) -> None:
