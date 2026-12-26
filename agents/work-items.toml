@@ -2294,6 +2294,16 @@ depends = ["M12-93"]
 security_critical = true
 title = "fix(core): a store that refuses writes does not hold back withdrawn rights and deletions"
 
+# Rule (c): the parser of every request before the token, and of every answer that is fetched. First in the lane: one
+# line without a token is enough. M12-98 comes after it.
+[[item]]
+key = "M12-102"
+issue = 788
+lane = "core"
+depends = []
+security_critical = true
+title = "fix(core): one line of blanks does not hold up a listener or a worker"
+
 # Rule (a), as M12-13. From the Security review of PR #758. It uses a function of M12-95.
 [[item]]
 key = "M12-96"
