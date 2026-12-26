@@ -382,6 +382,7 @@ ignore = [
   "tests/core/test_refused_trigger.py",
   "tests/core/test_real_store_refuses.py",
   "tests/core/test_h11_patterns.py",  # `pgfree` runs it (M12-102)
+  "tests/core/test_not_stored_place.py",  # `rest` runs it (M12-96)
   "tests/core/test_http_reads_again.py",  # `extr` runs it (M12-98)
   # Run by `conn`, `extr`, `ghmore`, `ghwork`, `misc`, `rest` (M12-101).
   "tests/core/test_reconcile_hidden.py",
@@ -561,6 +562,9 @@ paths = [
   "tests/operations/test_request_quiet.py",
   # From `core` (M12-101).
   "tests/core/test_reconcile_denied.py",
+  # Where an item is whose content was not stored (M12-96), about 18 s; `core` has room for its other
+  # new file alone.
+  "tests/core/test_not_stored_place.py",
   # The listeners as real processes (M12-98), about 12 s: `github`, where they would land, had no room.
   "tests/worker/test_listeners.py",
 ]
