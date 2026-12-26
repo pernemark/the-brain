@@ -1533,6 +1533,16 @@ lane = "mcp"
 depends = ["M10-7"]
 title = "fix(mcp): a client that leaves keeps its place until its call has ended"
 
+# Rule (a). At once after M12-95: a gap on main that needs no race.
+[[item]]
+key = "M10-17"
+issue = 786
+lane = "permissions"
+depends = ["M10-11", "M12-95"]
+shared = ["migrations/"]
+security_critical = true
+title = "fix(permissions): an older revision only for those who could read it"
+
 # ---- M11 -------------------------------------------------------------------------------
 
 [[item]]

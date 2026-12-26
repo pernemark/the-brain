@@ -7,10 +7,20 @@ import asyncio
 import json
 from typing import Any
 
+import pytest
 from starlette.types import Message, Receive, Scope, Send
+from uvicorn.protocols.http.flow_control import FlowControl
 
 from brain.core import asgi_edge
-from tests.mcp.support import LEGACY, META, MODERN, Headers, message, protocol_headers
+from tests.mcp.support import (
+    LEGACY,
+    META,
+    MODERN,
+    Headers,
+    message,
+    protocol_headers,
+    until,
+)
 
 
 def compact(value: object) -> bytes:
@@ -141,6 +151,43 @@ def of_envelope(where: Any, size: int, fill: int, mode: str) -> bytes:
     rest = json.loads(made(""))
     del rest["params"]["arguments"]
     return made("x" * (size - len(compact(rest))))
+
+
+# --- a client that sends a byte behind its body, and leaves ---------------------------------------
+
+
+def stopped_reading(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Has an entry for each time that uvicorn stopped reading a connection."""
+    stopped: list[int] = []
+    real = FlowControl.pause_reading
+
+    def noted(flow: FlowControl) -> None:
+        if not flow.read_paused:
+            stopped.append(1)
+        real(flow)
+
+    monkeypatch.setattr(FlowControl, "pause_reading", noted)
+    return stopped
+
+
+async def connected(url: str, body: bytes, headers: Headers) -> asyncio.StreamWriter:
+    """A connection on which a request to ``/mcp`` with ``body`` was sent."""
+    _, writer = await asyncio.open_connection("127.0.0.1", int(url.rpartition(":")[2]))
+    sent = [("Host", "test"), ("Content-Length", str(len(body))), *headers]
+    lines = "".join(f"{key}: {value}\r\n" for key, value in sent)
+    writer.write(f"POST /mcp HTTP/1.1\r\n{lines}\r\n".encode() + body)
+    return writer
+
+
+async def leave_with_a_byte(clients: list[asyncio.StreamWriter], stopped: list[int]) -> None:
+    """Each sends one more byte, and when the server has stopped reading, leaves."""
+    before = len(stopped)
+    for client in clients:
+        client.write(b"P")
+    await until(lambda: len(stopped) == before + len(clients))
+    for client in clients:
+        client.close()
+        await client.wait_closed()
 
 
 # --- a client whose messages are slow to come through ---------------------------------------------
