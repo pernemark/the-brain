@@ -3,6 +3,7 @@ decision 3). Real PostgreSQL, synthetic principals."""
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Sequence
 from datetime import datetime
 from uuid import UUID, uuid4
@@ -13,6 +14,7 @@ from brain.core.catalog import assets, evidence
 from brain.core.catalog.errors import InvalidInput, UnknownAsset
 from brain.core.catalog.revisions import RevisionInput
 from tests.core.catalog.helpers import past, sha
+from tests.core.catalog.removal_support import until_blocked
 from tests.core.catalog.test_evidence import evidence_rows
 from tests.core.engine_support import AConn
 
@@ -160,3 +162,23 @@ async def test_known_asset_names_only_a_live_one_that_is_shown(
     await aconn.execute("UPDATE assets SET deleted_at = NULL WHERE id = %s", (asset_id,))
     await evidence.record_unreadable(aconn, asset_id, "error", past(20))
     assert await evidence.known_asset(aconn, *row) is None
+
+
+async def test_a_right_that_another_writer_takes_away_meanwhile_stays_away(
+    aconn: AConn, asset_id: UUID, migrated_database_url: str
+) -> None:
+    """The read names ``g`` and ``h``, as the evidence does when it is compared without the lock;
+    the other writer has withdrawn ``h``. Mutation: the asset is not locked first."""
+    await evidence.record(aconn, asset_id, "known", [G, H], past(60))
+    async with (
+        await AConn.connect(migrated_database_url, autocommit=True) as writer,
+        await AConn.connect(migrated_database_url, autocommit=True) as holder,
+    ):
+        async with asyncio.TaskGroup() as group, holder.transaction():
+            await evidence.record(holder, asset_id, "known", [G], past(40))
+            late = group.create_task(
+                evidence.record_withdrawal(writer, asset_id, "known", [G, H], past(30), past(20))
+            )
+            await until_blocked(aconn, writer, holder)
+        assert late.result() is None
+    assert (await current(aconn, asset_id))[:2] == ("known", [G])

@@ -187,7 +187,6 @@ paths = [
   # A store that refuses writes (M12-95): `core`, where they would land, had no room.
   "tests/core/test_store_refuses.py",
   "tests/core/test_reconcile_refused.py",
-  "tests/core/test_refused_random.py",
 ]
 ignore = [
   # Three SMB files that `office` runs (M12-43).
@@ -348,7 +347,7 @@ ignore = [
   "tests/core/test_operator_requests_migration.py",
   "tests/core/test_operator_requests_races.py",
   "tests/core/test_operator_requests_table.py",
-  # Three files that `conn` runs and three that `office` runs (M12-95).
+  # Two files that `conn` runs and four that `office` runs (M12-95).
   "tests/core/test_store_refuses.py",
   "tests/core/test_reconcile_refused.py",
   "tests/core/test_refused_random.py",
@@ -383,6 +382,7 @@ paths = [
   "tests/search/test_code_index_unchanged.py",
   "tests/connectors/web/test_scheduled_sync.py",
   # A store that refuses writes (M12-95): `core` and `search` had no room.
+  "tests/core/test_refused_random.py",
   "tests/core/test_ingest_refused.py",
   "tests/core/test_refused_trigger.py",
   "tests/core/test_real_store_refuses.py",
