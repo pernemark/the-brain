@@ -2588,12 +2588,11 @@ lost:** settings of sources and what they exclude, sources switched off or remov
 identities switched off or cut. Nothing reports that, and a reconcile does not mend it: it reads by the old settings. So readers stay out
 and every source is off until a person has looked at it. Whoever stops halfway has shown nothing.
 
-1. **Stop everything that uses the database:** the API, the MCP server, the console, the worker, the request runner, the schedules, your daily `save`
-   (step 2) until the last step; no purge, `content_check` or `rebuild_index`. Before a restore wait until the process of every worker has **ended**:
+1. **Stop everything that uses the database:** the API, the MCP server, the console, the worker, the request runner, the schedules; no
+   purge, `content_check` or `rebuild_index`. Before a restore wait until the process of every worker has **ended**:
    a reconcile that goes on over it can show a deleted item again. After a failover end them at once (a second signal, or a kill).
-2. **If the old database still answers, save what people decided,** to compare with. **Leave this step out once the database was restored or a replica
-   took over:** what answers then is the one that came back, or an old server that already follows it. `$BACKUPS` is where your backups are, outside
-   the checkout:
+2. **If the old database still answers, save what people decided. Leave this step out once the database was restored or a replica
+   took over.** `$BACKUPS` is where your backups are, outside the checkout:
 
    ```bash
    umask 077
@@ -2601,8 +2600,8 @@ and every source is off until a person has looked at it. Whoever stops halfway h
    ```
 
    Go on only when it ended with 0: step 3 can overwrite the database that it came from. **Keep the file as safely as a backup:** it holds addresses,
-   names and principals, and a secret in the settings that is not the value of a key such as `password`. **Make one after each change of what people
-   decide, and at least each day:** the old database may not answer when you need one.
+   names and principals, and a secret in the settings that is not the value of a key such as `password`; who can change it decides what you see.
+   **Make one after each change of what people decide, and at least each day:** the old database may not answer when you need one.
 3. **Restore the database and the directory of entered credentials together** ("Entered source credentials"). Then, after a failover too:
    - `python -m brain.core.migrate upgrade`, then, if you use the roles, `python -m brain.operations.database_roles apply` and
      `check` ("Database roles"). A copy of the whole server (a volume, a base backup, a replica) also has the logins and passwords of its
@@ -2613,17 +2612,17 @@ and every source is off until a person has looked at it. Whoever stops halfway h
    queue** that a client or a person had asked for and the processes would carry out by themselves, **a purge that was confirmed before the restore
    too.** They are shown as `lost` then; who still wants one asks for it again. When a process still holds a row it ends with 1 after 30 seconds and
    has changed nothing: stop that process, and run this step again. A sync that goes on does **not** hold it up. Then
-   `operator_identity disable operator-mcp`, if there is one. (A whole dump restores the requests. One of the data alone,
-   into a schema that is there, is refused by their table, unless the triggers are off.)
-5. **Put right what `compare` shows,** first what gives more access now than before. **Which file counts** (all times in UTC, as in its name):
-   - one of the **old** database: made **before the restore or the failover.** For a failover that nobody started, the platform of the database has
-     the time;
-   - and **after the moment that the database came back to:** that of the backup or of the recovery; of a replica, asked on it before it is
-     restarted, `SELECT pg_last_xact_replay_timestamp() AT TIME ZONE 'UTC';`;
-   - of these the newest.
+   `operator_identity disable operator-mcp`, if there is one. (Their table refuses a dump of the data alone,
+   unless the triggers are off.)
+5. **Put right what `compare` shows,** first what gives more access now than before. **A file counts only if it was made** from the database that was
+   **lost, before the restore or the failover** (with more than one, before the first; for one that nobody started, ask the platform of the database)
+   **and after the moment that the database came back to:** of the backup or the recovery; of a replica, asked before it is restarted,
+   `SELECT pg_last_xact_replay_timestamp() AT TIME ZONE 'UTC';`. Take the newest, by the time that `compare` prints first. Its word:
+   - `may-count`, `cannot-tell`: these rules decide;
+   - `a-replica`: never: what had not reached that replica is missing. Only what it shows as off or taken away is worth a look;
+   - `shows-nothing`: never, unless the data alone was put into the same tables **after** the file was made: then they decide.
 
-   Any other one hides what was lost, and nothing in it says so. **If in doubt, no file counts: then a person looks at each source before it is
-   switched on, and what they do not know stays off.**
+   **If none counts, or in doubt, a person looks at each source before it is switched on, and what they do not know stays off.**
 
    ```bash
    BRAIN_UID=$(id -u) docker compose run --rm --no-deps -v "$BACKUPS/decisions-TIME.json:/decisions.json:ro" operator-identity \
@@ -2637,7 +2636,7 @@ and every source is off until a person has looked at it. Whoever stops halfway h
    - **First every service identity, before the console starts:** the console's own `operator`, which whoever has a token that was lost
      could use at once, and those that read content (`decisions save` lists them all).
      Look with `operator_identity show` at each name in `BRAIN_OPERATOR_IDENTITIES`: an older backup brings back one that was disabled since.
-     `operator-mcp` stays disabled in any case, and comes last.
+     `operator-mcp` stays disabled.
      `operator_identity disable NAME` for each that was switched off, or had sources or principals taken away. To take those away again,
      and to switch such an identity on after that, there is only SQL, as the **owner of the tables** (step 7 too).
    - **Then start the console.** For every source, in this order:
@@ -2953,6 +2952,10 @@ scripts/dev/smoke-operator-mcp.sh                                        # the r
 scripts/dev/smoke-search-index.sh                                        # the running stack: the secured index, wrong settings refused, a synced document found
 scripts/dev/smoke-console-browser.sh                                     # the running stack in Chrome: a source added, synced and removed in the console (below)
 ```
+
+**Not run by `ci`:** `scripts/dev/smoke-decisions-origin.sh` (M12-97) tries which database a file of `decisions save` is of, with real replicas and
+restores. Run it when `src/brain/operations/decisions_origin_calc.py`, `_made` in `decisions_commands.py`, the script or the PostgreSQL image in
+`compose.yaml` changes, and put its output into that pull request. It takes about 70 s and needs docker and uv, but no running stack.
 
 `smoke-console-browser.sh` (M13-13) needs Chrome (`BRAIN_TEST_CHROME`, or in the `PATH`) and the Python environment of `uv sync --locked`, and
 fails without them. It goes the operator's whole way on the console's page, against a synthetic issue tracker in a container that only the

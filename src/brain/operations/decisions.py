@@ -3,8 +3,9 @@ restore or by a failover to a replica that lagged behind (``docs/work/M12-84.md`
 ``docs/developer-commands.md``, "After a restore").
 
 ``save`` prints what people decided about the sources and the identities as one JSON object,
-``compare FILE`` how the database differs from such a file, and ``sources-off`` switches every
-source off and empties the queue of the requests. The first two change nothing.
+``compare FILE`` first whether such a file can show what was lost (``docs/work/M12-97.md``) and then
+how the database differs from it, and ``sources-off`` switches every source off and empties the
+queue of the requests. The first two change nothing.
 
 Whoever can run it with the deployment's settings and the database password is the operator: it
 has no login of its own and serves no port. Results go to stdout, log records to stderr. Exit codes:
@@ -52,7 +53,8 @@ NO_FILE_TEXT: Final = "decisions: the file is not there, may not be read, or is 
 NOT_SAVED_TEXT: Final = "decisions: this is not a file of `decisions save`"
 HELPS: Final = {
     SAVE: "print what people decided, as one JSON object; keep it as safely as a backup",
-    COMPARE: "print how the database differs from a file of `save`; ends with 4 when it does",
+    COMPARE: "print whether a file of `save` can show what was lost, and how the database "
+    "differs from it; ends with 4 when it does",
     SOURCES_OFF: "switch every source off, and take every queued request out of the queue",
 }
 
@@ -115,9 +117,9 @@ async def _execute(command: str, was: Decisions | None, settings: Settings) -> t
             return OK, file_calc.text_of(found)
         if command == COMPARE:
             assert was is not None
-            differences = await commands.compare(conn, was)
-            lines = table([each.row() for each in differences], None)
-            return DIFFERENT if lines else OK, "\n".join(lines)
+            first, differences = await commands.compare(conn, was)
+            lines = table([first, *(each.row() for each in differences)], None)
+            return DIFFERENT if differences else OK, "\n".join(lines)
         done = await commands.sources_off(conn)
         fields = {"switched_off": done.names, "requests_taken_out": done.requests}
         return OK, "\n".join(text_lines(fields))

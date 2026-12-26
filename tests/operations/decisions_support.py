@@ -1,5 +1,5 @@
 """``python -m brain.operations.decisions`` in the process, and a database that goes back
-(``docs/work/M12-84.md``). Real PostgreSQL, synthetic data only."""
+(``docs/work/M12-84.md``, ``docs/work/M12-97.md``). Real PostgreSQL, synthetic data only."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ import psycopg
 from psycopg import sql
 
 from brain.operations import decisions
+from brain.operations.decisions_origin_calc import MEANS
 from brain.testing import services
 from brain.testing.netguard import check_conninfo
 from brain.testing.postgres import database_name, with_database
@@ -38,6 +39,16 @@ async def saved(desk: Desk, name: str = "decisions.json", *, url: str | None = N
     path = desk.tmp / name
     path.write_text(found.out, encoding="utf-8")
     return path
+
+
+def told(found: Outcome) -> tuple[str, list[str]]:
+    """What ``compare`` printed: the word about the file, and the lines of the differences."""
+    first, *lines = found.out.splitlines()
+    word, made, means = first.split("\t")
+    assert made.startswith("made: ")
+    name = word.removeprefix("file: ")
+    assert means == f"means: {MEANS[name]}"
+    return name, lines
 
 
 @contextmanager

@@ -2693,7 +2693,7 @@ security_critical = true
 title = "fix(operations): large bodies to the operator MCP endpoint do not hold back the page"
 
 # Rule (a): a source that is off is hidden from every reader. The emergency stop beside the console, named by
-# work files and guides before it existed. M13-18 waits for it: its guide and the page tell a person to run it.
+# work files and guides before it existed. M13-38 waits for it: its guide and the page tell a person to run it.
 [[item]]
 key = "M13-35"
 issue = 738
@@ -2711,13 +2711,41 @@ depends = ["M13-17", "M13-21", "M13-32"]
 security_critical = true
 title = "feat(operations): requests over MCP are asked for, listed, withdrawn and carried out"
 
+# Rules (a) and (b). A fault on main (Security review of PR #775): a stored credential goes to an address for which
+# nobody entered it. First of the three before M13-39; M13-18 compares the same value. The page is authorised.
+[[item]]
+key = "M13-40"
+issue = 780
+lane = "operations"
+depends = ["M13-30", "M13-31"]
+security_critical = true
+title = "fix(operations): an approval holds only for the state of the source that was shown"
+
+# Rule (a). Split out of M13-18 on 2026-12-26: a way to stop a request is there before anybody can confirm one.
+[[item]]
+key = "M13-38"
+issue = 773
+lane = "operations"
+depends = ["M13-29", "M13-34", "M13-35"]
+security_critical = true
+title = "fix(operations): switching off ends the requests that would undo it"
+
 [[item]]
 key = "M13-18"
 issue = 631
 lane = "operations"
-depends = ["M13-29", "M13-34", "M13-35"]
+depends = ["M13-29", "M13-40", "M13-38"]
 security_critical = true
-title = "feat(operations): a person confirms requests over MCP, and a source is set up with them"
+title = "feat(operations): a person confirms or rejects what a client asked for over MCP"
+
+# Rules (a) and (b). Split out of M13-18 on 2026-12-26.
+[[item]]
+key = "M13-39"
+issue = 774
+lane = "operations"
+depends = ["M13-18"]
+security_critical = true
+title = "feat(operations): a source is set up over MCP, with one confirmation in the console"
 
 # Built against the contract in docs/work/M13-18.md, which is written before this starts.
 [[item]]
@@ -2741,7 +2769,7 @@ title = "feat(console): a person enters credentials and confirms or rejects a re
 key = "M13-25"
 issue = 642
 lane = "operations"
-depends = ["M13-18", "M13-20", "M13-30"]
+depends = ["M13-20", "M13-30", "M13-39"]
 security_critical = true
 title = "feat(operations): edit, remove, retire and operator identities as requests over MCP"
 
