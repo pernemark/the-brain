@@ -2266,6 +2266,24 @@ lane = "core"
 depends = ["M12-93"]
 title = "fix(core): the ledger holds the size of the bytes that were put"
 
+# Rule (a): when a withdrawn right and a deletion are written while the store takes nothing. Directly after M12-94.
+[[item]]
+key = "M12-95"
+issue = 764
+lane = "core"
+depends = ["M12-93"]
+security_critical = true
+title = "fix(core): a store that refuses writes does not hold back withdrawn rights and deletions"
+
+# Rule (a), as M12-13. From the Security review of PR #758. It uses a function of M12-95.
+[[item]]
+key = "M12-96"
+issue = 765
+lane = "core"
+depends = ["M12-95"]
+security_critical = true
+title = "fix(core): a right withdrawn while a collection was retired does not come back with it"
+
 # Low priority.
 [[item]]
 key = "M12-60"
@@ -2311,6 +2329,16 @@ lane = "operations"
 depends = ["M12-36", "M13-7", "M13-16", "M13-34"]
 security_critical = true
 title = "feat(operations): save, compare and switch off what an older database brings back"
+
+# Flagged as M12-84: a person gives access back by what the command says. From the reviews of PR #762. Before the first
+# installation whose backups count, and before M12-85.
+[[item]]
+key = "M12-97"
+issue = 766
+lane = "operations"
+depends = ["M12-84"]
+security_critical = true
+title = "feat(operations): a saved file of decisions says which database it was made from"
 
 # Rule (a). It can wait until the owner has chosen how callers sign in: no such identity can read anything before.
 [[item]]
