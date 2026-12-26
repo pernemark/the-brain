@@ -29,7 +29,7 @@ TOOLS = [
     *("list_sources", "get_source", "get_metrics", "list_gaps", "list_collections"),
     *("get_collection", "get_operator", "check_database_roles", "list_stalls"),
     *("check_source", "add_source", "edit_source", "disable_source", "sync_source"),
-    "unapprove_source",
+    *("unapprove_source", "test_source", "list_requests", "get_request", "withdraw_request"),
 ]
 
 

@@ -41,12 +41,15 @@ KINDS: Final[Mapping[str, str]] = MappingProxyType(
         "get_operator": READ,
         "check_database_roles": READ,
         "list_stalls": READ,
+        "list_requests": READ,
+        "get_request": READ,
         "add_source": DIRECT,
         "edit_source": DIRECT,
         "disable_source": DIRECT,
         "sync_source": DIRECT,
         "unapprove_source": DIRECT,
         "test_source": DIRECT,
+        "withdraw_request": DIRECT,
         "reindex_source": DIRECT,
         "check_index": DIRECT,
         "count_purge": DIRECT,
@@ -117,7 +120,7 @@ _EDIT: Final = Line((Use("edit_source"), Use("edit_source", (), "M13-25", by_req
 """At once while no person has confirmed the settings, and for the schedules alone. With M13-25 the
 other edits get the kind ``person``."""
 _SET_UP: Final = Use("set_up_source", ("steps",), "M13-18", by_request=True)
-_TEST: Final = (Use("test_source", (), "M13-29", by_request=True), _SET_UP)
+_TEST: Final = (Use("test_source", by_request=True), _SET_UP)
 _STEP: Final = Line((_SET_UP,))
 _CHANGE: Final = _planned("M13-25", "change_operator")
 _ROLES: Final = "brain.operations.database_roles "
@@ -137,6 +140,11 @@ _ROUTES: Final[Mapping[str, Line]] = {
     ROUTE + "GET /api/database-roles": _by("check_database_roles"),
     ROUTE + "GET /api/stalls": _by("list_stalls"),
     ROUTE + "POST /api/sources": _by("add_source"),
+    ROUTE + "GET /api/requests": _by("list_requests"),
+    ROUTE + "GET /api/requests/{number:operator_rest}": _by("get_request", "number"),
+    ROUTE + "POST /api/requests": _by("test_source"),
+    ROUTE + "POST /api/requests/{number:operator_rest}/withdraw": _by("withdraw_request", "number"),
+    ROUTE + "POST /api/requests/{number:operator_rest}": _NO_ACTION,  # what is none: a 404
     ROUTE + "GET /": _NO_ACTION,
     ROUTE + "GET /static/{name:operator_rest}": _NO_ACTION,
     ROUTE + "GET /healthz": _NO_ACTION,
@@ -182,10 +190,10 @@ _COMMANDS: Final[Mapping[str, Line]] = {
     "brain.worker.onboard unbind": _by("unapprove_source"),
     "brain.worker.onboard unbind NAME": _by("unapprove_source", "source"),
     "brain.worker.onboard dry-run": Line(_TEST),
-    "brain.worker.onboard dry-run NAME": _planned("M13-29", "test_source", "source"),
+    "brain.worker.onboard dry-run NAME": _by("test_source", "source"),
     "brain.worker.onboard dry-run --digest": _planned("M13-18", "set_up_source", "expected_digest"),
-    "brain.worker.onboard dry-run --sample": _planned("M13-29", "test_source", "sample"),
-    "brain.worker.onboard dry-run --timeout": _planned("M13-29", "test_source", "timeout_seconds"),
+    "brain.worker.onboard dry-run --sample": _by("test_source", "sample"),
+    "brain.worker.onboard dry-run --timeout": _by("test_source", "timeout_seconds"),
     "brain.worker.onboard enable": _STEP,
     "brain.worker.onboard enable NAME": _planned("M13-18", "set_up_source", "source"),
     "brain.worker.onboard enable --digest": _planned("M13-18", "set_up_source", "expected_digest"),

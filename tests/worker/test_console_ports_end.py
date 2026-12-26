@@ -24,6 +24,7 @@ from tests.worker.mcp_port_support import (
     request,
     silent,
 )
+from tests.worker.test_console_requests import asked, row
 
 WAITING = (
     "SELECT count(*) FROM pg_stat_activity"
@@ -108,6 +109,38 @@ def test_calls_that_do_not_finish_have_one_grace_together(
         (cancelled,) = places(process, "Cancel ")  # once, for both ports
         (ended,) = places(process, "Waiting for application shutdown.")
         assert cancelled < ended
+
+
+@pytest.mark.parametrize("finish", [True, False], ids=["they finish", "they do not"])
+def test_calls_at_both_ports_and_the_test_of_a_source(
+    site: Site, lock: psycopg.Connection, tmp_path: Path, finish: bool
+) -> None:
+    """The test that a client asked for (M13-29) is a task of the lifespan: it goes on while the
+    calls at both ports have their time, and is stopped after them, within the same limit."""
+    token = site.serve_mcp()
+    with started(site) as process:
+        source = process.add({"do": "once", "mark": str(tmp_path / "canary-mark")})
+        number = asked(process, token, source)
+        process.heard("once")
+        held(lock)
+        call = process.pool.submit(answered, lambda: call_tool(process, token))
+        page = process.later("GET", API)
+        until(lambda: site.sql(WAITING) == [(2,)])
+        process.stop(signal.SIGTERM)
+        until(lambda: refuses(site.port) and refuses(site.mcp_port))
+        assert row(site, number) == ("running", None)
+        if finish:
+            lock.rollback()
+            assert call.result(20) == 200
+            assert page.result(20).status_code == 200
+        orderly(process)
+        call.result(20)
+        page.result(20)
+        requests = places(process, "operator request")
+        noted = [process.records()[each]["event"] for each in requests]
+        assert noted[-1] == "ended"
+        assert places(process, "tool call")[-1] < requests[-1]
+    assert row(site, number) == ("failed", "stopped")
 
 
 def test_silent_connections_do_not_keep_the_process(site: Site) -> None:

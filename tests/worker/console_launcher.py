@@ -23,7 +23,7 @@ import uvicorn
 from fastapi import FastAPI
 
 from brain.config import read_secret
-from brain.core import operator_token
+from brain.core import operator_request_loop, operator_token
 from brain.core.connector_api import Discovery, Source
 from brain.core.db import Database
 from brain.core.git_calls import GitCall
@@ -72,6 +72,12 @@ class Connector(FakeConnector):
         elif wanted == "ignore":
             self.pipes.say("ignore")
             await _ignore()
+        elif wanted == "once":  # the first test of all, in any process, waits until it is cancelled
+            mark = Path(str(source.config["mark"]))
+            if not mark.exists():
+                mark.touch()
+                self.pipes.say("once")
+                await asyncio.Event().wait()
         return await super().discover(source)
 
 
@@ -216,6 +222,16 @@ def _heads(seconds: float) -> Callable[[Pipes], None]:
     return limited
 
 
+def _no_request(pipes: Pipes) -> None:
+    """Whoever carries requests out waits for ever before it takes one."""
+
+    async def take(*_: Any) -> Any:
+        pipes.say("take")
+        await asyncio.Event().wait()
+
+    setattr(operator_request_loop, "take", take)  # noqa: B010
+
+
 def _more_routes(pipes: Pipes) -> None:
     """``/stuck`` ignores its cancellation; after ``/crash`` the server's loop raises, while a
     thread of the default pool hangs; ``/held`` answers once it is told to, and ``/loop`` holds the
@@ -313,6 +329,7 @@ FAULTS: dict[str, Callable[[Pipes], None]] = {
     "narrow": _narrow,
     "hasty": _heads(1.0),
     "patient": _heads(3600.0),
+    "no-request": _no_request,
 }
 
 

@@ -9,8 +9,8 @@ between two requests: the transport is stateless, and a handler reads the caller
 request only.
 
 The handlers let no exception through: the SDK would log it with its message. Each call gives one
-log record, with the name of a tool of ours, the outcome, the id of the one source that it is about
-and a class name at most.
+log record, with the name of a tool of ours, the outcome, the id of the one source or the number of
+the request that it is about, and a class name at most.
 
 After a write without an answer (``unavailable``, or a client that left) nobody knows what became of
 it, so it is not repeated here and its places stay taken (``mcp_limits``). One request of the
@@ -23,6 +23,7 @@ this one only when the server is served: ``python -m brain.operations`` never lo
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from contextlib import AbstractAsyncContextManager
 from typing import Any, Final
 
@@ -44,10 +45,11 @@ from brain.core.asgi_call import RawHeaders, request
 from brain.core.asgi_edge import refuse_request
 from brain.core.body_turns import body_is_parsed
 from brain.operations import mcp_texts
-from brain.operations.mcp_answer_calc import Refused, id_of
+from brain.operations.mcp_answer_calc import Refused, id_of, number_of
 from brain.operations.mcp_args_policy import AppCall, app_call
 from brain.operations.mcp_edge import MAX_BODY_BYTES, Edge
 from brain.operations.mcp_limits import Limits, RateLimited
+from brain.operations.mcp_request_texts import TEST_SOURCE
 from brain.operations.mcp_texts import LIST_GAPS
 from brain.operations.mcp_turns import Turns
 from brain.operations.mcp_write_texts import ADD_SOURCE, DISABLE_SOURCE
@@ -85,14 +87,13 @@ def _forwarded(headers: RawHeaders) -> RawHeaders:
     return [pair for pair in headers if pair[0].lower() in FORWARDED]
 
 
-def _note(name: str, outcome: str, error: str, source: str) -> None:
+def _note(name: str, outcome: str, error: str, about: Mapping[str, object]) -> None:
     fields = {
         "channel": "mcp",
         "tool": name if name in _SERVED else "unknown",  # else it is the client's own text
         "outcome": outcome,
+        **{key: value for key, value in about.items() if value},
     }
-    if source:
-        fields["source_id"] = source
     level = logging.INFO
     if error:
         fields["error"] = error
@@ -119,7 +120,7 @@ class _Tools:
     ) -> CallToolResult:
         http: Any = ctx.request  # the HTTP request that carries this one call
         text, outcome, error = UNAVAILABLE, "cancelled", ""
-        about: list[str] = []  # the id of the source, as soon as it is known
+        about: dict[str, object] = {}  # the source and the request, as soon as they are known
         try:
             body_is_parsed(http.scope)
             text, outcome = await self._call(http.scope, params, about)
@@ -130,23 +131,23 @@ class _Tools:
         except Exception as exc:
             outcome, error = UNAVAILABLE, type(exc).__name__
         finally:  # a cancelled call too: its client has gone, or the process ends
-            _note(params.name, outcome, error, "".join(about[-1:]))
+            _note(params.name, outcome, error, about)
         return _result(text, error=outcome != "ok")
 
     async def _call(
-        self, scope: Scope, params: CallToolRequestParams, about: list[str]
+        self, scope: Scope, params: CallToolRequestParams, about: dict[str, object]
     ) -> tuple[str, str]:
         """The text and the outcome, within the limits of the tool."""
         if params.name == DISABLE_SOURCE:  # the emergency stop: only its own bound holds it back
             made = app_call(params.name, params.arguments)
-            about.append(made.source)
+            about["source_id"] = made.source
             async with self._limits.stop(made.source):
                 return await self._ask(scope, made)
         with self._limits.call():
             if params.name not in _SERVED:
                 raise Refused("unknown_tool")
             made = app_call(params.name, params.arguments)
-            about.append(made.source)
+            about |= {"source_id": made.source, "request": made.number}
             turns = self._long_turns if params.name == LIST_GAPS else self._turns
             async with turns.turn():
                 if KINDS[params.name] == READ:  # every other kind counts, one that is new too
@@ -156,7 +157,9 @@ class _Tools:
                     text, outcome = await self._ask(scope, made)
                     written.nothing = outcome in ("error", "refused")
             if adds and outcome == "ok":
-                about.append(id_of(text))
+                about["source_id"] = id_of(text)
+            if params.name == TEST_SOURCE and outcome == "ok":
+                about["request"] = number_of(text)
             return text, outcome
 
     async def _ask(self, scope: Scope, made: AppCall) -> tuple[str, str]:

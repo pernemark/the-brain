@@ -7,8 +7,9 @@ settings. The operator MCP server (``docs/work/M13-15.md``) is on a port of its 
 process, when ``BRAIN_OPERATOR_MCP_HTTP_PORT`` names one (``brain.worker.console_listeners``).
 
 The process is here because only the composition root registers connector types and accepts an
-operator's tokens. It leases no job and runs no scheduler. A missing directory, database, token file
-or identity does not stop the start: each request answers for that.
+operator's tokens. It leases no job and runs no scheduler; a task of the app carries out the
+connection tests that a client asked for (``docs/work/M13-29.md``). A missing directory, database,
+token file or identity does not stop the start: each request answers for that.
 
 **The end.** A credential store on a hung volume keeps its thread, its transaction and the row lock
 of its source; the lock must outlive the thread, or a file could appear after a removal. Closing
@@ -19,7 +20,8 @@ So the loop is never closed: once ``serve()`` was called, :func:`_serve` ends th
    open is not lost, and the one uvicorn raises again at its end does nothing.
 2. Both ports stop accepting. A request has :data:`REQUEST_SECONDS` to finish. One that has not is
    cancelled, which cancels a connection test and leaves a store that has begun alone. Then the
-   lifespan ends.
+   lifespan ends, and with it the test of a client that is under way: its end is written while the
+   pool is still open.
 3. Tasks that still run get :data:`SETTLE_SECONDS`. Nothing is cancelled.
 4. :meth:`_End.now` logs ``console_stopped``, flushes and calls ``os._exit``.
 

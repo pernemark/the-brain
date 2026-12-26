@@ -66,7 +66,11 @@ def test_the_bounds_of_the_console() -> None:
         ("sources", UPDATE),
         *(("source_secret_bindings", each) for each in WRITES),
         ("jobs", INSERT),
+        ("operator_requests", INSERT),  # what a client asks for, and what becomes of it (M13-29)
+        ("operator_requests", UPDATE),
     }
+    changes = TABLES["operator_requests"][Role.CONSOLE]
+    assert changes[UPDATE] == TABLES["operator_requests"][Role.WORKER][UPDATE]
 
 
 def test_the_bounds_of_the_worker() -> None:
