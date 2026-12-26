@@ -44,7 +44,9 @@ which is the safe side.
 
 Evidence-only writes log none and need none: reconcile records the evidence it read whatever else
 changed (``docs/work/M02-5.md``, amendment M02-11 10 d), but for an item whose current evidence is
-another row than here and is ``error`` (``evidence``, and ``docs/work/M05-21.md`` decision 1).
+another row than here and is ``error`` (``evidence``, and ``docs/work/M05-21.md`` decision 1), and
+for one whose new content was not stored, which gets only what the read takes away
+(``docs/work/M12-95.md`` decision 3).
 The age and the status of that evidence are not here: only ``evidence`` may read them, and reconcile
 asks it in one ``REPEATABLE READ`` transaction with ``take`` (``docs/work/M05-22.md``).
 

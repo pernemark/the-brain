@@ -24,8 +24,8 @@ The batch transaction, which holds the source's checkpoint lock, commits them wi
 
 ``ctx.identified`` names the item whose deletion or failure record is running: if either raises, the
 batch rolls back with its checkpoint and the engine writes ``error`` evidence for that item after
-the rollback (M02-8 9). Nothing else is caught here: a store error, a database error and
-cancellation all roll the batch back.
+the rollback (M02-8 9). Nothing else is caught here: a database error and cancellation roll the
+batch back.
 
 A change the guard refused (its text failed the one predicate) goes to ``handle_refused``: a
 refused ``deleted`` is still applied and any other refused kind goes to the failure record, under
@@ -44,6 +44,11 @@ there on a change that needs a read is left out, and every other entry gets what
 refused change of an item with an entry left out before it only hides the item
 (``ingest_writes.hide``). ``brain.core.ingest`` commits the batch without its checkpoint.
 
+An entry whose content the store refused, or that is not fetched any more because of the refusals
+(``brain.core.store_refusals``, ``docs/work/M12-95.md``), is left out too, but the item's
+permissions are read, for what they take away (``ingest_writes.not_stored``). The reads go on. The
+later entries of the same item are treated as behind any entry that was left out.
+
 Reason codes are class names or fixed codes, never exception text.
 """
 
@@ -59,8 +64,8 @@ from brain.core.connector_api import Change, RateLimited
 from brain.core.connector_refusals import RefusedChange
 from brain.core.engine_counts import Counts
 from brain.core.engine_reasons import CONTRACT_VIOLATION, reason_of
-from brain.core.ingest_writes import Context, delete, gone_key, hide, retired
-from brain.core.item_reads import GONE, Fetch, Read, fetch_item, read_permissions
+from brain.core.ingest_writes import Context, delete, gone_key, hide, not_stored, retired
+from brain.core.item_reads import GONE, Fetch, Read, read_permissions
 from brain.core.item_writes import (
     behind_source,
     collection_of,
@@ -86,7 +91,7 @@ async def handle(ctx: Context, conn: psycopg.AsyncConnection[Any], change: Chang
         return
     if await retired(ctx, conn, change.external_id, change.collection_id):
         return
-    if ctx.limit is not None:
+    if ctx.limit is not None or change.external_id in ctx.left_out:
         ctx.leave_out(change.external_id)
         return
     try:
@@ -98,7 +103,10 @@ async def handle(ctx: Context, conn: psycopg.AsyncConnection[Any], change: Chang
 
 async def _read_and_apply(ctx: Context, conn: psycopg.AsyncConnection[Any], change: Change) -> None:
     connector = BoundConnector(ctx.connector, in_batch(conn))
-    fetch = await fetch_item(connector, ctx.source, change.ref, ctx.store, ctx.meter)
+    fetch = await ctx.refusals.fetch(connector, ctx.source, change.ref, ctx.store, ctx.meter)
+    if fetch is None:
+        await not_stored(ctx, conn, change, connector)
+        return
     if fetch.status == GONE:
         ctx.counts.add("gone")
         ctx.identified = change.external_id  # before the key is read: a failure there hides it too

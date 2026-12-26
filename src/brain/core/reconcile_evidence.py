@@ -15,7 +15,7 @@ from brain.core.catalog.errors import CatalogError, UnknownAsset
 from brain.core.catalog.snapshot import AssetState
 from brain.core.engine_counts import Counts
 from brain.core.item_reads import Read
-from brain.core.item_writes import record_read
+from brain.core.item_writes import record_read, record_withdrawal
 from brain.core.job_types import read_clock
 from brain.core.reconcile_unit import Writer
 
@@ -43,12 +43,19 @@ async def retired(
 
 
 async def evidence_only(
-    w: Writer, conn: psycopg.AsyncConnection[Any], read: Read, current: AssetState
+    w: Writer,
+    conn: psycopg.AsyncConnection[Any],
+    read: Read,
+    current: AssetState,
+    *,
+    not_stored: bool,
 ) -> None:
+    """Record the read; for an item whose new content was not stored, only what it takes away."""
     item = Counts()
+    record = record_withdrawal if not_stored else record_read
     try:
         async with conn.transaction():
-            await record_read(conn, current.id, read, item)
+            await record(conn, current.id, read, item)
     except UnknownAsset:
         return
     except CatalogError:

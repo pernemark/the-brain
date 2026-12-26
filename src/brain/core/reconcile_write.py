@@ -34,6 +34,12 @@ earlier write.
   so its state and the warning ``stale`` stay until a later reconcile confirms it. If the run's
   ``changed`` key is already logged, an earlier attempt wrote the item and nothing confirms what it
   left: ``error`` evidence takes the place of the read.
+* An item whose new content was not stored, because the content store refused it or is asked no more
+  (``Unit.not_stored``, ``docs/work/M12-95.md`` decisions 2 and 3), keeps what it has: no change,
+  revision, coverage, path or collection. Of the read of its permissions only what it takes away is
+  written (``evidence.record_withdrawal``), since the older text stands here, on a changed item too.
+  One that was fetched only for ``Unit.recheck`` is counted ``unconfirmed``, and the rule above for
+  a logged key holds for it.
 * ``UnknownAsset`` is caught before any other ``CatalogError``: the item is counted
   ``skipped_concurrent`` and never goes to the failure record, which would create the asset again.
 * A deletion that raises is not sent to a failure record: it propagates, the write transaction
@@ -63,6 +69,7 @@ import psycopg
 
 from brain.core.catalog import assets, evidence, replays, retired_reads, snapshot
 from brain.core.catalog.errors import CatalogError, UnknownAsset
+from brain.core.catalog.snapshot import AssetState
 from brain.core.connector_refusals import RefusedItem
 from brain.core.engine_counts import Counts
 from brain.core.engine_reasons import CONTRACT_VIOLATION, reason_of
@@ -100,11 +107,13 @@ async def write_unit(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit) 
             if await hidden_since(conn, unit.old, current):
                 w.counts.add("left_hidden")
             else:
-                await evidence_only(w, conn, unit.read, current)
+                await evidence_only(w, conn, unit.read, current, not_stored=unit.not_stored)
     elif unit.delete:
         await _delete(w, conn, unit)
     elif unit.refused is not None:
         await _refused(w, conn, unit, unit.refused)
+    elif unit.not_stored and current is not None:
+        await _not_stored(w, conn, unit, current)
     else:
         await _write(w, conn, unit, hidden=await hidden_since(conn, unit.old, current))
 
@@ -157,6 +166,27 @@ async def _refused(
     w.counts.add("failed")
 
 
+async def _not_stored(
+    w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit, current: AssetState
+) -> None:
+    if unit.recheck:
+        w.counts.add("unconfirmed")
+    if await hidden_since(conn, unit.old, current):
+        w.counts.add("left_hidden")
+    elif unit.recheck and await _written_before(w, conn, unit):
+        w.identified = unit.external_id
+        await evidence.record_unreadable(conn, current.id, "error", read_clock(w.env.clock))
+        w.identified = None
+    elif unit.read is not None:
+        await evidence_only(w, conn, unit.read, current, not_stored=True)
+
+
+async def _written_before(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit) -> bool:
+    """Whether an earlier attempt of the run wrote the item, which nothing confirms now."""
+    key = run_key(w.run_id, CHANGED)
+    return await snapshot.key_logged(conn, w.source_id, unit.external_id, key)
+
+
 async def _write(
     w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit, *, hidden: bool
 ) -> None:
@@ -167,8 +197,7 @@ async def _write(
         async with conn.transaction():
             if unit.recheck and not await _confirms(w, conn, unit):
                 item.add("unconfirmed")
-                key = run_key(w.run_id, CHANGED)
-                if await snapshot.key_logged(conn, w.source_id, unit.external_id, key):
+                if await _written_before(w, conn, unit):
                     read = Read(ERROR, read.now)
             elif (unit.ingest or unit.recheck) and not await _apply(w, conn, unit, item):
                 read = Read(ERROR, read.now)
