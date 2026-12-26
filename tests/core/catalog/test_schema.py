@@ -79,7 +79,15 @@ TABLES = {
         "observed_at",
         "seq",
     ],
-    "permission_evidence": ["id", "asset_id", "status", "principals", "read_at", "recorded_at"],
+    "permission_evidence": [
+        "id",
+        "asset_id",
+        "status",
+        "principals",
+        "read_at",
+        "recorded_at",
+        "revision_id",  # 0031 (M10-17)
+    ],
 }
 
 
@@ -543,6 +551,37 @@ def test_a_current_revision_or_evidence_cannot_be_deleted_from_under_its_asset(
     ]:
         with pytest.raises(psycopg.errors.ForeignKeyViolation), pg_conn.transaction():
             pg_conn.execute(query, params)
+
+
+def test_evidence_names_a_revision_of_its_own_asset_checked_at_commit(pg_conn: Conn) -> None:
+    """M10-17: a revision that evidence names can be deleted only with that evidence, in any order
+    within one transaction, and never leaves an update behind, which the append-only trigger
+    refuses."""
+    source = new_source(pg_conn)
+    asset, other = new_asset(pg_conn, source, "a1"), new_asset(pg_conn, source, "a2")
+    revision, foreign = new_revision(pg_conn, asset), new_revision(pg_conn, other)
+    insert = (
+        "INSERT INTO permission_evidence (asset_id, status, read_at, revision_id) "
+        "VALUES (%s, 'known', now(), %s)"
+    )
+    delete = "DELETE FROM asset_revisions WHERE id = %s"
+    commit = "SET CONSTRAINTS permission_evidence_revision_fk IMMEDIATE"  # as a commit asks it
+
+    def refused(query: str, *params: UUID) -> None:
+        with pg_conn.transaction(force_rollback=True):
+            pg_conn.execute(query.encode(), params)
+            violates(pg_conn, "permission_evidence_revision_fk", commit)
+
+    refused(insert, asset, foreign)
+    refused(insert, asset, uuid4())
+    pg_conn.execute(insert, (asset, revision))
+    pg_conn.execute(insert, (asset, None))
+    refused(delete, revision)
+    with pg_conn.transaction():
+        pg_conn.execute(delete, (revision,))
+        pg_conn.execute("DELETE FROM permission_evidence WHERE asset_id = %s", (asset,))
+        pg_conn.execute(commit)
+    assert _count(pg_conn, "permission_evidence", asset) == 0
 
 
 def test_an_unreferenced_source_and_collection_can_be_deleted(pg_conn: Conn) -> None:

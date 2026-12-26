@@ -223,7 +223,9 @@ uv run python -m brain.operations.database_roles check   # changes nothing; prin
 result, in one transaction. A process at work is not disturbed, as long as a
 release takes away only what the release before it no longer used: the old processes work with the new rights until they stop. The
 release with migration `0030` takes more (M08-31): a purge of the release before that is still at work can then fail in its step `code`, and the
-next purge does it. What it cannot repair it refuses and names, with nothing changed: a role
+next purge does it. The release with migration `0031` needs a right more (M10-17): without `apply`, a `/read` that names a revision is
+a `503`, and every other answer is as before.
+Then let a reconcile of each source finish: the text of an item that changes before its first one is lost for older citations. What it cannot repair it refuses and names, with nothing changed: a role
 that is missing or has an attribute, a second membership, an object that a role owns, a right that somebody else gave, a table or a
 function that the list does not name. Exit codes: 0 applied or no difference, 1 the database failed, 2 usage, settings or a server
 older than 16, 3 a role is missing or a difference was found.
@@ -1357,12 +1359,14 @@ An item that does not exist, that the caller may not see, or that cannot be cite
 | `status` | Meaning |
 |---|---|
 | `ok` | `results[0].content` is the text; `citation.anchor` is the place it covers, `null` for the whole item |
-| `revision_unavailable` | The revision named cannot be read. `results` is empty; it never falls back to another revision and never says why |
+| `revision_unavailable` | The revision named cannot be read. `results` is empty; it never falls back to another revision and never says why. Without `revision` the current text is given, if the caller may see it |
 | `not_ready` | The text is not extracted yet, or its stored copy is lost |
 | `unreadable` | No text could be extracted from this file |
 | `too_large` | More than this route loads: the stored extraction is over 2 MiB and has no parts, it lies in more than 64 parts and a place was asked for, or the source text, where that is what is read, is over 1 MiB |
 | `no_such_range` | Nothing stands at `range`, or `start` is past the end |
 
+- **Who can open an older citation** (M10-17): whoever may see the item now and was named by the last permissions read while the
+  cited revision was the current one, and nobody for a revision that was replaced before a read was recorded for it.
 - **Lines are source text.** `lines=` gives the exact lines of the source, line ends included. For an HTML page that is everything
   the extracted text leaves out too: tags and their attribute values, comments, scripts, styles and the head. Without a range an
   HTML page gives its extracted text; plain text, source code and Markdown give the whole source text.
