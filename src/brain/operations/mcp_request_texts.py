@@ -58,7 +58,8 @@ What was asked for and is carried out later, the newest first. For each request:
 
 `state`: `waiting` (for a person), `queued`, `running`, `done`, `failed`, `rejected`, `withdrawn`, \
 `expired` (it waited or was queued for too long; nothing was done), `lost` (whatever carried it \
-out has stopped, and nobody knows what was done).
+out has stopped, and nobody knows what was done; or it was ended while it was queued, because \
+somebody switched off what it is for or who it is done for, and nothing was done).
 
 `next` is null, or the number to give as `before` for the older ones. `waiting` counts all that \
 wait for a person now.

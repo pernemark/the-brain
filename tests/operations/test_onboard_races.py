@@ -50,7 +50,12 @@ class Race:
         return lambda conn: onboard.enable(conn, "wiki", self.settings, person=True)
 
     def unbind(self) -> Write:
-        return lambda conn: onboard_stop.unbind(conn, "wiki")
+        async def write(conn: Conn) -> bool:
+            source_id = await sources.id_by_name(conn, "wiki")
+            assert source_id is not None
+            return (await onboard_stop.unbind(conn, source_id)).changed
+
+        return write
 
     async def _waiting(self, pid: int) -> bool:
         found = await self.desk.rows(

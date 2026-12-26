@@ -205,3 +205,16 @@ Whoever brings h11 into a process brings its two replaced patterns too (`docs/wo
 `network`: `brain.core.h11_patterns` may import `h11._readers`, by that name, and nothing else of h11, of `httpcore` or of `ssl`. The fetch transport stays the one place for the rest. No other private name of a library is replaced on the strength of this.
 
 The rule reads the text of the code: it catches mistakes, not a hostile author, and does not see a library that brings h11 in without being named in it. `tests/core/test_h11_patterns.py` imports every command of the platform by itself for that.
+
+### 2026-12-26 (M13-38)
+
+What ends the requests that would undo a switching off (`docs/work/M13-38.md` decisions 1 and 8).
+
+`operator-requests` and `mcp-requests`: `brain.core.operator_request_stop` is one more of `OPERATOR_REQUESTS_MODULES`. The routes and the commands that switch off call it; a tool of the operator MCP server reaches it through the routes only.
+
+`stored-operator` also refuses, outside `operator_read`:
+
+- `Operator` that another module gives on (a re-export), imported or as its attribute;
+- in a module that imports from `operator_read`: the class as anything but a type (an annotation, or between the brackets of a type such as `Callable[...]`, and in no call there), so no call, subclass, second name, argument, default value or entry of a list, and its name in a string; `type(...)` of an object, unless it is compared or gives its `__name__`; `.__class__` and `.__replace__`; `replace` of `dataclasses` or `copy` as a value, and called with `name`, `door` or `**`. `console_write_routes.py` replaces `stops` alone: that makes nobody another operator, and stays allowed.
+
+What a rule over the text cannot see: `object.__setattr__`; a copy whose `__dict__` is written; `getattr` with a name that is put together; and a module that is given an operator and does not import from `operator_read`. That is for whoever reviews a change.
