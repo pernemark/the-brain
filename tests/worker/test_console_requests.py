@@ -65,7 +65,9 @@ async def test_the_sdks_client_tests_a_source(
     with started(site) as process:
         source = process.add(ENTERED)
         path = f"{API}/{source['id']}"
-        assert process.send(*process.storing(source)).status_code == 200
+        stored = process.send(*process.storing(source))
+        assert stored.status_code == 200
+        source = stored.json()["source"]  # what is approved is what is stored now
         digest = {"expected_digest": source["settings_digest"]}
         approved = {**stated(source), "references": ["console:token"]}
         assert process.send("POST", f"{path}/approve", approved).status_code == 200
