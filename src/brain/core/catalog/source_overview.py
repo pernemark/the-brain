@@ -22,7 +22,7 @@ its own alone. :func:`states`, for who needs no more than the state, does not re
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -32,8 +32,8 @@ import psycopg
 
 from brain.core.catalog.errors import InvalidInput
 from brain.core.catalog.secret_bindings import get, list_all
+from brain.core.catalog.source_run_calc import Latest, Run, newest, run_of
 from brain.core.connector_source import referenced_secrets
-from brain.core.engine_reasons import is_class_name
 from brain.core.secret_binding_policy import (
     OUTDATED,
     Binding,
@@ -51,7 +51,6 @@ REMOVED = "removed"
 SYNC_KINDS = ("backfill", "incremental")
 RECONCILE_KINDS = ("reconcile",)
 MAX_RUNS = 100
-UNNAMED_ERROR = "Exception"  # as `engine_counts.class_name`
 
 Derive = Callable[[str, dict[str, Any], str | None, str | None], Any]
 """What a caller makes of a source's type, parsed settings and two schedules (:func:`overview`)."""
@@ -93,20 +92,6 @@ _RECENT = (
 
 
 @dataclass(frozen=True, repr=False)
-class Run:
-    """One sync or reconcile run: how it went, and the class name of its failure."""
-
-    kind: str
-    status: str
-    started_at: datetime
-    finished_at: datetime | None
-    error_class: str | None
-
-    def __repr__(self) -> str:
-        return "<Run>"
-
-
-@dataclass(frozen=True, repr=False)
 class SourceOverview:
     """One source. ``binding_state`` is ``none``, ``outdated``, ``partial`` or None (every secret
     name the configuration references is usable, or it references none). "Latest" is by start.
@@ -137,28 +122,6 @@ class SourceOverview:
 
     def __repr__(self) -> str:
         return f"<SourceOverview {self.id}>"
-
-
-@dataclass(frozen=True, repr=False)
-class _Latest:
-    """The latest run of one source and kind, and when its latest successful one started, ended."""
-
-    run: Run
-    success: tuple[datetime, datetime] | None
-
-
-def _run(kind: str, status: str, started: datetime, finished: datetime | None, error: Any) -> Run:
-    """The stored error class is checked again: the table may hold what no engine wrote."""
-    shown = error if error is None or is_class_name(error) else UNNAMED_ERROR
-    return Run(kind, status, started, finished, shown)
-
-
-def _newest(found: Iterable[_Latest]) -> tuple[Run | None, datetime | None]:
-    """The newest run, and the end of the newest successful run, over several kinds."""
-    listed = list(found)
-    run = max((each.run for each in listed), key=lambda each: each.started_at, default=None)
-    success = max((each.success for each in listed if each.success is not None), default=None)
-    return run, None if success is None else success[1]
 
 
 def state_of(enabled: bool, removed_at: datetime | None, has_run: bool) -> str:
@@ -203,10 +166,10 @@ async def _bindings(
 
 async def _latest_runs(
     conn: psycopg.AsyncConnection[Any], wanted: Mapping[str, object]
-) -> dict[tuple[UUID, str], _Latest]:
+) -> dict[tuple[UUID, str], Latest]:
     cursor = await conn.execute(_LATEST, wanted)
     return {
-        (row[0], row[1]): _Latest(_run(*row[1:6]), None if row[6] is None else (row[6], row[7]))
+        (row[0], row[1]): Latest(run_of(*row[1:6]), None if row[6] is None else (row[6], row[7]))
         for row in await cursor.fetchall()
     }
 
@@ -236,10 +199,10 @@ async def overview(
     found: list[SourceOverview] = []
     for row in rows:
         each, name, connector_type, schedule, reconcile, enabled, removed_at, unconfirmed, _ = row
-        sync, sync_success = _newest(
+        sync, sync_success = newest(
             latest[each, kind] for kind in SYNC_KINDS if (each, kind) in latest
         )
-        check, check_success = _newest(
+        check, check_success = newest(
             latest[each, kind] for kind in RECONCILE_KINDS if (each, kind) in latest
         )
         found.append(
@@ -295,4 +258,4 @@ async def recent_runs(conn: psycopg.AsyncConnection[Any], source_id: UUID, limit
     if type(limit) is not int or not 1 <= limit <= MAX_RUNS:
         raise InvalidInput("the number of runs must be from 1 to 100")
     cursor = await conn.execute(_RECENT, (source_id, limit))
-    return [_run(*row) for row in await cursor.fetchall()]
+    return [run_of(*row) for row in await cursor.fetchall()]
