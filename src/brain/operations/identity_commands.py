@@ -106,7 +106,8 @@ async def add(conn: Conn, name: str, listed: Collection[str]) -> Fields:
 
 async def enable(conn: Conn, name: str, listed: Collection[str]) -> Fields:
     """Switch it on. Whether it was off is read under its lock alone: a look before that could say
-    "on" beside a ``disable`` that runs. One that is on keeps its requests."""
+    "on" beside a ``disable`` that runs. One that is on keeps its requests. When they cannot be
+    ended in time the identity stays off."""
     if name not in listed:
         raise Refused(NOT_LISTED)
     requests = request_stop.in_name(name)

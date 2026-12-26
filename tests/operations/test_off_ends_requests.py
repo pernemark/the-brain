@@ -251,6 +251,26 @@ async def test_a_row_that_is_held_and_not_let_go(
     assert messages[0] == "operator requests not ended"
 
 
+@pytest.mark.parametrize("client", [False, True], ids=["route", "tool"])
+@pytest.mark.parametrize("queued", [True, False], ids=["requests", "none"])
+@pytest.mark.parametrize("way", WAYS)
+async def test_a_lock_on_the_whole_table(bench: Any, way: str, queued: bool, client: bool) -> None:
+    """An index is built, or a migration is open: a row can be locked there, and not written."""
+    source = await source_in(bench, "on")
+    if queued:
+        await queue(bench.conn, UUID(source["id"]))
+    async with (
+        requests(bench, performs=False, operator_timeout_seconds=4) as rig,
+        second_session(bench.url) as other,
+        other.transaction(),
+    ):
+        await other.execute("LOCK TABLE operator_requests IN SHARE MODE")
+        answer = await switched(rig, way, source, client=client)
+        assert (answer == 503 or "unavailable" in str(answer)) if queued else answer == 200
+        on, binding = await off_and_bound(bench.conn, UUID(source["id"]))
+        assert (on if way == "disable" else binding) is False
+
+
 @pytest.mark.parametrize("way", WAYS)
 async def test_an_error_of_the_ending(
     bench: Any, monkeypatch: pytest.MonkeyPatch, way: str

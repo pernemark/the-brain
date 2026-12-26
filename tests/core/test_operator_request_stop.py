@@ -315,6 +315,47 @@ async def test_the_limit_is_for_all_rows_together(conn: AConn, others: list[ACon
     assert [await shown(conn, number) for number in numbers] == ["running"] * 3
 
 
+async def test_the_ending_has_the_rest_of_the_same_limit(
+    conn: AConn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also when the locking has used up its part: then nothing more is sent."""
+    await put(conn, "running")
+    real, seen = conn.execute, []
+
+    async def execute(query: Any, *arguments: Any, **more: Any) -> Any:
+        if "UPDATE operator_requests" in str(query):
+            seen.append(int((await limit_of(conn)).removesuffix("ms")))
+        return await real(query, *arguments, **more)
+
+    async with conn.transaction():
+        await real("SET LOCAL statement_timeout = '77s'")
+        held = await stop.hold(conn, stop.in_name(PERSON), left=1.0)
+        assert held.left is not None
+        assert held.left < 0.5
+        with monkeypatch.context() as patched:
+            patched.setattr(conn, "execute", execute)
+            with pytest.raises(stop.NoTime):
+                await stop.end(conn, stop.Held(held.others, 0.04))
+            assert seen == []
+            assert await stop.end(conn, stop.Held(held.others, 0.4)) == 1
+        assert (seen, await limit_of(conn)) == ([400], "77s")
+
+
+@pytest.mark.parametrize("queued", [True, False], ids=["a request", "none"])
+async def test_a_lock_on_the_whole_table(conn: AConn, others: list[AConn], queued: bool) -> None:
+    """An index is built, or a migration is open: the rows can be locked, and not written.
+    Mutation: the limit for the locking alone."""
+    if queued:
+        await put(conn, "queued")
+    async with others[0].transaction():
+        await others[0].execute("LOCK TABLE operator_requests IN SHARE MODE")
+        async with asyncio.timeout(30), conn.transaction():
+            await conn.execute("SET LOCAL statement_timeout = '77s'")
+            found = await stop.end_or_go_on(conn, stop.in_name(PERSON), left=COMMAND)
+            assert (found.count, found.error) == (0, "QueryCanceled" if queued else None)
+            assert await limit_of(conn) == "77s"
+
+
 async def test_what_was_written_before_is_committed_when_the_ending_failed(
     conn: AConn, monkeypatch: pytest.MonkeyPatch
 ) -> None:

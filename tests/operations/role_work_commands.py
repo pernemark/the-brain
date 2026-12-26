@@ -147,10 +147,17 @@ async def operator_work(place: Place) -> AsyncIterator[Work]:
         await world.add(other[0][0], "known")
         assert (await fields_of(onboarding, "dry-run", title))["passed"] is True
         await command(onboarding, "enable", title)
+        await about_to_undo(other[0][0])
         assert (await fields_of(onboarding, "disable", title))["changed"] is True
         ((on,),) = await world.rows("SELECT enabled FROM sources WHERE name = %s", title)
         assert on is False
         await command(onboarding, "unbind", title)
+
+    async def about_to_undo(source_id: Any = None) -> None:
+        """A request that a switching off ends: without one nothing is written (M13-38)."""
+        about = {} if source_id is None else {"source_id": source_id}
+        async with world.connect() as owner:
+            await put(owner, "queued", steps=[{"action": "enable"}], **about)
 
     async def unconfirmed() -> None:
         """A source that a client added (M13-28): shown with what to look at, and confirmed."""
@@ -171,6 +178,7 @@ async def operator_work(place: Place) -> AsyncIterator[Work]:
         # A round without a right of `disable` leaves it off (M13-38).
         await world.rows("UPDATE service_identities SET enabled = true RETURNING 1")
         await command(identity, "add", "operator")
+        await about_to_undo()
         await command(identity, "disable", "operator")
         await command(identity, "enable", "operator")
         await command(identity, "show", "operator")

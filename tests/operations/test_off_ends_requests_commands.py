@@ -121,6 +121,7 @@ async def test_without_one_right_it_is_off_and_says_that_the_requests_are_not_en
     stand: Stand, kind: str, column: str
 ) -> None:
     source_id = await stand.source()
+    await queue(stand.owner, source_id)  # without a request to end nothing is written
     await stand.owner.execute(
         f"REVOKE {kind} ({column}) ON operator_requests "
         f"FROM {stand.roles.role(Role.OPERATOR)}".encode()
@@ -174,6 +175,31 @@ async def test_a_row_that_is_held_and_not_let_go(stand: Stand) -> None:
     again = await stand.identity("disable", PERSON, "--json")
     assert (again.code, again.json) == (0, {"state": "disabled", "changed": False})
     assert await stand.ended(*mine.test) == [True, True]
+
+
+@pytest.mark.parametrize("queued", [True, False], ids=["requests", "none"])
+@pytest.mark.parametrize("command", ["disable", "unbind", "disable an operator"])
+async def test_a_lock_on_the_whole_table(stand: Stand, command: str, queued: bool) -> None:
+    """An index is built, or a migration is open: a row can be locked there, and not written. It is
+    off while that goes on, and the command says what it could not end."""
+    source_id = await stand.source()
+    if queued:
+        await queue(stand.owner, source_id)
+    async with second_session(stand.url) as other, other.transaction(), asyncio.timeout(30):
+        await other.execute("LOCK TABLE operator_requests IN SHARE MODE")
+        if command == "disable an operator":
+            found, words = (
+                await stand.identity("disable", PERSON),
+                "(QueryCanceled), run",
+            )
+            assert await stand.on(PERSON) is False
+            assert (await stand.identity("enable", PERSON)).code == int(queued)
+            assert await stand.on(PERSON) is not queued  # not before they are ended
+        else:
+            found, words = await stand.onboard(command, "wiki"), NOT_ENDED_TEXT
+            on, binding = await off_and_bound(stand.owner, source_id)
+            assert (on if command == "disable" else binding) is False
+        assert (found.code, words in found.err) == (int(queued), queued)
 
 
 async def test_an_error_of_the_ending(stand: Stand, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -255,6 +281,74 @@ async def test_it_is_off_before_it_looks_at_the_requests(
     assert found.code == 0, found.err
     assert await stand.on(PERSON) is False
     assert await stand.ended(number) == [True]
+
+
+def between_the_two(
+    monkeypatch: pytest.MonkeyPatch, act: Callable[[AConn], Coroutine[Any, Any, None]]
+) -> None:
+    """``act``, with the command's connection, when "off" is committed and nothing else is done."""
+    real = request_stop.end_or_go_on
+
+    async def between(conn: AConn, *arguments: Any, **more: Any) -> Any:
+        await act(conn)
+        return await real(conn, *arguments, **more)
+
+    monkeypatch.setattr(request_stop, "end_or_go_on", between)
+
+
+async def test_one_that_was_off_and_is_switched_on_between_the_two(
+    stand: Stand, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Mutation: ``changed`` from the first transaction alone."""
+    await service_identities.set_enabled(stand.owner, PERSON, False)
+
+    async def on(_: AConn) -> None:
+        await service_identities.set_enabled(stand.owner, PERSON, True)
+
+    between_the_two(monkeypatch, on)
+    found = await stand.identity("disable", PERSON)
+    assert (found.code, found.out) == (0, "state: disabled\nchanged: true\n")
+    assert await stand.on(PERSON) is False
+
+
+async def test_the_second_switching_off_waits_for_nobody_for_ever(
+    stand: Stand, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The guide: until it ends with 0, it can be on again. Mutation: no limit there."""
+    async with second_session(stand.url) as other, other.transaction():
+
+        async def on_and_held(_: AConn) -> None:
+            await service_identities.set_enabled(stand.owner, PERSON, True)
+            await other.execute("SELECT 1 FROM service_identities FOR UPDATE")
+
+        with monkeypatch.context() as patched:
+            between_the_two(patched, on_and_held)
+            async with asyncio.timeout(30):
+                found = await stand.identity("disable", PERSON)
+    assert found.code == 1
+    assert found.err.endswith(IDENTITY_TEXT.format("QueryCanceled"))
+    assert await stand.on(PERSON) is True
+    assert (await stand.identity("disable", PERSON)).code == 0
+    assert await stand.on(PERSON) is False
+
+
+async def test_the_session_ends_between_the_two(
+    stand: Stand, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Mutation: only some errors are taken for "not ended"."""
+    number = await put(stand.owner, "running")
+
+    async def ended(conn: AConn) -> None:
+        await stand.owner.execute(
+            "SELECT pg_terminate_backend(%s, 10000)", (conn.info.backend_pid,)
+        )
+
+    between_the_two(monkeypatch, ended)
+    found = await stand.identity("disable", PERSON)
+    assert (found.code, found.out) == (1, "state: disabled\nchanged: true\n")
+    assert "its requests were not ended" in found.err
+    assert await stand.on(PERSON) is False
+    assert await stand.ended(number) == [False]
 
 
 async def until_a_lock_of(conn: AConn) -> None:

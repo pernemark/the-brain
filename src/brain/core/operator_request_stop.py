@@ -16,15 +16,18 @@ request can extend its own lease between them: it gives the number of its own re
 
 Lock order, everywhere: the source, then the requests by their numbers, then the identity.
 
-**Whoever switches something off does not wait for a row for long.** :func:`hold` has a limit for
-all rows together, ``statement_timeout``: a ``lock_timeout`` counts anew for each. What was switched
-off is committed also when its requests could not be ended (:func:`end_or_go_on`).
+**Whoever switches something off does not wait for the requests for long.** Both calls have one
+limit together, ``statement_timeout``: a ``lock_timeout`` counts anew for each row. :func:`end` can
+wait too, although it has its rows: for a lock on the whole table (``CREATE INDEX``, a migration).
+It gets what :func:`hold` left over. What was switched off is committed also when its requests could
+not be ended (:func:`end_or_go_on`).
 
 No record or error holds a name, a number or a step.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import math
@@ -54,14 +57,13 @@ _AT_ONCE: Final = "clock_timestamp()"
 _OF_A_SOURCE: Final = "source_id = %(source)s AND steps @> %(step)s::jsonb"
 # The one who confirmed it, or the one who asked when nobody had to: whoever it is done for.
 _IN_A_NAME: Final = "coalesce(decided_by, asked_by) = %(name)s"
-_SEEN: Final = (
-    "SELECT current_setting('transaction_isolation'), current_setting('statement_timeout')"
-)
+_ISOLATION: Final = "SELECT current_setting('transaction_isolation')"
+_BEFORE: Final = "SELECT current_setting('statement_timeout')"
 _LIMIT: Final = "SELECT set_config('statement_timeout', %s, true)"
 
 
 class NoTime(OperatorRequestError):
-    """There is too little time left to wait for a row. Nothing was sent."""
+    """There is too little time left to wait for anybody. The statement was not sent."""
 
 
 @dataclass(frozen=True, repr=False)
@@ -78,9 +80,11 @@ class Which:
 
 @dataclass(frozen=True, repr=False)
 class Held:
-    """The rows that :func:`hold` has locked, but for the caller's own."""
+    """The rows that :func:`hold` has locked, but for the caller's own, and the seconds that are
+    left of its limit; None without one."""
 
     others: list[int]
+    left: float | None = None
 
     def __repr__(self) -> str:
         return f"<Held {len(self.others)}>"
@@ -100,28 +104,45 @@ def in_name(name: str) -> Which:
     return Which(IDENTITY, name=name)
 
 
+async def _limited(
+    conn: psycopg.AsyncConnection[Any], seconds: float | None, statement: str, values: Any
+) -> psycopg.AsyncCursor[Any]:
+    """``statement`` with this limit, and the transaction's old one set back after it."""
+    if seconds is None:
+        return await conn.execute(statement.encode(), values)
+    if seconds < LEAST_SECONDS:
+        raise NoTime("there is no time left to end requests")
+    (before,) = await (await conn.execute(_BEFORE)).fetchone() or ("0",)
+    await conn.execute(_LIMIT, (str(int(seconds * 1000)),))
+    cursor = await conn.execute(statement.encode(), values)
+    await conn.execute(_LIMIT, (before,))
+    return cursor
+
+
 async def hold(
     conn: psycopg.AsyncConnection[Any], which: Which, *, left: float | None, own: int | None = None
 ) -> Held:
     """Lock the requests that fit, in the order of their numbers, until the transaction ends.
 
-    ``left``: the seconds that the caller has left. It waits for half of them, and for
-    :data:`MOST_SECONDS` at most; under :data:`LEAST_SECONDS` :class:`NoTime` comes and no statement
-    is sent. A held row is ``psycopg.errors.QueryCanceled``. :data:`COMMAND` for a command. None
-    sets no limit: for a step of a request, whose transaction has its own. ``own`` is the number of
-    that request: it is locked with the others and never ended."""
+    ``left``: the seconds that the caller has left. This and :func:`end` wait for half of them
+    together, and for :data:`MOST_SECONDS` at most; under :data:`LEAST_SECONDS` :class:`NoTime`
+    comes and no statement is sent. A held row is ``psycopg.errors.QueryCanceled``. :data:`COMMAND`
+    for a command. None sets no limit: for a step of a request, whose transaction has its own.
+    ``own`` is the number of that request: it is locked with the others and never ended."""
     limit = None if left is None else min(MOST_SECONDS, left / 2)
     if limit is not None and limit < LEAST_SECONDS:
         raise NoTime("there is no time left to end requests")
     if conn.info.transaction_status != TransactionStatus.INTRANS:
         raise OperatorRequestError("requests are ended inside a transaction")
-    row = await (await conn.execute(_SEEN)).fetchone()
-    if row is None or row[0] != "read committed":  # an older snapshot misses what committed since
+    loop = asyncio.get_running_loop()
+    began = loop.time()
+    row = await (await conn.execute(_ISOLATION)).fetchone()
+    if row != ("read committed",):  # an older snapshot misses what committed since
         raise OperatorRequestError("requests are ended in a read committed transaction")
-    if limit is not None:
-        await conn.execute(_LIMIT, (str(int(limit * 1000)),))
     fits = _IN_A_NAME if which.source_id is None else _OF_A_SOURCE
-    cursor = await conn.execute(
+    cursor = await _limited(
+        conn,
+        limit,
         "SELECT number FROM operator_requests "
         f"WHERE (state IN ('queued', 'running') AND {fits}) OR number = %(own)s::bigint "
         "ORDER BY number FOR UPDATE",
@@ -133,14 +154,17 @@ async def hold(
         },
     )
     others = [number for (number,) in await cursor.fetchall() if number != own]
-    if limit is not None:
-        await conn.execute(_LIMIT, (row[1],))
-    return Held(others)
+    return Held(others, None if limit is None else limit - (loop.time() - began))
 
 
 async def end(conn: psycopg.AsyncConnection[Any], held: Held) -> int:
-    """End those that could still act: how many. In the transaction of :func:`hold`."""
-    cursor = await conn.execute(
+    """End those that could still act: how many. In the transaction of :func:`hold`, with the rest
+    of its limit. Nothing is sent when it holds none."""
+    if not held.others:
+        return 0
+    cursor = await _limited(
+        conn,
+        held.left,
         f"UPDATE operator_requests SET state = 'running', lease_until = {_AT_ONCE}, "
         f"started_at = coalesce(started_at, {_AT_ONCE}) WHERE number = ANY(%s) AND "
         f"((state = 'queued' AND {QUEUED_UNTIL} > {_AT_ONCE}) "
