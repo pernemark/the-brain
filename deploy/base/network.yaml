@@ -231,7 +231,8 @@ spec:
       ports:
         - {protocol: TCP, port: 8000}
 ---
-# From the namespace of the ingress, which the operator labels brain.example/ingress: "true".
+# From the namespace of the ingress, which the operator labels brain.example/ingress: "true". 8081 is the
+# page, 8082 the operator MCP server.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -247,6 +248,7 @@ spec:
             matchLabels: {brain.example/ingress: "true"}
       ports:
         - {protocol: TCP, port: 8081}
+        - {protocol: TCP, port: 8082}
 ---
 # From the monitoring namespace, which the operator labels brain.example/monitoring: "true".
 apiVersion: networking.k8s.io/v1

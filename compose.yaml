@@ -63,7 +63,8 @@
 # read-only in `worker`. No other service mounts it, `brain` and the indexer least of all, and no other
 # service gets the secret `operator_token`, which signs the operator in. `down -v` deletes the entered
 # credentials, and a lock-out of the operator with them (docs/developer-commands.md, "Dev stack").
-# M13-23: `console` also serves the operator MCP server, at http://127.0.0.1:8081/mcp. It is off until a
+# M13-23: `console` also serves the operator MCP server, at http://127.0.0.1:8082/mcp, a port of its own
+# (M13-36). It is off until a
 # person does two things: put a token into secrets/operator_mcp_token, which make-dev-secrets.sh makes empty,
 # and make its identity with the one-shot `operator-mcp-identity` (profile `operator-mcp`, not started by
 # `up`). Nothing else does either of them. Only `console` gets the secret `operator_mcp_token`. Switching it
@@ -363,7 +364,7 @@ services:
   #   or an unusable volume does not show there: each request answers for it.
   # - A Compose secret is a mount of one file. A new secrets/operator_token is seen after
   #   `docker compose restart console`, and deleting the file locks nobody out of a running container.
-  # - /mcp (M13-23) has a token and an identity of its own. An empty secrets/operator_mcp_token is no token:
+  # - /mcp on port 8082 (M13-23, M13-36) has a token and an identity of its own. An empty secrets/operator_mcp_token is no token:
   #   everything there is refused. What is written into the file in place is seen at the next request.
   #   The name `operator-mcp` is listed from the start; without the identity and the token it opens nothing.
   console:
@@ -384,8 +385,10 @@ services:
     cpus: 1
     ports:
       - "127.0.0.1:8081:8081"
+      - "127.0.0.1:8082:8082"
     environment:
       BRAIN_OPERATOR_HTTP_HOST: 0.0.0.0
+      BRAIN_OPERATOR_MCP_HTTP_PORT: "8082"
       BRAIN_OPERATOR_IDENTITIES: '["operator","operator-mcp"]'
       BRAIN_DATABASE_HOST: postgres
       BRAIN_GIT_MIRROR_DIR: /data/git-mirrors

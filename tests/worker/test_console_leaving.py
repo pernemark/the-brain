@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import secrets
 import signal
 import socket
 import threading
@@ -40,10 +39,8 @@ LOCK = "LOCK TABLE coverage_items, extraction_stalls IN ACCESS EXCLUSIVE MODE"
 @pytest.fixture
 def site(own_database_url: str, tmp_path: Path) -> Site:
     found = Site(own_database_url, tmp_path)
-    found.fields["operator_identities"] = '["operator", "operator-mcp"]'
     found.fields["database_pool_max"] = POOL
     found.identity()
-    found.identity("operator-mcp")
     return found
 
 
@@ -121,8 +118,7 @@ def stubborn(port: int, token: str, tool: str, arguments: Mapping[str, object]) 
 
 def test_clients_that_leave_pile_nothing_up_in_the_server(site: Site, locked: None) -> None:
     del locked
-    token = "canary-mcp-token-" + secrets.token_hex(24)
-    site.write_token(token, "operator_mcp_token")
+    token = site.serve_mcp()
     calls: list[tuple[str, Mapping[str, object]]] = [
         ("list_gaps", {"timeout_seconds": 120}) if number % 3 == 0 else ("list_stalls", {})
         for number in range(CLIENTS)
@@ -130,7 +126,7 @@ def test_clients_that_leave_pile_nothing_up_in_the_server(site: Site, locked: No
     with started(site) as process:
         process.add({"note": "canary"})
         with Watch(site.url) as watch, ThreadPoolExecutor(6) as clients:
-            left = [clients.submit(stubborn, site.port, token, *each) for each in calls]
+            left = [clients.submit(stubborn, site.mcp_port, token, *each) for each in calls]
             others = 0
             while not all(each.done() for each in left):
                 assert process.send("GET", API).status_code == 200
@@ -155,15 +151,13 @@ def test_clients_that_leave_pile_nothing_up_in_the_server(site: Site, locked: No
 async def test_a_stop_while_the_server_does_not_answer_ends_in_time(
     own_database_url: str, tmp_path: Path, mode: str
 ) -> None:
-    """A call over ``/mcp`` is under way and the path to PostgreSQL freezes. The process does not
-    wait for it: at the latest its timer ends it, then with the exit code 1."""
-    token = "canary-mcp-token-" + secrets.token_hex(24)
+    """A call over ``/mcp`` and a request of the page are under way and the path to PostgreSQL
+    freezes. The process does not wait for them: at the latest its timer ends it, then with the exit
+    code 1."""
     async with freezing_proxy(own_database_url) as (proxy, proxied):
         site = Site(own_database_url, tmp_path, proxied)
-        site.fields["operator_identities"] = '["operator", "operator-mcp"]'
         site.identity()
-        site.identity("operator-mcp")
-        site.write_token(token, "operator_mcp_token")
+        token = site.serve_mcp()
 
         def stops() -> tuple[int, float, dict[str, Any]]:
             with started(site) as process, psycopg.connect(site.url) as conn:
@@ -171,12 +165,16 @@ async def test_a_stop_while_the_server_does_not_answer_ends_in_time(
                 conn.execute(LOCK.encode())
                 asked = {"timeout_seconds": 120}
                 with ThreadPoolExecutor(1) as clients:
-                    stays = clients.submit(leaves, site.port, token, "list_gaps", asked, 20, mode)
-                    until(lambda: site.sql(SEEN)[0][2] == 1)
+                    page = process.later("GET", "/api/stalls")
+                    stays = clients.submit(
+                        leaves, site.mcp_port, token, "list_gaps", asked, 20, mode
+                    )
+                    until(lambda: site.sql(SEEN)[0][1:] == (2, 1))
                     proxy.freeze()
                     process.stop(signal.SIGTERM)
                     code, took = process.ended()
                     stays.result()
+                    page.result()
                 assert (code == 1) == ("StopTimeout" in process.shown())
                 return code, took, process.last()
 

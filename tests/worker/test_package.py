@@ -26,6 +26,7 @@ FILES = (
     "request_steps.py",
     "onboard.py",
     "console.py",
+    "console_listeners.py",
 )
 
 
