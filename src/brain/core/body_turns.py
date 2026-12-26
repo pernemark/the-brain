@@ -140,7 +140,9 @@ async def _enter(
     waits = True
 
     def answered(_: object) -> None:
+        nonlocal waits
         if waits and client.has_left():
+            waits = False  # an answer that comes later may not set the limit again
             line.reschedule(0)  # over now
 
     def ask(again: float) -> None:
