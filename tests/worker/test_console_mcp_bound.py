@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 import pytest
+from fastapi import FastAPI
 
 from brain.worker import console_listeners
 from brain.worker.console_listeners import FULL
@@ -116,6 +117,8 @@ def test_the_numbers_are_those_of_the_decision() -> None:
     """The reserve of the test above hides a queue that is only somewhat longer."""
     assert (console_listeners.CONNECTIONS, console_listeners.BACKLOG) == (CONNECTIONS, BACKLOG)
     assert console_listeners.HEAD_SECONDS == 10
+    port = console_listeners.mcp_config(FastAPI(), 1, {})
+    assert port.h11_max_incomplete_event_size == 16 * 1024  # said, though it is h11's own today
 
 
 def test_the_warning_comes_once_a_minute_at_most() -> None:

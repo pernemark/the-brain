@@ -273,12 +273,13 @@ def test_the_patch_that_leaves_the_server_out_fits_the_objects() -> None:
 
 
 def test_the_guides_name_the_address_and_what_the_bound_leaves() -> None:
-    operator = _section(COMMANDS, "## Operator MCP server (M13-15, M13-17)")
+    operator = _section(COMMANDS, "## Operator MCP server (M13-15, M13-17, M13-29)")
     for text in (operator, _cluster_guide()):
         assert PORT in text
         assert "At most 64 connections are open" in text
         assert FULL in text
         assert "ends without an answer" in text
+        assert "16 KiB and 100 lines" in text
         assert "before M13-36" in text
     assert "127.0.0.1:8081/mcp" not in README + COMMANDS + SMOKE
     assert "http://127.0.0.1:8082/mcp" in _compose_guide()
