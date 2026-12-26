@@ -24,6 +24,7 @@ from brain.testing import services
 from brain.testing.postgres import temporary_database
 from tests.search.locks_support import (
     HANG,
+    HELD,
     Conn,
     Observer,
     Steps,
@@ -296,11 +297,7 @@ async def while_waiting(world: World, lock: Lock, function: str) -> tuple[Conn, 
                 pytest.fail("granted")
 
     task = asyncio.create_task(run())
-    await world.other.until(
-        lambda: world.other.one(
-            "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted"
-        )
-    )
+    await world.other.until(lambda: world.other.one(f"{HELD} AND NOT l.granted"))
     conn = seen[0]
     pid = conn.info.backend_pid
     assert world.other.one(f"SELECT {function}(%s)", pid) is True
@@ -321,6 +318,34 @@ async def test_an_error_while_the_lock_is_taken_keeps_the_connection(
     monkeypatch.setattr(index_locks, "LOCK_TIMEOUT_SECONDS", HANG)
     conn, error = await while_waiting(world, lock, "pg_cancel_backend")
     assert type(error) is psycopg.errors.QueryCanceled
+    assert await next_block(world) is conn
+    assert not conn.closed
+
+
+@WAITING
+async def test_an_error_after_the_lock_is_granted_gives_it_back(
+    world: World, lock: Lock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The statement that takes the lock is carried out, and its transaction then fails: the unlock
+    is sent all the same (M12-89 decision 1). Mutation: no unlock after an error of the taking."""
+    async with world.database.connection() as conn:
+        sent: list[str] = []
+        real = conn.execute
+
+        async def execute(query: str | bytes, params: Any = None) -> Any:
+            text = query.decode() if isinstance(query, bytes) else query
+            sent.append(text)
+            found = await real(query, params)
+            if "pg_advisory_lock" in text:
+                await real("SELECT 1 / 0")
+            return found
+
+        monkeypatch.setattr(conn, "execute", execute)
+        with pytest.raises(psycopg.errors.DivisionByZero):
+            async with lock.take(conn):
+                pytest.fail("granted")
+    assert names(sent) == lock.statements
+    assert world.other.free(lock.key)
     assert await next_block(world) is conn
     assert not conn.closed
 

@@ -21,6 +21,10 @@ class IndexRejected(SearchError):
     text = "the search index refused a request or gave an unusable answer"
 
 
+class IndexBlocked(IndexRejected):
+    text = "the search index takes no writes now, usually because its disk is nearly full"
+
+
 class IndexOvertaken(SearchError):
     text = "a document was written by another call since; nothing is saved and the job is repeated"
 
