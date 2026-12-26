@@ -1414,7 +1414,7 @@ well-formed token, because the list is a constant.
 - **At the edge.** Another path is `404`, another method `405`, any `Origin` header `403` (no browser is a client; there is no
   setting for one), no single well-formed token `401`, a body over 16 KiB `413`. The body is read only after those checks. Put TLS
   and a time limit for slow bodies in the ingress.
-  - **16 KiB is enough for every call that the routes accept,** with 100 `sources` too, when the client sends its text as UTF-8. A client
+  - **16 KiB is enough for every ordinary call,** with 100 `sources` too, when the client sends its text as UTF-8. A client
     that writes `\uXXXX` for each letter needs up to six times the room for a text outside ASCII, and can get the `413`.
   - Of these at most 4 KiB may be something else than the arguments of the tool: the client's name, its capabilities, the id of the
     request. Over that it is `413` too. An ordinary client sends a few hundred bytes there.
@@ -1437,6 +1437,7 @@ format 0.0.4) and `GET /healthz`, nothing else (the console's page and routes on
 |---|---|---|
 | `BRAIN_OPERATOR_HTTP_HOST` | `127.0.0.1` | Address the operator listener binds to (keep it on loopback, see below) |
 | `BRAIN_OPERATOR_HTTP_PORT` | 8081 | Port of the operator listener; must differ from `BRAIN_HTTP_PORT` |
+| `BRAIN_OPERATOR_MCP_HTTP_PORT` | unset | Port of the operator MCP server at the same address, in the console's process alone; must differ from the two others. Unset: there is none ("Operator MCP server") |
 | `BRAIN_OPERATOR_IDENTITIES` | empty | Service identities that are operators (JSON list of service names, at most 32) |
 | `BRAIN_OPERATOR_TIMEOUT_SECONDS` | 10 | Bound of one scrape: borrow, snapshot, operator check and queries (1 to 120; 503 past it) |
 | `BRAIN_OPERATOR_RUN_WINDOW_SECONDS` | 86400 | Run metrics count runs started in this window (3600 to 2592000) |
@@ -1572,6 +1573,7 @@ min_over_time(brain_purge_items{state="left"}[3d]) > 0   # items stay after seve
 `python -m brain.worker.console` serves the console's page, its API and `/metrics` on the operator listener
 (`BRAIN_OPERATOR_HTTP_HOST` and `BRAIN_OPERATOR_HTTP_PORT`). In a deployment with a console it takes the place of
 `python -m brain.operations`. It runs no job: the worker does. It carries out the connection tests that a client asked for ("Testing a source" below).
+With `BRAIN_OPERATOR_MCP_HTTP_PORT` it listens on a second port as well, with the operator MCP server alone ("Operator MCP server" below).
 
 From nothing, with the database settings and `database_password` in `BRAIN_SECRETS_DIR` as for the worker:
 
@@ -1592,8 +1594,8 @@ uv run python -m brain.worker.console                                          #
 - **It starts without** a token file, a database, a directory or an identity: each request answers for that with 401, 403 or 503. When
   `BRAIN_OPERATOR_IDENTITIES` does not list `operator` it logs `console has no operator` once.
 - **Keep it on loopback** or an internal network, as "Operator metrics" says. The page itself needs no token and holds no data.
-- **Exit codes.** 0 an orderly stop, on SIGTERM or SIGINT, also when a store of a credential hangs; 1 an error, a database pool that did not close, or a stop that took 9
-  seconds; 2 a refused start (an argument, a setting, the CA bundle, a connector registration, an invalid operator name, a file of the
+- **Exit codes.** 0 an orderly stop, on SIGTERM or SIGINT, also when a store of a credential hangs; 1 an error, a database pool that did not close, a stop that took 9
+  seconds, or a listener that ended by itself; 2 a refused start (an argument, a setting, the CA bundle, a connector registration, an invalid operator name, a file of the
   page, or an address that cannot be listened on), with fixed text on stderr that names the setting and no value. A signal during
   the imports ends the process with the signal's own status, but only when it is not PID 1: as PID 1 the signal is lost and the
   process goes on. So a container needs an init (`init: true` in Compose).
@@ -1663,7 +1665,7 @@ uv run python -m brain.operations.operator_identity enable operator
 
 ## Operator MCP server (M13-15, M13-17, M13-29)
 
-The console's process ("Operator console" above) serves a second MCP server at `POST /mcp` on the operator listener, for a client that
+The console's process ("Operator console" above) serves a second MCP server at `POST /mcp`, on a port of its own, for a client that
 helps an operator. It is not the server of "MCP server": that one reads content for callers, this one shows the platform's sources and
 numbers, and changes some of it. **What nobody has confirmed yet, a client may change; what a person has confirmed, only a person
 changes.** **It is off until a person gives it a token and makes its identity.** In the Compose stack: "On, off
@@ -1671,11 +1673,17 @@ and a new token in the Compose stack" below. In a cluster: [deploy/README.md](..
 process that you start yourself:
 
 ```bash
+export BRAIN_OPERATOR_MCP_HTTP_PORT=8082                                            # its port; without it there is no such server
 export BRAIN_OPERATOR_IDENTITIES='["operator", "operator-mcp"]'                     # the second name is this server's
 (umask 077 && openssl rand -hex 32 > "$BRAIN_SECRETS_DIR/operator_mcp_token")       # its own token, never a copy of the console's
 uv run python -m brain.operations.operator_identity add operator-mcp                # its service identity, enabled and empty
-uv run python -m brain.worker.console                                               # or start it again after the change of the setting
+uv run python -m brain.worker.console                                               # or start it again after the change of a setting
 ```
+
+**The port (M13-36)** is `BRAIN_OPERATOR_MCP_HTTP_PORT`, at the address `BRAIN_OPERATOR_HTTP_HOST`. Compose and the base for Kubernetes set 8082; it has
+no default. Not set: nobody listens, `/mcp` is nowhere, and the log has one warning with the name of the setting when `operator-mcp` is listed.
+That port has `/mcp` and nothing else, and the console's port has no `/mcp`. **An upgrade from a version from before M13-36** therefore needs the setting,
+where your deployment does not take it from here, and the new address in each client: at the old one, port 8081, `/mcp` is `404`.
 
 | Tool | Arguments | Gives |
 |---|---|---|
@@ -1722,14 +1730,15 @@ These two ask for something that is done a moment later, and take it back ("Test
   - `too_many_drafts`: 20 sources are `unconfirmed`. Look at them in the console, and confirm or remove them; each makes a place. When a
     client fills the places again with sources that you do not want, lock it out (below) and look at what it was told.
 - **Connecting.** Streamable HTTP, `POST` only, JSON answers, no session: the protocol version `2026-07-28` and the older ones with a
-  handshake (`2025-11-25`). The address is the console's, and the client sends one header:
+  handshake (`2025-11-25`). One request for each connection: every answer says `Connection: close`. The client sends one header:
 
   ```json
-  {"mcpServers": {"the-brain-operator": {"type": "http", "url": "http://127.0.0.1:8081/mcp", "headers": {"Authorization": "Bearer <the content of operator_mcp_token>"}}}}
+  {"mcpServers": {"the-brain-operator": {"type": "http", "url": "http://127.0.0.1:8082/mcp", "headers": {"Authorization": "Bearer <the content of operator_mcp_token>"}}}}
   ```
 
 - **Where the client runs.** On the operator's machine or in the internal network, where the listener can be reached. A client that runs
-  on somebody else's servers cannot reach it, and the listener is not for the internet.
+  on somebody else's servers cannot reach it, and the listener is not for the internet. **A client needs no way to the console's port,** so a proxy or a policy
+  of the network should give it none: see "Whoever reaches the console's port" below.
 - **What leaves.** The client sends what a tool answers to the provider of its model: names of sources, their settings and addresses, names and external ids of
   collections, the names of operator identities that are asked for, names of the database's roles, login users and objects, names of
   adapters, error classes, counts, times, the revision ids of stalled items, and of the requests who confirmed or rejected each. `check_database_roles` tells the provider how the
@@ -1751,13 +1760,18 @@ These two ask for something that is done a moment later, and take it back ("Test
 - **Refusals.** `401`: no token, a wrong one, no usable file (none, empty, too short, the same as the console's), or, where the file is mounted
   alone, one that was replaced without a restart. **Under a flood of requests also the right token**, because the file could not be read within
   4 seconds (`reason` `slow` in the log): try again. `403`: `operator-mcp` is not in `BRAIN_OPERATOR_IDENTITIES`, or any `Origin` header
-  is sent (no browser is a client); at a tool call also when the identity does not exist or is disabled. `404`: the process is
-  `python -m brain.operations`, which has no such endpoint, or a proxy before it that does not pass `/mcp` on. `405`: another method
+  is sent (no browser is a client); at a tool call also when the identity does not exist or is disabled. `404`: the port is the
+  console's, 8081, which was the address before M13-36; the process is `python -m brain.operations`, which has no such endpoint; or a proxy before it does
+  not pass `/mcp` on. **No connection at all:** `BRAIN_OPERATOR_MCP_HTTP_PORT` is not set. `405`: another method
   than `POST`. `413`: a body over 320 KiB,
   or more than 2 KiB of it are something else than the arguments of the tool (the client's name, its capabilities, the id of the request; an
   ordinary client sends a few hundred bytes there). `503`: the body did
   not come within `BRAIN_OPERATOR_TIMEOUT_SECONDS`, or 16 requests with the token are under way (from before the body to the end of the answer),
   or it is a body of more than 8 KiB while four of those are under way, or its turn did not come within that time ("Large bodies take turns" below).
+  **The connection ends without an answer:** the call was too large, the server was busy, or it was refused, each of them before all of the call was
+  read. A server that answers early closes the connection, and a client that is still sending can lose the answer: it did with bodies of 50 KB and
+  more, never with 3 KB, so `list_sources` tells whether the token is good. Or all 64 connections were taken (below). **For a call that changes something,
+  look at the source before you call again.**
 - **Errors of a tool:** `unknown_tool`, `invalid` with the name of the argument, the console API's own `not_found`, `invalid`, `busy` and
   `old_server` (as JSON, "Console API"; a tool that changes something has those of "Console writes" and the three above),
   `rate_limited <seconds>` and `unavailable`. After `unavailable` from a tool that changes something nobody knows whether it was done.
@@ -1782,10 +1796,19 @@ These two ask for something that is done a moment later, and take it back ("Test
   measurements a person's switching off then took under a second in the middle, and up to a few seconds on a machine that other work filled.
   **If it takes long or ends with an error, look whether the source is off. If it is not, switch it off with the command below,** which needs
   nothing of the console. An empty token file ("Off, at once" below) ends the reading of bodies: the token is looked at before a body is read.
-- **Whoever reaches the port can stop the page by opening connections without end,** without a token and whatever the bodies are. A person's
-  request can then wait for a minute and more and end with an error, `401` with a good token too. The page comes back by itself within
-  about half a minute once they stop. Until M13-36 only a bound on the connections in front of the port helps (deploy/README.md, "A proxy in
-  front of the console and the operator MCP server"). The command below switched a source off meanwhile.
+- **At most 64 connections are open at the port of `/mcp`.** One more is closed at once, without an answer, and the log says
+  `operator mcp connections refused`, at most once a minute. A connection that has not sent the head of its request within 10 seconds is
+  closed. **What that leaves:** the 16 places of requests need a good token, the 64 need none. One silent connection every 0.16 seconds is enough
+  to keep them all, and then no client gets through. The page goes on, and a person switches sources off as always. A proxy can bound
+  the connections of each client. Such a client also fills the log, with a record for each request, hundreds to some thousands a second, so let what keeps the
+  logs rotate them (Kubernetes does; Docker's default `json-file` does not unless it is told).
+- **The port of `/mcp` reads little before the token is looked at** (`brain.core.http_reads`), since the page waits while a request is parsed:
+  2 KiB at a time, a head of at most about 16 KiB and 100 lines (more is `400`), and some 10 KiB of a body. The rest is read as the server
+  asks for it, which it does only for the right token. A call with 300 KB takes a tenth of a second longer for it.
+- **Whoever reaches the console's port, 8081, can stop the page by opening connections without end, or with a few that send a request in
+  very many small pieces,** without a token. The server cannot tell a person from anybody else there, so it has no bound. A person's request can then wait for a minute and more and end with an error, `401`
+  with a good token too. The page comes back by itself within about half a minute once they stop. Who may reach that port is for the network
+  or a proxy that takes the whole request before it passes it on (deploy/README.md, "A proxy in front of the console and the operator MCP server"). The command below switched a source off meanwhile.
 - **A command switches a source off without the console,** also when the page does not answer: `python -m brain.worker.onboard disable NAME`
   ("Source onboarding", with the line for the Compose stack).
 - **A client that does not read its answers** holds its places, of the 16, without a limit of time. That blocks `/mcp` for every client, not the
@@ -1880,11 +1903,12 @@ commands of the identity; on one that is not, they end with an error and change 
    ```
 
    The last line has to say `state: enabled`, `principals: 0`, `sources: 0` and `listed: true`.
-2. **The client.** Its address is `http://127.0.0.1:8081/mcp` and its one header `Authorization: Bearer <the content of secrets/operator_mcp_token>`,
+2. **The client.** Its address is `http://127.0.0.1:8082/mcp` and its one header `Authorization: Bearer <the content of secrets/operator_mcp_token>`,
    as in "Connecting" above. Keep the token in a file that only the client's user can read, or in the client's own store for secrets: not on a
    command line, where every process of the machine sees it, and not in a file that is shared or committed. The first call is `list_sources`.
 3. **When it is refused.** `401`: the token, "Refusals" above has each reason. `403`: the identity (`show` above), or the client sends an
-   `Origin` header. `404`: another process answers there.
+   `Origin` header. `404`: another process answers there, or the address is the old one, port 8081. No connection at all: the console does not run, or
+   its `BRAIN_OPERATOR_MCP_HTTP_PORT` is not set, as in a stack from before M13-36.
 4. **A new token.** Write it in place, then give it to the client. The one before it is refused at once:
 
    ```bash
@@ -1938,7 +1962,7 @@ commands of the identity; on one that is not, they end with an error and change 
 `scripts/dev/smoke-operator-mcp.sh` runs these commands on the running stack, with synthetic data, and leaves the server off as it was. It
 refuses, and changes nothing, when somebody has switched it on.
 
-Tests: `uv run pytest tests/operations/test_mcp_*.py tests/operations/test_draft_bounds.py tests/operations/test_operator_parity.py tests/worker/test_console_mcp.py` needs PostgreSQL.
+Tests: `uv run pytest tests/operations/test_mcp_*.py tests/operations/test_draft_bounds.py tests/operations/test_operator_parity.py tests/worker/test_console_mcp*.py tests/worker/test_console_ports*.py tests/core/test_http_reads.py` needs PostgreSQL.
 `uv run pytest tests/operations/test_request_tools.py tests/operations/test_request_answers.py tests/operations/test_request_performer.py tests/operations/test_request_quiet.py tests/worker/test_console_requests.py`
 are those of the requests, and need PostgreSQL; the last one needs the `BRAIN_TEST_S3_*` variables too.
 `uv run pytest tests/operations/test_manifests_operator_mcp.py` needs nothing; it holds the commands above to those of the script.
@@ -2559,12 +2583,11 @@ lost:** settings of sources and what they exclude, sources switched off or remov
 identities switched off or cut. Nothing reports that, and a reconcile does not mend it: it reads by the old settings. So readers stay out
 and every source is off until a person has looked at it. Whoever stops halfway has shown nothing.
 
-1. **Stop everything that uses the database:** the API, the MCP server, the console, the worker, the request runner, the schedules, your daily `save`
-   (step 2) until the last step; no purge, `content_check` or `rebuild_index`. Before a restore wait until the process of every worker has **ended**:
+1. **Stop everything that uses the database:** the API, the MCP server, the console, the worker, the request runner, the schedules; no
+   purge, `content_check` or `rebuild_index`. Before a restore wait until the process of every worker has **ended**:
    a reconcile that goes on over it can show a deleted item again. After a failover end them at once (a second signal, or a kill).
-2. **If the old database still answers, save what people decided,** to compare with. **Leave this step out once the database was restored or a replica
-   took over:** what answers then is the one that came back, or an old server that already follows it. `$BACKUPS` is where your backups are, outside
-   the checkout:
+2. **If the old database still answers, save what people decided. Leave this step out once the database was restored or a replica
+   took over.** `$BACKUPS` is where your backups are, outside the checkout:
 
    ```bash
    umask 077
@@ -2572,8 +2595,8 @@ and every source is off until a person has looked at it. Whoever stops halfway h
    ```
 
    Go on only when it ended with 0: step 3 can overwrite the database that it came from. **Keep the file as safely as a backup:** it holds addresses,
-   names and principals, and a secret in the settings that is not the value of a key such as `password`. **Make one after each change of what people
-   decide, and at least each day:** the old database may not answer when you need one.
+   names and principals, and a secret in the settings that is not the value of a key such as `password`; who can change it decides what you see.
+   **Make one after each change of what people decide, and at least each day:** the old database may not answer when you need one.
 3. **Restore the database and the directory of entered credentials together** ("Entered source credentials"). Then, after a failover too:
    - `python -m brain.core.migrate upgrade`, then, if you use the roles, `python -m brain.operations.database_roles apply` and
      `check` ("Database roles"). A copy of the whole server (a volume, a base backup, a replica) also has the logins and passwords of its
@@ -2584,17 +2607,17 @@ and every source is off until a person has looked at it. Whoever stops halfway h
    queue** that a client or a person had asked for and the processes would carry out by themselves, **a purge that was confirmed before the restore
    too.** They are shown as `lost` then; who still wants one asks for it again. When a process still holds a row it ends with 1 after 30 seconds and
    has changed nothing: stop that process, and run this step again. A sync that goes on does **not** hold it up. Then
-   `operator_identity disable operator-mcp`, if there is one. (A whole dump restores the requests. One of the data alone,
-   into a schema that is there, is refused by their table, unless the triggers are off.)
-5. **Put right what `compare` shows,** first what gives more access now than before. **Which file counts** (all times in UTC, as in its name):
-   - one of the **old** database: made **before the restore or the failover.** For a failover that nobody started, the platform of the database has
-     the time;
-   - and **after the moment that the database came back to:** that of the backup or of the recovery; of a replica, asked on it before it is
-     restarted, `SELECT pg_last_xact_replay_timestamp() AT TIME ZONE 'UTC';`;
-   - of these the newest.
+   `operator_identity disable operator-mcp`, if there is one. (Their table refuses a dump of the data alone,
+   unless the triggers are off.)
+5. **Put right what `compare` shows,** first what gives more access now than before. **A file counts only if it was made** from the database that was
+   **lost, before the restore or the failover** (with more than one, before the first; for one that nobody started, ask the platform of the database)
+   **and after the moment that the database came back to:** of the backup or the recovery; of a replica, asked before it is restarted,
+   `SELECT pg_last_xact_replay_timestamp() AT TIME ZONE 'UTC';`. Take the newest, by the time that `compare` prints first. Its word:
+   - `may-count`, `cannot-tell`: these rules decide;
+   - `a-replica`: never: what had not reached that replica is missing. Only what it shows as off or taken away is worth a look;
+   - `shows-nothing`: never, unless the data alone was put into the same tables **after** the file was made: then they decide.
 
-   Any other one hides what was lost, and nothing in it says so. **If in doubt, no file counts: then a person looks at each source before it is
-   switched on, and what they do not know stays off.**
+   **If none counts, or in doubt, a person looks at each source before it is switched on, and what they do not know stays off.**
 
    ```bash
    BRAIN_UID=$(id -u) docker compose run --rm --no-deps -v "$BACKUPS/decisions-TIME.json:/decisions.json:ro" operator-identity \
@@ -2608,7 +2631,7 @@ and every source is off until a person has looked at it. Whoever stops halfway h
    - **First every service identity, before the console starts:** the console's own `operator`, which whoever has a token that was lost
      could use at once, and those that read content (`decisions save` lists them all).
      Look with `operator_identity show` at each name in `BRAIN_OPERATOR_IDENTITIES`: an older backup brings back one that was disabled since.
-     `operator-mcp` stays disabled in any case, and comes last.
+     `operator-mcp` stays disabled.
      `operator_identity disable NAME` for each that was switched off, or had sources or principals taken away. To take those away again,
      and to switch such an identity on after that, there is only SQL, as the **owner of the tables** (step 7 too).
    - **Then start the console.** For every source, in this order:
@@ -2762,7 +2785,7 @@ docker compose down -v                           # stop and delete the stack's d
 - `request-runner` (M13-22) is `python -m brain.operations.request_runner` ("The request runner") from the same image, user and hardening as `worker`,
   with the secrets, the spool and the Git mirrors that a purge needs, no published port, and 30 seconds to stop.
 - **The console in the stack** (M13-8). `console` is `python -m brain.worker.console` ("Operator console" above) from the same image,
-  user and hardening as `worker`, published on `127.0.0.1:8081` only. Inside the stack it listens on every interface, so the other
+  user and hardening as `worker`, published on `127.0.0.1:8081` and, for the operator MCP server, `127.0.0.1:8082` only. Inside the stack it listens on every interface, so the other
   containers reach it too, and need the token. **In a checkout from before M13-8, run `scripts/dev/make-dev-secrets.sh` again** before the
   next `up`: it adds `secrets/operator_token` and keeps the others. Without that file `up` fails with "bind source path does not exist". The same
   holds for a checkout from before M13-23 and `secrets/operator_mcp_token`, which it makes empty.
@@ -2805,7 +2828,7 @@ docker compose down -v                           # stop and delete the stack's d
     `BRAIN_SOURCE_SECRETS_DIR`, `BRAIN_LOCAL_ROOTS`, `BRAIN_EMBEDDINGS_CREDENTIAL_REF`, `BRAIN_MAX_ITEM_BYTES`, every `BRAIN_GIT_*` and every `BRAIN_FETCH_*`,
     and the SMB library's `LM_COMPAT_LEVEL`, `NTLM_ALLOW_WEAK_KEYS` and `PYSPNEGO_LOG_CFG`.
     `check-compose-services.sh` fails otherwise.
-  - **The operator MCP server** is `/mcp` of the same address, off until you switch it on ("Operator MCP server"). `operator-mcp-identity`, in the
+  - **The operator MCP server** is `http://127.0.0.1:8082/mcp`, off until you switch it on ("Operator MCP server"). `operator-mcp-identity`, in the
     profile `operator-mcp`, makes its identity when you run it; `up` never does.
   - `scripts/dev/smoke-console.sh` checks all of this on the running stack. It makes a new operator token and restarts services. It runs
     `smoke-operator-mcp.sh` too, so it refuses, before it changes anything, when you have switched the operator MCP server on.
@@ -2924,6 +2947,10 @@ scripts/dev/smoke-operator-mcp.sh                                        # the r
 scripts/dev/smoke-search-index.sh                                        # the running stack: the secured index, wrong settings refused, a synced document found
 scripts/dev/smoke-console-browser.sh                                     # the running stack in Chrome: a source added, synced and removed in the console (below)
 ```
+
+**Not run by `ci`:** `scripts/dev/smoke-decisions-origin.sh` (M12-97) tries which database a file of `decisions save` is of, with real replicas and
+restores. Run it when `src/brain/operations/decisions_origin_calc.py`, `_made` in `decisions_commands.py`, the script or the PostgreSQL image in
+`compose.yaml` changes, and put its output into that pull request. It takes about 70 s and needs docker and uv, but no running stack.
 
 `smoke-console-browser.sh` (M13-13) needs Chrome (`BRAIN_TEST_CHROME`, or in the `PATH`) and the Python environment of `uv sync --locked`, and
 fails without them. It goes the operator's whole way on the console's page, against a synthetic issue tracker in a container that only the

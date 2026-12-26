@@ -144,6 +144,12 @@ def test_an_approval_for_the_settings_that_a_person_puts_back_gives_more() -> No
     assert of_sources(had, fits)[0][0] == "more"  # the same names, but for older settings
     third = replace(now, approval=Approval(("token",), "b" * 64))
     assert of_sources(source(), third)[0][0] is None  # for neither of the two
+    stale = source(approval=Approval(("token",), OLD))  # approved then, but for other settings
+    assert of_sources(stale, now)[0] == (
+        *("more", "approval", "wiki", None),
+        f"token (digest {OLD}, not for these settings)",
+        is_,
+    )
 
 
 def test_a_source_that_was_removed_is_only_removed_again() -> None:

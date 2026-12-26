@@ -83,9 +83,9 @@ up || die "a second up fails: $(tail -n 5 "$work/up.log")"
 for service in operator-identity source-credentials-init git-mirrors-init; do
   [ "$(state "$(container "$service")")" = "exited 0" ] || die "$service did not exit 0"
 done
-published="$(docker inspect "$(container console)" | jq -c '.[0].NetworkSettings.Ports | with_entries(select(.value))')"
-[ "$published" = '{"8081/tcp":[{"HostIp":"127.0.0.1","HostPort":"8081"}]}' ] || die "the console publishes $published"
-pass "a second up returns 0, the one-shots exited 0, and the console is published on 127.0.0.1:8081 only"
+published="$(docker inspect "$(container console)" | jq -c '.[0].NetworkSettings.Ports | with_entries(select(.value))' --sort-keys)"
+[ "$published" = '{"8081/tcp":[{"HostIp":"127.0.0.1","HostPort":"8081"}],"8082/tcp":[{"HostIp":"127.0.0.1","HostPort":"8082"}]}' ] || die "the console publishes $published"
+pass "a second up returns 0, the one-shots exited 0, and the console is published on 127.0.0.1:8081 and 8082 only"
 
 # --- criterion 2: access --------------------------------------------------------------------------
 

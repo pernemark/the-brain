@@ -14,9 +14,10 @@ from brain.core import service_identities as si
 from brain.core.catalog import sources
 from brain.operations import database_roles
 from brain.operations.database_grants_policy import Role
+from brain.operations.decisions_origin_calc import SHOWS_NOTHING
 from tests.core.operator_request_support import put
 from tests.operations.database_role_support import RoleSet, execute, granted_database, role_set
-from tests.operations.decisions_support import run, saved
+from tests.operations.decisions_support import run, saved, told
 from tests.operations.onboard_support import Desk, clear_settings
 
 pytestmark = pytest.mark.anyio
@@ -54,7 +55,7 @@ async def test_all_three_work_as_the_role(operator: Desk, granted: tuple[RoleSet
     file = await saved(operator)
     assert PRINCIPAL in file.read_text()
     same = await run(operator, "compare", str(file))
-    assert (same.code, same.out, same.err) == (0, "", "")
+    assert (same.code, told(same), same.err) == (0, (SHOWS_NOTHING, []), "")
     off = await run(operator, "sources-off")
     assert (off.code, off.out) == (0, "switched_off: wiki\nrequests_taken_out: 1\n")
     assert (await run(operator, "compare", str(file))).code == 4

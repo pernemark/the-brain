@@ -25,10 +25,11 @@ from brain.core import service_identities as si
 from brain.core.catalog import secret_bindings, source_removal, sources
 from brain.core.secret_binding_policy import config_digest
 from brain.operations import decisions, decisions_commands, decisions_file_calc
+from brain.operations.decisions_origin_calc import MAY_COUNT, SHOWS_NOTHING
 from brain.permissions import collection_states
 from tests.core.operator_request_support import put
 from tests.operations.decision_tables import EMPTIED, NOT_DECIDED, SAVED
-from tests.operations.decisions_support import backup_of, run, saved
+from tests.operations.decisions_support import backup_of, run, saved, told
 from tests.operations.onboard_support import Desk
 
 pytestmark = pytest.mark.anyio
@@ -114,7 +115,7 @@ async def test_each_decision_that_a_restore_lost_has_its_line(desk: Desk) -> Non
         file = await saved(desk)
         same = await run(desk, "compare", str(file))
         broken = line("-", "settings", "broken", "-", "unreadable", "unreadable")
-        assert (same.code, same.out, same.err) == (4, broken + "\n", "")
+        assert (same.code, told(same), same.err) == (4, (SHOWS_NOTHING, [broken]), "")
 
         digest = config_digest("web", TWO)
         both, second = f"first, second (digest {digest})", f"second (digest {digest})"
@@ -135,17 +136,20 @@ async def test_each_decision_that_a_restore_lost_has_its_line(desk: Desk) -> Non
         ]
         found = await run(desk, "compare", str(file), url=older)
         assert (found.code, found.err) == (4, "")
-        assert found.out.splitlines() == [
-            line("more", "source", "off", "-", "off", "on"),
-            line("more", "source", "removed", "-", "removed", "on"),
-            *lost,
-            *rest,
-        ]
+        assert told(found) == (
+            MAY_COUNT,
+            [
+                line("more", "source", "off", "-", "off", "on"),
+                line("more", "source", "removed", "-", "removed", "on"),
+                *lost,
+                *rest,
+            ],
+        )
 
         assert (await run(desk, "sources-off", url=older)).code == 0
         found = await run(desk, "compare", str(file), url=older)
         on = ("broken", "fewer", "late", "settings", "shut", "unapproved")
-        assert found.out.splitlines() == [
+        assert told(found)[1] == [
             line("more", "source", "removed", "-", "removed", "off"),
             *lost,
             *(line("-", "source", name, "-", "on", "off") for name in on),
@@ -153,13 +157,15 @@ async def test_each_decision_that_a_restore_lost_has_its_line(desk: Desk) -> Non
         ]
 
 
-async def test_no_difference_is_no_line_and_changes_nothing(desk: Desk, aconn: AConn) -> None:
+async def test_no_difference_is_one_line_about_the_file_and_changes_nothing(
+    desk: Desk, aconn: AConn
+) -> None:
     await add(aconn, "wiki", TWO)
     await si.add(aconn, "reader")
     before = await desk.everything()
     file = await saved(desk)
     found = await run(desk, "compare", str(file))
-    assert (found.code, found.out, found.err) == (0, "", "")
+    assert (found.code, told(found), found.err) == (0, (SHOWS_NOTHING, []), "")
     assert await desk.everything() == before
 
 
@@ -174,7 +180,12 @@ async def test_what_the_file_holds(desk: Desk, aconn: AConn) -> None:
     await si.set_principals(aconn, "reader", ["web:group/a"])
     await si.set_sources(aconn, "reader", [made])
     await si.set_enabled(aconn, "reader", False)
-    assert json.loads((await saved(desk)).read_text()) == {
+    file = json.loads((await saved(desk)).read_text())
+    assert file.pop("made").keys() == {
+        *("at", "system_identifier", "timeline", "database_oid", "sources_oid", "sources_file"),
+        *("in_recovery", "server_started_at"),
+    }
+    assert file == {
         "version": 1,
         "sources": [
             {
@@ -217,23 +228,34 @@ async def test_every_page_of_the_collections_is_read(
     assert compared.out.count("is: not retired") == 10
 
 
-async def test_two_saves_of_one_state_are_the_same_bytes(desk: Desk, aconn: AConn) -> None:
-    """Whatever the order of the rows in the tables, and whatever has run or was touched since."""
+async def test_two_saves_of_one_state_differ_only_in_made(desk: Desk, aconn: AConn) -> None:
+    """And ``made`` only in the time. Whatever the order of the rows in the tables, and whatever has
+    run or was touched since."""
     ids = [await add(aconn, name, TWO) for name in ("b", "ä", "a", "C")]
     for each in ids:
         await retire(aconn, each, "x")
         await approve(aconn, each, "second", "first")
     await si.add(aconn, "reader")
     await si.set_sources(aconn, "reader", ids)
-    first = (await saved(desk)).read_bytes()
-    assert (await saved(desk)).read_bytes() == first
+    times: list[str] = []
+
+    async def without_made() -> bytes:
+        text = (await saved(desk)).read_bytes()
+        rest, count = re.subn(rb' "made": \{[^{}]*\n \},\n', b"", text)
+        assert count == 1
+        times.append(json.loads(text)["made"]["at"])
+        return rest
+
+    first = await without_made()
+    assert await without_made() == first
     await aconn.execute("UPDATE sources SET updated_at = now()")
     await si.set_sources(aconn, "reader", ids[::-1])
     await aconn.execute(
         "INSERT INTO sync_runs (source_id, kind, status, started_at) "
         "SELECT id, 'incremental', 'running', now() FROM sources"
     )
-    assert (await saved(desk)).read_bytes() == first
+    assert await without_made() == first
+    assert len(set(times)) == 3
 
 
 async def test_a_planted_credential_is_in_no_output_and_a_name_moves_no_cursor(
@@ -253,8 +275,8 @@ async def test_a_planted_credential_is_in_no_output_and_a_name_moves_no_cursor(
     outputs = [file.read_text()]
     compared = await run(desk, "compare", str(file))
     assert compared.code == 4
-    assert compared.out.splitlines()[0].endswith("was: set\tis: another value that is not shown")
-    assert len(compared.out.splitlines()) == 2
+    assert told(compared)[1][0].endswith("was: set\tis: another value that is not shown")
+    assert len(told(compared)[1]) == 2
     await aconn.execute("UPDATE collections SET retired_at = NULL")
     outputs += [compared.out, compared.err]
     for command in (("compare", str(file)), ("sources-off",), ("save",)):

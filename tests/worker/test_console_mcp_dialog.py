@@ -6,7 +6,6 @@ it uses them. Skipped without Chrome locally, failed in CI. Synthetic data only.
 from __future__ import annotations
 
 import json
-import secrets
 from collections.abc import Iterator
 from pathlib import Path
 from typing import cast
@@ -38,11 +37,8 @@ def test_the_page_shows_what_a_client_added_before_it_is_switched_on(
     chrome: Browser, own_database_url: str, tmp_path: Path
 ) -> None:
     site = Site(own_database_url, tmp_path)
-    site.fields["operator_identities"] = '["operator", "operator-mcp"]'
     site.identity()
-    site.identity("operator-mcp")
-    token = "canary-mcp-token-" + secrets.token_hex(24)
-    site.write_token(token, "operator_mcp_token")
+    token = site.serve_mcp()
 
     def row() -> tuple[object, ...]:
         (found,) = site.sql("SELECT enabled, unconfirmed FROM sources")
@@ -63,7 +59,7 @@ def test_the_page_shows_what_a_client_added_before_it_is_switched_on(
             **dict(protocol_headers("tools/call", "add_source", MODERN)),
             "Authorization": f"Bearer {token}",
         }
-        answer = process.send("POST", "/mcp", message("tools/call", call), headers=headers)
+        answer = process.mcp("POST", "/mcp", message("tools/call", call), headers=headers)
         (content,) = answer.json()["result"]["content"]
         assert json.loads(content["text"])["source"]["unconfirmed"] is True, content
         assert row() == (False, True)
