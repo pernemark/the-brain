@@ -244,3 +244,16 @@ D4 asks for a source link with every result, and for a mutable path cited with t
 - **Code stays pinned to a commit:** the link names the repository and the path of now, and the commit of the cited text.
 
 No component, external service, dependency or setting is added. The design is in `docs/work/M10-18.md`.
+
+### 2026-12-26: a link into a history that was rewritten
+
+Taken by the Architect. The sections above stand; this amendment adds to them.
+
+D4 pins code to a commit. It does not say what a citation does when the history of the branch is rewritten and that commit is taken out of it, often to remove something, while the cited text is still there. Tried with the stand-in of GitHub: the citation kept the commit that was gone, also for somebody who was let in later.
+
+- **D4, added: the link of a current text names a commit that the branch still has,** from the first reconcile after the rewrite on. An older revision is cited at the last commit that was seen while it was the current one.
+- **D13, added: a commit that a rewrite took out of the branch is a deleted item.**
+
+**Section 5, the connector interface:** a listed item may say its link of now. A connector that does not say it stays as it is. No component, external service, dependency or setting is added.
+
+The design is in `docs/work/M12-106.md` and `docs/work/M05-26.md`.

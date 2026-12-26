@@ -758,9 +758,27 @@ title = "fix(connector/github): a listed repository whose record is 403 no longe
 key = "M05-24"
 issue = 778
 lane = "connector/github"
-depends = ["M05-22", "M12-99"]
+depends = ["M05-22", "M05-25", "M12-99"]
 security_critical = true
 title = "feat(connector/github): whether a repository's readers still get what the mirror holds"
+
+# Rule (a): M05-24 compares this revision. At once, beside the queue of `core`, and before M05-24.
+[[item]]
+key = "M05-25"
+issue = 805
+lane = "connector/github"
+depends = ["M05-8", "M05-17"]
+security_critical = true
+title = "fix(connector/github): an issue is still there after its repository was renamed"
+
+# Rule (a), with M12-106: what a citation tells new readers. Before the first GitHub source with real content.
+[[item]]
+key = "M05-26"
+issue = 807
+lane = "connector/github"
+depends = ["M05-24", "M10-18", "M12-106"]
+security_critical = true
+title = "fix(connector/github): after a rewritten history no citation names a commit that is gone"
 
 # ---- M06 -------------------------------------------------------------------------------
 
@@ -2357,6 +2375,15 @@ lane = "connector/files"
 depends = ["M12-73", "M12-104"]
 security_critical = true
 title = "perf(connector/files): a group of files is confirmed on one connection"
+
+# Rule (a), with M05-26. A change of the connector contract, so before it. After M12-104.
+[[item]]
+key = "M12-106"
+issue = 806
+lane = "core"
+depends = ["M12-100", "M12-104"]
+security_critical = true
+title = "feat(core): a reconcile keeps the link of an unchanged item up to date"
 
 # Low priority.
 [[item]]
