@@ -272,25 +272,40 @@ async def test_a_named_revision_that_is_not_fetched_is_unavailable(
     assert isinstance(await world.pinned(asset_id, f"r1-{asset_id}"), RevisionFacts)
 
 
-# --- criterion 6: the current evidence decides ---------------------------------------------------
+# --- criterion 6: the current evidence decides, and that of an older revision only refuses --------
 
 
-async def test_the_evidence_of_a_revision_never_decides(world: World) -> None:
-    for recorded, now, seen in ((TEAM, "fake:team/x", False), ("fake:team/x", TEAM, True)):
-        asset_id = await world.asset()
-        await grant(world.conn, asset_id, [recorded])
-        await add_revision(world.conn, asset_id, "then", make_current=False)
+async def test_the_evidence_of_a_revision_refuses_and_never_grants(world: World) -> None:
+    """M10-17 replaces decision 1 of M10-11 for an older revision: the evidence recorded for it
+    takes it from who is let in now, and gives nothing to who is not."""
+    others = "fake:team/others"
+    for then, now in ((TEAM, others), (others, TEAM), (TEAM, TEAM)):
+        asset_id = await world.asset(then=then)
         await grant(world.conn, asset_id, [now])
-        stored = await one(
-            world.conn,
-            "SELECT e.principals FROM asset_revisions r JOIN permission_evidence e "
-            "ON e.id = r.evidence_id WHERE r.asset_id = %s AND r.source_revision = 'then'",
-            asset_id,
-        )
-        assert stored == ([recorded],)
-        found = await world.pinned(asset_id, "then")
-        assert isinstance(found, RevisionFacts) if seen else found is None
-        assert (asset_id in await world.current(asset_id)) is seen
+        assert (asset_id in await world.current(asset_id)) is (now == TEAM)
+        found = await world.pinned(asset_id, f"r1-{asset_id}")
+        if now != TEAM:
+            assert found is None
+        elif then != TEAM:
+            assert found is UNAVAILABLE
+        else:
+            assert isinstance(found, RevisionFacts)
+
+
+async def test_the_evidence_a_revision_was_stored_under_says_nothing(world: World) -> None:
+    """``asset_revisions.evidence_id`` is what was current when the text was stored: that of the
+    text before. A revision without a row of its own is unavailable, also to whom that names."""
+    asset_id = await world.visible()
+    await add_revision(world.conn, asset_id, "then", make_current=False)
+    stored = await one(
+        world.conn,
+        "SELECT e.principals FROM asset_revisions r JOIN permission_evidence e "
+        "ON e.id = r.evidence_id WHERE r.asset_id = %s AND r.source_revision = 'then'",
+        asset_id,
+    )
+    assert stored == ([TEAM],)
+    assert asset_id in await world.current(asset_id)
+    assert await world.pinned(asset_id, "then") is UNAVAILABLE
 
 
 # --- criterion 7: the revision's text ------------------------------------------------------------
@@ -411,6 +426,7 @@ async def test_a_revocation_ends_a_cached_decision(world: World) -> None:
         single = await pinned(
             world.conn, ALICE, world.scope, asset_id, name, freshness=FRESHNESS, cache=cache
         )
+        assert single is None or isinstance(single, RevisionFacts)
         return asset_id in many, single is not None
 
     assert await both() == await both() == (True, True)

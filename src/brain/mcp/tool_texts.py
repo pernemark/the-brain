@@ -74,9 +74,10 @@ A long text comes in pieces: when `next` is a number, call again with `start` = 
 the `revision` of the citation.
 
 `status`: `ok`; `revision_unavailable` (this revision cannot be read; nothing else is given in its \
-place); `not_ready` (not extracted yet, try later); `unreadable` (no text can be had from it); \
-`too_large`; `no_such_range` (the item has no such place). Without a text the citation's `link` \
-still leads to the item. `missing` names parts that could not be read.
+place: without `revision` you get the current text, if you may see it); `not_ready` (not extracted \
+yet, try later); `unreadable` (no text can be had from it); `too_large`; `no_such_range` (the item \
+has no such place). Without a text the citation's `link` still leads to the item. `missing` names \
+parts that could not be read.
 
 {_CITE}
 

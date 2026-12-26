@@ -31,6 +31,7 @@ TEAM = "fake:team/readers"
 ALICE = user("alice", TEAM)
 CAPTURED = datetime(2026, 3, 1, 9, 30, tzinfo=UTC)
 HASH = "ab" * 32
+LONG_AGO = timedelta(days=400)  # the evidence of an older revision may be older than any window
 
 
 async def one(conn: AConn, query: str, *params: Any) -> tuple[Any, ...]:
@@ -89,12 +90,17 @@ class World:
     def scope(self) -> EffectiveScope:
         return scope(self.source, *self.sources, principals=ALICE)
 
-    async def asset(self, *, source: UUID | None = None, kind: str = "added") -> UUID:
-        """An asset with the fetched revisions ``r1-<id>`` (older) and ``r2-<id>`` (current)."""
+    async def asset(
+        self, *, source: UUID | None = None, kind: str = "added", then: str = TEAM
+    ) -> UUID:
+        """An asset with the fetched revisions ``r1-<id>`` (older) and ``r2-<id>`` (current).
+        ``then`` could read ``r1`` when it was the current one, so nothing of that time hides it
+        from ``ALICE``; that evidence is stale, so the asset is visible to nobody yet."""
         asset_id = await new_asset(self.conn, source or self.source, kind=kind)
         await add_revision(
             self.conn, asset_id, f"r1-{asset_id}", link=f"https://e.test/1/{asset_id}"
         )
+        await grant(self.conn, asset_id, [then], read_at=datetime.now(UTC) - LONG_AGO)
         later = CAPTURED + timedelta(days=1)
         await add_revision(self.conn, asset_id, f"r2-{asset_id}", at=later)
         return asset_id
@@ -169,7 +175,11 @@ async def _out_of_scope(world: World) -> UUID:
 
 
 async def _no_evidence(world: World) -> UUID:
-    return await world.asset()
+    asset_id = await world.asset()
+    await world.conn.execute(
+        "UPDATE assets SET current_evidence_id = NULL WHERE id = %s", (asset_id,)
+    )
+    return asset_id
 
 
 async def _unknown(world: World) -> UUID:
