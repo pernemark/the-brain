@@ -45,12 +45,17 @@ pytestmark = pytest.mark.anyio
 
 ALL = ["alice", "bob", "indexer"]
 A_ITEMS = (A1, A2_PUBLIC)
+CATALOG = ("asset_changes", "asset_revisions", "coverage_items")
 
 
 @pytest.fixture
 async def hold(engine_url: str) -> AsyncIterator[HoldRig]:
     async with hold_rig(engine_url) as made:
         yield made
+
+
+async def evidence_counts(hold: HoldRig, *items: str) -> list[int]:
+    return [len(await hold.rig.evidence_rows(item)) for item in items]
 
 
 async def assert_held(hold: HoldRig, *items: str) -> None:
@@ -102,8 +107,10 @@ async def test_retired_state_survives_sync_and_reconcile(hold: HoldRig) -> None:
 
 
 async def test_sync_skips_held_items(hold: HoldRig) -> None:
+    """Of an event nothing is written but ``error`` evidence (M12-96)."""
     await hold.retire()
-    before = await hold.contents(A_ITEMS)
+    before = await hold.contents(A_ITEMS, CATALOG)
+    evidence = await evidence_counts(hold, *A_ITEMS)
     hold.edit(A1)
     hold.rig.backend.rename(A2_PUBLIC, f"moved/{A2_PUBLIC}.txt")
     hold.add(NEW, "A", "public")
@@ -111,7 +118,8 @@ async def test_sync_skips_held_items(hold: HoldRig) -> None:
     await hold.rig.sync()
 
     assert hold.reads() == [B1, B1]  # one fetch, one permission read; none for A
-    assert await hold.contents(A_ITEMS) == before
+    assert await hold.contents(A_ITEMS, CATALOG) == before
+    assert await evidence_counts(hold, *A_ITEMS) == [n + 1 for n in evidence]
     assert not await hold.exists(NEW)
     counts = await hold.counts()
     assert (counts["retired"], counts["changed"]) == (3, 1)
@@ -126,7 +134,7 @@ async def test_held_deletions_apply(hold: HoldRig) -> None:
     await hold.rig.sync()
     collection = await hold.collection_id("A")
     stored = await hold.retire()
-    evidence = await hold.contents([third], ["permission_evidence", "asset_revisions"])
+    revisions = await hold.contents([third], ["asset_revisions"])
 
     await hold.report(
         Change("changed", third, "refused-1", f"docs/{third}.txt", "r-9", NUL, "A"),
@@ -137,7 +145,8 @@ async def test_held_deletions_apply(hold: HoldRig) -> None:
     assert (counts["deleted"], counts["retired"]) == (2, 1)
     assert "failed" not in counts
     # The refused change of the third item left no failure record.
-    assert await hold.contents([third], ["permission_evidence", "asset_revisions"]) == evidence
+    assert await hold.contents([third], ["asset_revisions"]) == revisions
+    assert await hold.rig.current_evidence(third) == ("error", [])  # M12-96
     assert await hold.rig.changes(third, "failed") == []
 
     hold.stop_listing("A")
@@ -153,13 +162,16 @@ async def test_held_deletions_apply(hold: HoldRig) -> None:
 
 async def test_reconcile_refused_held_item(hold: HoldRig) -> None:
     await hold.retire()
-    before = await hold.contents(A_ITEMS)
+    before = await hold.contents(A_ITEMS, CATALOG)
+    other = await hold.contents([A2_PUBLIC])
     hold.refuse_listing(A1)
     await hold.rig.reconcile()
     counts = await hold.counts()
     assert counts["retired"] == 2  # the refused one and the other
     assert not {"failed", "refused", "deleted"} & set(counts)
-    assert await hold.contents(A_ITEMS) == before
+    assert await hold.contents(A_ITEMS, CATALOG) == before
+    assert await hold.rig.current_evidence(A1) == ("error", [])  # M12-96
+    assert await hold.contents([A2_PUBLIC]) == other
 
 
 async def test_reconcile_skips_held_items(hold: HoldRig) -> None:
@@ -321,7 +333,7 @@ async def test_retired_namesake_in_another_source_holds_nothing(hold: HoldRig) -
 async def test_retire_during_write_sync_waits_for_the_retire(hold: HoldRig) -> None:
     """(a) An uncommitted retire holds the row: the batch waits, then holds the item."""
     collection = await hold.collection_id("A")
-    before = await hold.contents(A_ITEMS)
+    before = await hold.contents(A_ITEMS, CATALOG)
     hold.edit(A1)
     async with await hold.connect() as conn, conn.transaction():
         assert await collection_states.retire(conn, collection) is not None
@@ -331,7 +343,8 @@ async def test_retire_during_write_sync_waits_for_the_retire(hold: HoldRig) -> N
         assert hold.reads() == []
     await asyncio.wait_for(task, 20)
     assert hold.reads() == []
-    assert await hold.contents(A_ITEMS) == before
+    assert await hold.contents(A_ITEMS, CATALOG) == before
+    assert await hold.rig.current_evidence(A1) == ("error", [])  # M12-96
     assert (await hold.counts())["retired"] == 1
 
 
@@ -360,7 +373,7 @@ async def test_retire_during_write_retire_waits_for_the_sync(hold: HoldRig) -> N
 
     waiting = asyncio.create_task(retire())
     try:
-        await hold.wait_for_blocked("UPDATE collections")
+        await hold.wait_for_blocked("FROM collections%FOR UPDATE")
         assert not waiting.done()
         assert await hold.retired_at() is None
     finally:
@@ -374,7 +387,7 @@ async def test_retire_during_write_retire_waits_for_the_sync(hold: HoldRig) -> N
 
 async def test_retire_during_write_reconcile_checks_again(hold: HoldRig) -> None:
     """(c) A retire committed between ``_unit`` and ``write_unit``."""
-    before = await hold.contents(A_ITEMS)
+    before = await hold.contents(A_ITEMS, CATALOG)
     hold.quietly(lambda: hold.edit(A1), lambda: hold.add(NEW, "A", "public"))
 
     async def retire() -> None:
@@ -382,7 +395,7 @@ async def test_retire_during_write_reconcile_checks_again(hold: HoldRig) -> None
 
     await reconcile_between(hold.rig, "permissions_read", retire)
     assert hold.connector.fetched == [A1]  # read before the retire, and not written
-    assert await hold.contents(A_ITEMS) == before
+    assert await hold.contents(A_ITEMS, CATALOG) == before
     assert not await hold.exists(NEW)
     assert (await hold.counts())["retired"] == 3
 
@@ -390,7 +403,7 @@ async def test_retire_during_write_reconcile_checks_again(hold: HoldRig) -> None
 async def test_retire_during_write_reconcile_waits_for_the_retire(hold: HoldRig) -> None:
     """M12-15 criterion 7: the check in ``write_unit`` waits for an uncommitted retire."""
     collection = await hold.collection_id("A")
-    before = await hold.contents(A_ITEMS)
+    before = await hold.contents(A_ITEMS, CATALOG)
     hold.quietly(lambda: hold.edit(A1))
     pause = Pause()
     hold.connector.hooks["permissions_read"] = pause
@@ -406,7 +419,7 @@ async def test_retire_during_write_reconcile_waits_for_the_retire(hold: HoldRig)
         pause.release()
     await asyncio.wait_for(task, 20)
     assert hold.connector.fetched == [A1]  # read before the retire, and not written
-    assert await hold.contents(A_ITEMS) == before
+    assert await hold.contents(A_ITEMS, CATALOG) == before
     assert (await hold.counts())["retired"] == 2
 
 
@@ -464,13 +477,15 @@ async def test_reinstate_then_reconcile_moves(hold: HoldRig) -> None:
 
 async def test_reinstate_then_reconcile_repairs(hold: HoldRig) -> None:
     await hold.retire()
-    at_retire = await hold.contents(A_ITEMS)
+    """What the source changed meanwhile stays hidden until it is read again (M12-96)."""
+    at_retire = await hold.contents(A_ITEMS, CATALOG)
     revision = hold.edit(A1)
     hold.add(NEW, "A", "g")
     await hold.rig.sync()
     await hold.reinstate()
-    assert await hold.contents(A_ITEMS) == at_retire
-    assert await hold.seen_by(A1) == ALL  # its content and evidence as at the retire
+    assert await hold.contents(A_ITEMS, CATALOG) == at_retire
+    assert await hold.seen_by(A1) == []
+    assert await hold.seen_by(A2_PUBLIC) == ALL  # no event: its evidence as at the retire
     rows = len(await hold.rig.evidence_rows(A1))
     await hold.rig.reconcile()
     assert "retired" not in await hold.counts()
@@ -494,12 +509,15 @@ async def test_missing_row_holds(empty_database_url: str) -> None:
         ):
             await hold.rig.rows(f"ALTER TABLE {table} DROP CONSTRAINT {name}")
         await hold.rig.rows("DELETE FROM collections WHERE id = %s", collection)
-        before = await hold.contents(A_ITEMS)
+        before = await hold.contents(A_ITEMS, CATALOG)
+        [evidence] = await evidence_counts(hold, A1)
         path = f"docs/{A1}.txt"
-        await hold.report(Change("changed", A1, "orphan-1", path, revision_of(b"x")))
-        assert hold.reads() == []
-        assert await hold.contents(A_ITEMS) == before
-        assert (await hold.counts())["retired"] == 1
+        for n in (1, 2):  # when it was retired is not known, so each event gets its row (M12-96)
+            await hold.report(Change("changed", A1, f"orphan-{n}", path, revision_of(b"x")))
+            assert hold.reads() == []
+            assert await hold.contents(A_ITEMS, CATALOG) == before
+            assert await evidence_counts(hold, A1) == [evidence + n]
+            assert (await hold.counts())["retired"] == 1
 
 
 # ---- criteria 10 and 11: no write of the state, nothing named in a log --------------------------
