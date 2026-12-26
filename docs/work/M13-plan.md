@@ -204,12 +204,12 @@ It cannot send a credential anywhere, make anything visible, read from a new add
 | one source with its runs (`GET /api/sources/{id}`) | `get_source` | R | M13-15 |
 | add (`POST /api/sources`) | `add_source` | D | M13-17 |
 | change (`PUT /api/sources/{id}`) | `edit_source` | D while `unconfirmed`, or for schedules alone; else P | M13-17, M13-25 |
-| enter a credential (`PUT .../credentials/{field}`) | `set_up_source`, step `credentials` | P; typed in the console | M13-18, M13-30 |
-| approve (`POST .../approve`) | `set_up_source`, step `approve` | P | M13-18 |
-| test (`POST .../test`) | `test_source`; for an `unconfirmed` one `set_up_source`, step `test` | D; P | M13-29; M13-18 |
+| enter a credential (`PUT .../credentials/{field}`) | `set_up_source`, step `credentials` | P; typed in the console | M13-39, M13-30 |
+| approve (`POST .../approve`) | `set_up_source`, step `approve` | P | M13-39 |
+| test (`POST .../test`) | `test_source`; for an `unconfirmed` one it waits for a person, as does `set_up_source`, step `test` | D; P | M13-29; M13-18, M13-39 |
 | check settings without storing them (`POST /api/sources/check`, new) | `check_source` | R | M13-28, M13-17 |
 | take an approval away (`POST .../unapprove`, new) | `unapprove_source` | D | M13-17 |
-| switch on (`POST .../enable`) | `set_up_source`, step `enable` | P | M13-18 |
+| switch on (`POST .../enable`) | `set_up_source`, step `enable` | P | M13-39 |
 | switch off (`POST .../disable`) | `disable_source` | D | M13-17 |
 | sync now (`POST .../sync`) | `sync_source` | D | M13-17 |
 | remove (`DELETE /api/sources/{id}`) | `remove_source` | P | M13-25 |
@@ -227,10 +227,10 @@ One `set_up_source` holds all the steps that a new source needs, in the order cr
 | `... add FILE` | `add_source` | D | M13-17 |
 | `... update NAME FILE` | `edit_source` | D or P, as above | M13-17, M13-25 |
 | `... show NAME` | `get_source` | R | M13-15 |
-| `... bind NAME --digest --secret` | `set_up_source`, step `approve` | P | M13-18 |
+| `... bind NAME --digest --secret` | `set_up_source`, step `approve` | P | M13-39 |
 | `... unbind NAME` | `unapprove_source` | D | M13-17 |
-| `... dry-run NAME --sample --timeout` | `test_source`; `set_up_source`, step `test`; with both options | D; P | M13-29; M13-18 |
-| `... enable NAME` | `set_up_source`, step `enable` | P | M13-18 |
+| `... dry-run NAME --sample --timeout` | `test_source`; `set_up_source`, step `test`; with both options | D; P | M13-29; M13-39 |
+| `... enable NAME` | `set_up_source`, step `enable` | P | M13-39 |
 | `... disable NAME` | `disable_source` | D | M13-35 |
 | `brain.operations.gaps [SOURCE] --only-gaps --timeout-seconds` | `list_gaps` | R | M13-20 |
 | `brain.operations.retire list SOURCE --after --limit` | `list_collections` | R | M13-20 |
@@ -327,7 +327,7 @@ Settings (`BRAIN_*`) and the platform's own secrets are the deployment's, not co
 - **The settings are compared again at every step,** under the row lock, before it does anything: `approve`, `test` and `enable`, also in a request that needs nobody.
 - **The connection test runs on the row that was compared:** it is given the row, and does not load it again as `dry_run` does today. A `test_source` compares also that the source is not `unconfirmed` when it starts.
 - The steps run in order by the console's own operations; the first that is refused ends the request, and the result says which steps were done.
-- **What switching off stops** (added 2026-12-25). A request is done in the name of the one who confirmed it, or of the one who asked when nobody had to. When that identity is disabled, what is queued or under way in its name ends, within about two minutes. When only the client that asked is switched off, a confirmed request goes on, and one that waits cannot be confirmed. Switching off a source, a collection or an identity, or taking an approval away, ends every confirmed request that would undo it. The console and both guides say how to stop a confirmed request (`docs/work/M13-18.md`, amendments 6 and 7).
+- **What switching off stops** (added 2026-12-25). A request is done in the name of the one who confirmed it, or of the one who asked when nobody had to. When that identity is disabled, what is queued or under way in its name ends, within about two minutes. When only the client that asked is switched off, a confirmed request goes on, and one that waits cannot be confirmed. Switching off a source, a collection or an identity, or taking an approval away, ends every confirmed request that would undo it. The console and both guides say how to stop a confirmed request (`docs/work/M13-38.md`).
 - Everything that takes long is a request too, also without a person: `test_source`, `reindex_source` and the counts answer with a number, and `get_request` gives the result. So no client waits minutes for one answer.
 
 **What the page shows** (M13-18, M13-19, M13-30; for each action by name in `docs/work/M13-19.md` decision 6):
@@ -410,7 +410,7 @@ Measured on 2026-12-24 with answers of the largest size built in memory, encoded
 
 **Rights and texts** (M13-20, PR #679): an item with a new right puts it into `src/brain/operations/database_grants_tables_policy.py`, column by column, and one with a new file of tool texts puts that into `TEXTS` of `tests/operations/test_operations_sql.py`. The work files of M13-21, M13-22, M13-25 and M13-33 authorise what they need. What a tool runs in the database goes through `OperatorReads`. A lost statement of another tool never holds back `disable_source` (M13-17).
 
-**For every item of M13 that brings tests** (added 2026-12-25; M13-28, M13-17, M13-29 and M13-18 come first): the shard `oper` will have less than a minute left once M13-20 and M07-13 have merged. Such an item moves a whole test file to a shard that names its files.
+**For every item of M13 that brings tests** (added 2026-12-25; M13-28, M13-17, M13-29, M13-38 and M13-18 come first): the shard `oper` will have less than a minute left once M13-20 and M07-13 have merged. Such an item moves a whole test file to a shard that names its files.
 
 **A restored queue** (from the Security review of PR #688; decided 2026-12-25): a backup can hold a request that a person confirmed and that was not carried out yet. Within its 24 hours it would run when its performer starts, against a database and a bucket that are no longer those the person looked at, and `purge`, `repair_content_store` and `remove` cannot be taken back. **So whoever restores takes every queued request out of the queue before any process starts,** with one function for all performers. `docs/work/M13-18.md`, amendment 3, point 8, has it; the first item that merges with something that carries out requests brings it, M13-21 or M13-29. No performer has a way of its own.
 
@@ -444,10 +444,13 @@ In the order in which they give the owner something.
 | M13-36 | #752 | infra: a port of its own for the operator MCP server, with a bound on its connections, so that a client that opens them without end does not stop the page | yes | M13-34 |
 | M13-37 | #759 | mcp: a client that floods the readers' MCP server does not shut out the calls over 2 KiB of the others | yes | M13-34 |
 | M13-29 | #663 | operations: requests are asked for, listed, withdrawn and carried out; `test_source` for a confirmed source. What needs a person is refused until M13-18 | yes | M13-17, M13-21, M13-32 |
-| M13-18 | #631 | operations: a person confirms or rejects; `set_up_source` with its four steps; what the page is given. Its work file holds the contract | yes | M13-29, M13-34, M13-35 |
+| M13-40 | #780 | operations, with the page: an approval holds only for the state of the source that was shown, so that a credential entered for one address does not go to another; `confirm` uses the same value | yes | M13-30, M13-31 |
+| M13-38 | #773 | operations: switching off a source, taking an approval away and disabling an operator end the requests that would undo it; what the reviews of M13-29 left open | yes | M13-29, M13-34, M13-35 |
+| M13-18 | #631 | operations: a person confirms or rejects; the test of a source that nobody has confirmed; a client's test gives way to a confirmed request. Its work file holds the contract | yes | M13-29, M13-40, M13-38 |
+| M13-39 | #774 | operations: `set_up_source` with its steps `credentials`, `approve` and `enable`; when a credential was stored | yes | M13-18 |
 | M13-19 | #632 | console: the page lists the requests and shows what one asks for, built against the exact JSON in the work file of M13-18, as M13-9 was before its API. It sends no write | yes | M13-31, M13-32 |
 | M13-30 | #668 | console: a person enters the credentials of a request and confirms or rejects it | yes | M13-19 |
-| M13-25 | #642 | operations: what else a person confirms: `edit_source`, `remove_source`, `retire_collection`, `reinstate_collection`, `change_operator`, with what the page shows for them | yes | M13-18, M13-30, M13-20 |
+| M13-25 | #642 | operations: what else a person confirms: `edit_source`, `remove_source`, `retire_collection`, `reinstate_collection`, `change_operator`, with what the page shows for them | yes | M13-39, M13-30, M13-20 |
 | M13-21 | #634 | worker: the loop that carries out requests, for all three processes; reindex, index check and rebuild in the worker. Nobody can ask for them yet | yes | M13-16 |
 | M13-22 | #635 | infra: the runner with its deployment: purge, bucket check, making the bucket. Nobody can ask for them yet | yes | M13-21 |
 | M13-33 | #706 | operations: the tools for the index, the purge and the bucket, with what the page shows for them | yes | M13-21, M13-22, M13-25, M12-76 |
@@ -462,14 +465,17 @@ What the owner has after which item:
 | M13-26, M13-28, M13-31 | nothing new; the console and the commands are ready for a second writer |
 | M13-17 | checking and adding a source, changing a draft, switching off, syncing, taking an approval away |
 | M13-29 | testing the connection of a source that a person has confirmed |
-| M13-18 and M13-30 | a whole new source, credential included, with one confirmation in the console |
+| M13-40 | nothing new; an approval in the console is refused when the source has changed since it was shown |
+| M13-38 | nothing new; switching off also ends what was asked for, and the guides say how to stop a request |
+| M13-18 and M13-30 | testing the connection of a source that a client added, once a person has confirmed it in the console |
+| M13-39 | a whole new source, credential included, with one confirmation in the console |
 | M13-25 | changing and removing a confirmed source, retiring collections, operator identities |
 | M13-33 | the index, the purge and the bucket |
 | M13-24 | everything, proved end to end |
 
-M13-17 and M13-18 were split on 2026-12-24 after the first reviews of PR #660, each into two pull requests that can be read whole: M13-28 is the first part of M13-17 and M13-29 the first of M13-18. The page was split the same day with its work file: M13-19 shows and sends nothing but `GET`, M13-30 decides.
+M13-17 and M13-18 were split on 2026-12-24 after the first reviews of PR #660, each into two pull requests that can be read whole: M13-28 is the first part of M13-17 and M13-29 the first of M13-18. The page was split the same day with its work file: M13-19 shows and sends nothing but `GET`, M13-30 decides. **M13-18 was split again on 2026-12-26,** when M13-29 had merged with 4,800 changed lines and eleven amendments had been added to it since: M13-38 is what stops a request, before anybody can confirm one; M13-39 is setting up a source.
 
-- **The order** (changed 2026-12-25, so that more can be built side by side). One after the other in the lane `operations`: M13-28, M13-17, M13-34, M13-29, M13-18, M13-25, M13-33; M12-84 shares this lane and can go between any two of them after M13-34, and M12-97 likewise after M12-84; M12-85 goes after both and after M13-25. Beside them:
+- **The order** (changed 2026-12-25, so that more can be built side by side). One after the other in the lane `operations`: M13-28, M13-17, M13-34, M13-29, M13-40, M13-38, M13-18, M13-39, M13-25, M13-33 (M12-97 before M13-40; *changed 2026-12-26*); M12-84 shares this lane and can go between any two of them after M13-34, and M12-97 likewise after M12-84; M12-85 goes after both and after M13-25. Beside them:
   - lane `console`: M13-32 now, M13-31 after M13-28, M13-19 after both, M13-30;
   - lane `worker`: M13-21, and M13-35 before M13-18; lane `infra`: M13-22 after it, and after M12-83, which holds this lane first; then M13-36, after M13-34 and beside M13-29 and M13-18 (ready at the same time as M13-29, it merges first; `docs/work/M13-36.md`);
   - lane `mcp`: M13-37, soon after M13-34 and beside all of them.
@@ -477,7 +483,7 @@ M13-17 and M13-18 were split on 2026-12-24 after the first reviews of PR #660, e
 - **What was moved for that:** the page's part of M13-28 is M13-31. M13-21 and M13-22 carry out what nobody can ask for yet, so they wait for no page and no tool; the tools stand together in M13-33. The contract's examples and check are M13-32, which M13-19 and M13-29 would both have written.
 - M13-17 can be built after M13-28 and merges only after M13-31: a test of it in Chrome is red until then. Otherwise a client's draft could be switched on by a page that does not say whose settings they are.
 - **M13-21 stays whole.** Its loop could be an item of its own, for which M13-29 and M13-22 would wait less. But M13-29 waits longer for M13-17 anyway, what M13-22 carries out is needed only by M13-33, near the end, and one more item is one more round of three reviews. The lane `core`, where the loop belongs, is taken; `worker` is free, so M13-21 is in it and has the files of the core authorised.
-- **Not split out:** `source_secrets.py` and the time of a stored file, from M13-18. M13-18 does not wait for it, and one move and one small function would cost a security review of their own and hold the lane `core`.
+- **Not split out:** `source_secrets.py` and the time of a stored file, from M13-39 (M13-18 until 2026-12-26). One move and one small function would cost a security review of their own and hold the lane `core`.
 - Each item has one pull request; the merge gate lets no second one through.
 - `migrations/` is held until a pull request has merged, so M13-16 and M12-75 are built one after the other, M12-75 first.
 - The work file of M13-18 is written before M13-19 starts; it holds the contract. Until the routes are there, the page shows no Requests.
