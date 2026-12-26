@@ -20,6 +20,9 @@ cleanup() {
   rm -rf -- "$work"
 }
 trap cleanup EXIT
+# After the command that runs has ended: a `docker run` that is under way leaves its container else.
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
 
 pass() { echo "ok: $*"; }
 die() {

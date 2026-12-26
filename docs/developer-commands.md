@@ -2590,8 +2590,8 @@ and every source is off until a person has looked at it. Whoever stops halfway h
    **and after the moment that the database came back to:** of the backup or the recovery; of a replica, asked before it is restarted,
    `SELECT pg_last_xact_replay_timestamp() AT TIME ZONE 'UTC';`. Take the newest, by the time that `compare` prints first. Its word:
    - `may-count`, `cannot-tell`: these rules decide;
-   - `a-replica`: never take it: what had not reached that replica is missing. Only what it shows as off or taken away is worth a look;
-   - `shows-nothing`: never, unless the data alone was put into the same tables **after** the file was made.
+   - `a-replica`: never: what had not reached that replica is missing. Only what it shows as off or taken away is worth a look;
+   - `shows-nothing`: never, unless the data alone was put into the same tables **after** the file was made: then they decide.
 
    **If none counts, or in doubt, a person looks at each source before it is switched on, and what they do not know stays off.**
 

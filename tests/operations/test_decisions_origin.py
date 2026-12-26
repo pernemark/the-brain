@@ -176,6 +176,15 @@ async def test_a_function_that_raises(desk: Desk, aconn: AConn, functions: list[
     await not_said(desk, before, functions)
 
 
+@pytest.mark.parametrize(("name", "timeline"), [("0000000A", 10), ("0000001F", 31)])
+async def test_the_timeline_in_the_name_of_a_wal_file_is_hexadecimal(
+    desk: Desk, aconn: AConn, name: str, timeline: int
+) -> None:
+    returned = f"RETURN '{name}0000000100000001';"
+    await replace_function(aconn, "pg_walfile_name(pg_lsn)", returned)
+    assert made_of(await saved(desk))["timeline"] == timeline
+
+
 @pytest.mark.parametrize("name", ASKED)
 async def test_a_connection_that_ends_at_a_question_is_a_failure(
     desk: Desk, aconn: AConn, name: str

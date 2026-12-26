@@ -116,6 +116,7 @@ def test_each_row_of_the_table(came_back: Made, of_the_old: str, of_itself: str)
             replace(FOLLOWS, identifier="1"), PROMOTED, REPLICA, id="a replica of another server"
         ),
         pytest.param(PROMOTED, OLD, UNSURE, id="a higher timeline"),
+        pytest.param(replace(OLD, timeline=2), OLD, UNSURE, id="that, with the same start"),
         pytest.param(PROMOTED, replace(PROMOTED, timeline=3), COUNTS, id="between two events"),
         pytest.param(
             replace(OLD, table_file=1), replace(OLD, timeline=2), COUNTS, id="timeline and file"
