@@ -476,6 +476,6 @@ async def test_the_six_are_exactly_what_save_reads(
         held.update(str(row[0]) for row in await cursor.fetchall())
         return found
 
-    monkeypatch.setattr(decisions_commands.service_identities, "every", last)
+    monkeypatch.setattr(si, "every", last)
     await saved(desk)
     assert held - {"sync_runs"} == set(SAVED)
