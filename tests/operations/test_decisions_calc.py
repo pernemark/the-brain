@@ -151,6 +151,9 @@ def test_a_source_that_was_removed_is_only_removed_again() -> None:
     assert lines(Decisions([was]), Decisions()) == [
         (None, "source", "wiki", None, "removed", "absent")
     ]
+    broken = replace(now, unreadable=True, digest=None, settings=None, approval=None)
+    assert [line[1] for line in of_sources(was, broken)] == ["source"]
+    assert [line[1] for line in of_sources(broken, was)] == ["source"]
     retired = Decisions([was], frozenset({(ID, "c")}))
     assert lines(retired, Decisions([now]), {(ID, "c")}) == lines(retired, Decisions([now]))
     assert [row[1] for row in lines(retired, Decisions([now]), {(ID, "c")})] == ["source"]

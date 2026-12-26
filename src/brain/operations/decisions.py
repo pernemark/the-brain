@@ -8,8 +8,8 @@ source off and empties the queue of the requests. The first two change nothing.
 
 Whoever can run it with the deployment's settings and the database password is the operator: it
 has no login of its own and serves no port. Results go to stdout, log records to stderr. Exit codes:
-0 success, 2 usage or a file that is not one of ``save``, 4 ``compare`` found a difference, 1
-anything else. No error holds a name or a value.
+0 success, 2 usage or a file that cannot be read or is not one of ``save``, 4 ``compare`` found a
+difference, 1 anything else. No error holds a name or a value.
 """
 
 from __future__ import annotations
@@ -48,6 +48,7 @@ IN_USE_TEXT: Final = (
     "Stop everything that uses the database, and run it again"
 )
 TOO_LARGE_TEXT: Final = "decisions: this is more than `compare` can read: keep it with pg_dump"
+NO_FILE_TEXT: Final = "decisions: the file is not there, may not be read, or is no regular file"
 NOT_SAVED_TEXT: Final = "decisions: this is not a file of `decisions save`"
 HELPS: Final = {
     SAVE: "print what people decided, as one JSON object; keep it as safely as a backup",
@@ -81,6 +82,10 @@ def parser() -> argparse.ArgumentParser:
     return top
 
 
+class _NoFile(Exception):
+    """It is no file that can be read."""
+
+
 def _bytes_of(path: Path) -> bytes | None:
     """The file, one byte more than allowed at most; None when it is no file that can be read. A
     FIFO is not waited for."""
@@ -96,7 +101,7 @@ def _bytes_of(path: Path) -> bytes | None:
 def _saved(path: Path) -> Decisions:
     data = _bytes_of(path)
     if data is None:
-        raise file_calc.NotSaved
+        raise _NoFile
     return file_calc.parse(data)
 
 
@@ -128,6 +133,9 @@ def _run(args: argparse.Namespace, out: TextIO) -> int:
             print(text, file=out)
         out.flush()  # a full disk is a failure, not a warning after the end
         return code
+    except _NoFile:
+        print(NO_FILE_TEXT, file=sys.stderr)
+        return USAGE
     except file_calc.NotSaved:
         print(NOT_SAVED_TEXT, file=sys.stderr)
         return USAGE

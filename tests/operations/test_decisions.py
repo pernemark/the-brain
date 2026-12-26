@@ -10,6 +10,7 @@ missing in the list.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import re
@@ -265,6 +266,30 @@ async def test_a_planted_credential_is_in_no_output_and_a_name_moves_no_cursor(
     assert re.search(r"[^\t\n -~]", text) is None
 
 
+async def test_settings_that_are_too_deep_are_unreadable_and_the_file_can_be_compared(
+    desk: Desk, aconn: AConn
+) -> None:
+    made = await add(aconn, "wiki")
+    depth = decisions_file_calc.MAX_DEPTH + 5
+    deep = '{"a":' * depth + "1" + "}" * depth
+    await aconn.execute("UPDATE sources SET config = %s WHERE id = %s", (deep, made))
+    file = await saved(desk)
+    assert json.loads(file.read_text())["sources"][0]["unreadable"] is True
+    assert (await run(desk, "compare", str(file))).code == 4
+
+
+async def test_output_that_does_not_arrive_is_a_failure(desk: Desk, aconn: AConn) -> None:
+    """The bytes of a small file leave only at the flush."""
+    args = decisions.parser().parse_args(["save"])
+    full = open("/dev/full", "w")  # noqa: SIM115
+    try:
+        assert await asyncio.to_thread(decisions._run, args, full) == 1
+    finally:
+        with contextlib.suppress(OSError):
+            full.close()
+    assert "OSError" in "".join(desk.capsys.readouterr())
+
+
 async def test_a_file_that_is_too_large_is_not_begun(
     desk: Desk, aconn: AConn, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -278,7 +303,7 @@ async def test_a_file_that_is_too_large_is_not_begun(
 # --- the file that is compared --------------------------------------------------------------------
 
 
-async def test_what_is_no_file_of_save_ends_with_2_before_the_database_is_asked(
+async def test_a_wrong_file_ends_with_2_before_the_database_is_asked(
     desk: Desk, tmp_path: Path
 ) -> None:
     desk.setting("database_port", "1")
@@ -286,10 +311,11 @@ async def test_what_is_no_file_of_save_ends_with_2_before_the_database_is_asked(
     other.write_text(json.dumps({"password": CANARY}))
     fifo = tmp_path / "fifo"
     os.mkfifo(fifo)
-    for path in (other, fifo, tmp_path, tmp_path / "none", "a\0b", "/dev/zero"):
-        found = await run(desk, "compare", str(path))
-        said = "decisions: this is not a file of `decisions save`\n"
-        assert (found.code, found.out, found.err) == (2, "", said), path
+    unread = (fifo, tmp_path, tmp_path / CANARY, "a\0b", "/dev/zero")
+    said = {str(path): decisions.NO_FILE_TEXT for path in unread}
+    for path, text in {**said, str(other): decisions.NOT_SAVED_TEXT}.items():
+        found = await run(desk, "compare", path)
+        assert (found.code, found.out, found.err) == (2, "", f"{text}\n"), path
 
 
 def test_no_more_is_read_of_a_file_than_is_allowed(

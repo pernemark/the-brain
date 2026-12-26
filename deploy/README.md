@@ -256,11 +256,11 @@ the operator's database user, which may not do all of it. The rest is done here 
   wait until no pod of the worker and none of the request runner is there: a purge can still be at work in it;
 - step 2, in the operator pod ("Commands a person runs"). The file holds addresses, names and principals: keep it as safely as a backup. **Make one
   after each change of what people decide, and at least each day:** when the old database does not answer, only a file that is newer than the
-  backup shows what was lost:
+  backup shows what was lost. `$BACKUPS` is the directory of your backups:
 
   ```bash
   umask 077
-  kubectl exec -n brain operator -- python -m brain.operations.decisions save > "decisions-$(date -u +%Y%m%dT%H%M%SZ).json"
+  kubectl exec -n brain operator -- python -m brain.operations.decisions save > "$BACKUPS/decisions-$(date -u +%Y%m%dT%H%M%SZ).json"
   ```
 
 - step 3, the migrations and the rights of the database's roles: delete the job `migrate`, then the phases `setup` and `migrate` as above, which
@@ -275,7 +275,7 @@ the operator's database user, which may not do all of it. The rest is done here 
   with 4 when something differs, with 0 when nothing does:
 
   ```bash
-  kubectl cp -n brain decisions-TIME.json operator:/tmp/decisions.json
+  kubectl cp -n brain "$BACKUPS/decisions-TIME.json" operator:/tmp/decisions.json
   kubectl exec -n brain operator -- python -m brain.operations.decisions compare /tmp/decisions.json
   ```
 

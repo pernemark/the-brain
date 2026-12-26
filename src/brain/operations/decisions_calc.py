@@ -197,7 +197,7 @@ def _sources(was: Decisions, now: Decisions) -> Iterator[Difference]:
         if REMOVED not in (old_state, new_state):  # a removed one is removed again, no more
             yield from _approval(old, new)
             yield from _columns(old, new)
-        yield from _settings(old, new)
+            yield from _settings(old, new)
 
 
 def _collections(

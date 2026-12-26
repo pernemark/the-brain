@@ -2448,15 +2448,15 @@ and every source is off until a person has looked at it. Whoever stops halfway h
 1. **Stop everything that uses the database:** the API, the MCP server, the console, the worker, the request runner, the schedules; no purge,
    `content_check` or `rebuild_index`. Before a restore wait until the process of every worker has **ended**: a reconcile that goes on over it can show
    a deleted item again. After a failover end them at once (a second signal, or a kill).
-2. **If the old database still answers, save what people decided,** to compare with (a cluster: [deploy/README.md](../deploy/README.md)):
+2. **If the old database still answers, save what people decided,** to compare with. `$BACKUPS` is where your backups are, outside the checkout:
 
    ```bash
    umask 077
-   BRAIN_UID=$(id -u) docker compose run --rm --no-deps -T operator-identity python -m brain.operations.decisions save > "decisions-$(date -u +%Y%m%dT%H%M%SZ).json"
+   BRAIN_UID=$(id -u) docker compose run --rm --no-deps -T operator-identity python -m brain.operations.decisions save > "$BACKUPS/decisions-$(date -u +%Y%m%dT%H%M%SZ).json"
    ```
 
    Go on only when it ended with 0: step 3 can overwrite the database that it came from. **Keep the file as safely as a backup:** it holds addresses,
-   names and principals, and a secret in the settings that no key names as one, or that is a key itself. **Make one after each change of what people
+   names and principals, and a secret in the settings that is not the value of a key such as `password`. **Make one after each change of what people
    decide, and at least each day:** when the old database does not answer, only a file that is newer than the backup shows what was lost.
 3. **Restore the database and the directory of entered credentials together** ("Entered source credentials"). Then, after a failover too:
    - `python -m brain.core.migrate upgrade`, then, if you use the roles, `python -m brain.operations.database_roles apply` and
@@ -2474,13 +2474,13 @@ and every source is off until a person has looked at it. Whoever stops halfway h
    ends with 4, else with 0:
 
    ```bash
-   BRAIN_UID=$(id -u) docker compose run --rm --no-deps -v "$PWD/decisions-TIME.json:/decisions.json:ro" operator-identity \
+   BRAIN_UID=$(id -u) docker compose run --rm --no-deps -v "$BACKUPS/decisions-TIME.json:/decisions.json:ro" operator-identity \
      python -m brain.operations.decisions compare /decisions.json
    ```
 
    A source that was on and is off may be switched on once all is right; **one that was off has no line and stays off.** Settings that are
-   `unreadable`, or have a value `that is not shown`, you compare yourself. Run it again at the end. Without such a file, and for what
-   was decided after it, go by your own records: a source that step 4 did not name stays off, and **so does what you do not know.**
+   `unreadable`, or have a value `that is not shown`, you compare yourself. Run it again at the end: such a value may show only then. For what was
+   decided after the file, or without one, go by your own records: what step 4 did not name stays off, and **so does what you do not know.**
    - **First every service identity, before the console starts:** the console's own `operator`, which whoever has a token that was lost
      could use at once, and those that read content (`decisions save` lists them all).
      Look with `operator_identity show` at each name in `BRAIN_OPERATOR_IDENTITIES`: an older backup brings back one that was disabled since.
