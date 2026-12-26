@@ -183,3 +183,15 @@ Taken by the Architect. The sections above stand; this amendment changes one sen
 - No component, process, service, dependency or external service is added.
 
 The reason: whoever reaches the endpoint, also without a credential, could stop the console by opening connections without end, and so keep a person from switching a source off. With a port of its own the number of connections can be bounded without shutting out that person. The design and the figures are in `docs/work/M13-36.md`.
+
+### 2026-12-26: an older revision is read by those who could read it
+
+Taken by the Architect. The sections above stand; this amendment adds to them.
+
+D4 has results cited by revision, and D5 decides who may see an item. Neither says who may read an older revision that the platform still holds. Until now the evidence of today decided for it, so somebody who is let in today could read what the item said before.
+
+- **D5, added: an older revision is given only to somebody who may see the item now and was named by its permission evidence while that revision was the current one.** For everybody else it is unavailable, in the words used for a revision that does not exist.
+- **It holds for every source,** also for one that shows its readers a history: the platform does not know whether that history still has this text. Whether readers want more there is a question for the owner in `docs/status.md`.
+- The current revision is decided as before. A right that was withdrawn opens nothing, neither the item nor an older revision (D13).
+
+No component, external service, dependency or setting is added. The design is in `docs/work/M10-17.md`.
