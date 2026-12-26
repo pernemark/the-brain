@@ -34,6 +34,17 @@ function settingsInput() {
   return area;
 }
 
+/** Say at its field why an act failed; `credential` is the field of the value that was in hand. */
+export function showFailure(fields, failure, credential) {
+  let place = failure.field === "references" ? "settings" : failure.field;
+  if (failure.code === "name_taken") place = "name";
+  if (place === "value" || (place === null && credential !== null && failure.code !== "changed")) {
+    credential?.error.show(place === null ? "Enter the value again." : failure.message);
+  } else if (place !== null) {
+    fields[place].error.show(failure.message);
+  }
+}
+
 /** Card 1. `types` are the registered types of a new source, or null when editing. */
 export function sourceCard(types) {
   const type = types === null ? textInput() : make("select");

@@ -101,6 +101,22 @@ def end_hold(page: Page) -> int:
     return int(page.js("[...window.holds.values()].map(run => run()).length"))
 
 
+FORM_HOLD = "#main .actions .hold"
+
+
+def let_it_go(page: Page) -> str:
+    """The form's own button is held until its time is over (``docs/work/M13-41.md`` decision 5),
+    after :func:`catch_holds`. Gives the sentence under it."""
+    page.wait("document.querySelector($0)", FORM_HOLD)
+    said = page.text("#main .actions + .is-alarm")
+    x, y = page.point(FORM_HOLD)
+    page.mouse("mouseMoved", x, y)
+    page.mouse("mousePressed", x, y)
+    assert end_hold(page) == 1
+    page.mouse("mouseReleased", x, y)
+    return said
+
+
 def act(operator: Operator, view: str, row: Row) -> None:
     """The click of a person: on the switch in the list or the detail, or on the test."""
     if view == "list":

@@ -120,7 +120,11 @@ REFUSALS: dict[str, tuple[Callable[[Asked, RequestConsole], None], str, str | No
     ),
     "expired": (_expired, "This request is too old. Nothing was done.", None),
     "already_decided": (_decided, "This request was decided already.", None),
-    "not_ready": (_not_stored, "A credential is missing.", MISSING),
+    "taken away": (
+        _not_stored,
+        "This request or its source has changed. Nothing was confirmed.",
+        MISSING,
+    ),
     "credential_entry_off": (_no_entry, NO_ENTRY_CONFIRM, NO_ENTRY),
 }
 
@@ -151,11 +155,11 @@ def test_a_refusal_of_a_confirmation(
         assert found["confirm"] is None
         assert str(found["why"]).endswith(why)
         assert found["reject"] == "on"
-        assert found["fields"] == ("on" if code == "not_ready" else None)
+        assert found["fields"] == ("on" if code == "taken away" else None)
         assert person.notice() == ""  # filled anew, and not outdated
     if code == "changed":
         assert "9 * * * *" in page.text(".content")  # the source as it is now
-    if code == "not_ready":
+    if code == "taken away":
         person.type("s3cret")
         person.store()
         person.says("The credential is stored.")
@@ -223,9 +227,10 @@ def test_the_server_cannot_store_now(
     person.says(f"{first}{NO_ENTRY_STORE}")
     assert "was not stored" not in page.visible_text()
     assert fake.row("issue-tracker").stored >= ({"console:token"} if stored else set())
+    # A value that may be there counts as somebody else's: the view is outdated.
     known = page.text(".content")
-    assert known.count("Stored just now") == count - 1  # the first of the two
-    assert known.count("Stored earlier. Nobody has approved it") == int(stored)
+    assert known.count("Stored just now") == (0 if stored else count - 1)  # the first of the two
+    assert (person.notice() != "") is stored
     person.pass_()
     gone = {"reject": "on", "confirm": None, "fields": None, "why": NO_ENTRY}
     assert person.offered() == gone
@@ -336,6 +341,18 @@ def test_no_answer_although_it_was_done(
         assert person.section("State").startswith(by)
 
 
+def test_a_credential_that_is_missing(
+    person: Decider, page: Page, stub: Stub, fake: RequestConsole
+) -> None:
+    """``not_ready``: nothing else has changed, so what stands here stays."""
+    person.shows(ready(fake))
+    stub.once("POST", ".*/confirm", refusal(409, "not_ready", SERVERS))
+    person.confirm()
+    person.says("A credential is missing.")
+    person.pass_()
+    assert (person.notice(), person.offered()) == ("", ALL)
+
+
 def test_no_answer_although_the_value_was_stored(
     person: Decider, page: Page, stub: Stub, fake: RequestConsole
 ) -> None:
@@ -347,10 +364,10 @@ def test_no_answer_although_the_value_was_stored(
         person.type("s3cret")
         person.store()
         person.says(f"{begins} It still waits.")
+        show_now(person)
         text = page.text(".request-fields")
         assert "Stored earlier. Nobody has approved it for these settings" in text
         assert "Stored just now" not in text
-        assert person.notice() == ""
     person.pass_()
     assert person.offered() == ALL
     assert page.exists(f"{CARD} .hold")
@@ -476,7 +493,7 @@ def test_a_change_that_comes_with_a_refusal(
 def test_a_credential_that_is_stored_elsewhere(
     person: Decider, page: Page, fake: RequestConsole, stub: Stub
 ) -> None:
-    """Not by an act of this page: outdated. After "Store", also one that was refused, it is not."""
+    """Not by an act of this page: outdated, also after a "Store" that did nothing."""
     asked = fake.ask(since={"console:token": "same"})
     person.shows(asked)
     stub.once("POST", ".*", Answer(503, {}))
@@ -491,7 +508,8 @@ def test_a_credential_that_is_stored_elsewhere(
     person.type("s3cret")
     person.store()
     person.says(ERROR_WAITS)
-    assert person.notice() == ""
+    assert person.offered()["why"] == CHANGED
+    show_now(person)
     person.pass_()
     assert person.offered() == ALL
 

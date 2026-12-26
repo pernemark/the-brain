@@ -2,6 +2,7 @@
 
 import { identify, make, setText, within } from "./dom.js";
 import { FieldError } from "./field_error.js";
+import { moment } from "./format.js";
 import { nameOf } from "./references.js";
 import { boxed } from "./review_box.js";
 
@@ -21,7 +22,7 @@ export class CredentialField {
   /** `field` is the checked name after `console:`; `changed` is called when the text changes. With
    *  `numbered` a client may have chosen the name: then the label is a number (`number`), and the
    *  name stands in a box of its own, so that it asks for nothing in the page's words. */
-  constructor(field, stored, changed, numbered = false, approved = true) {
+  constructor(field, stored, changed, numbered = false, approved = true, at = null) {
     this.field = field;
     this.element = make("div", "field");
     const label = make("label", "", numbered ? "" : labelOf(field));
@@ -57,7 +58,7 @@ export class CredentialField {
     this.error = new FieldError(input, hints.map(identify).join(" "));
     within(this.element, within(line, this.entered), ...name, input, this.hint, aloud,
       this.error.element);
-    this.setStored(stored, approved);
+    this.setStored(stored, approved, at);
   }
 
   /** The label of a numbered field: "Credential 1 of 2". */
@@ -70,11 +71,14 @@ export class CredentialField {
   }
 
   /** `approved` is false when it is not approved for the settings: then nobody can say here for
-   *  which address the stored value was entered (`docs/work/M13-40.md` decision 4). */
-  setStored(stored, approved = true) {
+   *  which address the stored value was entered (`docs/work/M13-40.md` decision 4). `at`, a time of the
+   *  server, says since when it is stored. */
+  setStored(stored, approved = true, at = null) {
     this.stored = stored;
+    const on = at === null ? "" : ` on ${moment(at)}`;
     if (!stored) setText(this.hint, "Nothing is stored yet. Enter the value.");
-    else setText(this.hint, approved ? "Stored. Enter a value to replace it." : UNAPPROVED);
+    else if (approved) setText(this.hint, `Stored${on}. Enter a value to replace it.`);
+    else setText(this.hint, `${UNAPPROVED}${on && ` It was stored${on}.`}`);
   }
 
   get filled() {

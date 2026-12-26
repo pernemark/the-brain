@@ -34,12 +34,8 @@ def test_from_the_request_to_the_source_that_is_on(
     assert page.texts(".request-fields label") == [
         f"Credential {place + 1} of {count}" for place in range(count)
     ]
-    state = row.source_state  # storing changes no state
-    body: dict[str, Any] = {
-        "expected_digest": row.digest,
-        "shown_state": state,
-        "unconfirmed_shown": True,
-    }
+    body: dict[str, Any] = {"expected_digest": row.digest, "unconfirmed_shown": True}
+    first = row.source_state
     if fields:
         assert person.offered() == {"reject": "on", "confirm": None, "fields": "on", "why": MISSING}
         for place in range(count):
@@ -51,9 +47,14 @@ def test_from_the_request_to_the_source_that_is_on(
         assert person.typed() == [""] * count
         assert page.texts(".request-fields .hint").count(JUST_NOW) == count
         assert person.sent() == [
-            (f"PUT credentials/{field}", {**body, "value": f"{LOSSLESS}{place}\n"})
-            for place, field in enumerate(fields)
+            (
+                f"PUT credentials/{field}",
+                {**body, "shown_state": state, "value": f"{LOSSLESS}{place}\n"},
+            )
+            for place, (field, state) in enumerate(zip(fields, fake.states, strict=True))
         ]
+        # Each has the state that the answer to the one before gave.
+        assert len({first, *fake.states, row.source_state}) == count + 1
         person.pass_()
     else:
         assert not page.exists(".request-fields")
@@ -61,6 +62,7 @@ def test_from_the_request_to_the_source_that_is_on(
         "reject": "on", "confirm": "on", "fields": "on" if fields else None, "why": None
     }  # fmt: skip
     assert row.state == "draft"
+    state = row.source_state
     stub.forget()
     person.confirm()
     person.says("Request 42 is confirmed.")

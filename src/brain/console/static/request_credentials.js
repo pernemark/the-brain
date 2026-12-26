@@ -44,8 +44,8 @@ export function requestCredentials(typed, store) {
     within(make("div", "actions"), press, confirms)];
   let fields = []; // those on the screen: `{field, about, name}`
   let shown = ""; // the settings that they are for, and the state in which their source was shown
-  const stored = new Map(); // by name: what this view stored: `shown`, for which of these, and
-  // `at`, since when, by the first answer after it
+  const stored = new Map(); // by name: since when each value is stored that this view stored
+  let last = ""; // the settings and the state in the last answer to a value of this view
   let off = false;
 
   let some = false; // whether a field has text
@@ -56,10 +56,9 @@ export function requestCredentials(typed, store) {
     typed();
   }
 
-  const mine = (each) => {
-    const own = stored.get(each.name);
-    return own !== undefined && own.shown === shown && own.at === each.stored_at;
-  };
+  /** Whether this view stored it: while the time and the state are those of its own answer. */
+  const mine = (each) => stored.has(each.name) && stored.get(each.name) === each.stored_at
+    && last === shown;
 
   function fieldOf(each) {
     const field = new CredentialField(each.field, false, edited, true);
@@ -71,7 +70,7 @@ export function requestCredentials(typed, store) {
   /** The field of the credential `each`, and what is known of what is stored. */
   function tell({ field, about }, each, place, count) {
     field.number(place + 1, count);
-    field.setStored(each.stored === true);
+    field.setStored(each.stored === true, true, each.stored_at);
     const since = SINCE.get(each.settings_since);
     const own = mine(each);
     about.hidden = each.stored !== true;
@@ -89,17 +88,14 @@ export function requestCredentials(typed, store) {
   /** Take the settings of `request` for `mine`, before anything of it is on the screen. */
   function learn(request) {
     shown = stateOf(request);
-    for (const each of request.credentials) {
-      // The first answer after the page's own act says since when it is stored.
-      const own = stored.get(each.name);
-      if (own !== undefined && own.at === undefined) own.at = each.stored_at;
-    }
   }
 
   return {
     element,
     mine,
     learn,
+    /** Whether the source of `request` is as in the last answer to a value of this view. */
+    left: (request) => last !== "" && stateOf(request) === last,
     typed() {
       some = fields.some(({ field }) => field.filled);
       return some;
@@ -146,30 +142,33 @@ export function requestCredentials(typed, store) {
       return true;
     },
     /** Send each value that was typed, one after the other, for the settings of `request`, which is
-     *  the one on the screen, and give the words for it. Stops with a `Failure` at the first that is
+     *  the one on the screen, and give the words for it. Each is sent with the state of the source
+     *  in the answer to the one before (`docs/work/M13-41.md` decision 6). Stops with a `Failure` at the first that is
      *  not taken: `before` has the words for what was stored until then, and for which one it is. */
     async send(which, request) {
-      const { id } = request.source_detail;
-      const now = stateOf(request);
+      const { id, settings_digest: digest } = request.source_detail;
+      let state = request.source_state;
+      if (last !== stateOf(request)) stored.clear(); // somebody else came between
       const count = fields.length;
       const done = [];
       for (const [place, { field, name }] of fields.entries()) {
         if (!field.filled) continue;
         stored.delete(name); // from here on nobody knows which value is there
-        const sent = storeAsked(which, id, field.field, storeBody(request, field.input.value));
+        const sent = storeAsked(which, id, field.field, storeBody(request, field.input.value, state));
         field.clear();
         try {
           const { source } = await sent;
-          // Storing a value for the settings as they are changes no state of the source.
-          if (source.id !== id || viewOf(source) !== now) {
+          if (source.id !== id || source.settings_digest !== digest) {
             // It counts as `changed`, but it was an answer to say that something was stored.
             throw Object.assign(new Failure("", { status: 409, code: "changed" }), { unsure: true });
           }
+          state = source.source_state;
+          last = viewOf(source);
+          stored.set(name, source.references.find((each) => each.name === name)?.stored_at);
         } catch (error) {
           if (count > 1) error.before = `${told(done, count)}Credential ${place + 1} of ${count}: `;
           throw error;
         }
-        stored.set(name, { shown: now, at: undefined });
         done.push(place + 1);
       }
       return told(done, count).trim();

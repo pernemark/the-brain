@@ -54,14 +54,16 @@ def test_a_value_that_this_view_stored_is_its_own_only_in_the_same_state(
     person.type("s3cret")
     person.store()
     person.says("The credential is stored.")
-    assert person.sent()[0][1]["shown_state"] == state == row.source_state
+    assert person.sent()[0][1]["shown_state"] == state != row.source_state
     assert UNKNOWN not in page.text(".request-fields")
     row.away_and_back()
     person.refresh()
     show_now(person)
     assert person.sent()[1:] == []
     assert UNKNOWN in page.text(".request-fields")
-    # The control: a value stored now counts again, and the confirmation has the state of now.
+    # The control: a value stored now counts again, and the confirmation has the state that the
+    # answer to it gave.
+    now = row.source_state
     person.type("again")
     person.store()
     person.says("The credential is stored.")
@@ -71,12 +73,12 @@ def test_a_value_that_this_view_stored_is_its_own_only_in_the_same_state(
     person.says("Request 42 is confirmed.")
     assert [body["shown_state"] for _, body in person.sent()] == [
         state,
-        row.source_state,
+        now,
         row.source_state,
     ]
 
 
-def test_a_store_that_answers_with_another_state_counts_as_changed(
+def test_a_state_that_the_next_reading_does_not_have_counts_as_changed(
     person: Decider, page: Page, stub: Stub, fake: RequestConsole
 ) -> None:
     asked = fake.ask()
@@ -90,8 +92,11 @@ def test_a_store_that_answers_with_another_state_counts_as_changed(
     stub.once("PUT", ".*", other)
     person.type("s3cret")
     person.store()
-    person.says("This request or its source has changed. The value may have been stored.")
+    person.says("The credential is stored.")
+    assert person.notice() != ""  # somebody else has changed the source since
+    show_now(person)
     assert "Stored just now" not in page.visible_text()
+    assert UNKNOWN in page.text(".request-fields")
     assert person.verbs() == ["PUT credentials/token"]
 
 

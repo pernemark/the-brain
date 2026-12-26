@@ -26,7 +26,7 @@ WAITS_ONLY = "The settings are shown only while a request waits. "
 UNCONFIRMED = "No person has confirmed these settings yet."
 FIRST = "No other source uses it. It would go to "
 NOT_THIS = "Nobody has approved it for this source."
-OWN = "Stored since 2026-12-22 13:00 UTC."
+OWN = "Stored since 2026-12-22 14:35 UTC."
 
 
 def ask_draft(fake: RequestConsole, settings: Any = None, **more: Any) -> tuple[Asked, Row]:

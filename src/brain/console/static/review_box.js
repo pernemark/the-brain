@@ -55,14 +55,14 @@ const isPort = (value) => value === null || (Number.isInteger(value) && value > 
 const isPlace = (place) => SCHEMES.has(place.scheme) && isPort(place.port)
   && typeof place.subdomains === "boolean"
   && (place.host === null ? place.scheme === "file" : HOST.test(place.host));
-const isUnderstood = (each) => each.understood === true && isPlace(each);
+export const isUnderstood = (each) => each.understood === true && isPlace(each);
 const isUser = (user) => user !== null && typeof user === "object"
   && [true, false, null].includes(user.current)
   && Array.isArray(user.addresses) && user.addresses.every(isPlace) && isCount(user.addresses_more);
 const isRecord = (value) => value !== null && typeof value === "object";
 
 /** Whether this is a review at all; one that is not is not shown, and nobody can go on. */
-function isReview(review) {
+export function isReview(review) {
   return isRecord(review) && isCount(review.more) && isCount(review.credentials_more)
     && [review.addresses, review.access, review.credentials]
       .every((list) => Array.isArray(list) && list.every(isRecord))
@@ -74,7 +74,7 @@ function isReview(review) {
 
 /** An address in the page's one form: scheme, host, port, and in words what the host alone does
  *  not say. */
-function placeOf(place) {
+export function placeOf(place) {
   if (place.host === null) return ["a directory of this deployment"];
   const host = make("strong", "host", place.host); // an IPv6 address comes in its brackets
   const origin = within(make("span", "origin"), place.scheme === null ? "" : `${place.scheme}://`,

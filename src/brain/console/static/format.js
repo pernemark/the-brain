@@ -87,6 +87,18 @@ export function stamp(time) {
     : new Date(value).toISOString().slice(0, 16).replace("T", " ");
 }
 
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August",
+  "September", "October", "November", "December"];
+
+/** "24 December 2026, 09:05 UTC", for a sentence. */
+export function moment(time) {
+  const value = instant(time);
+  if (value === null) return words(time);
+  const date = new Date(value);
+  return `${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]} ${date.getUTCFullYear()}, `
+    + `${date.toISOString().slice(-13, -8)} UTC`;
+}
+
 /** "41 s", "6 min 12 s", "1 h 5 min"; empty for a run that has not ended. */
 export function duration(run) {
   const from = instant(run.started_at);

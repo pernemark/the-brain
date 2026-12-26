@@ -88,11 +88,11 @@ export const confirmBody = (request) => ({
   asked_at: request.asked_at,
 });
 
-/** What is sent with a value that a person has typed: the settings that he was shown, in which state
- *  of the source, and that he was told when nobody had confirmed them. */
-export const storeBody = (request, value) => ({
+/** What is sent with a value that a person has typed: the settings that he was shown, the `state` of
+ *  the source, and that he was told when nobody had confirmed them. */
+export const storeBody = (request, value, state) => ({
   expected_digest: request.source_detail.settings_digest,
-  shown_state: request.source_state,
+  shown_state: state,
   unconfirmed_shown: true,
   value,
 });

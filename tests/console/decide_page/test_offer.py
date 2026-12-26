@@ -28,7 +28,7 @@ from tests.console.stub import Stub, refusal
 
 OFFER = "(await import('./static/request_offer.js')).offerOf($0, $1)"
 CONFIRMS = "(await import('./static/request_offer.js')).confirmBody($0)"
-STORES = "(await import('./static/request_offer.js')).storeBody($0, $1)"
+STORES = "(await import('./static/request_offer.js')).storeBody($0, $1, $2)"
 KNOWN = {"outdated": False, "refused": False, "entryOff": False, "typed": False, "waits": False}
 NOT_KNOWN = "This page does not know all of this request, so it cannot be confirmed here."
 NOBODY = "This token is valid but its identity is not an enabled operator."
@@ -210,9 +210,9 @@ def test_the_bodies(person: Decider, page: Page, fake: RequestConsole) -> None:
         "shown_state": row.source_state,
         "asked_at": asked.asked_at,
     }
-    assert page.js(STORES, request, "a\n") == {
+    assert page.js(STORES, request, "a\n", "3" * 64) == {
         "expected_digest": row.digest,
-        "shown_state": row.source_state,
+        "shown_state": "3" * 64,  # that of the answer to the value before
         "unconfirmed_shown": True,
         "value": "a\n",
     }
