@@ -17,6 +17,8 @@ from dataclasses import dataclass
 from typing import Any, Final
 from uuid import UUID
 
+from brain.operations.decisions_origin_calc import Made
+
 ON: Final = "on"
 OFF: Final = "off"
 REMOVED: Final = "removed"
@@ -82,9 +84,12 @@ class SavedIdentity:
 
 @dataclass(frozen=True, repr=False)
 class Decisions:
+    """``made``: which database they were read from. A file of an older release does not say it."""
+
     sources: Sequence[SavedSource] = ()
     retired: frozenset[CollectionKey] = frozenset()
     identities: Sequence[SavedIdentity] = ()
+    made: Made | None = None
 
 
 @dataclass(frozen=True, repr=False)

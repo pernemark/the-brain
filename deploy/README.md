@@ -247,11 +247,11 @@ and switches them on without a word.
 ## After a restore of the database
 
 It has more steps than an upgrade, because what people have decided since the backup is lost with it. They are in
-`docs/developer-commands.md`, "After a restore", in the order in which they have to be done; do not leave one out. **The SQL
+`docs/developer-commands.md`, "After a restore", in the order in which they have to be done. **The SQL
 of that list (steps 5 and 7) runs with your own client, as the owner of the tables:** the image has none, and the operator pod has
 the operator's database user, which may not do all of it. The rest is done here with:
 
-- step 1, everything stopped, a daily `save` of your own (step 2) too, until the last step: both `patch` lines above, then
+- step 1, everything stopped: both `patch` lines above, then
   `kubectl scale -n brain deployment/api deployment/mcp deployment/console deployment/worker deployment/request-runner deployment/metrics --replicas=0`, and
   wait until no pod of the worker and none of the request runner is there: a purge can still be at work in it;
 - step 2, in the operator pod ("Commands a person runs"), if the old database still answers. **Leave this step out once the database was restored or a
@@ -270,9 +270,9 @@ the operator's database user, which may not do all of it. The rest is done here 
   queue.** Without that the console, the worker and the request runner carry out by themselves what the backup still has as queued, a purge that
   was confirmed before the restore too. A request that was taken out is shown as `lost`, and nobody carries it out. **Keep what it
   prints:** a source that it does not name was off already. Then `operator_identity disable operator-mcp`, if there is one;
-- step 5: what differs. **Which file counts is in `docs/developer-commands.md`, step 5:** the newest one of the old database, made after the moment
-  that the database came back to and before the restore or the failover. **If in doubt, none counts: then a person looks at each source before it is
-  switched on, and what they do not know stays off.** It ends with 4 when something differs, with 0 when nothing does:
+- step 5: in the first line the time of the file and a word on where it was made, then what differs. **Which file counts, and what the four words
+  ask of you, is in `docs/developer-commands.md`, step 5; one with `a-replica` never does. If in doubt, none counts: then a person looks at each
+  source before it is switched on, and what they do not know stays off.** It ends with 4 when something differs, with 0 when nothing does:
 
   ```bash
   kubectl cp -n brain "$BACKUPS/decisions-TIME.json" operator:/tmp/decisions.json
