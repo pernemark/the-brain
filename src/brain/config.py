@@ -19,9 +19,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from brain.core.embeddings_config import EmbeddingsFields
 from brain.core.embeddings_endpoint import endpoint_ok
-from brain.core.fetch_config import FetchFields, Seconds, no_bool_number
+from brain.core.fetch_config import FetchFields, Seconds
 from brain.core.git_mirror_config import GitMirrorFields
 from brain.core.local_roots_config import LocalRootFields
+from brain.core.operator_config import Count, OperatorFields
 from brain.core.search_config import SearchFields
 from brain.core.trusted_proxy_policy import Network, trusted_network
 
@@ -42,7 +43,6 @@ DEFAULT_MAX_ITEM_BYTES = 50 * 1024 * 1024
 MAX_MAX_ITEM_BYTES = 4 * 1024 * 1024 * 1024
 
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
-Count = Annotated[int, BeforeValidator(no_bool_number)]
 
 
 def _no_bool(value: object) -> object:
@@ -62,14 +62,18 @@ class MissingSecret(Exception):
 
 
 class Settings(
-    BaseSettings, FetchFields, EmbeddingsFields, LocalRootFields, SearchFields, GitMirrorFields
+    BaseSettings,
+    FetchFields,
+    EmbeddingsFields,
+    LocalRootFields,
+    SearchFields,
+    GitMirrorFields,
+    OperatorFields,
 ):
     """Non-secret service settings. Reads the environment only, never a ``.env`` file.
 
-    The fetch layer's ``fetch_*`` fields are declared in :class:`FetchFields`, the embeddings
-    service's ``embeddings_*`` fields in :class:`EmbeddingsFields`, the operator's ``local_roots``
-    (``BRAIN_LOCAL_ROOTS``) in :class:`LocalRootFields`, and the Git mirror store's ``git_*`` fields
-    in :class:`GitMirrorFields`."""
+    Each ``*Fields`` class declares the settings of one part and says which: the fetch layer, the
+    embeddings service, ``BRAIN_LOCAL_ROOTS``, the search index, the Git mirrors, the operator app."""
 
     # `hide_input_in_errors`: a rejected value (an endpoint with a password in it, say) is never
     # repeated in the validation error text.
@@ -104,15 +108,6 @@ class Settings(
     api_run_timeout_seconds: Seconds = Field(default=10.0, ge=1, le=300)
     # Searches that hold a pooled connection at once in one process (M10-13): see `searches_max`.
     api_searches_max: Count | None = Field(default=None, ge=1)
-
-    # The operator app (M12-1, `brain.operations`): its own listener, the service identities that
-    # are operators (names checked when the app is built), the scrape's bound, window and cache.
-    operator_http_host: str = Field(default="127.0.0.1", min_length=1)
-    operator_http_port: Count = Field(default=8081, ge=1, le=65535)
-    operator_identities: list[str] = Field(default_factory=list, max_length=32)
-    operator_timeout_seconds: Count = Field(default=10, ge=1, le=120)
-    operator_run_window_seconds: Count = Field(default=86_400, ge=3_600, le=2_592_000)
-    operator_metrics_cache_seconds: Count = Field(default=15, ge=0, le=300)
 
     # PostgreSQL (ADR 0001). The password is the secret file `database_password`, never a setting.
     database_host: str = Field(default="127.0.0.1", min_length=1)

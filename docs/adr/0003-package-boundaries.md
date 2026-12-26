@@ -179,3 +179,7 @@ What `change-log-writers` sees more (`docs/work/M12-66.md`, amendment after M12-
 - A text is matched with and without its SQL comments, and every table of a `TRUNCATE` counts.
 
 The rule refuses a statement that writes `assets` and **names** `deleted_at` anywhere, not only one that writes that column. It still does not see a name that is put together at run time, the table `assets` from a constant or an `sql.Identifier` beside `deleted_at`, and a change of the sequence of `asset_changes`; nor a private writer of the module `assets` when the module goes by the name `self` or `cls`, or comes from `sys.modules` with the private name in a `getattr`.
+
+### 2026-12-26 (M13-36)
+
+What `brain.config` imports (paragraph 8 of the M09-1 amendment). The operator app's settings are the mixin `brain.core.operator_config` (`OperatorFields`), so `brain.config` also imports it, and takes the type `Count` from it. It imports from `brain` only `brain.core.fetch_config` (`no_bool_number`). The rule is unchanged.

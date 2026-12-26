@@ -2835,6 +2835,7 @@ CONFIG_CORE_MODULES = frozenset(
         "brain.core.fetch_config",
         "brain.core.git_mirror_config",
         "brain.core.local_roots_config",
+        "brain.core.operator_config",
         "brain.core.search_config",
         "brain.core.trusted_proxy_policy",
     }
