@@ -58,13 +58,15 @@ async def by_the_command(bench: Bench, source: dict[str, Any], url: str = B["url
     await onboard.update(bench.conn, source_id, given, bench.settings, [bench.type], person=True)
     digest = config_digest(bench.type, config)
     names = [own(source_id)]
-    now = await onboard.show(bench.conn, source_id, bench.settings)
+    look = CredentialDirectory(bench.settings).look
+    now = await onboard.show(bench.conn, source_id, bench.settings, look)
     await onboard.bind(
         bench.conn,
         source_id,
         names,
         expected_digest=digest,
         expected_state=now.source_state,
+        look=look,
         settings=bench.settings,
         person=True,
     )
@@ -314,9 +316,11 @@ async def waits_for_the_lock(bench: Bench) -> None:
             await asyncio.sleep(0.01)
 
 
-def readable_for(monkeypatch: pytest.MonkeyPatch, source: dict[str, Any], gate: Any = None) -> None:
+def readable_for(
+    monkeypatch: pytest.MonkeyPatch, bench: Bench, source: dict[str, Any], gate: Any = None
+) -> None:
     """The directory is found readable for ``source`` although its one thread is busy, as when it
-    hangs just after. ``gate`` is awaited first."""
+    hangs just after. ``gate`` is awaited before the look that no lock is held for."""
     real = console_reads.CredentialDirectory.read
 
     async def read(directory: Any, ids: Any) -> Any:
@@ -324,9 +328,30 @@ def readable_for(monkeypatch: pytest.MonkeyPatch, source: dict[str, Any], gate: 
             return await real(directory, ids)
         if gate is not None:
             await gate()
-        return Directory(configured=True, held={})
+        return on_disk(bench, source)
 
     monkeypatch.setattr(console_reads.CredentialDirectory, "read", read)
+    seen_under_the_lock(monkeypatch, bench, source)
+
+
+def on_disk(bench: Bench, source: dict[str, Any]) -> Directory:
+    path = bench.file(source)
+    times = {"token": path.stat().st_mtime_ns} if path.exists() else {}
+    return Directory(True, {UUID(source["id"]): source_secrets.Held(times, bool(times))})
+
+
+def seen_under_the_lock(
+    monkeypatch: pytest.MonkeyPatch, bench: Bench, source: dict[str, Any]
+) -> None:
+    """What is stored for ``source`` is found while its row is locked, whatever the thread does."""
+    real = console_reads.CredentialDirectory.look
+
+    async def look(directory: Any, source_id: UUID) -> Directory:
+        if source_id != UUID(source["id"]):
+            return await real(directory, source_id)
+        return on_disk(bench, source)
+
+    monkeypatch.setattr(console_reads.CredentialDirectory, "look", look)
 
 
 async def test_a_store_made_after_the_look_of_an_edit_finds_other_settings(
@@ -343,7 +368,7 @@ async def test_a_store_made_after_the_look_of_an_edit_finds_other_settings(
         asked.set()
         await made.wait()
 
-    readable_for(monkeypatch, source, between_the_steps)
+    readable_for(monkeypatch, bench, source, between_the_steps)
     # The first connection is the store's first transaction, the second the edit's.
     held = Watched(bench.url, {2: lambda conn: Before(conn, "INSERT INTO sources", hold)})
     app = bench.rebuilt(connections=held)
@@ -377,14 +402,17 @@ async def test_a_change_that_waited_for_the_lock_of_a_lost_session_is_refused(
     finally:
         blocked.release()
     assert await request == 503
-    assert await change(bench, source) == 200
+    # The file came into place, which nobody was told.
+    assert await change(bench, source) == 409
+    assert await change(bench, await bench.detail(source)) == 200
 
 
 @pytest.mark.parametrize("change", [edit, approval])
 async def test_a_change_that_waited_for_an_ordinary_store_goes_on(
     bench: Bench, monkeypatch: pytest.MonkeyPatch, change: Any
 ) -> None:
-    """Also between the store's commit and the end of its task, where the test holds it."""
+    """Also between the store's commit and the end of its task, where the test holds it. It is not
+    refused for the store, but `changed`: another credential is stored than the one it knew."""
     source = await bench.ready("wiki", A)
     late = Watched(bench.url, late=2)
     app = bench.rebuilt(connections=late)
@@ -395,7 +423,8 @@ async def test_a_change_that_waited_for_an_ordinary_store_goes_on(
         changing = asyncio.create_task(change(app, source))
         await waits_for_the_lock(bench)
         blocked.release()
-        assert await changing == 200
+        assert await changing == 409
+        assert await change(app, await bench.detail(source)) == 200
         assert not request.done()
     finally:
         blocked.release()
@@ -408,7 +437,7 @@ async def test_an_edit_is_refused_while_a_store_waits_for_the_one_thread(
     bench: Bench, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     source, other = await bench.add("wiki", A), await bench.add("other", A)
-    readable_for(monkeypatch, source)
+    readable_for(monkeypatch, bench, source)
     listing = BlockedListing(monkeypatch)
     try:
         with impatient():
@@ -456,7 +485,7 @@ async def test_after_a_store_that_did_not_end_well_the_source_can_be_changed(
         call.release()
         assert await storing(app, source) == 409
     elif ending == "not begun":
-        readable_for(monkeypatch, source)
+        readable_for(monkeypatch, bench, source)
         listing = BlockedListing(monkeypatch)
         try:
             with impatient():
@@ -597,7 +626,7 @@ async def test_with_two_stores_of_a_source_both_must_have_ended(
 ) -> None:
     source = await bench.ready("wiki", A)
     app = bench.rebuilt(connections=ActiveConnections(bench.url))
-    readable_for(monkeypatch, source)
+    readable_for(monkeypatch, bench, source)
     renaming, writing = BlockedCall(monkeypatch, "rename"), None
     first = asyncio.create_task(storing(app, source))
     try:
@@ -620,7 +649,8 @@ async def test_with_two_stores_of_a_source_both_must_have_ended(
     assert (await first, await second) == (503, 409)
     assert bench.file(source).read_text() == FOR_A
     assert bench.files() == [bench.file(source).name]
-    assert await edit(app, source) == 200
+    assert await edit(app, source) == 409  # the first value is there
+    assert await edit(app, await bench.detail(source)) == 200
 
 
 # --- the question, and how old its answer may be --------------------------------------------------
@@ -664,6 +694,8 @@ async def test_an_answer_that_got_old_behind_another_source_is_asked_for_again(
     source, other = await bench.ready("wiki", A), await bench.add("other", A)
     seen: list[str] = []
     listings: list[BlockedListing] = []
+
+    seen_under_the_lock(monkeypatch, bench, source)
 
     async def hang() -> None:
         listings.append(BlockedListing(monkeypatch))
@@ -780,7 +812,7 @@ async def test_a_store_whose_request_was_cancelled_gives_its_connection_back(
         if begun:
             held = BlockedCall(monkeypatch, "rename")
         else:
-            readable_for(monkeypatch, source)
+            readable_for(monkeypatch, bench, source)
             held = BlockedListing(monkeypatch)
             with impatient():
                 await used.detail(other)
@@ -796,7 +828,7 @@ async def test_a_store_whose_request_was_cancelled_gives_its_connection_back(
             held.release()
         await until(lambda: factory.open == 0)
         assert bench.files() == ([bench.file(source).name] if begun else [])
-        assert await edit(used, source) == 200
+        assert await edit(used, await used.detail(source)) == 200
 
 
 async def test_the_records_of_a_store_that_lost_its_session_name_nothing(

@@ -88,7 +88,7 @@
           "credentials": [{"name": "console:token", "use": "own", "used_by": [], "more": 0}],
           "credentials_more": 0
         },
-        "references": [{"name": "console:token", "stored": false}],
+        "references": [{"name": "console:token", "stored": false, "stored_at": null}],
         "credentials_left": false,
         "runs": [],
         "runs_limit": 50

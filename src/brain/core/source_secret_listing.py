@@ -1,6 +1,7 @@
-"""What ``BRAIN_SOURCE_SECRETS_DIR`` holds for a source: the fields with a stored credential, and
-whether anything is left (``docs/work/M13-2.md``, ``docs/work/M13-6.md`` decision 14). No value is
-read here, and nothing is written; that is ``source_secrets``, which gives these functions too.
+"""What ``BRAIN_SOURCE_SECRETS_DIR`` holds for a source: the fields with a stored credential, since
+when, and whether anything is left (``docs/work/M13-2.md``, ``docs/work/M13-6.md`` decision 14,
+``docs/work/M13-41.md`` decision 1). No value is read here, and nothing is written; that is
+``source_secrets``, which gives these functions too.
 
 As that module, this one decides nothing about who may call it (the same architecture rule keeps it
 to ``brain.operations`` and ``brain.testing``), and every function does blocking file operations.
@@ -41,13 +42,19 @@ def check_source_id(source_id: object) -> None:
 
 @dataclass(frozen=True, repr=False)
 class Held:
-    """What the directory holds for one source. ``fields``: the fields with a regular file (a
-    symlink or any other kind of file is not one, and the reader refuses it too). ``left``: true
+    """What the directory holds for one source. ``times``: each field with a regular file (a symlink
+    or any other kind of file is not one, and the reader refuses it too), and the time of that file
+    in nanoseconds, both from one look at it. A new value has a later time
+    (``source_secrets.put_in_place``). ``left``: true
     when it has any entry that ``source_secrets.delete_all`` would try to remove, of whatever kind,
     a temporary file of a crash included."""
 
-    fields: frozenset[str]
+    times: Mapping[str, int]
     left: bool
+
+    @property
+    def fields(self) -> frozenset[str]:
+        return frozenset(self.times)
 
     def __repr__(self) -> str:
         return "<Held>"
@@ -71,7 +78,7 @@ def held(settings: Settings, source_ids: Iterable[UUID]) -> dict[UUID, Held]:
     wanted = {source_id.hex: source_id for source_id in ids}
 
     def action(directory: int) -> dict[UUID, Held]:
-        fields: dict[UUID, set[str]] = {source_id: set() for source_id in ids}
+        times: dict[UUID, dict[str, int]] = {source_id: {} for source_id in ids}
         left: set[UUID] = set()
         for entry in os.listdir(directory):
             source_id = _source_of(entry, wanted)
@@ -86,8 +93,8 @@ def held(settings: Settings, source_ids: Iterable[UUID]) -> dict[UUID, Held]:
                 status = os.stat(entry, dir_fd=directory, follow_symlinks=False)
                 left.add(source_id)
                 if stat.S_ISREG(status.st_mode):
-                    fields[source_id].add(field)
-        return {each: Held(frozenset(fields[each]), each in left) for each in ids}
+                    times[source_id][field] = status.st_mtime_ns
+        return {each: Held(times[each], each in left) for each in ids}
 
     return in_directory(settings, action)
 

@@ -21,7 +21,6 @@ from tests.operations.mcp_write_support import doors
 from tests.operations.request_tool_support import requests
 from tests.operations.role_work import Place, Work, scraped, seed_metrics
 from tests.operations.support import OPERATOR, CountingConnections, Harness, operator
-from tests.operations.test_request_answers import NOT_STORED_AT
 from tests.operations.unconfirmed_support import insert
 from tests.search.support import World
 
@@ -124,7 +123,7 @@ async def asked_for(bench: Bench, role: CountingConnections, source: dict[str, A
             settings_digest=source["settings_digest"],
         )
         assert len((await rig.ok("list_requests"))["requests"]) == 2
-        assert (await rig.get(waits, NOT_STORED_AT))["confirmable"] is True
+        assert (await rig.get(waits))["confirmable"] is True
         await rig.ok("withdraw_request", number=waits)
 
 

@@ -26,7 +26,6 @@ from uuid import UUID
 from brain.config import Settings
 from brain.core.catalog import secret_bindings, source_removal
 from brain.core.catalog.errors import InvalidInput
-from brain.core.catalog.source_overview import REMOVED as IS_REMOVED
 from brain.core.catalog.source_overview import SourceState, states
 from brain.core.catalog.sources import Source
 from brain.core.connector_source import referenced_secrets
@@ -51,7 +50,7 @@ from brain.operations.console_reads import CredentialDirectory
 from brain.operations.console_settings_policy import stored_name, stored_settings
 from brain.operations.draft_name_policy import check_new_name
 from brain.operations.onboard_definition import Definition, check_shape
-from brain.operations.onboard_source import NOT_FOUND, NOT_READY, REMOVED, Refused, locked
+from brain.operations.onboard_source import NOT_FOUND, NOT_READY, Refused, locked
 from brain.operations.operator_access import unavailable
 from brain.operations.operator_read import OperatorReads
 from brain.operations.read_snapshot import Connection
@@ -106,11 +105,11 @@ class ConsoleWrites(Actions):
             check_shape(wanted)
             if not ask.person:
                 check_new_name(wanted.name)
-            shown = await self.stored_new(conn, wanted, ask)
-            return await self.done(conn, shown.row.id)
+            await self.stored_new(conn, wanted, ask)
+            return await self.done(conn, ask)
 
         done = await self.write(ask, action)
-        return await self.detail(done.now, done.facts, status=ADDED)
+        return self.told(done, status=ADDED)
 
     async def edit(self, ask: Ask) -> Answer:
         """Replace the settings and both schedules; the switch stays as it is. Without a person
@@ -143,16 +142,16 @@ class ConsoleWrites(Actions):
                     row.schedule,
                     row.reconcile_schedule,
                 ):
-                    return await self.done(conn, row.id, changed=False)
+                    return await self.done(conn, ask, changed=False)
             full = replace(given, config=row.config if other is None else other)
             await onboard.update(
                 conn, row.id, full, self.settings(), self.connector_types, person=ask.person
             )
             ask.audited = True
-            return await self.done(conn, row.id)
+            return await self.done(conn, ask)
 
         done = await self.write(ask, action)
-        return await self.detail(done.now, done.facts)
+        return self.told(done)
 
     async def approve(self, ask: Ask) -> Answer:
         """Bind exactly the given names to the settings the operator saw. What a binding pins is
@@ -171,16 +170,17 @@ class ConsoleWrites(Actions):
                     names,
                     expected_digest=pinned,
                     expected_state=ask.body.get(SHOWN_STATE) if ask.person else None,
+                    look=lambda _: self.listed(ask),
                     settings=self.settings(),
                     person=ask.person,
                 )
             except Refused as error:  # about the names: nothing else is left to refuse
                 raise Refused(error.code, str(error), field=REFERENCES) from None
             ask.audited = True
-            return await self.done(conn, row.id)
+            return await self.done(conn, ask)
 
         done = await self.write(ask, action)
-        return await self.detail(done.now, done.facts)
+        return self.told(done)
 
     async def _credentials(self, conn: Connection, row: Source, directory: Directory) -> str:
         """The credential state of the locked row, by the rule of the answers."""
@@ -193,21 +193,15 @@ class ConsoleWrites(Actions):
 
     async def enable(self, ask: Ask) -> Answer:
         """Switch the source on with the settings the operator saw, only while every credential they
-        name is stored and approved. A source that is on is compared too, and then stays on,
-        whatever its approval says."""
-        _, facts = await self.facts(ask)
-        if facts.overview.state == IS_REMOVED:
-            raise Refused(REMOVED, REMOVED)
-        directory = Directory(configured=self.directory.configured, held=None)
-        if entered(facts):
-            directory = await self.directory.read([ask.id])
+        name is stored and approved, by a look at the files under the row lock. A source that is
+        on is compared too, and then stays on, whatever its approval says."""
 
         async def action(conn: Connection) -> Done:
             row = await self.unchanged(conn, ask)
             if row.enabled:
                 await self.confirmed(conn, row, ask)
-                return await self.done(conn, row.id, changed=False)
-            state = await self._credentials(conn, row, directory)
+                return await self.done(conn, ask, changed=False)
+            state = await self._credentials(conn, row, await self.listed(ask))
             if state not in (READY, NOT_NEEDED):
                 raise Refused(NOT_READY, _NOT_READY_TEXTS.get(state, _OUTDATED_TEXT))
             pinned = config_digest(row.connector_type, row.config)
@@ -215,10 +209,10 @@ class ConsoleWrites(Actions):
                 conn, row.id, self.settings(), person=ask.person, expected_digest=pinned
             )
             ask.audited = True
-            return await self.done(conn, row.id)
+            return await self.done(conn, ask)
 
         done = await self.write(ask, action)
-        return await self.detail(done.now, done.facts)
+        return self.told(done)
 
     async def disable(self, ask: Ask) -> Answer:
         """Switch the source off. A client is told so and no more: what it could make the console

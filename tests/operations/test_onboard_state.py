@@ -14,8 +14,8 @@ import pytest
 
 from brain.core.source_secret_names_policy import source_secret_name
 from brain.operations import onboard_source
-from brain.operations.onboard_commands import UNAPPROVED_NOTE
-from tests.operations.console_write_support import Bench, make_bench
+from brain.operations.onboard_commands import STORED_NOTE, UNAPPROVED_NOTE
+from tests.operations.console_write_support import Bench, BlockedCall, make_bench, until
 from tests.operations.onboard_support import Desk, bound
 from tests.operations.shown_state_support import FOR_B, A, B, away_and_back, held
 from tests.operations.unconfirmed_support import second_session, until_a_lock
@@ -49,15 +49,19 @@ class Wiki:
 
 
 @pytest.fixture
-async def bench(db_url: str, aconn: psycopg.AsyncConnection[Any], tmp_path: Path) -> Bench:
+async def bench(
+    desk: Desk, db_url: str, aconn: psycopg.AsyncConnection[Any], tmp_path: Path
+) -> Bench:
     """The console beside the command, with directories of its own."""
     base = tmp_path / "console"
     base.mkdir()
-    return await make_bench(db_url, aconn, base)
+    made = await make_bench(db_url, aconn, base)
+    desk.setting("source_secrets_dir", str(made.entered))  # the volume that both have
+    return made
 
 
 @pytest.fixture
-async def wiki(desk: Desk) -> Wiki:
+async def wiki(desk: Desk, bench: Bench) -> Wiki:
     await desk.ok("add", desk.file("wiki"))
     return Wiki(desk, source_secret_name((await desk.source()).id, "token"))
 
@@ -212,3 +216,89 @@ async def test_the_scene_commits_while_the_command_waits_for_the_row(
         found = await waits
     assert (found.code, found.json["code"]) == (3, "changed")
     assert await bench.rows("SELECT 1 FROM source_secret_bindings") == []
+
+
+# --- which credential is stored (``docs/work/M13-41.md`` criterion 2) -----------------------------
+
+
+def command(source: Json, shown: Json, *names: str) -> tuple[str, ...]:
+    """``bind`` as somebody types it from what ``show`` printed."""
+    own = source_secret_name(UUID(source["id"]), "token")
+    each = [part for name in names or (own,) for part in ("--secret", name)]
+    options = ("--digest", shown["digest"], "--source-state", shown["source_state"])
+    return "bind", "wiki", *options, *each
+
+
+async def test_a_value_that_was_stored_since_show_is_not_bound(desk: Desk, bench: Bench) -> None:
+    source = await bench.store(await bench.add("wiki", A))
+    shown = await desk.ok("show", "wiki")
+    source = await bench.store(source, FOR_B)
+    assert "run `show`" in await desk.refused(*command(source, shown))
+    assert await bench.job_reads(source) is None
+    now = await desk.ok("show", "wiki")
+    assert now["source_state"] == source["source_state"] != shown["source_state"]
+    await desk.ok(*command(source, now))
+    assert await bench.job_reads(source) == FOR_B
+
+
+async def test_a_store_that_commits_while_the_command_waits_for_the_row(
+    desk: Desk, bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = await bench.store(await bench.add("wiki", A))
+    shown = await desk.ok("show", "wiki")
+    blocked = BlockedCall(monkeypatch, "rename")
+    store = asyncio.create_task(bench.store(source, FOR_B))
+    await until(blocked.entered.is_set)
+    waits = asyncio.create_task(desk.run(*command(source, shown), "--json"))
+    await until_a_lock(bench.conn)
+    blocked.release()
+    await store
+    found = await waits
+    assert (found.code, found.json["code"]) == (3, "changed")
+    assert await bench.rows("SELECT 1 FROM source_secret_bindings") == []
+
+
+async def test_show_says_since_when_each_entered_credential_is_stored(
+    desk: Desk, bench: Bench
+) -> None:
+    source = await bench.add("wiki", {**A, "other_ref": "console:other", "file_ref": MOUNTED})
+    assert (await desk.ok("show", "wiki"))["stored"] == [
+        {"name": source_secret_name(UUID(source["id"]), field), "stored_at": None}
+        for field in ("other", "token")
+    ]
+    source = await bench.store(source)
+    (told,) = [each for each in source["references"] if each["name"] == "console:token"]
+    other, token = (await desk.ok("show", "wiki"))["stored"]
+    assert (other["stored_at"], token["stored_at"]) == (None, told["stored_at"])
+    assert told["stored_at"] in (await desk.run("show", "wiki")).out
+    # One that the settings do not name any more is stored all the same.
+    await bench.edited(source, {"url": A["url"]})
+    assert (await desk.ok("show", "wiki"))["stored"] == [token]
+
+
+@pytest.mark.parametrize("there", ["unset", "unreadable"])
+async def test_without_a_directory_no_entered_credential_is_bound(
+    desk: Desk, bench: Bench, there: str
+) -> None:
+    source = await bench.store(await bench.add("wiki", {**A, "file_ref": MOUNTED}))
+    seen = await desk.ok("show", "wiki")
+    absent = None if there == "unset" else str(bench.entered / "absent")
+    desk.setting("source_secrets_dir", absent)
+    shown = await desk.ok("show", "wiki")
+    assert shown["stored"] == STORED_NOTE
+    assert STORED_NOTE in (await desk.run("show", "wiki")).out
+    own = source_secret_name(UUID(source["id"]), "token")
+    for state in (seen, shown):
+        for names in ((own,), (own, MOUNTED)):
+            found = await desk.run(*command(source, state, *names), "--json")
+            assert (found.code, found.json["code"]) == (3, "credential_entry_off")
+    assert await bench.rows("SELECT 1 FROM source_secret_bindings") == []
+    # A file of the deployment needs no such directory, with the state that was shown or none.
+    assert "run `show`" in await desk.refused(*command(source, seen, MOUNTED))
+    await desk.ok(*command(source, shown, MOUNTED))
+    await desk.ok("bind", "wiki", "--digest", shown["digest"], "--secret", MOUNTED)
+
+
+async def test_show_has_no_sentence_where_nothing_was_ever_entered(desk: Desk) -> None:
+    await desk.ok("add", desk.file("plain", {"file_ref": MOUNTED}))
+    assert (await desk.ok("show", "plain"))["stored"] == []

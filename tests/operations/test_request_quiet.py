@@ -50,8 +50,8 @@ async def test_no_canary_leaves(
     settings = {"credential_ref": "console:token", "base_url": shown["setting"]}
     source = await bench.add(shown["name"], settings)
     credential = {**stated(source), "value": hidden["credential"]}
-    await bench.ok("PUT", f"/{source['id']}/credentials/token", credential)
-    source = await bench.approve(source)
+    entered = await bench.ok("PUT", f"/{source['id']}/credentials/token", credential)
+    source = await bench.approve(entered["source"])
 
     async def fails(_: Source) -> None:
         raise ConnectorError(hidden["error"])

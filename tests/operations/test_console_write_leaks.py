@@ -97,7 +97,8 @@ async def test_no_canary_leaves_but_where_the_contract_shows_it(
     source = (await done("POST", "", bench.definition(shown["name"], config)))["source"]
     path = f"/{source['id']}"
     credential = f"{path}/credentials/token"
-    await done("PUT", credential, {**stated(source), "value": hidden["credential"]})
+    entered = {**stated(source), "value": hidden["credential"]}
+    source = (await done("PUT", credential, entered))["source"]
     body = {**stated(source), "references": ["console:token"]}
     source = (await done("POST", f"{path}/approve", body))["source"]
     await done("POST", f"{path}/test", seen(source))
@@ -193,7 +194,7 @@ async def test_each_write_leaves_one_record_after_its_commit(
         return "console write refused", {"action": action, "code": code, **door}
 
     assert capture.told() == [("source added", kind), ("source updated", kind), wrote("add")]
-    await bench.store(source)
+    source = await bench.store(source)
     assert capture.told() == [wrote("credential")]
     source = await bench.approve(source)
     assert capture.told() == [("source bound", {**kind, "bound": 1}), wrote("approve")]

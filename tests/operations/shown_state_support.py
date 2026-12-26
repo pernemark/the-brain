@@ -21,7 +21,7 @@ async def away_and_back(bench: Bench, source: Json) -> Json:
     for each in old["references"]:
         name: str = each["name"]
         if name.startswith("console:"):
-            await bench.store(changed, FOR_B, name.removeprefix("console:"))
+            changed = await bench.store(changed, FOR_B, name.removeprefix("console:"))
     return await bench.edited(changed, old["settings"])
 
 

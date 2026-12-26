@@ -19,7 +19,7 @@ from brain.core.operator_requests import Request, RequestLine
 from brain.core.secret_binding_policy import Binding, config_digest
 from brain.core.source_secret_names_policy import is_field
 from brain.operations.console_answer_calc import Directory, SourceFacts, detail_answer, shown_time
-from brain.operations.console_settings_policy import CONSOLE_PREFIX, shown_name
+from brain.operations.console_settings_policy import CONSOLE_PREFIX, shown_name, source_state
 
 WAITING: Final = "waiting"
 QUEUED: Final = "queued"
@@ -72,18 +72,24 @@ class LineSource:
 @dataclass(frozen=True, repr=False)
 class Found:
     """One request as a snapshot has it. ``facts`` and ``binding`` are those of its source while it
-    waits; ``facts`` is None then when the settings cannot be read. ``source_state`` is there in
-    both cases."""
+    waits; ``facts`` is None then when the settings cannot be read. ``approved_at``, of
+    ``source_state``, is that of its approval in both cases."""
 
     request: Request
     source: LineSource | None
     asker_off: bool
     facts: SourceFacts | None = None
     binding: Binding | None = None
-    source_state: str | None = None
+    approved_at: datetime | None = None
 
     def __repr__(self) -> str:
         return f"<Found {self.request.number}>"
+
+    @property
+    def waits_for(self) -> UUID | None:
+        """The source that a waiting request is about: its state and what is stored are shown."""
+        waits = self.request.state == WAITING and self.source is not None
+        return self.request.source_id if waits else None
 
 
 def _time(moment: datetime | None) -> str | None:
@@ -193,9 +199,9 @@ def _since(name: str, facts: SourceFacts, binding: Binding | None) -> str:
 
 
 def _credentials(found: Found, facts: SourceFacts, directory: Directory) -> list[dict[str, Any]]:
-    """One for each name in the settings, by name. When it was stored is not known yet (M13-18)."""
+    """One for each name in the settings, by name."""
     source_id = facts.overview.id
-    stored = directory.fields(source_id)
+    stored = directory.stored_at(source_id)
     asked = _asked_fields(found.request.steps) if _known(found.request) else set()
     names = sorted({shown_name(each, source_id) for each in facts.overview.secret_names})
     shown = []
@@ -207,12 +213,20 @@ def _credentials(found: Found, facts: SourceFacts, directory: Directory) -> list
                 "name": name,
                 "field": field,
                 "stored": None if field is None else field in stored,
-                "stored_at": None,
+                "stored_at": None if field is None else stored.get(field),
                 "settings_since": _since(name, facts, found.binding),
                 "asked": field in asked,
             }
         )
     return shown
+
+
+def _state(found: Found, directory: Directory) -> str | None:
+    source_id, source = found.waits_for, found.source
+    if source_id is None or source is None:
+        return None
+    stored = directory.times(source_id)
+    return source_state(source_id, source.updated_at, found.approved_at, stored)
 
 
 def detail_json(found: Found, now: datetime, directory: Directory) -> dict[str, Any]:
@@ -224,7 +238,7 @@ def detail_json(found: Found, now: datetime, directory: Directory) -> dict[str, 
         **line_json(request, found.source),
         "steps": request.steps,
         "settings_digest": request.settings_digest,
-        "source_state": found.source_state,
+        "source_state": _state(found, directory),
         "confirmable": reason is None,
         "why_not": reason,
         "asker_off": found.asker_off,

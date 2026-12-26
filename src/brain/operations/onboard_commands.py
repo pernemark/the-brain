@@ -20,9 +20,10 @@ from brain.core.catalog import sources
 from brain.core.content_ledger import ConnectionProvider
 from brain.core.secret_ahead import SecretThreads
 from brain.core.secret_binding_policy import NONE, OUTDATED
-from brain.core.source_secret_names_policy import field_of
+from brain.core.source_secret_names_policy import field_of, source_secret_name
 from brain.operations import dry_run as dry
 from brain.operations import onboard, onboard_confirm, onboard_definition, onboard_stop
+from brain.operations.console_reads import CredentialDirectory
 from brain.operations.onboard_calc import CURRENT, Reference
 from brain.operations.onboard_source import NOT_FOUND, Conn, Refused
 
@@ -35,6 +36,11 @@ UNBOUND_NOTE: Final = (
 UNAPPROVED_NOTE: Final = (
     "The settings name a credential that is entered in the console, and it is not approved for "
     "them. If one is stored and you do not know for which address it was entered, enter it again."
+)
+
+STORED_NOTE: Final = (
+    "The directory of the credentials that are entered in the console cannot be read here, so it "
+    "is not known which are stored."
 )
 
 
@@ -122,19 +128,41 @@ async def update(context: Context, name: str, path: Path) -> Result:
         )
 
 
+def _own(shown: onboard.Shown) -> set[str]:
+    """The names in the settings of credentials of this source that are entered in the console."""
+    own = shown.row.id
+    return {each.name for each in shown.plan.references if field_of(each.name, own) is not None}
+
+
+def _stored(shown: onboard.Shown) -> list[Fields] | str:
+    """When each credential was stored that somebody entered in the console, one that the settings
+    do not name too; null for one that they name and that is not stored. For a directory that
+    cannot be read a sentence."""
+    directory, source_id = shown.stored, shown.row.id
+    if directory is None or not directory.readable:
+        needed = directory is None or directory.configured or bool(_own(shown))
+        return STORED_NOTE if needed else []
+    times: dict[str, str | None] = dict.fromkeys(_own(shown))
+    for field_, time in directory.stored_at(source_id).items():
+        times[source_secret_name(source_id, field_)] = time
+    return [{"name": name, "stored_at": times[name]} for name in sorted(times)]
+
+
 def _unapproved(shown: onboard.Shown) -> bool:
     """The settings name a credential of this source that is entered in the console, and no
     approval of these settings has it. Nobody can bind a source that was removed."""
     row, plan = shown.row, shown.plan
     covered = () if plan.state in (NONE, OUTDATED) else plan.bound
-    names = {each.name for each in plan.references if field_of(each.name, row.id) is not None}
-    return row.removed_at is None and not names <= set(covered)
+    return row.removed_at is None and not _own(shown) <= set(covered)
 
 
 async def show(context: Context, name: str) -> Result:
     async with context.connect() as conn:
-        shown = await onboard.show(conn, name, context.settings)
-    fields = {**_shown(shown), "source_state": shown.source_state}
+        directory = CredentialDirectory(context.settings)
+        shown = await onboard.show(
+            conn, name, context.settings, lambda each: directory.read([each])
+        )
+    fields = {**_shown(shown), "stored": _stored(shown), "source_state": shown.source_state}
     if _unapproved(shown):
         fields["note"] = UNAPPROVED_NOTE
     return Result({**fields, **(shown.look or {})})
@@ -150,6 +178,7 @@ async def bind(
             names,
             expected_digest=digest,
             expected_state=state,
+            look=CredentialDirectory(context.settings).look,
             settings=context.settings,
             person=True,
         )

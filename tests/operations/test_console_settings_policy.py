@@ -27,6 +27,7 @@ from tests.console.contract_check import CONSOLE, _names
 
 A = UUID("0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d")
 B = UUID("ffeeddcc-bbaa-4998-8776-655443322110")
+AT = "2026-12-24T09:05:00.000001Z"
 OWN = source_secret_name(A, "token")
 OTHER = source_secret_name(B, "token")
 
@@ -73,7 +74,8 @@ def test_a_reserved_name_that_is_not_its_own_is_one_fixed_text(name: str) -> Non
     shown = shown_settings({"token_ref": name}, A)
     assert is_secret_name(name)  # the control: the writer accepts each of them
     assert shown == {"token_ref": NOT_USABLE}
-    assert references([name], A, frozenset({"token"})) == [{"name": NOT_USABLE, "stored": None}]
+    (shown_as,) = references([name], A, {"token": AT})
+    assert shown_as == {"name": NOT_USABLE, "stored": None, "stored_at": None}
     assert CONSOLE.fullmatch(NOT_USABLE) is None
     assert not is_secret_name(NOT_USABLE)
 
@@ -147,7 +149,7 @@ def test_references_and_shown_settings_never_disagree() -> None:
     seen = 0
     for _ in range(3000):
         config = {k: random_value(rng, 3) for k in rng.sample(KEYS, 4)}
-        listed = [each["name"] for each in references(referenced_secrets(config), A, frozenset())]
+        listed = [each["name"] for each in references(referenced_secrets(config), A, {})]
         assert listed == sorted(_names(shown_settings(config, A))), config
         seen += bool(listed)
     assert seen > 1000  # the control
@@ -155,11 +157,11 @@ def test_references_and_shown_settings_never_disagree() -> None:
 
 def test_references_are_distinct_sorted_and_say_what_is_stored() -> None:
     names = ["z_file", OWN, OTHER, "ui.bad", source_secret_name(A, "key")]
-    assert references(names, A, frozenset({"key"})) == [
-        {"name": NOT_USABLE, "stored": None},
-        {"name": "console:key", "stored": True},
-        {"name": "console:token", "stored": False},
-        {"name": "z_file", "stored": None},
+    assert references(names, A, {"key": AT}) == [
+        {"name": NOT_USABLE, "stored": None, "stored_at": None},
+        {"name": "console:key", "stored": True, "stored_at": AT},
+        {"name": "console:token", "stored": False, "stored_at": None},
+        {"name": "z_file", "stored": None, "stored_at": None},
     ]
 
 

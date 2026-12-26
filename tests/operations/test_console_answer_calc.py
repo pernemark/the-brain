@@ -132,7 +132,7 @@ def test_times_have_six_digits_so_their_order_as_text_is_their_order() -> None:
 
 
 def test_only_a_read_that_worked_proves_that_nothing_is_left() -> None:
-    read = Directory(True, {A: Held(FIELDS, True), B: Held(frozenset(), False)})
+    read = Directory(True, {A: Held(dict.fromkeys(FIELDS, 1), True), B: Held({}, False)})
     assert (read.readable, read.fields(A), read.left(A), read.left(B)) == (
         True,
         FIELDS,

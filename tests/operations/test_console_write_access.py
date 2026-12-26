@@ -424,7 +424,7 @@ async def test_a_request_authenticates_once_and_every_transaction_confirms(
         return await real(*args)
 
     monkeypatch.setattr(fake, "authenticate", counted)
-    await bench.store(source)
+    source = await bench.store(source)
     assert len(asked) == 1
     # Disabled between the two transactions of one request: the second one refuses.
     seen: list[int] = []

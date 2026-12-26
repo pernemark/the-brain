@@ -38,11 +38,13 @@
       "references": [
         {
           "name": "smb_password",
-          "stored": null
+          "stored": null,
+          "stored_at": null
         },
         {
           "name": "smb_user",
-          "stored": null
+          "stored": null,
+          "stored_at": null
         }
       ],
       "review": {
