@@ -4,14 +4,15 @@ permissions (criterion 9; amendments M01-9 1, M02-8 11, M02-11 10).
 Order of one run (a retried job reuses its ``sync_runs`` row, found by the job's idempotency key,
 so the per-run change keys ``reconcile:<run>:<kind>`` replay as no-ops):
 
-1. the snapshot of the source's live assets, of its last change and of the age of the evidence, in
-   one ``REPEATABLE READ`` transaction (before ``discover``);
+1. the snapshot of the source's live assets, of its last change, of the age of the evidence and of
+   the items whose stored content is lost (``brain.core.catalog.lost_content``), in one
+   ``REPEATABLE READ`` transaction (before ``discover``);
 2. ``discover``; the collections are written in a transaction that holds the checkpoint lock;
 3. the listed items, the oldest evidence first (``brain.core.reconcile_order_calc``), in slices of
    ``BRAIN_SYNC_BATCH_SIZE``: for each slice first the reads
    (``fetch`` with ``put`` for the items that need content, whose stored content is not confirmed
-   (M12-22) or whose revision is ``denied`` (M12-26), ``permissions()`` for every item, or
-   ``permissions_of`` for several that need no content, ``docs/work/M12-72.md``), with no
+   (M12-22) or lost (M12-93), or whose revision is ``denied`` (M12-26); ``permissions()`` for every
+   item, or ``permissions_of`` for several that need no content, ``docs/work/M12-72.md``), with no
    database connection held, then one write transaction that takes the source's
    ``sync_checkpoints`` lock first and writes each item (``brain.core.reconcile_write``);
 4. the listed items the guard refused for their text (``docs/work/M02-15.md`` criterion 4 c), in
@@ -37,6 +38,10 @@ last. A limit at one of them does not fail the run: every other item has been re
 again keep what they have and are counted ``kept``, and the run ends as one that met no limit. How a
 limit beside the answers of ``permissions_of`` counts is ``brain.core.reconcile_read``'s.
 
+The content store's refusal of a ``put`` ends the attempt, except for an item fetched for its lost
+content alone (``docs/work/M12-93.md``, amendment 2): it is kept, its permissions are written, and
+no other item is fetched for that. It is logged once, with the count and the error's class.
+
 Everything reconcile writes comes from the snapshot's comparison under the lock: an item a sync
 changed since is left to that sync, counted ``skipped_concurrent`` and logged once per run with
 the source id and the count only. A write that raises rolls its transaction back and the run fails
@@ -59,11 +64,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence, Set
+from dataclasses import replace
 from datetime import datetime
+from uuid import UUID
 
 from brain.core import coverage, engine_finish, engine_source, known_binding
-from brain.core.catalog import checkpoints, evidence, runs, snapshot, sources
+from brain.core.catalog import checkpoints, evidence, lost_content, runs, snapshot, sources
+from brain.core.catalog.snapshot import AssetState
 from brain.core.connector_api import Discovery, Source
 from brain.core.engine_counts import Counts, log_refused
 from brain.core.engine_env import Env, job_source
@@ -81,6 +89,14 @@ _SNAPSHOT = b"SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
 
 def _slices[T](items: Sequence[T], size: int) -> list[Sequence[T]]:
     return [items[start : start + size] for start in range(0, len(items), size)]
+
+
+def _with_lost(before: Mapping[str, AssetState], lost: Set[UUID]) -> dict[str, AssetState]:
+    """``before``, with ``content_lost`` set for the items whose asset id is in ``lost``."""
+    return {
+        ext: replace(state, content_lost=True) if state.id in lost else state
+        for ext, state in before.items()
+    }
 
 
 async def reconcile(env: Env, job: Job, *, after_run: tuple[str, ...] = ()) -> None:
@@ -157,6 +173,9 @@ async def _run(
         await conn.execute(_SNAPSHOT)
         w.seen_to, before = await snapshot.take(conn, w.source_id)
         read_before = await evidence.current_of_source(conn, w.source_id)
+        lost = await lost_content.of_source(conn, w.source_id)
+    if lost:  # off the event loop, as the comparison below
+        before = await asyncio.to_thread(_with_lost, before, lost)
     checked = await connector.discover(source)
     discovery = checked.discovery
     await _collections(env, w, discovery)
@@ -169,6 +188,17 @@ async def _run(
         units = await reader.read(order.items[start : start + size], start)
         if units:
             await _write(env, w, totals, units)
+    if reader.refusal is not None:
+        logger.warning(
+            "the content store refused a write: reconcile left items whose content is lost",
+            extra={
+                "fields": {
+                    "source_id": str(w.source_id),
+                    "count": reader.not_healed,
+                    "error": reader.refusal,
+                }
+            },
+        )
     refused = [entry for entry in checked.refused_items if entry.external_id is not None]
     if len(checked.refused_items) > len(refused):  # no id: nothing written, counted refused
         totals.add("refused", len(checked.refused_items) - len(refused))
