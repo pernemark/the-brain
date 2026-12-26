@@ -18,11 +18,13 @@ import pytest
 from mcp.server import runner
 from starlette.types import Message, Receive, Scope, Send
 
-from brain.core.body_turns import LOOK_ROUNDS
+from brain.core import body_turns
+from brain.core.http_reads import HEAD_BYTES, ReadsOnDemand
 from brain.operations import mcp_edge, mcp_server
 from brain.operations.console_body_policy import MAX_WALKED_BYTES
 from brain.operations.mcp_edge import (
     LARGE_AT_ONCE,
+    LOOK_ROUNDS,
     MAX_ENVELOPE_BYTES,
     SMALL_BODY_BYTES,
 )
@@ -45,6 +47,8 @@ pytestmark = pytest.mark.anyio
 LISTED = protocol_headers("tools/list")
 CANARY = "LEAKCANARYM1334"
 TOO_LARGE = b'{"detail":"too_large"}'
+MCP_PORT = {"http": ReadsOnDemand, "h11_max_incomplete_event_size": HEAD_BYTES}
+"""What the port of the operator MCP server is served with, but for its bound of connections."""
 
 
 @pytest.fixture(params=MODES, ids=["modern", "legacy"])
@@ -342,6 +346,67 @@ async def test_a_client_that_leaves_gives_the_turn_and_the_place_back(
         assert sdk.begun == ["a", "c"]
         await asyncio.wait([first])
         await until(lambda: edge_of(server)._large == 0)
+
+
+async def test_who_leaves_while_he_waits_gives_his_place_back_at_once(
+    db_url: str, mode: str
+) -> None:
+    """``docs/work/M13-37.md``, criterion 2: over sockets, while the one before is still at work."""
+    async with patient(db_url) as server, listening(server.app) as url:
+        sdk, edge = sdk_of(server), edge_of(server)
+        sdk.hold("a")
+        headers = [*protocol_headers("tools/list", mode=mode), *server.bearer()]
+
+        async def post(name: str) -> None:
+            async with httpx.AsyncClient(base_url=url) as http:
+                await http.post("/mcp", content=large(name, mode=mode), headers=headers)
+
+        first = asyncio.create_task(listed(server, "a", mode))
+        await until(lambda: sdk.begun == ["a"])
+        leave = [asyncio.create_task(post("leaves")) for _ in range(LARGE_AT_ONCE - 1)]
+        await until(lambda: edge._large == LARGE_AT_ONCE)
+        assert (await ask(server, large(mode=mode), mode)).status_code == 503
+        for each in leave:
+            each.cancel()
+        await until(lambda: edge._large == 1)
+        others = [asyncio.create_task(listed(server, "b", mode)) for _ in leave]
+        await until(lambda: edge._large == LARGE_AT_ONCE)
+        assert sdk.begun == ["a"]
+        sdk.gates["a"].set()
+        await asyncio.gather(first, *others)
+        assert sdk.begun == ["a", "b", "b", "b"]
+        await until(lambda: edge._large == 0)
+
+
+@pytest.mark.parametrize("protocol", [{}, MCP_PORT], ids=["uvicorn", "the MCP port"])
+@pytest.mark.parametrize("where", ["in the line", "in the turn"])
+async def test_one_that_leaves_with_a_byte_behind_its_body_is_not_parsed(
+    db_url: str, monkeypatch: pytest.MonkeyPatch, where: str, protocol: dict[str, Any], mode: str
+) -> None:
+    """The byte comes while the body waits. The server stops reading then, until it is asked again:
+    in the line after a time, which gives the place back, and in the turn at once."""
+    if where == "in the turn":
+        monkeypatch.setattr(body_turns, "AGAIN", 1e6)
+    stopped = large_support.stopped_reading(monkeypatch)
+    async with patient(db_url) as server, listening(server.app, **protocol) as url:
+        sdk, edge = sdk_of(server), edge_of(server)
+        sdk.hold("a")
+        first = asyncio.create_task(listed(server, "a", mode))
+        await until(lambda: sdk.begun == ["a"])
+        headers = [*protocol_headers("tools/list", mode=mode), *server.bearer()]
+        body = large("leaves", mode=mode)
+        clients = [
+            await large_support.connected(url, body, headers) for _ in range(LARGE_AT_ONCE - 1)
+        ]
+        await until(lambda: edge._large == LARGE_AT_ONCE)
+        await large_support.leave_with_a_byte(clients, stopped)
+        if where == "in the line":
+            await until(lambda: edge._large == 1)
+        sdk.gates["a"].set()
+        await first
+        await until(lambda: edge._large == 0)
+        await listed(server, "b", mode)
+        assert sdk.begun == ["a", "b"]
 
 
 @pytest.mark.parametrize("late", range(LOOK_ROUNDS + 3))

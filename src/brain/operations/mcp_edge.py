@@ -65,6 +65,10 @@ SMALL_BODY_BYTES: Final = 8 * 1024
 LARGE_AT_ONCE: Final = 4
 """The large bodies that are held at once, from the end of their reading to the end of the answer.
 The places left are as many as ``disable_source`` can use (``mcp_limits``)."""
+LOOK_ROUNDS: Final = 10
+"""How long a turn that has come waits for the word that its client has left, in rounds of the event
+loop. The server's word needs 5 to come through the operator app (counted): its middleware asks for
+it in a group of tasks of its own."""
 
 _log = logging.getLogger("brain.operations.mcp")
 
@@ -167,8 +171,8 @@ class Edge:
 
     async def _ask_in_turn(self, body: bytes, scope: Scope, receive: Receive, send: Send) -> None:
         try:
-            app = partial(self._ask, body)
-            await serve_in_turn(self._turns.short_turn(), app, scope, receive, send)
+            app, turn = partial(self._ask, body), self._turns.short_turn()
+            await serve_in_turn(turn, app, scope, receive, send, look=LOOK_ROUNDS)
             return
         except RateLimited:
             pass

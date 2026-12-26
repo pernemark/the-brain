@@ -80,6 +80,8 @@ metadata:
 data:
   BRAIN_DATABASE_USER: brain_console_user
   BRAIN_OPERATOR_HTTP_HOST: 0.0.0.0
+  # Without it there is no operator MCP server, and nobody listens there.
+  BRAIN_OPERATOR_MCP_HTTP_PORT: "8082"
   # `operator-mcp` is the operator MCP server's. The name alone opens nothing: that server is off until a
   # person makes its Secret and its identity (deploy/README.md, "The operator MCP server").
   BRAIN_OPERATOR_IDENTITIES: '["operator","operator-mcp"]'

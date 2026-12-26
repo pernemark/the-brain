@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import socket
 import sys
 import threading
 from collections.abc import Callable
@@ -30,7 +31,7 @@ from brain.core.git_process import ProcessRunner
 from brain.operations.app import create_operator_app
 from brain.testing import netguard
 from brain.testing.fake_connector import FakeBackend, FakeConnector
-from brain.worker import console
+from brain.worker import console, console_listeners
 
 STORE_THREAD = "operator-credential-directory"
 
@@ -173,6 +174,54 @@ def _broken_close(pipes: Pipes) -> None:
     Database.close = close  # type: ignore[method-assign]
 
 
+def _open_files() -> int:
+    return len(os.listdir("/proc/self/fd"))
+
+
+def _at_each_connection(note: Callable[[asyncio.Transport], None]) -> None:
+    """``note`` for each connection that the MCP port accepts, before anything else sees it."""
+    protocol = console_listeners._McpProtocol
+    real = protocol.connection_made
+
+    def made(self: Any, transport: asyncio.Transport) -> None:
+        note(transport)
+        real(self, transport)
+
+    protocol.connection_made = made  # type: ignore[method-assign]
+
+
+def _at_each_read(note: Callable[[Any, int], None]) -> None:
+    """``note`` with the connection and the bytes, for each read of the MCP port."""
+    protocol = console_listeners._McpProtocol
+    real = protocol.data_received
+
+    def received(self: Any, data: bytes) -> None:
+        note(self, len(data))
+        real(self, data)
+
+    protocol.data_received = received  # type: ignore[method-assign]
+
+
+def _narrow(pipes: Pipes) -> None:
+    """The kernel and the event loop keep next to nothing of an answer that nobody reads."""
+
+    def narrowed(transport: asyncio.Transport) -> None:
+        transport.get_extra_info("socket").setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1)
+        transport.set_write_buffer_limits(0)
+
+    _at_each_connection(narrowed)
+
+
+def _heads(seconds: float) -> Callable[[Pipes], None]:
+    """Another time for the head of a request at the MCP port. Its warning comes once."""
+
+    def limited(pipes: Pipes) -> None:
+        setattr(console_listeners, "HEAD_SECONDS", seconds)  # noqa: B010
+        setattr(console_listeners, "WARN_SECONDS", 3600.0)  # noqa: B010
+
+    return limited
+
+
 def _no_request(pipes: Pipes) -> None:
     """Whoever carries requests out waits for ever before it takes one."""
 
@@ -186,7 +235,10 @@ def _no_request(pipes: Pipes) -> None:
 def _more_routes(pipes: Pipes) -> None:
     """``/stuck`` ignores its cancellation; after ``/crash`` the server's loop raises, while a
     thread of the default pool hangs; ``/held`` answers once it is told to, and ``/loop`` holds the
-    event loop until then; ``/fault`` raises."""
+    event loop until then; ``/fault`` raises. ``/files`` says how many files the process has open,
+    and had at most when the MCP port accepted a connection; ``/reads`` the largest read of the MCP
+    port, and what each of its connections has read in all. ``/end`` closes a listener under the
+    running server (0 the console's, 1 the MCP port's), and ``/break`` its socket alone."""
     real = create_operator_app
     crashed = threading.Event()
     tick = uvicorn.Server.on_tick
@@ -197,6 +249,24 @@ def _more_routes(pipes: Pipes) -> None:
         return await tick(self, counter)
 
     uvicorn.Server.on_tick = on_tick  # type: ignore[method-assign]
+    started = uvicorn.Server.startup
+    servers: list[uvicorn.Server] = []
+
+    async def startup(self: uvicorn.Server, sockets: list[socket.socket] | None = None) -> None:
+        servers.append(self)
+        await started(self, sockets)
+
+    uvicorn.Server.startup = startup  # type: ignore[method-assign]
+    files = [0]
+    _at_each_connection(lambda transport: files.append(max(files.pop(), _open_files())))
+    largest = [0]
+    taken: dict[Any, int] = {}
+
+    def read(connection: Any, size: int) -> None:
+        largest.append(max(largest.pop(), size))
+        taken[connection] = taken.get(connection, 0) + size
+
+    _at_each_read(read)
 
     def create(*args: Any, **kwargs: Any) -> FastAPI:
         app = real(*args, **kwargs)
@@ -214,6 +284,22 @@ def _more_routes(pipes: Pipes) -> None:
         async def held() -> dict[str, bool]:
             await asyncio.to_thread(pipes.ask, "held")
             return {"held": True}
+
+        @app.get("/files")
+        async def opened() -> dict[str, int]:
+            return {"now": _open_files(), "most": files[0]}
+
+        @app.get("/reads")
+        async def reads() -> dict[str, Any]:
+            return {"largest": largest[0], "taken": list(taken.values())}
+
+        @app.get("/end/{number}")
+        async def end(number: int) -> None:
+            servers[0].servers[number].close()
+
+        @app.get("/break/{number}")
+        async def break_(number: int) -> None:
+            servers[0].servers[number].sockets[0].shutdown(socket.SHUT_RDWR)
 
         @app.get("/fault")
         async def fault() -> None:
@@ -240,6 +326,9 @@ FAULTS: dict[str, Callable[[Pipes], None]] = {
     "unclosed": _unclosed,
     "broken-close": _broken_close,
     "routes": _more_routes,
+    "narrow": _narrow,
+    "hasty": _heads(1.0),
+    "patient": _heads(3600.0),
     "no-request": _no_request,
 }
 
