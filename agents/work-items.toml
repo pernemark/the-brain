@@ -1542,16 +1542,6 @@ lane = "mcp"
 depends = ["M10-7"]
 title = "fix(mcp): a client that leaves keeps its place until its call has ended"
 
-# Rule (a). Before M12-99 and M12-100, in a lane of its own: it needs no race.
-[[item]]
-key = "M10-17"
-issue = 786
-lane = "permissions"
-depends = ["M10-11", "M12-95"]
-shared = ["migrations/"]
-security_critical = true
-title = "fix(permissions): an older revision only for those who could read it"
-
 # ---- M11 -------------------------------------------------------------------------------
 
 [[item]]
