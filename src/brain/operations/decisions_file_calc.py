@@ -1,5 +1,6 @@
 """The file of ``python -m brain.operations.decisions save`` (``docs/work/M12-84.md`` decision 1):
-one JSON object, sorted, so that the same state gives the same bytes. Pure.
+one JSON object, sorted, so that the same state gives the same bytes but for ``made``, which says
+from which database it was made (``docs/work/M12-97.md`` decision 1). Pure.
 
 :func:`parse` reads one that somebody else could have written: its size and its depth are bounded,
 every key and type is looked at, and anything else is :class:`NotSaved`, with nothing of the file
@@ -15,6 +16,7 @@ from collections.abc import Mapping
 from typing import Any, Final, NoReturn
 from uuid import UUID
 
+from brain.operations import decisions_origin_calc as origin_calc
 from brain.operations.decisions_calc import (
     OFF,
     ON,
@@ -91,7 +93,7 @@ def _identity(identity: SavedIdentity) -> dict[str, Any]:
 
 def text_of(decisions: Decisions) -> str:
     """The file, without the end of its last line. ASCII, and DEL is written out as well."""
-    payload = {
+    payload: dict[str, Any] = {
         "version": VERSION,
         "sources": [_source(each) for each in sorted(decisions.sources, key=lambda s: s.name)],
         "retired_collections": [
@@ -102,6 +104,8 @@ def text_of(decisions: Decisions) -> str:
             _identity(each) for each in sorted(decisions.identities, key=lambda i: i.name)
         ],
     }
+    if decisions.made is not None:
+        payload["made"] = origin_calc.table_of(decisions.made)
     text = json.dumps(payload, ensure_ascii=True, allow_nan=False, sort_keys=True, indent=1)
     text = text.replace("\x7f", "\\u007f")
     if len(text) + 1 > MAX_BYTES:
@@ -235,7 +239,9 @@ def _parsed_identity(value: Any, known: Mapping[UUID, SavedSource]) -> SavedIden
 def parse(data: bytes) -> Decisions:
     """What ``save`` wrote into ``data``, or :class:`NotSaved`."""
     keys = ("version", "sources", "retired_collections", "service_identities")
-    found = _table(_loaded(data), *keys)
+    loaded = _loaded(data)
+    says = type(loaded) is dict and "made" in loaded  # not in a file of a release before M12-97
+    found = _table(loaded, *keys, *(["made"] if says else []))
     _need(type(found["version"]) is int and found["version"] == VERSION)
     sources = [_parsed_source(each) for each in _list(found["sources"])]
     _distinct([source.name for source in sources])
@@ -248,4 +254,6 @@ def parse(data: bytes) -> Decisions:
     _need(known.keys() >= {source_id for source_id, _ in _distinct(retired)})
     identities = [_parsed_identity(each, known) for each in _list(found["service_identities"])]
     _distinct([identity.name for identity in identities])
-    return Decisions(sources, frozenset(retired), identities)
+    made = origin_calc.parsed(found["made"]) if says else None
+    _need(made is not None or not says)
+    return Decisions(sources, frozenset(retired), identities, made)
