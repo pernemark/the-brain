@@ -19,6 +19,7 @@ from mcp.server import runner
 from starlette.types import Message, Receive, Scope, Send
 
 from brain.core import body_turns
+from brain.core.http_reads import HEAD_BYTES, ReadsOnDemand
 from brain.operations import mcp_edge, mcp_server
 from brain.operations.console_body_policy import MAX_WALKED_BYTES
 from brain.operations.mcp_edge import (
@@ -46,6 +47,8 @@ pytestmark = pytest.mark.anyio
 LISTED = protocol_headers("tools/list")
 CANARY = "LEAKCANARYM1334"
 TOO_LARGE = b'{"detail":"too_large"}'
+MCP_PORT = {"http": ReadsOnDemand, "h11_max_incomplete_event_size": HEAD_BYTES}
+"""What the port of the operator MCP server is served with, but for its bound of connections."""
 
 
 @pytest.fixture(params=MODES, ids=["modern", "legacy"])
@@ -375,16 +378,17 @@ async def test_who_leaves_while_he_waits_gives_his_place_back_at_once(
         await until(lambda: edge._large == 0)
 
 
+@pytest.mark.parametrize("protocol", [{}, MCP_PORT], ids=["uvicorn", "the MCP port"])
 @pytest.mark.parametrize("where", ["in the line", "in the turn"])
 async def test_one_that_leaves_with_a_byte_behind_its_body_is_not_parsed(
-    db_url: str, monkeypatch: pytest.MonkeyPatch, where: str, mode: str
+    db_url: str, monkeypatch: pytest.MonkeyPatch, where: str, protocol: dict[str, Any], mode: str
 ) -> None:
     """The byte comes while the body waits. The server stops reading then, until it is asked again:
     in the line after a time, which gives the place back, and in the turn at once."""
     if where == "in the turn":
         monkeypatch.setattr(body_turns, "AGAIN", 1e6)
     stopped = large_support.stopped_reading(monkeypatch)
-    async with patient(db_url) as server, listening(server.app) as url:
+    async with patient(db_url) as server, listening(server.app, **protocol) as url:
         sdk, edge = sdk_of(server), edge_of(server)
         sdk.hold("a")
         first = asyncio.create_task(listed(server, "a", mode))

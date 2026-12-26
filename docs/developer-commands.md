@@ -1420,7 +1420,9 @@ well-formed token, because the list is a constant.
     request. Over that it is `413` too. An ordinary client sends a few hundred bytes there.
   - **A body of more than 2 KiB waits for its turn:** four at a time are parsed, in the order in which they came, so that small calls and
     the health routes go on beside a client that floods. The turn is over before the read API is asked, so nobody waits for another's search.
-    Who leaves while he waits is out of the line: at once, or, when he has sent a byte behind his body, as soon as the server asks again (after 0.25 seconds, then each time after twice as long). A body whose turn has not come within 10 seconds gets `503`, and nothing was asked.
+    Who leaves while he waits is out of the line: at once, or, when he has sent a byte behind his body, as soon as the server asks again
+    (after 0.25 seconds, then each time after twice as long). A body whose turn has not come within 10 seconds gets `503`, and nothing was
+    asked.
   - **What is left:** the token is not verified before the parse. So whoever opens connections faster and in greater number than the server
     can take them can keep out the calls over 2 KiB of everybody else, and slow down or stop this server altogether, the health routes
     included, until the ingress bounds the connections **and takes the whole body before it passes it on.** Both are needed: a body in many
