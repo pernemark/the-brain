@@ -19,6 +19,7 @@ from typing import Any, Final
 
 import httpx
 
+import brain.core.h11_patterns  # noqa: F401
 from brain.config import Settings
 from brain.core import fetch_transport
 from brain.search import bulk_calc

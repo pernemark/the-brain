@@ -32,6 +32,7 @@ from typing import Any, Final
 import uvicorn
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+import brain.core.h11_patterns  # noqa: F401
 from brain.core.http_reads import HEAD_BYTES, ReadsOnDemand
 
 MCP_PATH: Final = "/mcp"

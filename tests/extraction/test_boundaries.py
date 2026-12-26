@@ -67,7 +67,12 @@ IO_ALLOWED: dict[str, tuple[str, ...]] = {
     # M07-7: the read of a revision's excerpt takes a connection and a store and passes them on.
     "excerpts.py": ("psycopg", "brain.core.content_store.ContentStore"),
     # M07-4: the one module that talks to the Tika service.
-    "tika_extractor.py": ("httpx", "logging", "brain.core.library_logs.quiet_library_logs"),
+    "tika_extractor.py": (
+        "httpx",
+        "logging",
+        "brain.core.h11_patterns",
+        "brain.core.library_logs.quiet_library_logs",
+    ),
     # M07-5: the child that parses Office files, and the limits it puts on itself.
     "docling_child.py": ("os", "io", "docling", "docling_core", "PIL"),
     "docling_word.py": ("docling", "docling_core"),  # M07-11: the child's Word backend

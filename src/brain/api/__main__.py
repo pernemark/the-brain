@@ -12,6 +12,7 @@ from typing import Any
 
 import uvicorn
 
+import brain.core.h11_patterns  # noqa: F401
 from brain.api.app import create_app
 from brain.config import Settings
 from brain.core.log import configure

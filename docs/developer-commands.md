@@ -534,6 +534,17 @@ link-local IPv4 address. List exact, narrow networks only.
 The layer ignores every proxy variable (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`) and `.netrc`. Tests use
 `brain.testing.fake_fetch` (`replay_fetcher`, `ReplayTransport`, `FakeResolver`): recorded exchanges, synthetic names, no network.
 
+**Two patterns of h11 are replaced** (M12-102). h11 parses each answer that the platform fetches and each request at the
+listeners. In its version 0.16.0 one line with many blanks, in a header, a trailer or before a chunk, held the whole process for
+seconds. `brain.core.h11_patterns` puts two linear patterns that accept the same in their place, by being imported: every module
+that imports `httpx`, `httpcore`, `httpx2`, `httpcore2`, `uvicorn` or `h11` has the line
+`import brain.core.h11_patterns  # noqa: F401`, and `tests/test_architecture.py` is red without it. **If you upgrade h11,** and
+its `header_field_re` or `chunk_header_re` (`h11/_readers.py`) is another, nothing that imports the module starts, and the tests
+are red: the `RuntimeError` names the pattern. Look at both. If the new ones need no more than time in proportion to the line,
+remove the module, its imports and its rules, and keep criteria 3, 4, 6 and 7 of `docs/work/M12-102.md`; if not, write h11's new
+texts and linear ones into the module. `uv run pytest tests/core/test_h11_patterns.py -q` needs no service; it also says when h11
+has a pattern that nobody has looked at.
+
 ## Local roots
 
 `BRAIN_LOCAL_ROOTS` (M04-16) is the operator's list of local directories a connector may open: a JSON list of at most 64
