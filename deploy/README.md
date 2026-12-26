@@ -251,12 +251,12 @@ It has more steps than an upgrade, because what people have decided since the ba
 of that list (steps 5 and 7) runs with your own client, as the owner of the tables:** the image has none, and the operator pod has
 the operator's database user, which may not do all of it. The rest is done here with:
 
-- step 1, everything stopped: both `patch` lines above, then
+- step 1, everything stopped, a daily `save` of your own (step 2) too, until the last step: both `patch` lines above, then
   `kubectl scale -n brain deployment/api deployment/mcp deployment/console deployment/worker deployment/request-runner deployment/metrics --replicas=0`, and
   wait until no pod of the worker and none of the request runner is there: a purge can still be at work in it;
-- step 2, in the operator pod ("Commands a person runs"). The file holds addresses, names and principals: keep it as safely as a backup. **Make one
-  after each change of what people decide, and at least each day:** when the old database does not answer, only a file that is newer than the
-  backup shows what was lost. `$BACKUPS` is the directory of your backups:
+- step 2, in the operator pod ("Commands a person runs"), if the old database still answers. **Leave this step out once the database was restored or a
+  replica took over.** The file holds addresses, names and principals: keep it as safely as a backup. **Make one after each change of what people
+  decide, and at least each day:** the old database may not answer when you need one. `$BACKUPS` is the directory of your backups:
 
   ```bash
   umask 077
@@ -269,15 +269,18 @@ the operator's database user, which may not do all of it. The rest is done here 
 - step 4, in the operator pod: `python -m brain.operations.decisions sources-off` switches every source off **and takes every request out of the
   queue.** Without that the console, the worker and the request runner carry out by themselves what the backup still has as queued, a purge that
   was confirmed before the restore too. A request that was taken out is shown as `lost`, and nobody carries it out. **Keep what it
-  prints:** a source that it does not name was off already and stays off. Then `operator_identity disable operator-mcp`, if there is one;
-- step 5: what differs. **Take the newest file, and only if it was made after the backup,** or after the last moment that the replica has: an older one, or one
-  made with the backup, shows nothing of what was lost, so without a newer one go by your own records, and what you do not know stays off. It ends
-  with 4 when something differs, with 0 when nothing does:
+  prints:** a source that it does not name was off already. Then `operator_identity disable operator-mcp`, if there is one;
+- step 5: what differs. **Which file counts is in `docs/developer-commands.md`, step 5:** the newest one of the old database, made after the moment
+  that the database came back to and before the restore or the failover. **If in doubt, none counts: then a person looks at each source before it is
+  switched on, and what they do not know stays off.** It ends with 4 when something differs, with 0 when nothing does:
 
   ```bash
   kubectl cp -n brain "$BACKUPS/decisions-TIME.json" operator:/tmp/decisions.json
   kubectl exec -n brain operator -- python -m brain.operations.decisions compare /tmp/decisions.json
   ```
+
+  **A source may be switched on, once all is right, only when it was `on` in the file and step 4 named it. A line without `more` can be a decision
+  made in the database that came back:** give no access back because of the file alone. For what was decided after the file go by your own records.
 
   First the identities, in the operator pod, before the console starts. Look with `operator_identity show` at every name in
   `BRAIN_OPERATOR_IDENTITIES`, the console's own `operator` too: an older backup brings back one that was disabled since, and with it whoever
