@@ -12,8 +12,7 @@ SDK's parse (``docs/work/M13-34.md`` decision 5, ``docs/work/M13-37.md``): at mo
 :data:`TURNS_AT_ONCE` at a time, in the order in which they came, without a pause, so that a small
 call and the health routes go on between them. The turn is over before the read API is asked
 (``brain.core.body_turns``), so no reader waits for another's search. A client that leaves is out of
-the line at once. Whoever has waited for :data:`LONGEST_WAIT` seconds gets 503, and nothing was
-asked.
+the line. Whoever has waited for :data:`LONGEST_WAIT` seconds gets 503, and nothing was asked.
 
 The token is not verified here: a tool call passes it on to the read API, and nothing else that the
 SDK answers depends on the caller. When the read API refuses the caller, the tool notes the status

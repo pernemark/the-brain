@@ -18,6 +18,7 @@ import pytest
 from mcp.server import runner
 from starlette.types import Message, Receive, Scope, Send
 
+from brain.core import body_turns
 from brain.operations import mcp_edge, mcp_server
 from brain.operations.console_body_policy import MAX_WALKED_BYTES
 from brain.operations.mcp_edge import (
@@ -372,6 +373,36 @@ async def test_who_leaves_while_he_waits_gives_his_place_back_at_once(
         await asyncio.gather(first, *others)
         assert sdk.begun == ["a", "b", "b", "b"]
         await until(lambda: edge._large == 0)
+
+
+@pytest.mark.parametrize("where", ["in the line", "in the turn"])
+async def test_one_that_leaves_with_a_byte_behind_its_body_is_not_parsed(
+    db_url: str, monkeypatch: pytest.MonkeyPatch, where: str, mode: str
+) -> None:
+    """The byte comes while the body waits. The server stops reading then, until it is asked again:
+    in the line after a time, which gives the place back, and in the turn at once."""
+    if where == "in the turn":
+        monkeypatch.setattr(body_turns, "AGAIN", 1e6)
+    stopped = large_support.stopped_reading(monkeypatch)
+    async with patient(db_url) as server, listening(server.app) as url:
+        sdk, edge = sdk_of(server), edge_of(server)
+        sdk.hold("a")
+        first = asyncio.create_task(listed(server, "a", mode))
+        await until(lambda: sdk.begun == ["a"])
+        headers = [*protocol_headers("tools/list", mode=mode), *server.bearer()]
+        body = large("leaves", mode=mode)
+        clients = [
+            await large_support.connected(url, body, headers) for _ in range(LARGE_AT_ONCE - 1)
+        ]
+        await until(lambda: edge._large == LARGE_AT_ONCE)
+        await large_support.leave_with_a_byte(clients, stopped)
+        if where == "in the line":
+            await until(lambda: edge._large == 1)
+        sdk.gates["a"].set()
+        await first
+        await until(lambda: edge._large == 0)
+        await listed(server, "b", mode)
+        assert sdk.begun == ["a", "b"]
 
 
 @pytest.mark.parametrize("late", range(LOOK_ROUNDS + 3))

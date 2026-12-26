@@ -7,14 +7,15 @@ back whatever else the process answers. The edge of a server gives them to the S
 (:func:`serve_in_turn`), and the turn is over as soon as the body has been parsed: when the handler
 of a tool begins (:func:`body_is_parsed`), when the answer begins, or when the request ends.
 
-Only a client that is still there stands in the line: who leaves is out of it at once, and nobody
-waits for his turn. What makes the line is the edge's: :class:`Line`, or one with a pause
+Only a client that is still there stands in the line: who leaves is out of it, and nobody waits for
+his turn. What makes the line is the edge's: :class:`Line`, or one with a pause
 (``brain.operations``).
 """
 
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
 from typing import Final
@@ -24,6 +25,8 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from brain.core.asgi_edge import Gone
 
 _END: Final = "brain.core.body_turns.end"
+AGAIN: Final = 0.25
+"""The seconds after which a client that waits in the line is asked again whether it is there."""
 
 End = Callable[[], None]
 """Ends a turn before its request does."""
@@ -74,32 +77,89 @@ class Line:
             end()
 
 
-def _has_left(asked: asyncio.Future[Message]) -> bool:
-    """Not when the question failed: that says nothing about the client."""
-    return asked.done() and not asked.exception() and asked.result()["type"] == "http.disconnect"
+class _Client:
+    """The client of a request whose body has been read: whether it has left, asked ahead of the
+    app. No question is taken back before the request ends, since its answer can be on its way
+    through a middleware: the app gets the answers, in the order in which they came.
+
+    **One question is not enough.** When a byte comes behind the body the server stops reading the
+    connection, and with it the word that the client has left, until somebody asks again."""
+
+    def __init__(self, receive: Receive) -> None:
+        self._receive = receive
+        self._questions: list[asyncio.Task[None]] = []
+        self._answers: deque[Message] = deque()
+
+    def ask(self) -> asyncio.Task[None]:
+        self._questions.append(asyncio.create_task(self._question()))
+        return self._questions[-1]
+
+    async def _question(self) -> None:
+        self._answers.append(await self._receive())
+
+    def has_answered(self) -> bool:
+        """Or a question has failed, which says nothing about the client."""
+        return any(question.done() for question in self._questions)
+
+    def has_left(self) -> bool:
+        return any(answer["type"] == "http.disconnect" for answer in self._answers)
+
+    def was_cancelled(self) -> bool:
+        return any(question.cancelled() for question in self._questions)
+
+    async def receive(self) -> Message:
+        """For the app. When a question failed, whoever asks gets its error, each time."""
+        while not self._answers:
+            for question in self._questions:
+                if question.done():
+                    question.result()
+            waiting = [question for question in self._questions if not question.done()]
+            if not waiting:
+                return await self._receive()
+            await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
+        return self._answers.popleft()
+
+    async def end(self) -> None:
+        for question in self._questions:
+            question.cancel()
+        await asyncio.wait(self._questions)
+        for question in self._questions:
+            if not question.cancelled():
+                question.exception()  # read, or asyncio logs it
 
 
 async def _enter(
-    held: AsyncExitStack, turn: AbstractAsyncContextManager[End], asked: asyncio.Future[Message]
+    held: AsyncExitStack, turn: AbstractAsyncContextManager[End], client: _Client
 ) -> End:
-    """The ``turn``, for ``held`` to leave; :class:`Gone` as soon as ``asked`` says that the client
-    has left. Then the wait is cancelled, and a turn that comes at the same moment is given back by
-    whoever makes the line."""
+    """The ``turn``, for ``held`` to leave; :class:`Gone` as soon as the ``client`` is known to have
+    left. Then the wait is cancelled, and a turn that comes at the same moment is given back by
+    whoever makes the line. The client is asked at once, and again after :data:`AGAIN` seconds,
+    after twice as long and so on: a few times for the longest wait."""
+    loop = asyncio.get_running_loop()
+    timer: asyncio.TimerHandle | None = None
     waits = True
 
     def answered(_: object) -> None:
-        if waits and not asked.cancelled() and _has_left(asked):
+        if waits and client.has_left():
             line.reschedule(0)  # over now
+
+    def ask(again: float) -> None:
+        nonlocal timer
+        if not client.has_answered():
+            client.ask().add_done_callback(answered)
+            timer = loop.call_later(again, ask, 2 * again)
 
     try:
         # No limit of time: it tells the cancel of ``answered`` from one of the request itself.
         async with asyncio.timeout(None) as line:
-            asked.add_done_callback(answered)
+            ask(AGAIN)
             return await held.enter_async_context(turn)
     except TimeoutError:
         raise Gone from None
     finally:
         waits = False
+        if timer is not None:
+            timer.cancel()
 
 
 @asynccontextmanager
@@ -110,39 +170,26 @@ async def in_turn(
     to use for the rest of the request in place of the given one. :class:`Gone` when the client has
     left before the turn, or by then.
 
-    The client is asked when its body joins the line. When the turn has come and there is no answer
-    yet, it gets ``look`` rounds of the event loop at most: as many as the server's word needs
-    through the middleware of the app.
-
-    The question is never taken back before the request ends, since its answer can be on its way
-    through a middleware: whoever asks first gets it. When it failed, whoever asks gets that error,
-    each time; else the given ``receive`` is asked from the second time on."""
-    asked = asyncio.ensure_future(receive())
-    first = [asked]
-
-    async def after() -> Message:
-        if first:
-            message = await asyncio.shield(asked)  # who asks may be cancelled and ask again
-            if first:
-                first.clear()
-                return message
-        return await receive()
-
+    The client is asked when its body joins the line, and while it waits there. With a ``look`` it
+    is asked once more when the turn has come, and has so many rounds of the event loop at most for
+    its answer: as many as the server's word needs through the middleware of the app."""
+    client = _Client(receive)
     try:
         async with AsyncExitStack() as held:
-            end = await _enter(held, turn, asked)
+            end = await _enter(held, turn, client)
+            if look and not client.has_answered():
+                client.ask()
             for _ in range(look):
-                if asked.done():
+                if client.has_answered():
                     break
                 await asyncio.sleep(0)
-            if _has_left(asked):
+            if client.was_cancelled():
+                raise asyncio.CancelledError  # by whoever ends the server's side of the request
+            if client.has_left():
                 raise Gone
-            yield end, after
+            yield end, client.receive
     finally:
-        asked.cancel()
-        await asyncio.wait([asked])
-        if not asked.cancelled():
-            asked.exception()  # read, or asyncio logs it
+        await client.end()
 
 
 async def serve_in_turn(

@@ -312,6 +312,23 @@ async def test_a_client_that_leaves_while_it_waits_is_out_of_the_line(mcp: Mcp, 
     await every_turn_is_back(mcp)
 
 
+async def test_one_that_leaves_with_a_byte_behind_its_body_is_out_of_the_line(
+    mcp: Mcp, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    """The byte comes while the body waits. The server stops reading then, until it is asked
+    again."""
+    stopped = large_support.stopped_reading(monkeypatch)
+    headers = [*protocol_headers("tools/list", mode=mode), *GOOD]
+    body = large_support.large(SMALL_BODY_BYTES + 1, "leaves", mode)
+    async with listening(mcp.app) as url, all_are_held(mcp) as sdk:
+        clients = [await large_support.connected(url, body, headers) for _ in range(20)]
+        await until(lambda: waiting(mcp) == len(clients))
+        await large_support.leave_with_a_byte(clients, stopped)
+        await until(lambda: waiting(mcp) == 0)
+        assert "".join(sdk.begun) == FOUR
+    await every_turn_is_back(mcp)
+
+
 @pytest.mark.parametrize("late", range(13))
 async def test_the_question_whether_the_client_is_there_loses_nothing(mcp: Mcp, late: int) -> None:
     """No look when the turn has come: only a word that is there by then is heard."""

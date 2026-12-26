@@ -27,6 +27,8 @@ LONGEST: Final = 10.0
 HEARD: Final = 14
 """Rounds of the event loop after which the word that a client has left has come through every layer
 of these tests, and the line has acted on it."""
+ASKED: Final = 7
+"""Questions to a client that are open at the same time: six in 10 seconds, and one of the look."""
 LEFT: Final = "http.disconnect"
 
 
@@ -62,7 +64,7 @@ class Client:
     said: list[Message] = field(default_factory=list)
     heard: list[Message] = field(default_factory=list)
     left: int | None = None
-    asked: bool = False
+    asked: int = 0
 
     def say(self, kind: str) -> None:
         told = {"type": kind, "number": len(self.said)}
@@ -72,12 +74,12 @@ class Client:
             self.left = self.clock.rounds
 
     async def _receive(self) -> Message:
-        assert not self.asked, "asked twice at a time"
-        self.asked = True
+        self.asked += 1
+        assert self.asked <= ASKED
         try:
             return await self.says.get()
         finally:
-            self.asked = False
+            self.asked -= 1
 
     def receive(self) -> Receive:
         """Through middlewares that each ask in a task of their own. A message that is on its way
@@ -224,6 +226,83 @@ def in_an_order(seed: int, edge: str) -> None:
             turns = Turns(LONGEST, loop.time)
             order = Order(seed, clock, turns.short_turn, 1, LOOK_ROUNDS)
         runner.run(order.run(30))
+
+
+class StopsReading:
+    """A server that reads a connection on only when it is asked again, once a byte has come behind
+    the body. So does uvicorn."""
+
+    def __init__(self, clock: Clock) -> None:
+        self.clock = clock
+        self.asked: list[float] = []
+        self.reads = True
+        self.left = False
+        self.told = asyncio.Event()
+
+    async def receive(self) -> Message:
+        self.asked.append(self.clock.now - 1000)
+        self.reads = True
+        self.look()
+        await self.told.wait()
+        return {"type": LEFT}
+
+    def look(self) -> None:
+        if self.reads and self.left:
+            self.told.set()
+
+
+@pytest.mark.parametrize(("leaves", "heard"), [(0.1, 0.25), (0.3, 0.75), (5.0, 7.75), (8.0, 10.0)])
+def test_a_client_that_waits_is_asked_again(leaves: float, heard: float) -> None:
+    """It leaves with a byte behind its body, and is out of the line before a turn comes free."""
+
+    async def app(scope: Scope, receive: Receive, send: Send) -> None:
+        raise AssertionError
+
+    async def send(_: Message) -> None: ...
+
+    async def order(clock: Clock) -> list[float]:
+        line, client = Line(LONGEST, 1), StopsReading(clock)
+        async with line.turn():
+            waits = asyncio.create_task(
+                serve_in_turn(line.turn(), app, {}, client.receive, send, look=0)
+            )
+            await asyncio.sleep(leaves)
+            client.reads, client.left = False, True
+            await asyncio.wait([waits])
+            assert type(waits.exception()) is (Gone if heard < LONGEST else NoTurn)
+            assert clock.now - 1000 == pytest.approx(heard)
+        return client.asked
+
+    with asyncio.Runner(loop_factory=Loop) as runner:
+        loop: Any = runner.get_loop()
+        asked = runner.run(order(loop.clock))
+    assert asked == pytest.approx([at for at in (0, 0.25, 0.75, 1.75, 3.75, 7.75) if at <= heard])
+
+
+@pytest.mark.parametrize("look", [0, LOOK_ROUNDS], ids=["readers", "operators"])
+def test_the_look_asks_again(look: int) -> None:
+    """The byte and the end came since the last question, and now the turn comes."""
+    begun: list[int] = []
+
+    async def app(scope: Scope, receive: Receive, send: Send) -> None:
+        begun.append(1)
+
+    async def send(_: Message) -> None: ...
+
+    async def order(clock: Clock) -> None:
+        line, client = Line(LONGEST, 1), StopsReading(clock)
+        async with line.turn():
+            waits = asyncio.create_task(
+                serve_in_turn(line.turn(), app, {}, client.receive, send, look=look)
+            )
+            await asyncio.sleep(0.1)
+            client.reads, client.left = False, True
+        await asyncio.wait([waits])
+        assert (type(waits.exception()) is Gone, len(begun)) == ((True, 0) if look else (False, 1))
+
+    with asyncio.Runner(loop_factory=Loop) as runner:
+        loop: Any = runner.get_loop()
+        runner.run(order(loop.clock))
 
 
 @pytest.mark.parametrize("edge", ["readers", "operators"])

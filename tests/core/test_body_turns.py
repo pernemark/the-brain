@@ -321,9 +321,9 @@ def test_only_the_first_call_does_anything() -> None:
 
 
 @asynccontextmanager
-async def still_there(receive: Receive) -> AsyncIterator[Receive]:
+async def still_there(receive: Receive, look: int = LOOK) -> AsyncIterator[Receive]:
     """In a line where nobody waits: the look alone."""
-    async with in_turn(Line(FOR_EVER, 1).turn(), receive, LOOK) as (_, after):
+    async with in_turn(Line(FOR_EVER, 1).turn(), receive, look) as (_, after):
         yield after
 
 
@@ -382,7 +382,7 @@ async def test_the_client_is_asked_once_at_a_time_and_a_question_can_be_given_up
         finally:
             asking.clear()
 
-    async with asyncio.timeout(20), still_there(receive) as after:
+    async with asyncio.timeout(20), still_there(receive, 0) as after:
         given_up, first, second = (asyncio.create_task(collect(after)) for _ in range(3))
         await asyncio.sleep(0)
         given_up.cancel()
