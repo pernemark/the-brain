@@ -19,14 +19,17 @@
 ``unconfirmed(state, item)`` is the second rule (``docs/work/M12-22.md`` decision 2 and
 ``docs/work/M12-26.md`` decision 1). An item that ``needs_ingest`` leaves alone, so a live asset at
 its listed revision, is still **checked again**, that is fetched, when it is listed ``available``
-and either:
+and one of these holds:
 
 * its current revision is ``denied``: the source may answer now. While it does not, every reconcile
-  asks again; or
+  asks again;
 * its current revision is ``fetched`` and its coverage says that this content is not confirmed:
   ``stale`` (the source reported a newer revision and gave the stored one) or ``failed`` (a rename,
   say, whose fetch failed). Coverage ``denied`` or ``skipped`` over a ``fetched`` revision is not
-  taken: that content is held and served.
+  taken: that content is held and served; or
+* its current revision is ``fetched`` and the platform no longer has the content (``content_lost``,
+  ``docs/work/M12-93.md``). Storing what the fetch brings puts it back, whatever its coverage. While
+  the source does not give it, every reconcile asks again.
 
 What the fetch gives is written only when it brings content that confirms or replaces what is stored
 (``brain.core.reconcile_write``).
@@ -37,6 +40,7 @@ a key is a no-op, and a later run's keys are new.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from uuid import UUID
 
 from brain.core.catalog.snapshot import AssetState
@@ -65,14 +69,23 @@ def needs_ingest(state: AssetState | None, item: DiscoveredItem) -> bool:
 
 
 def unconfirmed(state: AssetState | None, item: DiscoveredItem) -> bool:
-    """Whether to fetch an item only because its current revision was denied, or because its
-    coverage says its content is not confirmed."""
+    """Whether to fetch an item only because its current revision was denied, its coverage says its
+    content is not confirmed, or its stored content is lost."""
     if state is None or item.status != "available" or needs_ingest(state, item):
         return False
     # so it is live, and listed at its current revision
     if state.revision_status == "denied":
         return True
-    return state.revision_status == "fetched" and state.coverage in (STALE, COVERAGE_FAILED)
+    if state.revision_status != "fetched":
+        return False
+    return state.coverage in (STALE, COVERAGE_FAILED) or state.content_lost
+
+
+def only_lost(state: AssetState | None, item: DiscoveredItem) -> bool:
+    """Whether the item is fetched for nothing but its lost content."""
+    if state is None or not state.content_lost or not unconfirmed(state, item):
+        return False
+    return not unconfirmed(replace(state, content_lost=False), item)
 
 
 def needs_fetch(state: AssetState | None, item: DiscoveredItem) -> bool:
