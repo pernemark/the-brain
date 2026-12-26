@@ -172,7 +172,7 @@ GOLDEN = (
     '"captured_at":"2026-01-02T03:04:05.678901Z","anchor":"lines=10-24"},"warnings":[],'
     '"content":"line \\"x\\"\u2028 å"},'
     '{"asset":"00000000-0000-0000-0000-000000000102","source":"00000000-0000-4000-8000-0000000000a0",'
-    '"path":"docs/item-2.md","title":null,"citation":{"link":"https://example.test/rev-2",'
+    '"path":"docs/item-2.md","title":null,"citation":{"link":"https://example.test/item-2",'
     '"revision":"v2","revision_id":"00000000-0000-4000-8000-0000000000b2",'
     '"captured_at":"2026-01-02T03:04:05.678901Z","anchor":null},"warnings":["stale","inferred"],'
     '"content":null}],"more":true}'

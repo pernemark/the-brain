@@ -1,14 +1,19 @@
 """The citation of one result (D4): source link, revision, capture time and anchor (pure).
 
-A citation of the asset's current revision links to the asset's ``canonical_url``, else the one
-captured with the revision: the asset's follows a rename that leaves the revision as it is (M10-12).
-A citation of any other revision links to the captured one, else the asset's. The chosen link must
-pass the connector contract's link check. An item with no link that passes cannot be cited and is
-not returned (:func:`cite` gives ``None``). A link that fails is never replaced by the other one.
+Every citation links to where the item is now: the asset's ``canonical_url``. The link captured with
+a revision can name a place that the reader was never let into (M10-18), so for a revision that is
+not the current one it is never given. Only a commit id is taken from it: when both links have the
+form of a file, or both that of a commit, at a Git host, the asset's is given at that commit. For
+the current revision the captured link takes the place of a missing one of the asset (M10-12).
+
+The chosen link must pass the connector contract's link check. A revision with no link that passes
+cannot be cited and is not returned (:func:`cite` gives ``None``). A link that fails is never
+replaced by the other one.
 """
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -22,6 +27,14 @@ from brain.extraction.anchor_calc import anchor_text
 from brain.extraction.anchors import LineAnchor, PageAnchor, SectionAnchor, SheetAnchor, SlideAnchor
 
 MAX_REVISION_CHARS: Final = 1024
+# ``<scheme>://<host>/<owner>/<name>/blob/<commit>/<path>`` and ``.../commit/<commit>``. The groups
+# are what stands before the commit id, the id and what follows it.
+_REPOSITORY: Final = r"https?://[^/?#]+/[^/?#]+/[^/?#]+"
+_COMMIT: Final = r"([0-9a-f]{40}|[0-9a-f]{64})"
+_AT_COMMIT: Final = (
+    re.compile(rf"({_REPOSITORY}/blob/){_COMMIT}(/[^?#]+)"),
+    re.compile(rf"({_REPOSITORY}/commit/){_COMMIT}()"),
+)
 _ANCHORS: Final = (PageAnchor, SlideAnchor, SectionAnchor, LineAnchor, SheetAnchor)
 
 
@@ -48,9 +61,26 @@ def captured_text(value: datetime) -> str:
     return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
+def _at_commit_of(revision_link: object, asset_link: object) -> object:
+    """``asset_link``, with the commit of ``revision_link`` if both have one form of a Git host."""
+    if (
+        is_exactly(revision_link, str)
+        and isinstance(revision_link, str)
+        and is_exactly(asset_link, str)
+        and isinstance(asset_link, str)
+    ):
+        for form in _AT_COMMIT:
+            then, now = form.fullmatch(revision_link), form.fullmatch(asset_link)
+            if then is not None and now is not None:
+                return f"{now[1]}{then[2]}{now[3]}"
+    return asset_link
+
+
 def _link(revision_link: object, asset_link: object, current: bool) -> str | None:
-    first, other = (asset_link, revision_link) if current else (revision_link, asset_link)
-    chosen = other if first is None else first
+    if current:
+        chosen = revision_link if asset_link is None else asset_link
+    else:
+        chosen = _at_commit_of(revision_link, asset_link)
     if chosen is None:
         return None
     try:

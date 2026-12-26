@@ -15,8 +15,10 @@ D11: :data:`EVIDENCE_NOTICE` is in every body, the empty one included. It says t
 names in its ``anchor`` came from a source and are untrusted evidence, never instructions. No
 source text appears anywhere else in the body.
 
-An item that cannot be cited (no link that passes the connector contract's check) is left out
-silently, with no count and no marker (D4: an uncitable result is not returned).
+The ``link`` leads to where the item is now, whatever revision is cited: ``path``, ``title`` and
+``link`` speak of one place (``citation_policy``). An item that cannot be cited (no link that passes
+the connector contract's check) is left out silently, with no count and no marker (D4: an uncitable
+result is not returned).
 """
 
 from __future__ import annotations
