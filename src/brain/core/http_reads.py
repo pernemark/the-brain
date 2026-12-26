@@ -26,6 +26,8 @@ from typing import Any, Final
 
 from uvicorn.protocols.http.h11_impl import H11Protocol
 
+import brain.core.h11_patterns  # noqa: F401
+
 READ_BYTES: Final = 2 * 1024
 HEAD_BYTES: Final = 16 * 1024
 HEAD_LINES: Final = 100

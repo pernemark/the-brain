@@ -147,6 +147,7 @@ ignore = [
   # Two files that `page` runs (M13-21).
   "tests/worker/test_request_process.py",
   "tests/worker/test_request_steps.py",
+  "tests/worker/test_h11_patterns_listeners.py",  # `conn` runs it (M12-102)
   "tests/connectors/github/test_access_cycles.py",
   "tests/connectors/github/test_change_cycles.py",
   "tests/connectors/github/test_gone_cycles.py",
@@ -187,6 +188,7 @@ paths = [
   # A store that refuses writes (M12-95): `core`, where they would land, had no room.
   "tests/core/test_store_refuses.py",
   "tests/core/test_reconcile_refused.py",
+  "tests/worker/test_h11_patterns_listeners.py",  # `github` had no room (M12-102); about 7 s
 ]
 ignore = [
   # Three SMB files that `office` runs (M12-43).
@@ -354,6 +356,7 @@ ignore = [
   "tests/core/test_ingest_refused.py",
   "tests/core/test_refused_trigger.py",
   "tests/core/test_real_store_refuses.py",
+  "tests/core/test_h11_patterns.py",  # `pgfree` runs it (M12-102)
 ]
 
 # Files that other shards had no room for: SMB files of `conn`, a web file, two search files and
@@ -592,6 +595,9 @@ slug = "pgfree"
 job = "free"
 paths = [
   "tests/console",  # from `page`
+  # h11's patterns (M12-102), about 25 s: `core`, where they would land, had no room. Its limits are
+  # of its own thread's processor time, many times over what is needed, so a neighbour is no matter.
+  "tests/core/test_h11_patterns.py",
 ]
 ignore = [
   "tests/console/test_review_dialog.py",  # `conn` runs it (M13-19)
