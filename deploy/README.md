@@ -247,27 +247,42 @@ and switches them on without a word.
 ## After a restore of the database
 
 It has more steps than an upgrade, because what people have decided since the backup is lost with it. They are in
-`docs/developer-commands.md`, "After a restore", in the order in which they have to be done; do not leave one out. **`pg_dump` and every SQL
-of that list (steps 2, 3, 4, 5 and 7) run with your own client, as the owner of the tables:** the image has neither, and the operator pod has
+`docs/developer-commands.md`, "After a restore", in the order in which they have to be done; do not leave one out. **The SQL
+of that list (steps 5 and 7) runs with your own client, as the owner of the tables:** the image has none, and the operator pod has
 the operator's database user, which may not do all of it. The rest is done here with:
 
-- step 1, everything stopped: both `patch` lines above, then
+- step 1, everything stopped, a daily `save` of your own (step 2) too, until the last step: both `patch` lines above, then
   `kubectl scale -n brain deployment/api deployment/mcp deployment/console deployment/worker deployment/request-runner deployment/metrics --replicas=0`, and
   wait until no pod of the worker and none of the request runner is there: a purge can still be at work in it;
+- step 2, in the operator pod ("Commands a person runs"), if the old database still answers. **Leave this step out once the database was restored or a
+  replica took over.** The file holds addresses, names and principals: keep it as safely as a backup. **Make one after each change of what people
+  decide, and at least each day:** the old database may not answer when you need one. `$BACKUPS` is the directory of your backups:
+
+  ```bash
+  umask 077
+  kubectl exec -n brain operator -- python -m brain.operations.decisions save > "$BACKUPS/decisions-$(date -u +%Y%m%dT%H%M%SZ).json"
+  ```
+
 - step 3, the migrations and the rights of the database's roles: delete the job `migrate`, then the phases `setup` and `migrate` as above, which
   apply both. `database_roles check` runs in a pod made from that job ("Commands a person runs"). **Not the phase `processes`:** it starts the
   API and the MCP server with the others;
-- step 4, **every source is switched off** by the SQL statement of that step, **and every request is taken out of the queue.** Without the
-  second the console, the worker and the request runner carry out by themselves what the backup still has as queued, a purge that was confirmed
-  before the restore too:
+- step 4, in the operator pod: `python -m brain.operations.decisions sources-off` switches every source off **and takes every request out of the
+  queue.** Without that the console, the worker and the request runner carry out by themselves what the backup still has as queued, a purge that
+  was confirmed before the restore too. A request that was taken out is shown as `lost`, and nobody carries it out. **Keep what it
+  prints:** a source that it does not name was off already. Then `operator_identity disable operator-mcp`, if there is one;
+- step 5: what differs. **Which file counts is in `docs/developer-commands.md`, step 5:** the newest one of the old database, made after the moment
+  that the database came back to and before the restore or the failover. **If in doubt, none counts: then a person looks at each source before it is
+  switched on, and what they do not know stays off.** It ends with 4 when something differs, with 0 when nothing does:
 
-  ```sql
-  UPDATE operator_requests SET state = 'running', started_at = now(), lease_until = now() WHERE state = 'queued';
+  ```bash
+  kubectl cp -n brain "$BACKUPS/decisions-TIME.json" operator:/tmp/decisions.json
+  kubectl exec -n brain operator -- python -m brain.operations.decisions compare /tmp/decisions.json
   ```
 
-  A request that was taken out is shown as `lost`, and nobody carries it out. Then `operator_identity disable operator-mcp`, if there is one,
-  in the operator pod;
-- step 5: first the identities, in the operator pod, before the console starts. Look with `operator_identity show` at every name in
+  **A source may be switched on, once all is right, only when it was `on` in the file and step 4 named it. A line without `more` can be a decision
+  made in the database that came back:** give no access back because of the file alone. For what was decided after the file go by your own records.
+
+  First the identities, in the operator pod, before the console starts. Look with `operator_identity show` at every name in
   `BRAIN_OPERATOR_IDENTITIES`, the console's own `operator` too: an older backup brings back one that was disabled since, and with it whoever
   had its token. Disable it again; `operator-mcp` stays disabled. Then `kubectl scale -n brain deployment/console --replicas=1`, and every
   source is put right in the console before it is switched on;
@@ -371,6 +386,7 @@ Every entry point of the image:
 | `python -m brain.worker.onboard` | operator pod |
 | `python -m brain.operations.onboard` | no command; it ends with 2 and names `python -m brain.worker.onboard` |
 | `python -m brain.operations.retire` | operator pod |
+| `python -m brain.operations.decisions` | operator pod ("After a restore of the database") |
 | `python -m brain.operations.gaps` | operator pod |
 | `python -m brain.worker.reindex` | operator pod |
 | `python -m brain.worker.rebuild_index` | operator pod |
@@ -542,8 +558,14 @@ kubectl scale -n brain deployment/request-runner --replicas=0
 kubectl wait -n brain --for=delete pod -l app.kubernetes.io/component=request-runner --timeout=2m
 ```
 
-Then take every request out of the queue, those that wait for the worker too: the statement of "After a restore of the database", as the owner of
-the tables. Only then:
+Then take every request out of the queue, those that wait for the worker too, with your own client as the owner of the tables. They are shown as
+`lost`, and nobody carries them out:
+
+```sql
+UPDATE operator_requests SET state = 'running', started_at = now(), lease_until = now() WHERE state = 'queued';
+```
+
+Only then:
 
 ```bash
 kubectl scale -n brain deployment/request-runner --replicas=1

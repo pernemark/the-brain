@@ -152,11 +152,11 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
     },
     "service_identity_principals": {
         **dict.fromkeys((API, CONSOLE, METRICS), _read("name", "principal")),
-        OPERATOR: _read("name"),  # counted
+        OPERATOR: _read("name", "principal"),
     },
     "service_identity_sources": {
         **dict.fromkeys((API, CONSOLE, METRICS), _read("name", "source_id")),
-        OPERATOR: _read("name"),  # counted
+        OPERATOR: _read("name", "source_id"),
     },
     "source_secret_bindings": {
         WORKER: _on(SELECT),

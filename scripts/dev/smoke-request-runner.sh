@@ -25,7 +25,7 @@ runner="$(docker compose ps -q request-runner)"
 [ -n "$runner" ] || die "nothing was changed: the request runner is not running"
 queued="$(sql "SELECT count(*) FROM operator_requests WHERE state = 'queued'")"
 [ "$queued" = 0 ] || die "nothing was changed: $queued requests of somebody are in the queue"
-statement="$(sed -n '/^## After a restore$/,/^## /{ s/^ *\(UPDATE operator_requests .*;\)$/\1/p; }' docs/developer-commands.md)"
+statement="$(sed -n 's/^ *\(UPDATE operator_requests .*;\)$/\1/p' docs/developer-commands.md)"
 [ "$(grep -c . <<<"$statement")" = 1 ] || die "nothing was changed: the guide has not one statement that empties the queue"
 
 trap 'docker compose start request-runner >/dev/null 2>&1 || echo "could not start the request runner" >&2' EXIT

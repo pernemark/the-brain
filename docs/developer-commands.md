@@ -2420,8 +2420,14 @@ docker compose stop request-runner
 
 A `docker compose up` starts it again as well, so do not run one before the queue is empty.
 
-Then take every request out of the queue, those that wait for the worker too: the statement in step 4 of "After a restore" below, as the owner of
-the tables. They are shown as `lost`, and nobody takes them. Only then:
+Then take every request out of the queue, those that wait for the worker too, as the owner of the tables. They are shown as `lost`, and nobody
+takes them; who still wants one asks for it again.
+
+```sql
+UPDATE operator_requests SET state = 'running', started_at = now(), lease_until = now() WHERE state = 'queued';
+```
+
+Only then:
 
 ```bash
 docker compose start request-runner
@@ -2439,48 +2445,58 @@ lost:** settings of sources and what they exclude, sources switched off or remov
 identities switched off or cut. Nothing reports that, and a reconcile does not mend it: it reads by the old settings. So readers stay out
 and every source is off until a person has looked at it. Whoever stops halfway has shown nothing.
 
-1. **Stop everything that uses the database:** the API, the MCP server, the console, the worker, the request runner, the schedules; no purge,
-   `content_check` or `rebuild_index`. Before a restore wait until the process of every worker has **ended**: a reconcile that goes on over it can show
-   a deleted item again. After a failover end them at once (a second signal, or a kill).
-2. **If the old database still answers, keep what people decided,** to compare with. The file holds addresses, names
-   and principals and should hold no credential; keep it as safely as a backup. `$DATABASE` is the address of the database, for example
-   `postgresql://OWNER@HOST/brain`. This and all SQL below run as the **owner of the tables**: the roles of the processes may not read it
-   all.
+1. **Stop everything that uses the database:** the API, the MCP server, the console, the worker, the request runner, the schedules, your daily `save`
+   (step 2) until the last step; no purge, `content_check` or `rebuild_index`. Before a restore wait until the process of every worker has **ended**:
+   a reconcile that goes on over it can show a deleted item again. After a failover end them at once (a second signal, or a kill).
+2. **If the old database still answers, save what people decided,** to compare with. **Leave this step out once the database was restored or a replica
+   took over:** what answers then is the one that came back, or an old server that already follows it. `$BACKUPS` is where your backups are, outside
+   the checkout:
 
    ```bash
-   umask 077; set -o pipefail
-   pg_dump --data-only -t sources -t source_secret_bindings -t collections -t service_identities \
-     -t service_identity_principals -t service_identity_sources "$DATABASE" \
-     | grep -Ev '^\\(un)?restrict ' | sort > decisions-before.txt
+   umask 077
+   BRAIN_UID=$(id -u) docker compose run --rm --no-deps -T operator-identity python -m brain.operations.decisions save > "$BACKUPS/decisions-$(date -u +%Y%m%dT%H%M%SZ).json"
    ```
 
-   Go on only when it ended without an error and the file is not empty: step 3 can overwrite the database that it came from.
+   Go on only when it ended with 0: step 3 can overwrite the database that it came from. **Keep the file as safely as a backup:** it holds addresses,
+   names and principals, and a secret in the settings that is not the value of a key such as `password`. **Make one after each change of what people
+   decide, and at least each day:** the old database may not answer when you need one.
 3. **Restore the database and the directory of entered credentials together** ("Entered source credentials"). Then, after a failover too:
    - `python -m brain.core.migrate upgrade`, then, if you use the roles, `python -m brain.operations.database_roles apply` and
      `check` ("Database roles"). A copy of the whole server (a volume, a base backup, a replica) also has the logins and passwords of its
      day, and perhaps its `pg_hba.conf`: set the passwords again and look at the logins.
    - If the bucket is older or newer than the database: `python -m brain.core.content_check --dry-run` ("Checking the bucket").
-   - The command of step 2 again, into `decisions-after.txt`; `diff` shows what was lost. The names of the columns are in the `COPY` lines
-     of the file. A source that differs in `updated_at` alone needs nothing.
-4. **Switch every source off,** before any process starts: `UPDATE sources SET enabled = false, updated_at = now();`. No reader
-   sees an item of a source that is off, and the worker does not read it. The same for `operator-mcp`, if there is one:
-   `operator_identity disable operator-mcp`. **And take every request out of the queue** that a client or a person had asked for: the
-   console, the worker and the request runner carry out by themselves what the backup still has as queued, in the first 24 hours after it.
-   **A purge that was confirmed before the restore is among it:** it would run against a database and a bucket that nobody has compared yet.
+4. **Switch every source off,** before any process starts: `python -m brain.operations.decisions sources-off`, run as in step 2. **Keep what it
+   prints:** a source that it does not name was off already. No reader sees an item of a source that is off. **It also takes every request out of the
+   queue** that a client or a person had asked for and the processes would carry out by themselves, **a purge that was confirmed before the restore
+   too.** They are shown as `lost` then; who still wants one asks for it again. When a process still holds a row it ends with 1 after 30 seconds and
+   has changed nothing: stop that process, and run this step again. A sync that goes on does **not** hold it up. Then
+   `operator_identity disable operator-mcp`, if there is one. (A whole dump restores the requests. One of the data alone,
+   into a schema that is there, is refused by their table, unless the triggers are off.)
+5. **Put right what `compare` shows,** first what gives more access now than before. **Which file counts** (all times in UTC, as in its name):
+   - one of the **old** database: made **before the restore or the failover.** For a failover that nobody started, the platform of the database has
+     the time;
+   - and **after the moment that the database came back to:** that of the backup or of the recovery; of a replica, asked on it before it is
+     restarted, `SELECT pg_last_xact_replay_timestamp() AT TIME ZONE 'UTC';`;
+   - of these the newest.
 
-   ```sql
-   UPDATE operator_requests SET state = 'running', started_at = now(), lease_until = now() WHERE state = 'queued';
+   Any other one hides what was lost, and nothing in it says so. **If in doubt, no file counts: then a person looks at each source before it is
+   switched on, and what they do not know stays off.**
+
+   ```bash
+   BRAIN_UID=$(id -u) docker compose run --rm --no-deps -v "$BACKUPS/decisions-TIME.json:/decisions.json:ro" operator-identity \
+     python -m brain.operations.decisions compare /decisions.json
    ```
 
-   They are shown as `lost` then, and nobody takes them; who still wants one asks for it again. (A whole dump restores the requests. One
-   of the data alone, into a schema that is there, is refused by their table, unless the triggers are off.)
-5. **Put right what `diff` shows.** Without the first file go by your own records, and **what you do not know stays off.**
+   It ends with 4 with a difference, else with 0. **A source may be switched on, once all is right, only when it was `on` in the file and step 4 named
+   it:** one that step 4 did not name was off in the database that came back, where somebody may have switched it off since. **A line without `more`
+   can be a decision made there too:** give no access back because of the file alone. Settings that are `unreadable`, or have a value `that is not
+   shown`, you compare yourself. Run it again at the end: such a value may show only then. For what was decided after the file go by your own records.
    - **First every service identity, before the console starts:** the console's own `operator`, which whoever has a token that was lost
-     could use at once, and those that read content. No command lists them (`SELECT * FROM service_identities;` and the two other tables).
+     could use at once, and those that read content (`decisions save` lists them all).
      Look with `operator_identity show` at each name in `BRAIN_OPERATOR_IDENTITIES`: an older backup brings back one that was disabled since.
      `operator-mcp` stays disabled in any case, and comes last.
      `operator_identity disable NAME` for each that was switched off, or had sources or principals taken away. To take those away again,
-     and to switch such an identity on after that, there is only SQL.
+     and to switch such an identity on after that, there is only SQL, as the **owner of the tables** (step 7 too).
    - **Then start the console.** For every source, in this order:
      - whether it was removed: remove it again, and nothing else is to be done for it;
      - the settings: scope, exclude rules, what counts as public, addresses. **No connection test and no `dry-run` before they are right:**
@@ -2518,7 +2534,7 @@ freshness window (`BRAIN_PERMISSION_FRESHNESS_SECONDS`, a day by default, or tha
 collection of the source was retired since.
 
 **Not about access:** what was purged since is back, and its retention begins anew. Sources added since are gone, but not their entered
-credentials: replace those at their source. Commands in place of `pg_dump` and SQL are planned as M12-84 and M12-85.
+credentials: replace those at their source. Commands in place of the SQL on service identities are planned as M12-85.
 
 ## Finding gaps
 

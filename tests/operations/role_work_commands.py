@@ -21,7 +21,7 @@ from brain.core import connector_api, content_check, operator_requests
 from brain.core.connector_api import Source
 from brain.core.content_store import object_key
 from brain.core.s3_content_store import S3ContentStore
-from brain.operations import gaps, operator_identity, purge, retire
+from brain.operations import decisions, gaps, operator_identity, purge, retire
 from brain.operations.database_grants_policy import Role
 from brain.testing import services
 from brain.testing.fake_connector import FakeBackend
@@ -172,6 +172,7 @@ async def operator_work(place: Place) -> AsyncIterator[Work]:
         await command(identity, "disable", "operator")
         await command(identity, "enable", "operator")
         await command(identity, "show", "operator")
+        await command(decisions.main, "save")
         for step in ("retire", "show", "reinstate"):
             await command(retire.main, step, name, external)
         await command(retire.main, "list", name)

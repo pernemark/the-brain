@@ -370,6 +370,30 @@ async def test_a_locked_state_needs_a_transaction_and_reads_after_the_lock(
         assert await waits == si.IdentityState(True, 1, 0)
 
 
+async def test_every_gives_all_that_is_stored_of_each_one(aconn: AConn) -> None:
+    """``docs/work/M12-84.md``: one that is disabled too, and a principal that ``load`` refuses."""
+    names = [fresh_name() for _ in range(3)]
+    source = await sources.upsert(aconn, name=fresh_name(), connector_type="fake")
+    for name in names:
+        await si.upsert(aconn, name, enabled=name != names[1])
+    await si.set_principals(aconn, names[1], ["fake:group/a", "fake:group/b"])
+    await si.set_sources(aconn, names[1], [source.id])
+    await aconn.execute(
+        "INSERT INTO service_identity_principals (name, principal) VALUES (%s, 'no-namespace')",
+        (names[2],),
+    )
+    found = [each for each in await si.every(aconn) if each.name in names]
+    assert {each.name: each for each in found} == {
+        names[0]: si.HeldIdentity(names[0], True, frozenset(), frozenset()),
+        names[1]: si.HeldIdentity(
+            names[1], False, frozenset({"fake:group/a", "fake:group/b"}), frozenset({source.id})
+        ),
+        names[2]: si.HeldIdentity(names[2], True, frozenset({"no-namespace"}), frozenset()),
+    }
+    assert len(found) == 3
+    assert "group" not in repr(found)
+
+
 async def test_is_enabled_is_no_for_whoever_is_not_there(aconn: AConn) -> None:
     await si.upsert(aconn, "on")
     await si.upsert(aconn, "off", enabled=False)

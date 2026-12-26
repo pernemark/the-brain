@@ -239,6 +239,9 @@ One `set_up_source` holds all the steps that a new source needs, in the order cr
 | `... reinstate SOURCE COLLECTION` | `reinstate_collection` | P | M13-25 |
 | `brain.operations.operator_identity show NAME` | `get_operator` | R | M13-20 |
 | `... add NAME`, `enable NAME`, `disable NAME` | `change_operator` | P; one case is **exception 2** | M13-25 |
+| `brain.operations.decisions save` | none | **exception 6** | - |
+| `... compare FILE` | none | **exception 6** | - |
+| `... sources-off` | none | **exception 6** | - |
 | `brain.operations.database_roles check --prefix` | `check_database_roles` | R | M13-20 |
 | `... apply --prefix` | none | **exception 3** | - |
 | `brain.worker.reindex --source` | `reindex_source` | D | M13-21, M13-33 |
@@ -285,7 +288,7 @@ It refuses every call until the owner has chosen how callers sign in ("Caller au
 | 3 | `migrate upgrade`, `database_roles apply` | they need the password of the owner of all tables. A server that held it would make every limit between the processes worthless. A running server also has only the migrations that are applied already | both run by themselves with each installation and update (`migrate` in Compose, the job `migrate` in Kubernetes). `check_database_roles` tells over MCP when something differs |
 | 4 | the evaluation of an embedding model | it reads a directory with a test set and writes a report beside it, on the machine of whoever compares models, with the settings of a model that the platform does not use yet | the command, on that machine |
 | 5 | starting and stopping the processes | the endpoint is in one of them | Compose or Kubernetes |
-| 6 | backup and restore | the platform has no command for it: they are made with the tools of the database, the bucket and the volumes. A process that could make one would have to read everything there is, passwords' files included; one that could restore would overwrite the very records that say what a person has confirmed, and has to run while the platform stands still | the deployment's own tools; what belongs together is in `docs/developer-commands.md` |
+| 6 | backup and restore | they are made with the tools of the database, the bucket and the volumes. The three commands of `brain.operations.decisions` (M12-84) are part of it: what `save` prints, beside a platform that works, is as sensitive as a backup, and `compare` and `sources-off` run while the platform stands still, the console with its MCP endpoint too. A process that could make one would have to read everything there is, passwords' files included; one that could restore would overwrite the very records that say what a person has confirmed, and has to run while the platform stands still | the deployment's own tools and those three commands; what belongs together is in `docs/developer-commands.md` |
 
 Settings (`BRAIN_*`) and the platform's own secrets are the deployment's, not commands. No tool changes them.
 
@@ -297,7 +300,7 @@ Settings (`BRAIN_*`) and the platform's own secrets are the deployment's, not co
 - **The purge and the bucket need the runner,** which is off until an owner switches it on, as the endpoint itself is: `count_purge`, `purge`, `check_content_store`, `repair_content_store` and `ensure_bucket` do nothing before the overlay gives `request-runner` one replica, and such a request is shown as `expired` after 24 hours. It is off so that no update starts a process that deletes for somebody who has suspended the purge because of a legal hold (M13-22, decision 4). Without it the schedule and the commands do this work.
 - **A purge needs a count** of the last 24 hours (`count_purge`; M13-33, decision 3). The schedule and the command need none.
 
-**The test that keeps this true** (M13-15): it finds every module under `src/brain` that can be run, every subcommand and option of it, every route of the operator app and of the read API, and every action behind the console's catch-all routes, and looks each up in the table of the code (`operator_tools_policy.py`): a tool, one of the exceptions 1 to 5, or "no action". Something that is in neither the table nor served, or in the table and not served, is red. Until M13-24 a line may say `planned` with its item; M13-24 takes that word out of the code.
+**The test that keeps this true** (M13-15): it finds every module under `src/brain` that can be run, every subcommand and option of it, every route of the operator app and of the read API, and every action behind the console's catch-all routes, and looks each up in the table of the code (`operator_tools_policy.py`): a tool, one of the exceptions 1 to 6, or "no action". Something that is in neither the table nor served, or in the table and not served, is red. Until M13-24 a line may say `planned` with its item; M13-24 takes that word out of the code.
 
 ## Which process does what, with which rights
 
