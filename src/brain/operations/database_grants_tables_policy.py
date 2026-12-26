@@ -209,7 +209,8 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
     # --- content and what is made of it -----------------------------------------------------------
     "content_objects": {
         API: _read("content_hash", "size"),
-        WORKER: {**_on(SELECT, INSERT), UPDATE: ("stored_at",)},
+        # ``size``: a ``put`` corrects the one that the bucket check took from a cut object.
+        WORKER: {**_on(SELECT, INSERT), UPDATE: ("stored_at", "size")},
         PURGE: {**_on(SELECT, INSERT, DELETE), UPDATE: ("media_type",)},  # a lock
     },
     "extractions": {
