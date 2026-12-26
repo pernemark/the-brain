@@ -2384,7 +2384,7 @@ title = "ci: the images are downloaded first, with a bounded number of tries"
 
 # From the figures in PR #776. When the lane is free after M13-36; nobody waits for it.
 [[item]]
-key = "M12-99"
+key = "M12-101"
 issue = 782
 lane = "infra"
 depends = ["M12-83"]

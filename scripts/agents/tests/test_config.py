@@ -177,7 +177,7 @@ def test_security_critical_items_use_the_stronger_developer_model():
 # M13-31 (the page's part of M13-28) and M13-33 (the tools of M13-21 and M13-22) were added flagged on 2026-12-25: rules (a) and (b).
 # M13-34, M13-36 (rule (c): the edge of the operator MCP endpoint) and M13-35 (rule (a): it hides a source) likewise.
 # M13-37 (rule (c): the edge of the readers' MCP endpoint) was added flagged on 2026-12-26; M12-94 is not flagged.
-# M12-98 (rule (c): the edge of every listener, before the token) likewise; M12-99, the shard map, is not flagged.
+# M12-98 (rule (c): the edge of every listener, before the token) likewise; M12-101, the shard map, is not flagged.
 # M13-32, examples and a check for tests, is not flagged.
 # M07-5 was flagged on 2026-12-23 by an Architect ruling during its implementation (docs/work/M07-5.md,
 # amendment), rule (c): the child that parses untrusted Office files, with libraries that read XML themselves.
