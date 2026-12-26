@@ -183,3 +183,25 @@ Taken by the Architect. The sections above stand; this amendment changes one sen
 - No component, process, service, dependency or external service is added.
 
 The reason: whoever reaches the endpoint, also without a credential, could stop the console by opening connections without end, and so keep a person from switching a source off. With a port of its own the number of connections can be bounded without shutting out that person. The design and the figures are in `docs/work/M13-36.md`.
+
+### 2026-12-26: evidence counts for the content it was read with
+
+Taken by the Architect. The sections above stand; this amendment adds to them.
+
+An item's content and its permissions come from different requests, so there is a moment between them. D5 says what unknown or old evidence means, and D13 what an observed deletion or withdrawal means. Neither says for which content evidence counts when the item changed in that moment.
+
+- **D5, added: a permission read counts for a content only if the source still gave that content after the read.** Somebody whom a read names that was not confirmed this way is not known to have had access to the content that is held, so the read does not make that content visible to them. Nobody who had access to a held content loses it for that reason alone, and a withdrawal in such a read takes effect at once, as in every other (D13).
+- **An item whose content was new in that read and was not confirmed** is invisible until it is read again, unless a second read right after it settles the question.
+- **What the source gives** is meant as the source means it: where the readers of a repository may read its history, an older text that is part of the history is given.
+
+**Section 5, the connector interface, one more optional call:**
+
+- `still_gives(source, item_refs)`: which of several items the source, asked now, still gives in the named revision to whoever may read the item.
+
+What follows from it, and what stays:
+
+- **D2.** The four calls stay the interface that every source implements. A connector without this call is asked with `fetch`, which must then answer from the source and not from a copy.
+- **Who sees what** is still decided from the evidence alone. The call grants nothing: without an answer less is recorded, never more.
+- The contract test kit holds both ways. No component, external service, dependency or setting is added.
+
+The reason: an item that is cleaned of something confidential and then opened to more people could be shown to them here as it was before. The design is in `docs/work/M12-99.md` and `docs/work/M12-100.md`.

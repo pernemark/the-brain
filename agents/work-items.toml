@@ -753,6 +753,15 @@ depends = ["M05-19", "M12-25"]
 security_critical = true
 title = "fix(connector/github): a listed repository whose record is 403 no longer stalls the source"
 
+# Rule (a), with M12-99 and M12-100: what new readers may see. After M12-99, before M12-100.
+[[item]]
+key = "M05-24"
+issue = 778
+lane = "connector/github"
+depends = ["M05-22", "M12-99"]
+security_critical = true
+title = "feat(connector/github): whether a repository's readers still get what the mirror holds"
+
 # ---- M06 -------------------------------------------------------------------------------
 
 [[item]]
@@ -2283,6 +2292,25 @@ lane = "core"
 depends = ["M12-95"]
 security_critical = true
 title = "fix(core): a right withdrawn while a collection was retired does not come back with it"
+
+# Rule (a): evidence counts for the content it was read with (spec amendment of 2026-12-26). The contract
+# first; it changes no module of M12-95 or M12-96 and can be built beside them.
+[[item]]
+key = "M12-99"
+issue = 777
+lane = "core"
+depends = ["M12-72"]
+security_critical = true
+title = "feat(core): a connector says whether the source still gives an item as it was read"
+
+# Before M12-96 if its three are merged by then (docs/work/M12-100.md, "Order").
+[[item]]
+key = "M12-100"
+issue = 779
+lane = "core"
+depends = ["M05-24", "M12-95", "M12-99"]
+security_critical = true
+title = "fix(core): new readers do not see a text from before they were let in"
 
 # Low priority.
 [[item]]
