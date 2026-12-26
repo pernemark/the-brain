@@ -38,9 +38,13 @@ last. A limit at one of them does not fail the run: every other item has been re
 again keep what they have and are counted ``kept``, and the run ends as one that met no limit. How a
 limit beside the answers of ``permissions_of`` counts is ``brain.core.reconcile_read``'s.
 
-The content store's refusal of a ``put`` ends the attempt, except for an item fetched for its lost
-content alone (``docs/work/M12-93.md``, amendment 2): it is kept, its permissions are written, and
-no other item is fetched for that. It is logged once, with the count and the error's class.
+The content store's refusal of a ``put`` (``docs/work/M12-95.md``) holds up nothing else: the item
+keeps what it has, of its permissions only what they take away is written, and the next content is
+tried, until three in a row or ten in all were refused. It is logged once, with the count and the
+error's class. If one of these items waits for new content (``not_stored``), the covered items are
+not read again, every write is made, and then the store's error is raised: no pass note, and the run
+ends ``failed``. The last attempt of a job that ends so enqueues the jobs behind the run
+(``brain.core.engine_finish``).
 
 Everything reconcile writes comes from the snapshot's comparison under the lock: an item a sync
 changed since is left to that sync, counted ``skipped_concurrent`` and logged once per run with
@@ -132,7 +136,13 @@ async def reconcile(env: Env, job: Job, *, after_run: tuple[str, ...] = ()) -> N
         if writer.identified is not None:
             await hide_item(env.connect, env.clock, source_id, writer.identified)
         await engine_finish.fail(
-            env, run_id, totals.with_error(error), job_attempt=job.attempts, meter=writer.meter
+            env,
+            source_id,
+            run_id,
+            totals.with_error(error),
+            engine_finish.kinds_after_failure(job, totals, after_run),
+            job_attempt=job.attempts,
+            meter=writer.meter,
         )
         raise
     if totals.get("skipped_concurrent"):
@@ -183,22 +193,12 @@ async def _run(
     # A long listing is ordered, and compared with the snapshot, off the event loop (M12-70): the
     # functions are pure and nothing else changes what they are given.
     order = await asyncio.to_thread(in_order, discovery.items, before, read_before, job_created_at)
-    reader = Reader(env, w, totals, connector, source, before, order.covered_from)
+    reader = Reader(env, w, totals, connector, source, before, read_before, order.covered_from)
     for start in range(0, len(order.items), size):
         units = await reader.read(order.items[start : start + size], start)
         if units:
             await _write(env, w, totals, units)
-    if reader.refusal is not None:
-        logger.warning(
-            "the content store refused a write: reconcile left items whose content is lost",
-            extra={
-                "fields": {
-                    "source_id": str(w.source_id),
-                    "count": reader.not_healed,
-                    "error": reader.refusal,
-                }
-            },
-        )
+    reader.refusals.log(w.source_id)
     refused = [entry for entry in checked.refused_items if entry.external_id is not None]
     if len(checked.refused_items) > len(refused):  # no id: nothing written, counted refused
         totals.add("refused", len(checked.refused_items) - len(refused))

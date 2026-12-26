@@ -67,7 +67,8 @@ async def test_every_batch_commits_its_items_and_its_checkpoint_together(engine_
 async def test_a_failure_in_a_batch_leaves_neither_its_items_nor_its_checkpoint(
     engine_url: str,
 ) -> None:
-    """Three batches of two; the store fails on the fifth object: batches 1 and 2 stay."""
+    """Three batches of two; the ledger's step of the fifth ``put`` meets an error of the database:
+    batches 1 and 2 stay. A refusal of the store is no such failure (``test_ingest_refused``)."""
     async with make_rig(engine_url, page_size=2) as paged:
         for index in range(6):
             paged.add(f"i{index}", f"content {index}".encode())
@@ -78,11 +79,11 @@ async def test_a_failure_in_a_batch_leaves_neither_its_items_nor_its_checkpoint(
             nonlocal puts
             puts += 1
             if puts == 5:
-                raise ContentStoreUnavailable
+                raise psycopg.OperationalError
             return await real_put(data, media_type)
 
         paged.store.put = failing_put  # type: ignore[method-assign]
-        with pytest.raises(ContentStoreUnavailable):
+        with pytest.raises(psycopg.OperationalError):
             await paged.sync()
         assert await paged.checkpoint() == "4"
         assert await count(paged, "assets") == 4  # the fifth item's batch left nothing
