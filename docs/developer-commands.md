@@ -2084,7 +2084,7 @@ The console process ("Operator console", above) serves these routes: `create_ope
 | `POST /api/sources/{id}/approve` | Binds exactly the given names to the current settings |
 | `POST /api/sources/{id}/unapprove` | Takes that approval away, whatever the settings are now; the stored values stay; repeating is no error. The page has no button for it |
 | `POST /api/sources/{id}/test` | One dry run of the settings with the given `expected_digest`, else 409 `changed`; at most 135 seconds; one at a time in the process, another one is 503. A test that a client asked for gives way to it |
-| `POST /api/sources/{id}/enable` | Switches on the settings with the given `expected_digest`, else 409 `changed`; repeating is no error |
+| `POST /api/sources/{id}/enable` | Switches on the settings with the given `expected_digest`, else 409 `changed`; repeating with the `source_state` of the last answer is no error, the same body again is `changed` |
 | `POST /api/sources/{id}/disable` | Switches off, whatever the settings are now; repeating is no error |
 | `POST /api/sources/{id}/sync` | Queues a sync unless one waits |
 | `DELETE /api/sources/{id}` | Removes the source for good, then its credential files |
