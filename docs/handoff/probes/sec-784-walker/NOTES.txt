@@ -1,0 +1,12 @@
+Walker of the Security review of #784 (scratch, not for the repository). A pytest file for tests/core/ on the branch of #776.
+It imports brain.core.proto_confirm (OPT, STAT): put your own switches there. N = walks per mode; BRAIN_TEST_DATABASE_URL.
+Source steps, between ANY two calls (before and after discover, changes, fetch, permissions, still_gives), at most 12 a run:
+  edit; new rights with or without an event; rename; delete; create again under the same id with new text and rights;
+  an old text comes back (aba); a rate limit from any call on (limits).
+Invariants after every run, with a ledger of (item, text, group) and (item, path, group) ever given:
+  text, path: nobody sees one that was never given to them;
+  withdrawal: nobody sees an item whose LAST read did not name them;
+  gone-ignored: nobody sees an item after any fetch of it answered ItemGone in that run;
+  rest: after a calm sync and reconcile everybody sees exactly what they may.
+Not in it: ItemDenied (directed scenes only), other errors, several entries of one item in a batch as a group,
+  groups of 50, two runs at once, collections, public.

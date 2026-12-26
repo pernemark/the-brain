@@ -1,0 +1,127 @@
+import os, random, collections
+import pytest
+pytestmark = pytest.mark.anyio
+from brain.core import proto_confirm
+from brain.core.connector_api import ItemGone, RateLimited
+from brain.testing.fake_connector import revision_of
+from tests.core.engine_support import HookedConnector, make_rig
+
+G = ("a", "n", "m")
+
+class Racy(HookedConnector):
+    has_call = False
+    tick = None
+    lastread = None
+    q = 0
+    async def t(self, what):
+        if self.tick: self.tick(what)
+    async def discover(self, s):
+        await self.t("d0"); r = await super().discover(s); await self.t("d1"); return r
+    async def changes(self, s, c):
+        await self.t("c0"); r = await super().changes(s, c); await self.t("c1"); return r
+    async def fetch(self, s, r):
+        await self.t("f0"); 
+        try: x = await super().fetch(s, r)
+        except ItemGone: self.gone.add(r.external_id); raise
+        self.gone.discard(r.external_id); await self.t("f1"); return x
+    async def permissions(self, s, r):
+        await self.t("p0"); x = await super().permissions(s, r)
+        self.lastread[r.external_id] = {p.rsplit("/")[-1] for p in x.principal_strings()}
+        await self.t("p1"); return x
+    async def still_gives(self, s, refs):
+        await self.t("q0"); self._check(s); self.q += 1
+        out = set()
+        for r in refs:
+            i = self.backend.items.get(r.external_id)
+            if i and not i.deleted and revision_of(i.content) == r.source_revision and i.path == r.path:
+                out.add(r.external_id)
+        await self.t("q1"); return frozenset(out)
+
+async def walk(url, seed, *, call, aba, limits, on=True, second=True, steps=7, dense=True, **opt):
+    rnd = random.Random(seed)
+    proto_confirm.OPT.update(dict(slow=False, d8=True, third=True, lastread=True)); proto_confirm.OPT.update(on=on, second=second, **opt); proto_confirm.STAT.clear() if seed == 0 else None
+    found = []
+    async with make_rig(url, connector_cls=Racy) as rig:
+        c = rig.connector; c.has_call = call; c.lastread = {}
+        b = rig.backend; given = set(); paths = set(); texts = {}; n = [0]; left = [0]; P = .4 if not dense else .5
+        ids = ["i1", "i2"][:1 if dense else 2]; c.gone = set()
+        def note():
+            for e, i in b.items.items():
+                if i.deleted: continue
+                for p in i.principals:
+                    g = p.rsplit("/")[-1]
+                    given.add((e, i.content, g)); paths.add((e, i.path, g))
+        def fresh():
+            n[0] += 1; t = f"text {seed} {n[0]}".encode(); texts[revision_of(t)] = t; return t
+        def groups():
+            k = [g for g in G if rnd.random() < .5] or ["a"]
+            return [rig.principal(g) for g in k]
+        def one():
+            e = rnd.choice(ids); i = b.items.get(e); op = rnd.random()
+            if i is None or i.deleted:
+                b.add(e, f"docs/{e}.txt", fresh(), principals=groups())
+            elif op < .35: b.change(e, fresh())
+            elif op < .75:
+                i.principals = tuple(groups())
+                if rnd.random() < .5: b.change(e, i.content)
+            elif op < .82: b.rename(e, f"docs/{e}-{rnd.randrange(1000)}.txt")
+            elif op < .87: b.delete(e)
+            elif aba:
+                old = [t for (x, t, g) in given if x == e]
+                b.change(e, rnd.choice(sorted(old)))
+            note()
+        def tick(what):
+            while left[0] > 0 and rnd.random() < P:
+                left[0] -= 1; one()
+            if limits:
+                if rnd.random() < .08: b.limit(60)
+        for _ in ids: one()
+        for step in range(steps):
+            b.unlimit(); c.lastread.clear(); c.gone.clear(); c.tick = tick; left[0] = 7 if not dense else 12
+            try:
+                await (rig.sync() if rnd.random() < .5 else rig.reconcile())
+            except RateLimited: pass
+            c.tick = None; b.unlimit()
+            for e, path, dele, rev, st, pr in await rig.rows(
+                "SELECT a.external_id,a.path,a.deleted_at IS NOT NULL,r.source_revision,e.status,e.principals FROM assets a "
+                "LEFT JOIN asset_revisions r ON r.id=a.current_revision_id AND r.crawl_status='fetched' "
+                "LEFT JOIN permission_evidence e ON e.id=a.current_evidence_id WHERE a.source_id=%s", rig.source_id):
+                if dele or st != "known": continue
+                if e in c.gone and pr: found.append(("gone-ignored", seed, step, e, ""))
+                vis = {p.rsplit("/")[-1] for p in pr}
+                for g in vis:
+                    if rev and (e, texts[rev], g) not in given: found.append(("text", seed, step, e, g))
+                    if (e, path, g) not in paths: found.append(("path", seed, step, e, g))
+                    if e in c.lastread and g not in c.lastread[e]: found.append(("withdrawal", seed, step, e, g))
+            for _ in range(rnd.randrange(3)): one()
+        # rest
+        await rig.sync(); await rig.reconcile()
+        for e, i in b.items.items():
+            if i.deleted: continue
+            for g in G:
+                if (rig.principal(g) in i.principals) != await rig.sees(e, g): found.append(("rest", seed, e, g))
+    return found
+
+B = dict(aba=False, limits=False)
+MODES = {
+ "main": dict(B, call=True, on=False),
+ "call": dict(B, call=True),
+ "nocall": dict(B, call=False),
+ "nocall-slow": dict(B, call=False, slow=True),
+ "nocall-slow-nothird": dict(B, call=False, slow=True, third=False),
+ "call-aba": dict(call=True, aba=True, limits=False),
+ "main-limits": dict(call=True, aba=False, limits=True, on=False),
+ "call-limits": dict(call=True, aba=False, limits=True),
+ "nocall-limits": dict(call=False, aba=False, limits=True),
+ "nocall-limits-slow": dict(call=False, aba=False, limits=True, slow=True),
+ "call-limits-no8": dict(call=True, aba=False, limits=True, d8=False),
+ "call-firstread": dict(B, call=True, lastread=False),
+}
+@pytest.mark.parametrize("mode", MODES)
+async def test_walk(engine_url, mode):
+    total = collections.Counter(); ex = {}
+    N = int(os.environ.get("N", "40"))
+    for seed in range(N):
+        for f in await walk(engine_url, seed, **MODES[mode]):
+            total[f[0]] += 1; ex.setdefault(f[0], f)
+    print("\nRESULT", mode, "walks", N, dict(total), ex, proto_confirm.STAT)

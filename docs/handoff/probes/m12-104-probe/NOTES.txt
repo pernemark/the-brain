@@ -1,0 +1,1 @@
+Probes of M12-104 and M12-105 (arch-532, main at 90788d4). The part before the first dash is the directory below tests/connectors ('connectors': that directory itself). They print, they do not assert. They need BRAIN_TEST_DATABASE_URL, the file share also BRAIN_TEST_SMB_*. github walk: 'cured' is M05-24's amendment as a prototype.

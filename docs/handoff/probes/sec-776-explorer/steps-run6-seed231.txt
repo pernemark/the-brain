@@ -1,0 +1,157 @@
+seed 231: GAIN x5 k sees b'text 12' at docs/x5-14r
+t1 x0: add -> [] b'text 1' docs/x0-1
+t2 x4: add -> ['g'] b'text 2' docs/x4-2
+t3 x2: add -> [] b'text 3' docs/x2-3
+t4 x0: rights -> ['g', 'h'] b'text 1' docs/x0-1
+t5 x2: edit quietly -> [] b'text 4' docs/x2-3
+t6 x4: move quietly -> ['h', 'k'] b'text 2' docs/x4-2
+t7 x5: add -> ['h', 'k'] b'text 5' docs/x5-5
+t8 x2: edit quietly -> [] b'text 6' docs/x2-3
+t9 x0: rename -> ['g', 'h'] b'text 1' docs/x0-6r
+t10 x2: edit -> [] b'text 8' docs/x2-3
+t11 x4: rename -> ['h', 'k'] b'text 2' docs/x4-8r
+t12 x5: rights -> ['k'] b'text 5' docs/x5-5
+t13 x1: add quietly -> ['h', 'k'] b'text 10' docs/x1-10
+t14 x5: redact+open -> ['g', 'k'] b'text 11' docs/x5-5
+t15 x0: move -> ['k'] b'text 1' docs/x0-6r
+t16 x1: delete quietly -> [] None docs/x1-10
+t17 x5: redact+rights -> ['h'] b'text 12' docs/x5-5
+t18 x1: add -> ['k'] b'text 13' docs/x1-13
+t19 x4: rights -> ['h', 'k'] b'text 2' docs/x4-8r
+t20 x4: redact+rights -> ['h'] b'text 14' docs/x4-8r
+t21 x5: rename -> ['h'] b'text 12' docs/x5-14r
+t22 x5: redact+open quietly -> ['h'] b'text 16' docs/x5-14r
+t23 x0: redact+rights -> [] b'text 17' docs/x0-6r
+t24 x4: rights -> ['h', 'k'] b'text 14' docs/x4-8r
+t25 x3: add -> ['g', 'h'] b'text 18' docs/x3-18
+t26 x1: redact+rights quietly -> ['h'] b'text 19' docs/x1-13
+t27 x5: rights quietly -> [] b'text 16' docs/x5-14r
+t28 x2: delete -> [] None docs/x2-3
+t28 store some {b'text 14', b'text 19', b'text 17'} budget None
+t28 [sync] x0: fetch -> NOT STORED None
+t28 [sync] x4: fetch -> NOT STORED None
+t28 sync 1: ContentIntegrityError listed None reads {} limited False
+t28 [reconcile] a1-HELD-CANARY-1: evidence known ['g'] current True
+t28 [reconcile] ap-HELD-CANARY-2: evidence known ['public'] current True
+t29 x2: add quietly (raced) -> ['k'] b'text 20' docs/x2-20
+t29 [reconcile] b1-LIVE-CANARY-4: evidence known ['g'] current True
+t29 [reconcile] bp-LIVE-CANARY-5: evidence known ['public'] current True
+t29 [reconcile] x0: fetch -> NOT STORED None
+t29 [reconcile] np-LIVE-CANARY-6: evidence known ['public'] current True
+t29 [reconcile] x4: fetch -> NOT STORED None
+t29 [reconcile] x5: fetch -> fetched b'text 16'
+t30 x5: rename (raced) -> [] b'text 16' docs/x5-20r
+t30 [reconcile] x5: apply added reconcile:71af8e95-1a34-4326-920f-6e7df227b958:added path docs/x5-14r rev b'text 16' fetched applied True
+t30 [reconcile] x5: evidence known [] current True
+t30 [reconcile] x1: fetch -> NOT STORED None
+t30 [reconcile] x3: fetch -> denied None
+t30 [reconcile] x3: apply added reconcile:71af8e95-1a34-4326-920f-6e7df227b958:added path docs/x3-18 rev b'text 18' denied applied True
+t30 [reconcile] x3: evidence unknown [] current True
+t30 reconcile 1: ContentStoreUnavailable listed 28 reads {'x5': 30} limited False
+t31 x5: back -> [] b'text 12' docs/x5-20r
+t31 store some {b'text 20', b'text 19', b'text 17'} budget None
+t31 [sync] x0: fetch -> NOT STORED None
+t31 [sync] x4: fetch -> fetched b'text 14'
+t31 [sync] x4: apply added event-7 path docs/x4-8r rev b'text 14' fetched applied True
+t31 [sync] x4: evidence known ['h', 'k'] current True
+t31 sync 2: ContentStoreUnavailable listed None reads {'x4': 31} limited False
+t32 x2: move (raced) -> ['g'] b'text 20' docs/x2-20
+t32 [reconcile] x5: fetch -> fetched b'text 12'
+t32 [reconcile] x3: fetch -> fetched b'text 18'
+t33 x2: rights (raced) -> ['h', 'k'] b'text 20' docs/x2-20
+t33 [reconcile] x5: apply changed reconcile:71af8e95-1a34-4326-920f-6e7df227b958:changed path docs/x5-20r rev b'text 12' fetched applied True
+t33 [reconcile] x5: evidence known [] current True
+t33 [reconcile] x3: apply changed reconcile:71af8e95-1a34-4326-920f-6e7df227b958:changed path docs/x3-18 rev b'text 18' fetched applied True
+t33 [reconcile] x3: evidence known ['g', 'h'] current True
+t33 [reconcile] x0: fetch -> denied None
+t33 [reconcile] x4: fetch -> fetched b'text 14'
+t33 [reconcile] x0: apply added reconcile:71af8e95-1a34-4326-920f-6e7df227b958:added path docs/x0-6r rev b'text 17' denied applied True
+t33 [reconcile] x0: evidence known [] current True
+t33 [reconcile] x4: evidence known ['h', 'k'] current True
+t33 [reconcile] x2: fetch -> failed None
+t34 x3: delete (raced) -> [] None docs/x3-18
+t35 x5: rights (raced) -> ['g'] b'text 12' docs/x5-20r
+t36 x4: redact+rights (raced) -> ['g', 'h', 'k'] b'text 23' docs/x4-8r
+t36 [reconcile] x1: fetch -> NOT STORED None
+t36 [reconcile] x2: apply added reconcile:71af8e95-1a34-4326-920f-6e7df227b958:added path docs/x2-20 rev b'text 20' failed applied True
+t36 [reconcile] x2: evidence known ['h', 'k'] current True
+t36 reconcile 2: ContentStoreUnavailable listed 31 reads {'x5': 32, 'x3': 32, 'x0': 33, 'x4': 33, 'x2': 34} limited False
+t37 x5: rename -> ['g'] b'text 12' docs/x5-23r
+t38 x1: edit -> ['h'] b'text 25' docs/x1-13
+t38 store fine  budget None
+t38 lost x5
+t38 [sync] x0: fetch -> fetched b'text 17'
+t38 [sync] x0: apply added event-6 path docs/x0-6r rev b'text 17' fetched applied True
+t38 [sync] x0: evidence error [] current True
+t38 [reconcile] x5: fetch -> fetched b'text 12'
+t39 x2: redact+open (raced) -> ['h', 'k'] b'text 26' docs/x2-20
+t39 [sync] x2: fetch -> fetched b'text 20'
+t39 [reconcile] x0: fetch -> fetched b'text 17'
+t39 [sync] x2: apply added event-8 path docs/x2-20 rev b'text 20' fetched applied True
+t39 [sync] x2: evidence known ['h', 'k'] current True
+t39 [sync] x0: fetch -> fetched b'text 17'
+t39 [sync] x0: apply changed event-9 path docs/x0-6r rev b'text 17' fetched applied True
+t39 [sync] x0: evidence known [] current True
+t39 [reconcile] x5: apply changed reconcile:71af8e95-1a34-4326-920f-6e7df227b958:changed path docs/x5-23r rev b'text 12' fetched applied False
+t39 [reconcile] x5: evidence error [] current True
+t39 [reconcile] x0: evidence known [] current False
+t39 [reconcile] x4: fetch -> fetched b'text 23'
+t39 [sync] x5: fetch -> fetched b'text 12'
+t40 x3: add (raced) -> ['g', 'k'] b'text 27' docs/x3-27
+t40 [sync] x5: apply added event-10 path docs/x5-23r rev b'text 12' fetched applied True
+t40 [reconcile] x2: fetch -> fetched b'text 26'
+t40 [sync] x5: evidence known ['g'] current True
+t40 [sync] x0: fetch -> denied None
+t40 [sync] x0: apply renamed event-11 path docs/x0-6r rev b'text 1' denied applied True
+t40 [sync] x0: evidence known [] current True
+t40 [reconcile] x4: apply changed reconcile:71af8e95-1a34-4326-920f-6e7df227b958:changed path docs/x4-8r rev b'text 23' fetched applied True
+t40 [reconcile] x4: evidence known ['public'] current True
+t40 [reconcile] x2: evidence known ['h', 'k'] current True
+t41 x2: delete (raced) -> [] None docs/x2-20
+t41 [sync] x2: fetch -> gone None
+t41 [sync] x2: apply deleted gone:event-12 path docs/x2-3 rev None None applied True
+t42 x4: move (raced) -> ['k'] b'text 23' docs/x4-8r
+t42 [reconcile] x1: fetch -> fetched b'text 25'
+t43 x1: move quietly (raced) -> ['h', 'k'] b'text 25' docs/x1-13
+t43 [sync] x4: fetch -> fetched b'text 23'
+t43 [sync] x4: apply renamed event-13 path docs/x4-8r rev b'text 23' fetched applied True
+t43 [sync] x4: evidence unknown [] current True
+t43 [reconcile] x1: apply added reconcile:71af8e95-1a34-4326-920f-6e7df227b958:added path docs/x1-13 rev b'text 25' fetched applied True
+t43 [reconcile] x1: evidence known ['h'] current True
+t43 [reconcile] a1-HELD-CANARY-1: evidence error [] current True
+t43 [sync] x5: fetch -> fetched b'text 12'
+t43 [sync] x5: apply changed event-14 path docs/x5-23r rev b'text 12' fetched applied True
+t43 [sync] x5: evidence known ['g'] current True
+t43 [sync] x5: fetch -> failed None
+t44 x0: redact+rights (raced) -> ['h', 'k'] b'text 28' docs/x0-6r
+t44 [sync] x5: apply changed event-15 path docs/x5-5 rev b'text 11' failed applied True
+t44 [sync] x5: evidence known ['g'] current True
+t44 [reconcile] ap-HELD-CANARY-2: evidence known ['public'] current True
+t44 [reconcile] b1-LIVE-CANARY-4: evidence known ['g'] current True
+t45 x3: back quietly (raced) -> ['g', 'k'] b'text 18' docs/x3-27
+t45 [sync] x0: fetch -> fetched b'text 28'
+t45 [sync] x0: apply changed event-16 path docs/x0-6r rev b'text 28' fetched applied True
+t45 [sync] x0: evidence error [] current True
+t46 x5: rights quietly (raced) -> ['h', 'k'] b'text 12' docs/x5-23r
+t46 [sync] x5: fetch -> fetched b'text 12'
+t46 [sync] x5: apply changed event-17 path docs/x5-23r rev b'text 12' fetched applied True
+t46 [sync] x5: evidence known ['h', 'k'] current True
+t46 [reconcile] bp-LIVE-CANARY-5: evidence known ['public'] current True
+t46 [reconcile] np-LIVE-CANARY-6: evidence known ['public'] current True
+t47 x0: rights quietly (raced) -> ['g', 'h'] b'text 28' docs/x0-6r
+t47 [sync] x1: fetch -> fetched b'text 25'
+t47 [sync] x1: apply added event-18 path docs/x1-13 rev b'text 25' fetched applied True
+t47 [sync] x1: evidence known ['h', 'k'] current True
+t47 [sync] x4: fetch -> fetched b'text 23'
+t47 [sync] x4: apply changed event-19 path docs/x4-8r rev b'text 23' fetched applied True
+t47 [sync] x4: evidence known ['k'] current True
+t47 [reconcile] x3: apply deleted reconcile:71af8e95-1a34-4326-920f-6e7df227b958:deleted path None rev None None applied True
+t48 x4: edit (raced) -> ['k'] b'text 29' docs/x4-8r
+t49 x5: back (raced) -> ['h', 'k'] b'text 12' docs/x5-23r
+t49 [sync] x4: fetch -> fetched b'text 29'
+t49 [sync] x4: apply changed event-20 path docs/x4-8r rev b'text 29' fetched applied True
+t49 [sync] x4: evidence known ['k'] current True
+t49 [sync] x5: fetch -> denied None
+t49 [sync] x5: apply renamed event-21 path docs/x5-14r rev b'text 12' denied applied True
+t49 [sync] x5: evidence known ['h', 'k'] current True
+t49 reconcile 3: succeeded listed 38 reads {'x5': 38, 'x0': 39, 'x4': 39, 'x2': 40, 'x1': 42} limited False
