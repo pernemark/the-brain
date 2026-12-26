@@ -3,10 +3,10 @@
 table is here; ``scripts/dev/smoke-decisions-origin.sh`` makes the ones that need servers of their
 own, and ``test_decisions_origin.py`` the others.
 
-Mutations, each alone, each red: a missing value taken as equal, or as different; the start not
-compared, for a file made in recovery too, or the time of the file compared with it; recovery not
-looked at, or before the same server; a higher timeline taken
-as another database; the table's file not looked at, or taken as another database.
+Mutations, each alone, each red: a missing value taken as equal, or as different; recovery that the
+server did not say taken as none; the start not compared, for a file made in recovery too, or the
+time of the file compared with it; recovery not looked at, or before the same server; a higher
+timeline taken as another database; the table's file not looked at, or taken as another database.
 """
 
 from __future__ import annotations
@@ -121,9 +121,14 @@ def test_each_row_of_the_table(came_back: Made, of_the_old: str, of_itself: str)
             replace(OLD, table_file=1), replace(OLD, timeline=2), COUNTS, id="timeline and file"
         ),
         pytest.param(
-            replace(OLD, timeline=None, in_recovery=None, identifier="1"),
+            replace(OLD, timeline=None, identifier="1"),
             *(OLD, COUNTS),
-            id="another server, and the rest is not known",
+            id="another server, without the timeline",
+        ),
+        pytest.param(
+            replace(OLD, timeline=None, in_recovery=None, identifier="1"),
+            *(OLD, UNSURE),
+            id="another server, or a replica of it: it did not say",
         ),
         pytest.param(
             replace(OLD, identifier=None),

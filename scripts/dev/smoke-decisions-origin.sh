@@ -14,7 +14,7 @@ cd "$root"
 
 box="brain-decisions-origin-$$-$RANDOM"
 work="$(mktemp -d)"
-servers=(old replica moment dump volume) # on the ports 5431 to 5435 of the container
+servers=(old replica other moment dump volume) # on the ports 5431 to 5436 of the container
 cleanup() {
   docker rm -f -v "$box" >/dev/null 2>&1 || true
   rm -rf -- "$work"
@@ -108,16 +108,21 @@ save with-the-backup old
 
 in_box pg_basebackup -h /tmp -p "$(port_of old)" -U brain -c fast -D /data/moment </dev/null
 in_box pg_basebackup -h /tmp -p "$(port_of old)" -U brain -c fast -R -D /data/replica </dev/null
+in_box cp -a /data/replica /data/other
 in_box pg_dump -h /tmp -p "$(port_of old)" -U brain -Fc -f /data/brain.dump brain </dev/null
-start replica
-until_true replica "SELECT count(*) = 1 FROM pg_stat_wal_receiver WHERE status = 'streaming'"
+for name in replica other; do
+  start "$name"
+  until_true "$name" "SELECT count(*) = 1 FROM pg_stat_wal_receiver WHERE status = 'streaming'"
+done
 
 sql old "SELECT pg_create_restore_point('the_moment')" >/dev/null
 segment="$(sql old "SELECT pg_walfile_name(pg_switch_wal())")"
 until_true old "SELECT last_archived_wal >= '$segment' FROM pg_stat_archiver"
-sql replica "ALTER SYSTEM SET primary_conninfo = ''" # from here on it lags behind
-sql replica "SELECT pg_reload_conf()" >/dev/null
-until_true replica "SELECT count(*) = 0 FROM pg_stat_wal_receiver"
+for name in replica other; do # from here on both lag behind
+  sql "$name" "ALTER SYSTEM SET primary_conninfo = ''"
+  sql "$name" "SELECT pg_reload_conf()" >/dev/null
+  until_true "$name" "SELECT count(*) = 0 FROM pg_stat_wal_receiver"
+done
 
 stop old
 in_box cp -a /data/old /data/volume
@@ -127,6 +132,7 @@ start volume # runs before the old server gives its last file
 sql old "UPDATE sources SET enabled = false WHERE name = 'hr'" # what people decide, and is lost
 save of-the-old old
 save of-the-replica replica # by its time it could count, but the decision has not reached the replica
+save of-the-other-replica other # the newest of all before the event
 [ "$(made of-the-replica in_recovery) $(made of-the-replica timeline)" = "true null" ] || die "made on a replica"
 expect shows-nothing of-the-old old "a file of the database itself"
 
@@ -147,6 +153,8 @@ shows
 expect shows-nothing daily-of-the-replica replica "a replica, promoted: its own daily file"
 hides
 expect shows-nothing of-the-replica replica "a replica, promoted: a file that it gave before"
+hides
+expect a-replica of-the-other-replica replica "a replica, promoted: the file of another one, which lacks the decision too"
 hides
 
 # --- a restore to a point in time -----------------------------------------------------------------
@@ -230,7 +238,8 @@ expect shows-nothing daily-of-the-old-again old "that one, promoted: its own dai
 
 # --- every server is started again ----------------------------------------------------------------
 
-for name in "${servers[@]}"; do
+stop other
+for name in old replica moment dump volume; do
   stop "$name"
   start "$name"
 done

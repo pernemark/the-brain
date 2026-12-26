@@ -270,8 +270,8 @@ the operator's database user, which may not do all of it. The rest is done here 
   queue.** Without that the console, the worker and the request runner carry out by themselves what the backup still has as queued, a purge that
   was confirmed before the restore too. A request that was taken out is shown as `lost`, and nobody carries it out. **Keep what it
   prints:** a source that it does not name was off already. Then `operator_identity disable operator-mcp`, if there is one;
-- step 5: whether the file can show what was lost, in the first line, and what differs. **What the four words of that line ask of you is in
-  `docs/developer-commands.md`, step 5; a file of the replica that took over never counts. If in doubt, none does: then a person looks at each
+- step 5: in the first line the time of the file and a word on where it was made, then what differs. **Which file counts, and what the four words
+  ask of you, is in `docs/developer-commands.md`, step 5; one with `a-replica` never does. If in doubt, none counts: then a person looks at each
   source before it is switched on, and what they do not know stays off.** It ends with 4 when something differs, with 0 when nothing does:
 
   ```bash

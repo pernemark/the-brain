@@ -21,9 +21,8 @@ SHOWS_NOTHING: Final = "shows-nothing"
 CANNOT_TELL: Final = "cannot-tell"
 
 MEANS: Final = {
-    A_REPLICA: "made on a server that followed another one: it shows nothing of what was lost if "
-    "that server is the one that took over; else it counts only if the one that it followed was "
-    "lost, and what had not reached it yet is not in the file",
+    A_REPLICA: "made on a server that followed another one: it does not count, since what had not "
+    "reached that server is not in it",
     MAY_COUNT: "made from another database than this one: it counts only if that is the one that "
     "was lost (a copy for tests has this word too), and if it was made after the backup or the "
     "last moment of the replica, and before the restore or the failover",
@@ -68,6 +67,8 @@ def word(file: Made | None, now: Made) -> str:
     this_server = all(None not in pair and pair[0] == pair[1] for pair in same)
     if file.in_recovery:
         return SHOWS_NOTHING if this_server else A_REPLICA
+    if file.in_recovery is None:  # it could be the file of a replica
+        return CANNOT_TELL
     if any(None not in pair and pair[0] != pair[1] for pair in places):
         return MAY_COUNT
     if file.timeline is None or now.timeline is None:
