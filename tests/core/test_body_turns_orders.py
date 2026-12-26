@@ -305,6 +305,27 @@ def test_the_look_asks_again(look: int) -> None:
         runner.run(order(loop.clock))
 
 
+@pytest.mark.parametrize(
+    ("look", "asked"), [(0, 1), (LOOK_ROUNDS, 2)], ids=["readers", "operators"]
+)
+def test_nobody_is_asked_again_once_the_turn_has_come(look: int, asked: int) -> None:
+    async def app(scope: Scope, receive: Receive, send: Send) -> None:
+        await asyncio.sleep(5)
+
+    async def send(_: Message) -> None: ...
+
+    async def order(clock: Clock) -> None:
+        client = StopsReading(clock)
+        await serve_in_turn(Line(LONGEST, 1).turn(), app, {}, client.receive, send, look=look)
+        await asyncio.sleep(5)
+        assert client.asked == [pytest.approx(0)] * asked
+        assert asyncio.all_tasks() == {asyncio.current_task()}
+
+    with asyncio.Runner(loop_factory=Loop) as runner:
+        loop: Any = runner.get_loop()
+        runner.run(order(loop.clock))
+
+
 @pytest.mark.parametrize("edge", ["readers", "operators"])
 @pytest.mark.parametrize("seed", range(40))
 def test_no_order_loses_a_word_or_a_turn(seed: int, edge: str) -> None:
