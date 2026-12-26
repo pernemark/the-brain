@@ -205,6 +205,6 @@ What ends the requests that would undo a switching off (`docs/work/M13-38.md` de
 `stored-operator` also refuses, outside `operator_read`:
 
 - `Operator` that another module gives on (a re-export), imported or as its attribute;
-- in a module that imports from `operator_read`: a second name for the class; the class as an argument, for example of `partial` and `map`; `type(...)(...)` and `.__class__(...)`; and `replace` of `dataclasses` or `copy` with `name`, `door` or `**`. `console_write_routes.py` replaces `stops` alone: that makes nobody another operator, and stays allowed.
+- in a module that imports from `operator_read`: the class as anything but a type (an annotation, or between the brackets of a type such as `Callable[...]`), so no call, subclass, second name, argument, default value or entry of a list, and its name in a string; `type(...)` of an object, unless it is compared or gives its `__name__`; `.__class__` and `.__replace__`; `replace` of `dataclasses` or `copy` as a value, and called with `name`, `door` or `**`. `console_write_routes.py` replaces `stops` alone: that makes nobody another operator, and stays allowed.
 
-What a rule over the text cannot see: `object.__setattr__`; `Operator.__new__`; a copy whose `__dict__` is written; `getattr` with a name that is put together; and a module that is given an operator and does not import from `operator_read`. That is for whoever reviews a change.
+What a rule over the text cannot see: `object.__setattr__`; a copy whose `__dict__` is written; `getattr` with a name that is put together; and a module that is given an operator and does not import from `operator_read`. That is for whoever reviews a change.

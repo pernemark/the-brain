@@ -1863,45 +1863,67 @@ OPERATOR_CLASS = "Operator"
 OPERATOR_IS = ("name", "door")  # what makes it another operator; ``stops`` does not
 
 
-def _makes_an_operator(node: ast.AST, names: Collection[str], replaces: Collection[str]) -> str:
-    """How ``node`` makes an ``Operator``, or gives the class on so that something else can, in a
-    module that imports from ``operator_read``; empty when it does not. ``names``: what the class is
-    called there. ``replaces``: the names of ``replace`` of ``dataclasses`` or ``copy``."""
+def _operators_made(
+    tree: ast.AST, names: Collection[str], replaces: Collection[str]
+) -> Iterator[tuple[int, str]]:
+    """Where a module that imports from ``operator_read`` makes an ``Operator``, or has something as
+    a value that can make one. ``names``: what the class is called there. ``replaces``: the names of
+    ``replace`` of ``dataclasses`` or ``copy``.
 
-    def is_class(value: ast.AST | None) -> bool:
-        return (isinstance(value, ast.Name) and value.id in names) or (
-            isinstance(value, ast.Attribute) and value.attr == OPERATOR_CLASS
-        )
+    The class stands in types alone: an annotation, or between the brackets of ``Callable[...]``.
+    ``type(x)`` is compared, or gives its ``__name__``. ``replace`` is called where it is named."""
+    types: set[int] = set()
+    named: set[int] = set()  # a ``type(x)`` that is looked at and not kept
+    called: set[int] = set()
+    for node in ast.walk(tree):
+        held: list[ast.AST | None] = []
+        if isinstance(node, ast.arg | ast.AnnAssign):
+            held = [node.annotation]
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            held = [node.returns]
+        elif isinstance(node, ast.Subscript):
+            held = [node.slice]
+        elif isinstance(node, ast.Attribute) and node.attr == "__name__":
+            named.add(id(node.value))
+        elif isinstance(node, ast.Compare):
+            named |= {id(each) for each in (node.left, *node.comparators)}
+        elif isinstance(node, ast.Call):
+            called.add(id(node.func))
+        types |= {id(part) for each in held if each is not None for part in ast.walk(each)}
+    for node in ast.walk(tree):
+        line = getattr(node, "lineno", 0)
+        name = node.id if isinstance(node, ast.Name) else None
+        attribute = node.attr if isinstance(node, ast.Attribute) else None
+        if (name in names or attribute == OPERATOR_CLASS) and id(node) not in types:
+            yield line, "has the class Operator as a value"
+        elif isinstance(node, ast.Constant) and node.value == OPERATOR_CLASS:
+            yield line, "names the class Operator in a string"
+        elif attribute in ("__class__", "__replace__"):
+            yield line, f"reaches {attribute}, which makes another one of an object"
+        elif isinstance(node, ast.Call) and _is_type_of(node) and id(node) not in named:
+            yield line, "has the class of an object as a value"
+        elif (name in replaces or attribute == "replace") and id(node) not in called:
+            yield line, "has replace as a value"
+        elif (
+            isinstance(node, ast.Call)
+            and (
+                (isinstance(node.func, ast.Name) and node.func.id in replaces)
+                or (isinstance(node.func, ast.Attribute) and node.func.attr == "replace")
+            )
+            and any(each.arg in (None, *OPERATOR_IS) for each in node.keywords)
+        ):
+            yield line, "copies an object with another name or door"
 
-    if isinstance(node, ast.Assign | ast.AnnAssign | ast.NamedExpr) and is_class(node.value):
-        return "gives the class Operator another name"
-    if not isinstance(node, ast.Call):
-        return ""
-    called = node.func
-    if is_class(called):
-        return "makes an Operator"
-    if any(is_class(arg) for arg in [*node.args, *(each.value for each in node.keywords)]):
-        return "gives the class Operator to a call"
-    if (isinstance(called, ast.Attribute) and called.attr == "__class__") or (
-        isinstance(called, ast.Call)
-        and isinstance(called.func, ast.Name)
-        and called.func.id == "type"
-    ):
-        return "makes another one of an object's class"
-    if (
-        (isinstance(called, ast.Name) and called.id in replaces)
-        or (isinstance(called, ast.Attribute) and called.attr == "replace")
-    ) and any(each.arg in (None, *OPERATOR_IS) for each in node.keywords):
-        return "copies an object with another name or door"
-    return ""
+
+def _is_type_of(node: ast.Call) -> bool:
+    return isinstance(node.func, ast.Name) and node.func.id == "type"
 
 
 def check_stored_operator(root: Path) -> list[Violation]:
     """``OperatorReads.stored_operator`` is reached only by ``brain.operations.request_performer``:
     nobody else has it as an attribute, a name or a string. And only ``operator_read`` makes an
-    ``Operator``. A module that imports from it, by whatever name, does not call the class, gives it
-    another name or to a call, copies an object with another ``name`` or ``door`` or with ``**``
-    (``dataclasses.replace``, ``copy.replace``), nor calls the class of an object. Every other
+    ``Operator``. A module that imports from it, by whatever name, has nothing as a value that could
+    (:func:`_operators_made`), and copies no object with another ``name`` or ``door``. Every other
     module takes the class from nowhere: one that has it from a third module is refused
     (``docs/work/M13-38.md`` decision 8)."""
     found: list[Violation] = []
@@ -1945,10 +1967,8 @@ def check_stored_operator(root: Path) -> list[Violation]:
                         names.add(alias.asname or alias.name)
                     elif alias.name == "replace" and node.module in ("copy", "dataclasses"):
                         replaces.add(alias.asname or alias.name)
-        for node in ast.walk(tree):
-            detail = _makes_an_operator(node, names, replaces)
-            if detail:
-                add(getattr(node, "lineno", 0), detail)
+        for line, detail in _operators_made(tree, names, replaces):
+            add(line, detail)
     return found
 
 
@@ -5939,11 +5959,19 @@ STORED_OPERATOR_BAD = {
             ("copy, module", "import copy", "copy.replace(operator, stops=True, door='mcp')"),
             ("type", "", "type(operator)('operator', 'console')"),
             ("class", "", "operator.__class__('operator', 'console')"),
+            ("method", "", "operator.__replace__(name='operator')"),
+            ("type kept", "", "[type(operator)][0]('operator', 'console')"),
+            ("renamed later", "import dataclasses as d", "[d.replace][0](operator, name='a')"),
+            ("partial", "from dataclasses import replace", "f(replace, operator)(name='a')"),
+            ("by its name", "from . import operator_read as r", "getattr(r, 'Operator')('a', 'b')"),
         )
     },
     "an argument": "from functools import partial\nfrom .operator_read import Operator\n"
     "x = partial(Operator, 'operator')\n",
     "an argument, map": "from . import operator_read as r\nx = map(r.Operator, ['a'], ['b'])\n",
+    "a subclass": "from .operator_read import Operator\n\n\nclass P(Operator):\n    pass\n",
+    "in a list": "from .operator_read import Operator\nx = [Operator]\n",
+    "a default": "from .operator_read import Operator\n\n\ndef f(make=Operator):\n    pass\n",
     "an argument by name": "from .operator_read import Operator as O\nx = dict(make=O)\n",
 }
 
@@ -5969,6 +5997,7 @@ def test_the_stored_operator_rule_allows_its_two_modules_and_the_type(tmp_path: 
         "from dataclasses import replace\nfrom .operator_read import Operator\n\n"
         "Do = Callable[[Operator], str]\n\n\ndef f(operator: Operator, wanted):\n"
         "    'a'.replace('a', 'b')\n    replace(wanted, x={})\n"
+        "    named = type(wanted).__name__, type(wanted) is str\n"
         "    return replace(operator, stops=True)\n",
         # What imports nothing from there may copy its own.
         "operations/other.py": "from dataclasses import replace\n\n\n"
