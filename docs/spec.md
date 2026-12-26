@@ -228,7 +228,7 @@ A source can ask for more than one right before it shows an item: the space and 
 
 - **D5, added: evidence lets somebody in only if he had every right at one and the same moment.** It is known where one answer of the source says all of it, where the connector confirmed what it read first after what it read last, or where two reads in a row both name him. Whoever is named otherwise is not known to have access.
 - **A withdrawal** that either of two reads shows takes effect at once (D13).
-- **Accepted:** a right that is taken away and given again between two reads of it, within the seconds that they take, is not noticed.
+- **Accepted:** a right that is taken away and given again between two reads of it, within the seconds that they take, is not noticed. A move of the item to a place that is closed takes away the right that comes from the place.
 
 **Section 5, the connector interface:** permission evidence may say that it was true at one moment. Evidence that does not say so is read twice where it would let somebody in. No component, external service, dependency or setting is added.
 
