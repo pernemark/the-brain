@@ -237,7 +237,8 @@ async def test_a_right_withdrawn_with_its_event_between_two_attempts_goes_with_t
     grant(hold, B1, "g", "h")
     await hold.rig.sync()
     hold.edit(B1)
-    store.everything = True
+    hold.edit(B2)  # stored by the first attempt, so the next one finds its key
+    store.contents = {hold.rig.backend.items[B1].content}
     await tries.fails()
     assert await hold.seen_by(B1) == ALL
     grant(hold, B1, "h")
