@@ -1671,11 +1671,16 @@ uv run python -m brain.worker.console                                          #
   - **No button to go on:** the page says what it cannot show (an address that cannot be read, more entries than are shown, or
     something that this version of the page does not know). Change the settings in the form, or remove the source.
   - **"Cancel" changes nothing.** A test counts as going on: it confirms the settings too.
-- **"This source has changed since this form was filled"** (M13-40): somebody edited, approved or switched the source since the form got its
+- **"This source has changed since this form was filled"** (M13-40): somebody edited, approved or switched the source, or stored a credential (M13-41), since the form got its
   last answer, or the answer to your own request was lost. Nothing was saved, approved or switched on. "Load the current settings" shows
   what is there now. **"Stored, not approved for these settings"** at a credential means that a value is there, and the page cannot know
   for which address it was entered: when you do not know either, enter it again before you approve. A tab that was in the background
   reads again as soon as you are back at it, but not while a dialog is open or text is typed in a form.
+- **"Hold to save and approve"** (M13-41) comes in the place of "Save and approve credential" when a stored credential would go to another
+  address than before, or when nobody has approved it for the settings. The sentence under it says when it was stored and where it would
+  go. Look at that time: is it the value that you mean? Hold the button to go on, or enter the credential again, which needs no hold.
+  Another space or schedule does not bring it. A server that has moved does, and so does each other way to write an address: a port
+  that is the usual one, capital letters, a dot at the end.
 - **Requests** (M13-19, M13-30). What a client may not do by itself it asks for, and a person decides. "Requests (3)" at the top of each view says
   how many wait. The link has no number when the page could not read it. Deciding on a request needs the routes of M13-18, and until then no client can make one that waits. Nothing opens or sounds when a request comes in.
   - **The list** has two filters, "Waiting" and "All", newest first, 50 at a time. It is read again every 30 seconds without moving a
@@ -1750,7 +1755,7 @@ where your deployment does not take it from here, and the new address in each cl
 | Tool | Arguments | Gives |
 |---|---|---|
 | `list_sources` | `state`, `after` (a name), `limit` (1 to 500, default 100) | a short row for each source, removed ones too; `next` is the name to go on after |
-| `get_source` | `source` (its id, required) | the answer of `GET /api/sources/{id}`: settings, digest, names of credentials, runs |
+| `get_source` | `source` (its id, required) | the answer of `GET /api/sources/{id}`: settings, digest, names of credentials and since when each is stored (`stored_at`), runs. Its `source_state` is another one when somebody has stored a credential |
 | `get_metrics` | `names` (a list) | the text of `/metrics`, or the metrics named |
 | `list_gaps` | `source` (its id), `only_gaps`, `after`, `limit` (1 to 500 collections, default 100), `timeout_seconds` (1 to 120) | `GET /api/gaps`: what each source and collection holds, what is missing and why ("Finding gaps") |
 | `list_collections` | `source` (required), `after` (an external id), `limit` (1 to 1000, default 100) | `GET /api/collections`: the collections of a source, live or retired |
@@ -2116,6 +2121,12 @@ The console process ("Operator console", above) serves these routes: `create_ope
   one after each edit, approval, `unapprove` and switch, also when the settings are the same again: then the stored credential can be
   one that somebody entered for another address. So take it from the last answer, never from an older one: each write answers with the
   source as it is then. A connection test does not take it. A page that was open over the update to this version has to be reloaded.
+- **It takes in which credential is stored** (M13-41): it is another one after each credential that somebody stores, also when the text is
+  the same, and `references` says in `stored_at` since when each is stored. So a value that somebody else has entered since you looked is
+  neither approved nor sent to an address that you typed: 409 `changed`. The directory is listed for this while the source is locked, for at
+  most a second; when it cannot be read then, approving a credential that was entered in the console is 409 `credential_entry_off`, and
+  other requests are `changed` once, until the source is read again. Switching off and removing look at no directory. An answer whose state is not the last one
+  that you got means that somebody else was there: read the source again before you go on.
 - **Settings that no person has confirmed** (`unconfirmed`, M13-28) are those that a client wrote over MCP. The answers for one source have
   `review`: from where the platform will read, who will see it, and which other sources use the same credentials. An edit, a stored
   credential, an approval, a test and a switch-on by a person confirm the settings with the digest that was sent; switching off, a sync and
@@ -2183,7 +2194,7 @@ spaces = ["TEAM"]
 ```bash
 uv run python -m brain.worker.onboard check wiki.toml                 # validate; writes nothing
 uv run python -m brain.worker.onboard add wiki.toml                   # create the source, disabled; prints the digest
-uv run python -m brain.worker.onboard show team-wiki                  # digest, state, referenced names and their places, binding
+uv run python -m brain.worker.onboard show team-wiki                  # digest, state, referenced names and their places, when a credential was stored, binding
 uv run python -m brain.worker.onboard bind team-wiki --digest D --secret team_wiki_token   # exactly these names
 uv run python -m brain.worker.onboard bind team-wiki --digest D --source-state S --secret ui.ID.token   # one entered in the console
 uv run python -m brain.worker.onboard dry-run team-wiki               # drive the connector once; prints counts
@@ -2207,6 +2218,10 @@ uv run python -m brain.worker.onboard disable team-wiki               # switch i
   prints (M13-40); for a file in `BRAIN_SECRETS_DIR` it can be left out, and is compared when it is there. When somebody has changed
   the source since, also there and back again, `bind` is refused: run `show` again. `show` has a `note` while such a credential is not
   approved for the settings: when you do not know for which address it was entered, enter it again in the console first.
+  `stored` says when each was stored that somebody entered in the console, one that the settings do not name too, or null. `source_state`
+  is another one after each such store (M13-41), so `bind` is refused when somebody has entered another value since `show`. When the tool
+  cannot read `BRAIN_SOURCE_SECRETS_DIR`, `show` says so in place of the times, and `bind` of such a credential is refused with
+  `credential_entry_off`; a file in `BRAIN_SECRETS_DIR` is bound all the same.
 - **`enable`** needs a binding that is current and covers every referenced name. The dry run is advisory: `enable` does not ask for it.
 - **`disable` is the emergency stop** (M13-35). It asks nothing back and has no option but `--json`, and it needs the database alone: no
   console, no MCP server, no worker. It works for every source that is not removed, also for one whose settings cannot be read. In the

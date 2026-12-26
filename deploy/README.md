@@ -485,7 +485,8 @@ and no manifest does either. The commands of the identity run in the operator po
    attributes, rights given to a user by name), and answers for each `prefix` in the same PostgreSQL. No password is among it. The name and the external id of
    a collection can be the address of a site or the name of a person, for a personal space. The counts of `list_gaps` include items that nobody may see: they are for
    operators, not for users. A
-   credential that was entered in the console or is kept in a file is never shown. **A secret that somebody wrote into an ordinary setting
+   credential that was entered in the console or is kept in a file is never shown; `get_source` says since when each is stored (`stored_at`), and its
+   `source_state` is another one when somebody has stored a value again. **A secret that somebody wrote into an ordinary setting
    can be**, so look through the settings first.
 
 **What a client may change.** What nobody has confirmed yet, a client may change; what a person has confirmed, only a person changes. So it can
