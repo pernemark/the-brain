@@ -370,7 +370,8 @@ async def test_an_act_of_no_person_leaves_the_mark(
     bench: Bench, name: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The act is done without a word about the dialog, which is a person's; ``Ask`` alone says
-    that no person acts, by the door of the request."""
+    that no person acts, by the door of the request. The test alone is refused: nobody but a
+    person has such settings tested (``docs/work/M13-29.md`` decision 3)."""
 
     def nobody(*args: Any, door: str) -> Ask:
         assert door == CONSOLE
@@ -382,10 +383,13 @@ async def test_an_act_of_no_person_leaves_the_mark(
     asked = {key: value for key, value in act.body(source).items() if key != SHOWN}
     response = await bench.send(act.method, f"/{source['id']}{act.path}", asked)
     status, body = response.status_code, response.json()
-    assert status == 200, body
     assert await marked(bench.conn, UUID(source["id"]))
-    if name != "test":
-        assert body["source"]["unconfirmed"] is True
+    if name == "test":
+        assert (status, body["error"]["code"]) == (409, "changed")
+        assert bench.connector.sources == []
+        return
+    assert status == 200, body
+    assert body["source"]["unconfirmed"] is True
 
 
 @EACH

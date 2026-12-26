@@ -388,13 +388,47 @@ STEP_RESULT: dict[str, Check] = {
 }
 
 
-def _unknown_shape(line: dict[str, Any], steps: Any) -> bool:
-    """ "A stored request whose shape the server does not know": it ended as ``invalid``."""
-    return (
-        line["state"] == "failed"
-        and line["failed_code"] == "invalid"
-        and bool(step_problems(steps, stored=True))
-    )
+def _shown_actions(steps: list[Any]) -> list[str]:
+    """The names in ``actions``: a step without one is left out, and one that is no text stands as
+    its text (``docs/work/M13-29.md``, amendment 3, point 3)."""
+    found = [step.get("action") if type(step) is dict else None for step in steps]
+    return [
+        each if type(each) is str else json.dumps(each, separators=(", ", ": "))
+        for each in found
+        if each is not None
+    ]
+
+
+def _unknown_shape(detail: dict[str, Any]) -> list[str]:
+    """What is wrong with "a stored request whose steps this version does not know": it is shown in
+    every state, and nobody can confirm it."""
+    found = []
+    if not 1 <= len(detail["steps"]) <= MAX_STEPS:
+        found.append("steps are not one to four steps")
+    if detail["actions"] != _shown_actions(detail["steps"]):
+        found.append("actions are not the names of the steps in order")
+    if detail["confirmable"]:
+        found.append("confirmable is true for steps that are not known")
+    if detail["state"] == "waiting" and detail["why_not"] != _first_before_invalid(detail):
+        found.append("why_not is not the first that fits steps that are not known")
+    if detail["proposed"] is not None:
+        found.append("proposed is given for steps that are not known")
+    return found
+
+
+def _first_before_invalid(detail: dict[str, Any]) -> str:
+    """The ``why_not`` of a request that waits and whose steps are not known."""
+    if detail["asker_off"]:
+        return "asker_off"
+    source, digest, shown = detail["source"], detail["settings_digest"], detail["source_detail"]
+    if source is not None:
+        if source["state"] == "removed":
+            return "removed"
+        if digest is not None and shown is None:
+            return "unreadable"
+        if digest is not None and shown.get("settings_digest") != digest:
+            return "changed"
+    return "invalid"
 
 
 def _state_problems(line: dict[str, Any], where: str) -> list[str]:
@@ -454,14 +488,14 @@ def _source_detail(value: dict[str, Any], now: str) -> list[str]:
     return console.problems("GET api/sources/{id}", 200, answer)
 
 
-def _credentials(detail: dict[str, Any]) -> list[str]:
+def _credentials(detail: dict[str, Any], unknown_shape: bool) -> list[str]:
     credentials = detail["credentials"]
     found: list[str] = []
     fields = {
         field
         for step in detail["steps"]
-        if type(step) is dict and step.get("action") == "credentials"
-        for field in (step["fields"] if type(step.get("fields")) is list else [])
+        if not unknown_shape and step["action"] == "credentials"
+        for field in step["fields"]
     }
     for place, each in enumerate(credentials):
         where = f"credentials[{place}]"
@@ -543,8 +577,8 @@ def _result(detail: dict[str, Any], now: str, unknown_shape: bool) -> list[str]:
     if result is None:
         return []
     found = _keys(result, {"steps": console.array}, "result")
-    if found:
-        return found
+    if found or (unknown_shape and detail["failed_code"] != "invalid"):
+        return found  # as it is stored: a newer version carried it out
     for place, each in enumerate(result["steps"]):
         where = f"result.steps[{place}]"
         wrong = _keys(each, STEP_RESULT, where)
@@ -585,7 +619,7 @@ def _confirmable(detail: dict[str, Any]) -> list[str]:
     return found
 
 
-def _waiting_source(detail: dict[str, Any], now: str) -> list[str]:
+def _waiting_source(detail: dict[str, Any], now: str, unknown_shape: bool) -> list[str]:
     """``source_detail`` and ``credentials``: while the request waits, and about its source."""
     shown, source, found = detail["source_detail"], detail["source"], []
     if detail["state"] != "waiting" or source is None:
@@ -608,25 +642,21 @@ def _waiting_source(detail: dict[str, Any], now: str) -> list[str]:
         found.append("source_detail is not of the source of the request")
     if detail["confirmable"] and digest is not None and shown["settings_digest"] != digest:
         found.append("confirmable is true for other settings than those of the request")
-    return found + _credentials(detail)
+    return found + _credentials(detail, unknown_shape)
 
 
 def _detail(value: Any, now: str) -> list[str]:
     found = _line(value, "request", {**LINE, **DETAIL})
     if found:
         return found
-    unknown = _unknown_shape(value, value["steps"])
+    unknown = bool(step_problems(value["steps"], stored=True))
     if unknown:
-        if not 1 <= len(value["steps"]) <= MAX_STEPS:
-            found.append("steps are not one to four steps")
-    else:
-        found += step_problems(value["steps"], stored=True)
-        if found:
-            return found
-        if value["actions"] != [step["action"] for step in value["steps"]]:
-            found.append("actions are not the names of the steps in order")
-    found += _confirmable(value) + _waiting_source(value, now) + _result(value, now, unknown)
-    if value["proposed"] is not None:
+        found += _unknown_shape(value)
+    elif value["actions"] != [step["action"] for step in value["steps"]]:
+        found.append("actions are not the names of the steps in order")
+    found += _confirmable(value)
+    found += _waiting_source(value, now, unknown) + _result(value, now, unknown)
+    if value["proposed"] is not None and not unknown:
         if value["actions"] != ["edit"]:
             found.append("proposed is given for a request that is no edit")
         else:

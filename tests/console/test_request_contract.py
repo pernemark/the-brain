@@ -258,6 +258,14 @@ def _refused(value: dict[str, Any]) -> bool:
     return found(value) != []
 
 
+def _not_known(value: dict[str, Any], where: tuple[Any, ...]) -> bool:
+    """Steps of a request that has ended, which a newer version may have carried out: they are
+    shown, and the check sees that they are not those of the table."""
+    if where[:2] != ("request", "steps") or value["body"]["request"]["state"] == "waiting":
+        return False
+    return contract.step_problems(value["body"]["request"]["steps"], stored=True) != []
+
+
 @pytest.mark.parametrize("path", FILES, ids=lambda path: path.stem)
 def test_each_key_of_an_example_is_held(path: Path) -> None:
     value = json.loads(path.read_text(encoding="utf-8"))
@@ -267,27 +275,31 @@ def test_each_key_of_an_example_is_held(path: Path) -> None:
         if type(each) is dict:
             changed, at = _changed_copy(value, where)
             at["one_more"] = 1
-            assert _refused(changed), (where, "one more")
+            assert _refused(changed) or _not_known(changed, where), (where, "one more")
         for key in keys:
             changed, at = _changed_copy(value, where)
             at[key] = 1.5
-            assert _refused(changed), (where, key, "another type")
+            assert _refused(changed) or _not_known(changed, where), (where, key, "another type")
             if type(each[key]) is int:
                 changed, at = _changed_copy(value, where)
                 at[key] = True
-                assert _refused(changed), (where, key, "true for a number")
+                assert _refused(changed) or _not_known(changed, where), (
+                    where,
+                    key,
+                    "true for a number",
+                )
             if type(each) is not dict:
                 continue
             changed, at = _changed_copy(value, where)
             del at[key]
-            assert _refused(changed), (where, key, "taken away")
+            assert _refused(changed) or _not_known(changed, where), (where, key, "taken away")
             changed, at = _changed_copy(value, where)
             at[f"{key}_x"] = at.pop(key)
-            assert _refused(changed), (where, key, "renamed")
+            assert _refused(changed) or _not_known(changed, where), (where, key, "renamed")
             if each[key] is not None:
                 changed, at = _changed_copy(value, where)
                 at[key] = None
-                if not _refused(changed):
+                if not (_refused(changed) or _not_known(changed, where)):
                     accepted.append(".".join(map(str, (*where, key))))
     assert set(accepted) == NULLABLE.get(path.stem, set())
 
@@ -579,20 +591,60 @@ def test_the_result_of_each_step() -> None:
         assert found(bad) != []
 
 
+UNKNOWN: list[dict[str, Any]] = [{"action": "test", "depth": 9}, {"no": "action"}, {"action": 7}]
+
+
 def test_a_stored_request_of_an_unknown_shape_is_shown() -> None:
     step = {"action": "test", "outcome": "not_started", "code": None, "report": None}
-    value = _done(
-        state="failed",
-        failed_code="invalid",
-        steps=[{"action": "test", "depth": 9}, {"no": "action"}],
-        actions=["test"],
-        result={"steps": [step]},
-    )
+    ended: dict[str, Any] = {"state": "failed", "steps": UNKNOWN, "actions": ["test", "7"]}
+    value = _done(**ended, failed_code="invalid", result={"steps": [step]})
     assert found(value) == []
-    other = copy.deepcopy(value)
-    other["body"]["request"]["failed_code"] = "busy"
-    assert found(other) != []
-    value["body"]["request"]["result"] = {"steps": []}
+    reported: dict[str, Any] = {**step, "outcome": "failed", "code": "busy", "report": {}}
+    shapes: list[list[dict[str, Any]]] = [[], [step, step], [reported]]
+    for wrong in shapes:
+        value["body"]["request"]["result"] = {"steps": wrong}
+        assert found(value) != [], wrong
+    # A newer version carried it out: what it stored is given as it is.
+    done = {**step, "outcome": "done", "report": {"new": 1}}
+    for more in ({**ended, "failed_code": "busy"}, {**ended, "state": "done"}):
+        assert found(_done(**more, result={"steps": [done]})) == []
+        assert found(_done(**more, result=[done])) != []
+    for actions in ([], ["test"], ["7", "test"], ["test", "", "7"]):
+        assert found(_done(**{**ended, "actions": actions, "failed_code": "busy"})) != [], actions
+    for number in (0, 5):
+        steps = [{"no": "action"}] * number
+        assert found(_done(**{**ended, "steps": steps, "actions": []}, failed_code="busy")) != []
+
+
+@pytest.mark.parametrize("steps", [UNKNOWN, [{"action": "paint"}], [{"action": "test"}]])
+def test_nobody_can_confirm_a_request_of_an_unknown_shape(steps: list[dict[str, Any]]) -> None:
+    actions = [str(each["action"]) for each in steps if "action" in each]
+    value = _waiting(steps=steps, actions=actions, confirmable=False, why_not="invalid")
+    detail = value["body"]["request"]
+    detail["credentials"] = [{**each, "asked": False} for each in detail["credentials"]]
+    assert found(value) == []
+    detail.update(confirmable=True, why_not=None)
+    assert found(value) != []
+    detail["confirmable"] = False
+    # Each reason that comes before it, and no other.
+    of_it = {key: detail[key] for key in ("source_detail", "credentials", "settings_digest")}
+    for change, first in (
+        ({"asker_off": True}, "asker_off"),
+        ({"source_detail": None, "credentials": []}, "unreadable"),
+        ({"settings_digest": DIGEST[::-1]}, "changed"),
+        ({}, "invalid"),
+    ):
+        detail.update({**of_it, "asker_off": False, **change})
+        for reason in contract.WHY_NOT:
+            detail["why_not"] = reason
+            assert (found(value) == []) == (reason == first), (change, reason)
+    detail["source"] = {**detail["source"], "state": "removed"}
+    detail["source_detail"] = {**detail["source_detail"], "state": "removed"}
+    for reason in ("changed", "invalid"):
+        detail["why_not"] = reason
+        assert found(value) != []
+    detail["credentials"][0]["asked"] = True
+    detail["why_not"] = "removed"
     assert found(value) != []
 
 

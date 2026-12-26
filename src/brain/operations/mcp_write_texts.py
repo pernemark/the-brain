@@ -69,8 +69,9 @@ for the name of a source that is there it checks a change of that one. It change
 `exists`, `references` (the names of the credentials), `warnings`, and `review`: from where the \
 platform would read, who would see the content, and who else uses the credentials.
 
-It does not see whether the connector accepts the settings: only the connection test in the \
-operator console shows that. Nor does it say that you may change a source that is there: when a \
+It does not see whether the connector accepts the settings: only a connection test shows that, \
+which a person does in the operator console, or `test_source` once a person has confirmed the \
+settings. Nor does it say that you may change a source that is there: when a \
 person has confirmed its settings, `edit_source` answers `needs_person`. Settings over 128 KiB \
 are always `too_large`, also those of a source that is there. {_NEW_NAME}
 
