@@ -78,7 +78,9 @@ async def test_without_the_right_every_put_goes_through_and_the_size_stays(
     await worker.store.put(DATA, "text/plain")
 
     assert await size_of(owner, content_hash) == 3
-    young = "SELECT stored_at > now() - interval '1 day' FROM content_objects WHERE content_hash = %s"
+    young = (
+        "SELECT stored_at > now() - interval '1 day' FROM content_objects WHERE content_hash = %s"
+    )
     assert await owner.rows(young, content_hash) == [(True,)]
     (warned,) = caplog.records
     assert (warned.levelno, warned.getMessage()) == (logging.WARNING, "content_size_not_set")
