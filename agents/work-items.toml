@@ -2839,8 +2839,8 @@ depends = ["M13-34"]
 security_critical = true
 title = "fix(mcp): a client that floods does not shut out the larger calls of others"
 
-# Rule (c): the outermost edge of every endpoint, before any token. It widens the protocol class of M13-36; the text of
-# the guide on the readers' server is M13-37's until that has merged.
+# Rule (c): the outermost edge of every endpoint, before any token. It widens the protocol class of M13-36. Next in the
+# lane, right after M12-95 and before M12-96: one header line without a token is enough.
 [[item]]
 key = "M12-98"
 issue = 772
