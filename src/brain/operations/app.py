@@ -1,11 +1,12 @@
 """The operator app: ``GET /metrics`` for operators and ``GET /healthz`` (M12-1 decisions 1 to 8),
 and the console when the composition root passes the connector types: its page (M13-7,
 ``brain.operations.console_page``) and its routes (M13-5, ``brain.operations.console_routes``;
-M13-6, ``brain.operations.console_write_routes``; M13-20, ``brain.operations.fact_routes``). With a
-second authenticator as well, the operator MCP server at ``POST /mcp`` (M13-15,
-``brain.operations.mcp_server``), whose tools are requests to this same app through a door of their
-own. Such a request is refused before the framework looks for its route unless a tool is for it
-(``brain.operations.operator_door``).
+M13-6, ``brain.operations.console_write_routes``; M13-20, ``brain.operations.fact_routes``), and
+the requests that are carried out later (M13-29, ``brain.operations.request_routes``), which a task
+of the lifespan does (``brain.operations.request_performer``). With a second authenticator as
+well, the operator MCP server at ``POST /mcp`` (M13-15, ``brain.operations.mcp_server``), whose
+tools are requests to this same app through a door of their own. Such a request is refused before
+the framework looks for its route unless a tool is for it (``brain.operations.operator_door``).
 
 It is its own FastAPI app on its own listener (``python -m brain.operations``, or
 ``python -m brain.worker.console`` with the console), never mounted on the caller-facing app, and
@@ -42,6 +43,7 @@ reads no secret.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import uuid
@@ -65,6 +67,10 @@ from brain.operations.fact_routes import add_fact_routes
 from brain.operations.operator_read import ConnectionFactory, OperatorReads
 from brain.operations.operator_scrape import Clock, Collector, Scrape
 from brain.operations.read_snapshot import Connection
+from brain.operations.request_performer import RequestPerformer
+from brain.operations.request_routes import RequestRoutes, add_request_routes
+from brain.operations.request_steps import RequestSteps
+from brain.operations.test_place import Place
 
 REQUEST_ID_HEADER = "X-Request-ID"
 CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8"
@@ -185,16 +191,22 @@ def create_operator_app(
     headers = operator_access.NO_STORE if connector_types is None else PAGE_HEADERS
     scrape = Scrape(settings, reads, collectors, clock)
     mcp: AbstractAsyncContextManager[None] = nullcontext()
+    performer: RequestPerformer | None = None
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # The server ends first, and its calls with it; an error of the pool leaves as it is.
         async with nullcontext() if pool is None else pool.lifespan(app):
+            if performer is not None:
+                performer.start()
             try:
                 async with mcp:
                     yield
             finally:
-                await reads.tasks.ended()
+                ends = [reads.tasks.ended()]
+                if performer is not None:
+                    ends.append(performer.ended())
+                await asyncio.gather(*ends)
 
     app = FastAPI(
         title="The Brain operator",
@@ -243,7 +255,11 @@ def create_operator_app(
     if connector_types is not None:
         console = ConsoleReads(settings, reads, connector_types, clock)
         add_console_routes(app, console)
-        add_write_routes(app, ConsoleWriteRoutes(settings, console))
+        place = Place()  # for the page's test and for those of requests
+        add_write_routes(app, ConsoleWriteRoutes(settings, console, place))
+        steps = RequestSteps(settings, reads, console.directory, place)
+        performer = RequestPerformer(reads, steps)
+        add_request_routes(app, RequestRoutes(console, performer.wake))
         add_fact_routes(app, reads)
         add_page_routes(app)
     if connector_types is not None and mcp_authenticator is not None:

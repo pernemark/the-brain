@@ -33,9 +33,15 @@ RIGHTS_COMMAND = "database_roles.py"
 # M13-15 decision 7: the table of the operator's tools names commands (`onboard update`), and the
 # texts of the tools say what they do. Exempt from the words, by exact name, and not from the
 # tables; both reach no database.
-TEXTS = ("operator_tools_policy.py", "mcp_text_parts.py", "mcp_texts.py", "mcp_write_texts.py")
+TEXTS = (
+    *("operator_tools_policy.py", "mcp_text_parts.py", "mcp_texts.py", "mcp_write_texts.py"),
+    "mcp_request_texts.py",
+)
+_BOUNDS = "request_body_policy.py"  # names and bounds for the texts; it imports nothing of brain
 # What such a module may import of the package: one of its own kind, which is checked as itself.
-_PLAIN = tuple(f"brain.operations.{name.removesuffix('.py')}." for name in (*RIGHTS_TABLES, *TEXTS))
+_PLAIN = tuple(
+    f"brain.operations.{name.removesuffix('.py')}." for name in (*RIGHTS_TABLES, *TEXTS, _BOUNDS)
+)
 WRITES = ("INSERT", "UPDATE", "DELETE", "TRUNCATE", "ALTER", "CREATE", "DROP", "GRANT")
 _WRITE = re.compile(r"\b(" + "|".join(WRITES) + r")\b", re.IGNORECASE)
 # The whole of each literal of the command that holds such a word: rights, never rows or objects.
@@ -95,6 +101,9 @@ def test_no_literal_reaches_a_barred_table_or_writes(path: Path) -> None:
     source, name = path.read_text(encoding="utf-8"), str(path.relative_to(PACKAGE))
     if name in (*RIGHTS_TABLES, RIGHTS_RULES, *TEXTS):
         assert database_imports(source) == []
+    if name == _BOUNDS:
+        assert "from brain" not in source
+        assert "import brain" not in source
     if name not in RIGHTS_TABLES:
         assert problems(source, name) == []
 

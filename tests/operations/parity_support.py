@@ -23,6 +23,8 @@ NO_ACTION = frozenset(
         "operator app: GET /static/{name:operator_rest}",
         "operator app: GET /healthz",
         "operator app: POST /mcp",
+        # A path that is none, with its own 404: docs/work/M13-29.md.
+        "operator app: POST /api/requests/{number:operator_rest}",
         "read API: GET /healthz",
         "read API: GET /readyz",
         "brain.extraction.docling_child",

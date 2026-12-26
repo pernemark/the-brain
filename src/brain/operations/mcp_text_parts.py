@@ -21,13 +21,14 @@ SOURCE: Final = "The `id` of a source in `list_sources`: a UUID."
 READING: Final = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 
 
-def writing(*, destructive: bool, idempotent: bool) -> ToolAnnotations:
-    """The hints of a tool that changes something in the platform, and nothing outside it."""
+def writing(*, destructive: bool, idempotent: bool, outside: bool = False) -> ToolAnnotations:
+    """The hints of a tool that changes something in the platform. ``outside``: it also has the
+    platform reach something that is not a part of it."""
     return ToolAnnotations(
         read_only_hint=False,
         destructive_hint=destructive,
         idempotent_hint=idempotent,
-        open_world_hint=False,
+        open_world_hint=outside,
     )
 
 

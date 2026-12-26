@@ -15,7 +15,7 @@ import re
 import tokenize
 import unicodedata
 import warnings
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
@@ -1759,6 +1759,150 @@ def check_operator_requests(root: Path) -> list[Violation]:
     return found
 
 
+# M13-29: the tools of the operator MCP server reach the requests through the routes only, or a
+# client could confirm one: the server has a connection to the catalog, and the table's trigger
+# knows two names, not a person.
+OPERATIONS = "brain.operations"
+MCP_REQUESTS_FREE = "brain.operations.request_body_policy"  # pure: names of states, no request
+MCP_REQUESTS_COMMAND = ("brain.operations.operator_tools_policy", "brain.operations.request_runner")
+"""The table of the tools has a line for this command, by its name."""
+OPERATOR_REQUESTS_TABLE = "operator_requests"
+OPERATOR_REQUESTS_TABLE_USERS = (*OPERATOR_REQUESTS_MODULES, "brain.testing")
+
+
+def _is_mcp_module(module: str) -> bool:
+    package, _, name = module.rpartition(".")
+    return package == OPERATIONS and (name.startswith("mcp_") or name == "operator_tools_policy")
+
+
+def _is_request_module(name: str) -> bool:
+    """Whether a dotted name is, or is in, a module ``request_*`` of ``brain.operations``."""
+    return name.startswith(f"{OPERATIONS}.request_") and not under(name, MCP_REQUESTS_FREE)
+
+
+def _within_operations(name: str, known: Collection[str]) -> Iterator[str]:
+    """The modules of ``brain.operations`` that importing ``name`` runs."""
+    while under(name, OPERATIONS):
+        if name in known:
+            yield name
+        name = name.rpartition(".")[0]
+
+
+def check_mcp_requests(root: Path) -> list[Violation]:
+    """The modules ``mcp_*`` of ``brain.operations`` and ``operator_tools_policy``, and every
+    module of that package that they import, directly or not, reach none of
+    :data:`OPERATOR_REQUESTS_MODULES` and no module ``request_*`` of the package but
+    ``request_body_policy``, in every form that ``source-overview`` knows, but for the name of a
+    command (:data:`MCP_REQUESTS_COMMAND`). And a text, folded as
+    ``collection-states`` does, that names the table of the requests stands only in those modules
+    of the core, in the grants and in ``brain.testing``, a docstring too."""
+    found: list[Violation] = []
+    trees = {module_name(root, path): (path, shown, tree) for path, shown, tree in modules(root)}
+    barred = {
+        *OPERATOR_REQUESTS_NAMES,
+        *(name.rpartition(".")[2] for name in trees if _is_request_module(name)),
+    }
+
+    def add(shown: str, line: int, detail: str) -> None:
+        found.append(Violation(shown, line, "mcp-requests", detail))
+
+    left = [module for module in trees if _is_mcp_module(module)]
+    seen = set(left)
+    while left:
+        module = left.pop()
+        path, shown, tree = trees[module]
+        for ref in imports_of(tree, package_of(root, path)):
+            if ref.name is None:
+                add(shown, ref.line, "dynamic import without a literal name")
+            elif (
+                ref.name in ("brain.core.*", f"{OPERATIONS}.*")
+                or _is_request_module(ref.name)
+                or any(under(ref.name, each) for each in OPERATOR_REQUESTS_MODULES)
+            ):
+                add(shown, ref.line, f"imports {ref.name}")
+            else:
+                new = set(_within_operations(ref.name, trees)) - seen
+                seen |= new
+                left += new
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr in barred:
+                add(shown, node.lineno, f"attribute {node.attr}")
+            elif isinstance(node, ast.Name) and node.id in barred:
+                add(shown, node.lineno, f"name {node.id}")
+            elif (
+                isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and re.fullmatch(r"[\w.]+", node.value)
+                and (module, node.value) != MCP_REQUESTS_COMMAND
+                and not barred.isdisjoint(node.value.split("."))
+            ):
+                add(shown, node.lineno, "a string naming a module of the operator requests")
+    for module, (path, shown, _) in trees.items():
+        if any(under(module, user) for user in OPERATOR_REQUESTS_TABLE_USERS) or module.startswith(
+            f"{OPERATIONS}.database_grants_"
+        ):
+            continue
+        try:
+            folded = texts(path.read_bytes()).folded
+        except Unreadable as exc:
+            add(shown, exc.line, "cannot be read as Python reads it")
+            continue
+        for line, text in folded:
+            if OPERATOR_REQUESTS_TABLE in text:
+                add(shown, line, "a text that names the table of the operator requests")
+    return found
+
+
+# M13-29 decision 3: an operator without a token, for a name that a stored request holds.
+OPERATOR_READ = "brain.operations.operator_read"
+STORED_OPERATOR = "stored_operator"
+STORED_OPERATOR_USERS = (OPERATOR_READ, "brain.operations.request_performer")
+OPERATOR_CLASS = "Operator"
+
+
+def check_stored_operator(root: Path) -> list[Violation]:
+    """``OperatorReads.stored_operator`` is reached only by ``brain.operations.request_performer``:
+    nobody else has it as an attribute, a name or a string. And only ``operator_read`` makes an
+    ``Operator``: a module that imports the class, by whatever name, or the module does not call
+    it."""
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        module = module_name(root, path)
+
+        def add(line: int, detail: str, shown: str = shown) -> None:
+            found.append(Violation(shown, line, "stored-operator", detail))
+
+        if module not in STORED_OPERATOR_USERS:
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Attribute) and node.attr == STORED_OPERATOR:
+                    add(node.lineno, f"attribute {STORED_OPERATOR}")
+                elif isinstance(node, ast.Name) and node.id == STORED_OPERATOR:
+                    add(node.lineno, f"name {STORED_OPERATOR}")
+                elif isinstance(node, ast.Constant) and node.value == STORED_OPERATOR:
+                    add(node.lineno, "a string naming it")
+        if module == OPERATOR_READ:
+            continue
+        refs = {ref.name for ref in imports_of(tree, package_of(root, path))}
+        if not any(name is not None and under(name, OPERATOR_READ) for name in refs):
+            continue
+        names = {OPERATOR_CLASS} | {
+            alias.asname
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom)
+            for alias in node.names
+            if alias.name == OPERATOR_CLASS and alias.asname
+        }
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            called = node.func
+            if (isinstance(called, ast.Name) and called.id in names) or (
+                isinstance(called, ast.Attribute) and called.attr == OPERATOR_CLASS
+            ):
+                add(node.lineno, "makes an Operator")
+    return found
+
+
 TAKING_REQUESTS = ("take", "start")
 ABANDON_QUEUED = "abandon_queued"
 
@@ -3287,6 +3431,8 @@ RULES: dict[str, Callable[[Path], list[Violation]]] = {
     "change-log-writers": check_change_log_writers,
     "operator-requests": check_operator_requests,
     "restored-requests": check_restored_requests,
+    "mcp-requests": check_mcp_requests,
+    "stored-operator": check_stored_operator,
     "source-confirmed": check_source_confirmed,
     "file-secret-reader": check_file_secret_reader,
     "platform-secrets": check_platform_secrets,
@@ -3873,6 +4019,8 @@ def test_every_rule_can_fail(tmp_path: Path) -> None:
             "core/cl.py": "from brain.core.catalog.assets import apply_change\n",
             "api/rq.py": "from brain.core.operator_requests import confirm\n",
             "worker/tk.py": "from brain.core.operator_requests import take\n",
+            "operations/mcp_z.py": "from brain.operations import request_reads\n",
+            "operations/so.py": "def f(reads):\n    return reads.stored_operator('operator')\n",
             "core/uc.py": "x = 'UPDATE sources SET unconfirmed = false'\n",
             "api/dr.py": "from brain.operations import database_roles\n",
             "api/op.py": "from brain.core.operator_token import OperatorTokenAuthenticator\n",
@@ -5646,6 +5794,104 @@ def test_the_restored_requests_rule_leaves_others_alone(tmp_path: Path) -> None:
         "worker/y.py": "from threading import Thread\nThread().start()\n",
     }
     assert check_restored_requests(build_tree(tmp_path, files)) == []
+
+
+# --- M13-29: the tools of the MCP server reach no request, and one module acts for a stored name --
+
+MCP_REQUESTS_BAD = {
+    **{f"core: {form}": source for form, source in OPERATOR_REQUESTS_BAD.items()},
+    "a sibling": "from brain.operations.request_writes import RequestWrites\n",
+    "a sibling, module": "from brain.operations import request_writes\n",
+    "a sibling, relative": "from . import request_writes\n",
+    "a sibling, dotted": "import brain.operations.request_writes\n",
+    "a sibling, star": "from brain.operations import *\n",
+    "a sibling, attribute": "import brain\nx = brain.operations.request_writes\n",
+    "a sibling, string": "x = 'brain.operations.request_writes'\n",
+    "a confirmation": "x = \"UPDATE operator_requests SET state = 'queued'\"\n",
+    "a confirmation, folded": "x = 'UPDATE ' + 'operator_' + 'requests SET state = %s'\n",
+}
+
+
+@pytest.mark.parametrize("source", MCP_REQUESTS_BAD.values(), ids=MCP_REQUESTS_BAD.keys())
+@pytest.mark.parametrize("module", ["mcp_server", "mcp_x", "operator_tools_policy"])
+def test_the_mcp_requests_rule_fails_on(tmp_path: Path, module: str, source: str) -> None:
+    files = {f"operations/{module}.py": source, "operations/request_writes.py": ""}
+    found = check_mcp_requests(build_tree(tmp_path, files))
+    assert {(v.rule, v.path) for v in found} == {("mcp-requests", f"brain/operations/{module}.py")}
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        "from brain.operations.other import x\n",
+        "from brain.operations import other\n",
+        "from .other import x\n",
+        "import brain.operations.other as o\n",
+    ],
+)
+def test_a_helper_is_no_way_round_the_mcp_requests_rule(tmp_path: Path, first: str) -> None:
+    files = {
+        "operations/mcp_args_policy.py": first,
+        "operations/other.py": "from . import third\n",
+        "operations/third.py": "from brain.core.operator_requests import ask\nx = ask\n",
+        "operations/free.py": "from brain.core.operator_requests import ask\nx = ask\n",
+    }
+    found = check_mcp_requests(build_tree(tmp_path, files))
+    assert {(v.path, v.line) for v in found} == {("brain/operations/third.py", 1)}
+
+
+@pytest.mark.parametrize("module", ["api/a.py", "operations/a.py", "worker/a.py", "core/a.py"])
+def test_a_statement_on_the_requests_stands_in_its_own_modules(tmp_path: Path, module: str) -> None:
+    files = {module: MCP_REQUESTS_BAD["a confirmation, folded"]}
+    found = check_mcp_requests(build_tree(tmp_path, files))
+    assert {(v.rule, v.path) for v in found} == {("mcp-requests", f"brain/{module}")}
+
+
+def test_the_mcp_requests_rule_allows_the_rest(tmp_path: Path) -> None:
+    files = {
+        "operations/mcp_server.py": "from brain.operations import request_body_policy as b\n"
+        "from brain.operations.operator_read import OperatorReads\nrequest_id = b.STATES\n",
+        "operations/request_body_policy.py": "STATES = ('waiting',)\n",
+        "operations/operator_tools_policy.py": "x = {'brain.operations.request_runner': 5}\n",
+        "operations/request_runner.py": "x = 1\n",
+        "operations/operator_read.py": "x = 1\n",
+        "operations/request_writes.py": "from brain.core import operator_requests\n",
+        "operations/database_grants_x.py": "x = 'operator_requests'\n",
+        "core/operator_requests.py": "x = 'UPDATE operator_requests SET state = %s'\n",
+        "testing/rows.py": "x = 'INSERT INTO operator_requests (state) VALUES (%s)'\n",
+    }
+    assert check_mcp_requests(build_tree(tmp_path, files)) == []
+
+
+STORED_OPERATOR_BAD = {
+    "called": "def f(reads):\n    return reads.stored_operator('operator')\n",
+    "taken": "def f(reads):\n    return reads.stored_operator\n",
+    "getattr": "def f(reads):\n    return getattr(reads, 'stored_operator')\n",
+    "made": "from brain.operations.operator_read import Operator\nx = Operator('a', 'b')\n",
+    "made, renamed": "from .operator_read import Operator as O\nx = O('operator', 'console')\n",
+    "made, module": "from . import operator_read as r\nx = r.Operator('a', 'b')\n",
+}
+
+
+@pytest.mark.parametrize("source", STORED_OPERATOR_BAD.values(), ids=STORED_OPERATOR_BAD.keys())
+@pytest.mark.parametrize("module", ["request_steps", "request_routes", "mcp_server", "app"])
+def test_the_stored_operator_rule_fails_on(tmp_path: Path, module: str, source: str) -> None:
+    found = check_stored_operator(build_tree(tmp_path, {f"operations/{module}.py": source}))
+    assert {(v.rule, v.path) for v in found} == {
+        ("stored-operator", f"brain/operations/{module}.py")
+    }
+
+
+def test_the_stored_operator_rule_allows_its_two_modules_and_the_type(tmp_path: Path) -> None:
+    files = {
+        "operations/operator_read.py": "class Operator: ...\n\n\n"
+        "class OperatorReads:\n    def stored_operator(self, name):\n        return Operator()\n",
+        "operations/request_performer.py": STORED_OPERATOR_BAD["called"],
+        "operations/request_reads.py": "from brain.operations.operator_read import Operator\n\n\n"
+        "def f(operator: Operator) -> str:\n    return operator.name\n",
+        "core/x.py": "class Operator: ...\n\n\nx = Operator()\n",
+    }
+    assert check_stored_operator(build_tree(tmp_path, files)) == []
 
 
 # --- M13-28: only a person's act takes away the mark of a source --------------------------------

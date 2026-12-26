@@ -105,6 +105,11 @@ paths = [
   "tests/connectors/github/test_denied_cycles.py",
   "tests/connectors/github/test_inventory_cycles.py",
   "tests/search/test_code_index_repair.py",
+  # What a client asks for and reads of it (M13-29), about 45 s: `oper`, where they would land, is over
+  # its 400 s, and this shard's job took 509 s in the median of four runs of `main`, with about 130 s
+  # of set-up.
+  "tests/operations/test_request_tools.py",
+  "tests/operations/test_request_answers.py",
 ]
 
 # A slow GitHub file, one of relationships, two search files, one of Jira and files of the core, the
@@ -138,6 +143,7 @@ paths = [
 ]
 ignore = [
   "tests/worker/test_console_end.py",
+  "tests/worker/test_console_requests.py",  # `ghwork` runs it (M13-29)
   # Two files that `page` runs (M13-21).
   "tests/worker/test_request_process.py",
   "tests/worker/test_request_steps.py",
@@ -442,6 +448,13 @@ ignore = [
   "tests/operations/test_request_runner.py",
   "tests/operations/test_runner_bucket.py",
   "tests/operations/test_runner_purge.py",
+  # Two files that `ghcyc` and four that `rest` runs (M13-29).
+  "tests/operations/test_request_tools.py",
+  "tests/operations/test_request_answers.py",
+  "tests/operations/test_connection_place.py",
+  "tests/operations/test_mcp_request_calc.py",
+  "tests/operations/test_request_performer.py",
+  "tests/operations/test_request_quiet.py",
 ]
 
 # The purge of operations and of the core's content, the bucket check and a file of `conn`: a
@@ -486,6 +499,11 @@ paths = [
   "tests/operations/test_decisions_calc.py",
   "tests/operations/test_decisions_roles.py",
   "tests/operations/test_restored_rights.py",
+  # What the console carries out for a client (M13-29), about 30 s. The job: 505 s, counted as above.
+  "tests/operations/test_connection_place.py",
+  "tests/operations/test_mcp_request_calc.py",
+  "tests/operations/test_request_performer.py",
+  "tests/operations/test_request_quiet.py",
 ]
 ignore = [
   "tests/api/leak",
@@ -505,6 +523,7 @@ paths = [
   "tests/connectors/github/test_engine.py",  # from `github`
   "tests/connectors/github/test_request_costs.py",  # from `github`
   "tests/worker/test_console_end.py",  # from `office`
+  "tests/worker/test_console_requests.py",  # `github` had no room (M13-29); about 45 s, the job 525 s
   "tests/search/test_code_index_groups.py",  # from `extr`
   "tests/core/test_job_query_plans.py",  # from `extr`
   "tests/core/test_reconcile_limited.py",  # from `extr`

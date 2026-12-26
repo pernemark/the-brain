@@ -28,6 +28,7 @@ from brain.operations.app import create_operator_app
 from brain.operations.console_write_routes import ConsoleWriteRoutes
 from brain.operations.operator_access import MCP_NAME
 from brain.testing.fake_identity import FakeAuthenticator
+from tests.core.operator_request_support import put
 from tests.mcp.support import MODES, Headers, no_store, protocol_headers
 from tests.operations.console_support import LIST, UNKNOWN, add, directories
 from tests.operations.console_write_support import Bench
@@ -183,6 +184,7 @@ ACTIONS = {
     rules.SYNC: ("POST", "/{id}/sync"),
     rules.REMOVE: ("DELETE", "/{id}"),
 }
+REQUESTS = "/api/requests"
 CLOSED = {rules.CREDENTIAL, rules.APPROVE, rules.TEST, rules.ENABLE, rules.REMOVE}
 """What only a person does (``docs/work/M13-17.md`` decision 1)."""
 
@@ -219,7 +221,9 @@ async def test_through_this_door_only_what_a_tool_is_for(
             return made.status, made.body
 
         ids = (source["id"], draft["id"])
-        for path in (LIST, *(f"{LIST}/{each}" for each in ids), "/metrics"):
+        number = await put(bench.conn, "done")
+        reads = ("/metrics", REQUESTS, f"{REQUESTS}/{number}")
+        for path in (LIST, *(f"{LIST}/{each}" for each in ids), *reads):
             assert (await through("GET", path))[0] == 200, path
         needs = {ROUTES[each] for each in ("list_collections", "get_collection", "get_operator")}
         for path in ROUTES.values():  # 422 is the route's own: the door let it through
@@ -235,14 +239,19 @@ async def test_through_this_door_only_what_a_tool_is_for(
         refused = [each for name in CLOSED for each in asked[name]]
         opened = {each for name in ACTIONS.keys() - CLOSED for each in asked[name]}
         assert len(opened) == 1 + 1 + 4 * 2  # two of them name no source
+        opened |= {("POST", REQUESTS), ("POST", f"{REQUESTS}/{number}/withdraw")}
+        below = ("", "/confirm", "/reject", "/withdraw/more", "/withdraw/")
+        refused += [("POST", f"{REQUESTS}/{number}{each}") for each in below]
+        refused += [("POST", f"{REQUESTS}/"), ("POST", f"{REQUESTS}//withdraw/x")]
         paths = [str(getattr(route, "path", "")) for route in server.app.routes]
         assert "/mcp" in paths
         for path in {*paths, "/nope", f"{LIST}/{ids[0]}/nope", "/static/console.js", "/api"}:
             shown = path.replace("{source_id:operator_rest}", ids[0])
             shown = shown.replace("{name:operator_rest}", "console.js")
+            shown = shown.replace("{number:operator_rest}", str(number))
             for method in ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE"):
                 allowed = method == "GET" and (
-                    shown.startswith((LIST, "/metrics")) or shown in ROUTES.values()
+                    shown.startswith((LIST, REQUESTS, "/metrics")) or shown in ROUTES.values()
                 )
                 if not allowed and (method, shown) not in opened:
                     refused.append((method, shown))

@@ -45,6 +45,11 @@ def id_of(body: str) -> str:
     return str(json.loads(body)["source"]["id"])
 
 
+def number_of(body: str) -> int:
+    """The number of the request of a ``RequestAnswer``."""
+    return int(json.loads(body)["request"]["number"])
+
+
 def _row(source: dict[str, Any]) -> dict[str, Any]:
     row = {key: source[key] for key in _KEPT}
     if row["last_sync"] is not None:
