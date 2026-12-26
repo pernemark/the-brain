@@ -177,6 +177,7 @@ def test_security_critical_items_use_the_stronger_developer_model():
 # M13-31 (the page's part of M13-28) and M13-33 (the tools of M13-21 and M13-22) were added flagged on 2026-12-25: rules (a) and (b).
 # M13-34, M13-36 (rule (c): the edge of the operator MCP endpoint) and M13-35 (rule (a): it hides a source) likewise.
 # M13-37 (rule (c): the edge of the readers' MCP endpoint) was added flagged on 2026-12-26; M12-94 is not flagged.
+# M12-98 (rule (c): the edge of every listener, before the token) likewise; M12-101, the shard map, is not flagged.
 # M10-17 (rule (a): which revision of an item a caller may read) was added flagged on 2026-12-26.
 # M12-99, M05-24 and M12-100 (rule (a): for which content the evidence of an item counts) were added flagged on 2026-12-26.
 # M12-102 (rule (c): the parser of every request before the token, and of every answer that is fetched) likewise.
@@ -192,7 +193,7 @@ SECURITY_CRITICAL_FROM_M04 = {
     "M08-10", "M08-11", "M08-16", "M08-17", "M08-18", "M08-23", "M08-24", "M08-26", "M08-28", "M08-31", "M09-10", "M09-11", "M09-14", "M09-15", "M09-16", "M10-1", "M10-4",
     "M10-6", "M10-7", "M10-8", "M10-11", "M10-14", "M10-15", "M10-17", "M12-1", "M12-3", "M12-6", "M12-7", "M12-8", "M12-10", "M12-12", "M12-13",
     "M12-14", "M12-15", "M12-16", "M12-19", "M12-20", "M12-22", "M12-23", "M12-25", "M12-26", "M12-28", "M12-36", "M12-40", "M12-43",
-    "M12-47", "M12-48", "M12-49", "M12-50", "M12-53", "M12-54", "M12-55", "M12-57", "M12-59", "M12-62", "M12-63", "M12-66", "M12-68", "M12-69", "M12-71", "M12-72", "M12-73", "M12-75", "M12-76", "M12-77", "M12-81", "M12-84", "M12-85", "M12-90", "M12-91", "M12-93", "M12-95", "M12-96", "M12-97", "M12-99", "M12-100", "M12-102", "M13-2", "M13-3", "M13-4", "M13-5", "M13-6", "M13-7", "M13-8", "M13-9",
+    "M12-47", "M12-48", "M12-49", "M12-50", "M12-53", "M12-54", "M12-55", "M12-57", "M12-59", "M12-62", "M12-63", "M12-66", "M12-68", "M12-69", "M12-71", "M12-72", "M12-73", "M12-75", "M12-76", "M12-77", "M12-81", "M12-84", "M12-85", "M12-90", "M12-91", "M12-93", "M12-95", "M12-96", "M12-97", "M12-98", "M12-99", "M12-100", "M12-102", "M13-2", "M13-3", "M13-4", "M13-5", "M13-6", "M13-7", "M13-8", "M13-9",
     "M13-12", "M13-13",
     "M13-15", "M13-16", "M13-17", "M13-18", "M13-19", "M13-20", "M13-21", "M13-22",
     "M13-23", "M13-24", "M13-25", "M13-26", "M13-27", "M13-28", "M13-29", "M13-30",
