@@ -183,6 +183,12 @@ up() {
   # The same services as compose.yaml with the loopback ports chosen by Docker, the password file,
   # the Zoekt index directory and spool of this run, and a label that tells `down` where the directory
   # is. Zoekt and the indexer run as the caller (see the header).
+  #
+  # The indexer of these tests looks into its spool five times a second, not every 2 s (M12-101):
+  # hundreds of tests wait for it. It is the shipped script, one pass with `--once` in a loop, so
+  # that indexer.sh and compose.yaml stay what is shipped. As there, a pass that fails ends the
+  # container, and the word to stop reaches the pass at work, which leaves its archive for the next
+  # start.
   cat >"$dir/override.yaml" <<YAML
 services:
   samba:
@@ -201,6 +207,16 @@ services:
   zoekt-indexer:
     user: "$(id -u):$(id -g)"
     depends_on: !reset {}
+    command: !override
+      - /bin/sh
+      - -c
+      - |
+        trap 'kill "\$\$!" 2>/dev/null; wait "\$\$!"; exit 143' TERM
+        while :; do
+          /bin/sh /etc/zoekt-indexer/indexer.sh --once /data/spool /data/index &
+          wait "\$\$!" || exit
+          sleep 0.2
+        done
     volumes: !override
       - "$root/scripts/zoekt-indexer:/etc/zoekt-indexer:ro"
       - "$dir/spool:/data/spool"
