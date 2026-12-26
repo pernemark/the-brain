@@ -29,8 +29,7 @@ from tests.core.limit_support import (
     run_sync,
 )
 from tests.core.retired_support import A1, B1, B2, LOOSE, HoldRig, hold_rig
-from tests.core.store_refusal_support import HANDLERS, Refusing, Tries, grant
-from tests.core.test_reconcile_unconfirmed import kept_part
+from tests.core.store_refusal_support import HANDLERS, Refusing, Tries, grant, kept_but_place
 from tests.core.test_retired_rights import reconcile_read
 
 pytestmark = pytest.mark.anyio
@@ -63,17 +62,6 @@ async def make_unreadable(hold: HoldRig, item: str) -> None:
         await evidence.record_unreadable(conn, state.id, "error", hold.rig.clock())
 
 
-async def kept(hold: HoldRig, item: str) -> Any:
-    """What it keeps: log, revisions, path, state of its coverage. Not the collection."""
-    tables, asset = await kept_part(hold, item)
-    states = await hold.rig.rows(
-        "SELECT c.state, c.reason, c.updated_at FROM coverage_items c "
-        "JOIN assets a ON a.id = c.asset_id WHERE a.external_id = %s",
-        item,
-    )
-    return tables["asset_changes"], tables["asset_revisions"], asset, states
-
-
 async def refused_sync(
     hold: HoldRig, *entries: Change, error: type[Exception] = ContentStoreUnavailable
 ) -> None:
@@ -87,12 +75,12 @@ async def test_retiring_the_new_collection_hides_the_item_at_once(
     hold: HoldRig, store: Refusing, tries: Tries, item: str
 ) -> None:
     """Red on main. Mutation, in each handler: the collection is not written."""
-    before = await kept(hold, item)
+    before = await kept_but_place(hold, item)
     hold.move(item, "A")
     store.everything = True
     await tries.fails()
     assert await is_in(hold, item, "A")
-    assert await kept(hold, item) == before
+    assert await kept_but_place(hold, item) == before
     assert await hold.seen_by(item) == ALL
     await check(hold.rig)
 
