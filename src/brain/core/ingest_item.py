@@ -46,8 +46,9 @@ refused change of an item with an entry left out before it only hides the item
 
 An entry whose content the store refused, or that is not fetched any more because of the refusals
 (``brain.core.store_refusals``, ``docs/work/M12-95.md``), is left out too, but the item's
-permissions are read, for what they take away (``ingest_writes.not_stored``). The reads go on. The
-later entries of the same item are treated as behind any entry that was left out.
+permissions are read, for what they take away, or the item is hidden if an entry of it was applied
+before in the batch (``ingest_writes.not_stored``). The reads go on. The later entries of the same
+item are treated as behind any entry that was left out.
 
 Reason codes are class names or fixed codes, never exception text.
 """
@@ -221,6 +222,7 @@ async def _apply(
         read_clock(ctx.clock),
         behind=behind,
     )
+    ctx.applied.add(change.external_id)
 
 
 async def _fail(

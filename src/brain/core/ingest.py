@@ -31,9 +31,10 @@ written.
 A **content store that refuses** a ``put`` (``docs/work/M12-95.md`` decision 5) ends the run in the
 same way, with the store's error, and unlike a limit it does not end the reads: the entries behind
 the refused one are fetched, until three in a row or ten in all were refused. Nothing of an entry
-whose content was not stored is written but what the item's permissions take away now. A run stands
-at such a batch until the store takes the content; the reconcile brings what comes behind it. When
-a limit was met as well, the limit is raised.
+whose content was not stored is written but what the item's permissions take away now; an item with
+an entry applied before it in the batch is hidden. A run stands at such a batch until the store
+takes the content; the reconcile brings what comes behind it. When a limit was met as well, the
+limit is raised.
 
 A partial batch (``ChangeBatch.partial``) is remembered with the checkpoint until the pass ends;
 the batch that completes the pass writes the source's pass note (``brain.core.coverage``) in the
@@ -107,7 +108,7 @@ async def sync(env: Env, job: Job, *, after_run: tuple[str, ...] = ()) -> None:
     try:
         standstills = 0  # consecutive batches of this run that stood still
         while True:
-            ctx.counts = Counts()
+            ctx.next_batch()
             more, stood_still = await _batch(env, ctx)
             totals.merge(ctx.counts)  # after the commit
             await _record(env, run_id, totals, job.attempts, ctx.meter)

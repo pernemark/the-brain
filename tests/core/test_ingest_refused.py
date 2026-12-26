@@ -9,11 +9,21 @@ Visibility is asked of ``brain.permissions``.
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Callable
+from typing import Any
 
 import pytest
 
-from brain.core.connector_api import Change, ChangeBatch, RateLimited
+from brain.core import ingest_writes
+from brain.core.catalog.errors import InvalidInput
+from brain.core.connector_api import (
+    Change,
+    ChangeBatch,
+    ConnectorError,
+    ItemDenied,
+    RateLimited,
+)
 from brain.core.content_store import ContentStoreUnavailable
+from brain.testing.fake_connector import revision_of
 from tests.core.limit_support import (
     ALL,
     ONLY_H,
@@ -135,15 +145,133 @@ async def test_a_new_item_is_made_by_none_of_its_entries(
 async def test_an_entry_before_the_refused_one_stays_applied(
     hold: HoldRig, store: Refusing
 ) -> None:
+    """The item is hidden until the retry (the amendment's point 8), whatever its rights say."""
     hold.edit(B1, "first")
     first = change(hold, B1, "k1")
     store.script = [False, True]
     counts = await refused_sync(hold, batch(first, change(hold, B1, "k2")))
     assert (counts["changed"], counts["not_stored"]) == (1, 1)
-    assert await hold.seen_by(B1) == ALL
+    assert await hold.rig.current_evidence(B1) == ("error", [])
+    assert len(hold.connector.permission_reads) == 1  # of the first: the second needs none
+    assert await hold.seen_by(B1) == []
     fetched = len(hold.connector.fetched)
     await run_sync(hold, batch(first, change(hold, B1, "k2")))
     assert len(hold.connector.fetched) == fetched + 1  # the first has its key: not read again
+    assert await hold.seen_by(B1) == ALL
+
+
+# --- the amendment's point 8: an entry of the item was applied before the refused one -------------
+
+FAULTS = ("error", "denied", "lagging")
+
+
+def passing_fault(hold: HoldRig, tries: Tries, item: str, fault: str, at: int) -> None:
+    """The first fetch of attempt ``at`` fails at the source, or still gives the old content."""
+    old, met = hold.rig.backend.items[item].content, False
+
+    async def fetch(name: str) -> None:
+        nonlocal met
+        hold.connector.lagging.clear()
+        if met or name != item or tries.job.attempts != at:
+            return
+        met = True
+        if fault == "error":
+            raise ConnectorError("synthetic")
+        if fault == "denied":
+            raise ItemDenied("synthetic")
+        hold.connector.lagging[item] = old
+
+    hold.connector.hooks["fetch"] = fetch
+
+
+@pytest.mark.parametrize("at", [1, 3])
+@pytest.mark.parametrize("fault", FAULTS)
+@pytest.mark.parametrize("first", ["a rename", "the same revision"])
+async def test_a_text_that_was_redacted_before_the_item_was_opened_reaches_nobody_new(
+    hold: HoldRig, store: Refusing, tries: Tries, first: str, fault: str, at: int
+) -> None:
+    """The first entry finds the source with a passing fault and is applied with the rights of now
+    on the text of before; the object of the second is refused. Mutation: the entry that was
+    applied is not remembered."""
+    backend = hold.rig.backend
+    held = backend.items[B1]
+    passing_fault(hold, tries, B1, fault, at)
+    if first == "a rename":
+        backend.rename(B1, "docs/renamed.txt")
+    else:
+        backend.change(B1, held.content)
+    held.principals = principals(hold, "g", "h")
+    backend.change(B1, b"redacted")
+    store.contents = {b"redacted"}
+    for attempt in range(1, 6):
+        await tries.fails()
+        assert not await hold.rig.sees(B1, "h")
+        assert await hold.rig.sees(B1, "g") is (attempt < at)
+    for _ in range(2):
+        await Tries(hold, "reconcile").fails()
+        assert not await hold.rig.sees(B1, "h")
+    store.accept()
+    await Tries(hold, "sync").succeeds()
+    assert await is_current(hold, B1)
+    assert [await hold.rig.sees(B1, group) for group in ("g", "h")] == [True, True]
+
+
+async def test_an_older_text_under_rights_that_were_wide_already_is_hidden(
+    hold: HoldRig, store: Refusing
+) -> None:
+    """An older event with a lagging fetch puts the text of before back, and nobody is new against
+    the evidence from before the batch. Mutation: hidden only when the read names somebody new."""
+    old = hold.rig.backend.items[B1].content
+    grant(hold, B1, "g", "h")
+    hold.edit(B1)
+    await hold.rig.sync()
+    assert await hold.rig.sees(B1, "h")
+    older = change(hold, B1, "k1", source_revision=revision_of(old))
+    hold.connector.lagging[B1] = old
+    hold.edit(B1, "newest")
+
+    async def fetch(name: str) -> None:
+        if len(hold.connector.fetched) == 2:
+            hold.connector.lagging.clear()
+
+    hold.forget_reads()
+    hold.connector.hooks["fetch"] = fetch
+    store.contents = {hold.rig.backend.items[B1].content}
+    entries = (older, change(hold, B1, "k2"))
+    await refused_sync(hold, batch(*entries))
+    assert await hold.rig.current_revision(B1) == (revision_of(old), "fetched")
+    assert await hold.seen_by(B1) == []
+    store.accept()
+    await run_sync(hold, batch(*entries))
+    assert await is_current(hold, B1)
+    assert await hold.seen_by(B1) == ALL
+
+
+async def test_an_entry_of_an_earlier_batch_hides_nothing(hold: HoldRig, store: Refusing) -> None:
+    """Mutation: what was applied is remembered over the batches of a run."""
+    hold.edit(B1, "first")
+    first = batch(change(hold, B1, "k1"), to="one", complete=False)
+    hold.edit(B1, "second")
+    second = batch(change(hold, B1, "k2"), to="two")
+    store.script = [False, True]
+    counts = await refused_sync(hold, first, second)
+    assert (counts["changed"], counts["not_stored"]) == (1, 1)
+    assert await hold.seen_by(B1) == ALL
+
+
+async def test_an_entry_that_is_only_replayed_hides_nothing(hold: HoldRig, store: Refusing) -> None:
+    """The attempt that applied it ended at the limit of the source."""
+    hold.edit(B1, "first")
+    first = change(hold, B1, "k1")
+    limit = SourceLimit(hold)
+    limit.reset(budget=2)
+    await refused_sync(hold, batch(first, change(hold, B2, "k2")), error=RateLimited)
+    limit.reset()
+    hold.edit(B1, "second")
+    store.everything = True
+    counts = await refused_sync(hold, batch(first, change(hold, B1, "k3")))
+    assert (counts["replayed"], counts["not_stored"]) == (1, 1)
+    assert await hold.seen_by(B1) == ALL
 
 
 async def test_a_move_into_a_retired_collection_hides_the_item_behind_a_refusal(
@@ -244,6 +372,27 @@ async def test_a_right_withdrawn_with_its_event_between_two_attempts_goes_with_t
     grant(hold, B1, "h")
     await tries.fails()
     assert await hold.seen_by(B1) == ONLY_H
+
+
+@pytest.mark.parametrize("read", ["narrower", "wider"])
+async def test_a_read_that_the_catalog_refuses_hides_the_item(
+    hold: HoldRig, store: Refusing, tries: Tries, monkeypatch: pytest.MonkeyPatch, read: str
+) -> None:
+    """The guards of a connector stop such a read before, so the refusal is made here. The rest of
+    the batch goes on. Mutation: the item is left as it is."""
+
+    async def refuses(conn: Any, asset_id: Any, *rest: Any) -> None:
+        raise InvalidInput("no")
+
+    monkeypatch.setattr(ingest_writes, "record_withdrawal", refuses)
+    hold.edit(B1)
+    grant(hold, B1, *(("g",) if read == "narrower" else ("g", "h")))
+    hold.rig.backend.delete(LOOSE)
+    store.everything = True
+    await tries.fails()
+    assert await hold.rig.current_evidence(B1) == ("error", [])
+    assert await hold.seen_by(B1) == []
+    assert await hold.deleted(LOOSE)
 
 
 # --- criterion 7: refused, and limited at the read of the permissions -----------------------------

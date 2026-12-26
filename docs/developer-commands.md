@@ -1168,20 +1168,27 @@ collection, and a new item is not made. Everything else of the run is written: t
 
 - **Who sees such an item:** nobody new, since the old text still stands there. A right that the source has withdrawn goes at once. If
   the source has also named somebody new, the item is hidden from everybody until its content is stored; the same when it goes from
-  `public` to a group, or from a group to `public`.
+  `public` to a group, or from a group to `public`, and when a sync has applied an earlier entry of the same item in the same batch.
+  An item that was only opened to more people keeps its old readers until the freshness window ends, and is then seen by nobody until
+  its content is stored.
 - **What you see:** the run is `failed` with `error_class` `ContentStoreUnavailable` (`ContentIntegrityError` when what was stored did not
   match), and its counts (`sync_runs.counts`) have `not_stored`: how many items wait for their content. The log has one warning for each
   attempt, `the content store refused a write: items were left without their new content`, with `source_id`, `count` and the error's
-  class. A reconcile whose refused items were only checked again (lost, `stale`, `denied` or with `failed` coverage) succeeds, and they
-  count `unconfirmed`. Neither the coverage nor the figures of "Ingestion lag" say anything of an item that waits.
+  class. An attempt whose batch an error of the database rolled back has neither the warning nor the count of that batch. A reconcile
+  whose refused items were only checked again (lost, `stale`, `denied` or with `failed` coverage) succeeds, and they count
+  `unconfirmed`. Neither the coverage nor the figures of "Ingestion lag" say anything of an item that waits.
 - **An attempt fetches nothing more after three refusals in a row or ten in all.** One object that is refused for good keeps no other item
-  from its content. A store that does not answer costs an attempt up to three times 45 seconds.
+  from its content. Three of them, or ten in one attempt, can stop the new content of all items of the source, redactions too, while
+  withdrawn rights and deletions go on: repair the store, or exclude them as below.
+- **How long it takes.** A store that does not answer costs an attempt up to three times 45 seconds, and one that answers now and then
+  up to ten times. What a sync has read of its batch by then is written after that, and `retire` waits for the open batch as well: up to
+  135 seconds, seven and a half minutes at worst.
 - **What to do:** make the store take writes again. The job is tried five times, for about eight minutes, and then the next `sync` or
   `reconcile` of the schedule brings what is missing; nothing has to be started by hand. The last attempt queues the `extract` job and
   what follows it, so the items that were stored are found also while one is still refused.
 - **One object that is refused for good** holds up the syncs of its source: they do not go past the batch it is in, and the reconcile
   brings what comes behind it. A source without a `reconcile_schedule` has nothing that does, and withdrawals and deletions behind that
-  batch then wait for the freshness window: give the source a `reconcile_schedule`, or exclude the item, where its type's settings can (`exclude`).
+  batch then wait for the freshness window: give the source a `reconcile_schedule`, or, if its type is `web`, exclude the page (`exclude`).
 
 ## Parts of large extraction results (M07-13)
 
