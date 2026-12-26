@@ -89,7 +89,7 @@ async def test_each_of_the_two_new_rights_is_needed(
         "DELETE FROM service_identity_sources",
         "UPDATE service_identities SET name = 'other'",
         "DELETE FROM service_identities",
-        "SELECT steps FROM operator_requests",
+        "SELECT result FROM operator_requests",  # it reads `steps`, to end a request (M13-38)
     ],
 )
 async def test_the_role_writes_no_more_than_before(operator: Desk, statement: str) -> None:

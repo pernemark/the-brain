@@ -205,8 +205,15 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
         CONSOLE: {**_CARRIES_OUT, INSERT: EVERY},
         WORKER: _CARRIES_OUT,
         PURGE: _CARRIES_OUT,
-        # To empty a queue that a restore brought back.
-        OPERATOR: {**_read("state"), UPDATE: ("state", "started_at", "lease_until")},
+        # To empty a queue that a restore brought back, and to end the requests that would undo what
+        # a command switches off (M13-38). It never sees how one ended.
+        OPERATOR: {
+            **_read(
+                *("number", "state", "steps", "source_id", "asked_by", "asked_at"),
+                *("decided_by", "decided_at", "started_at", "lease_until"),
+            ),
+            UPDATE: ("state", "started_at", "lease_until"),
+        },
     },
     # --- content and what is made of it -----------------------------------------------------------
     "content_objects": {

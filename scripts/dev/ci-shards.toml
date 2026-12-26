@@ -23,10 +23,11 @@
 # between shards. A job adds about 130 s of set-up to its test time.
 #
 # The numbers (M12-101, which replaces those of M12-83; by the Architect's ruling in
-# docs/work/M12-101.md): a shard that names directories takes new files and holds at most 480 s,
-# `core` and `oper` 460; another with services at most 515; a plain one at most 530, and each plain
-# job 11 minutes. What `main` brought while M12-101 was made may raise the first to 500 and `core`
-# and `oper` to 480. No shard is over 530. Little room is left.
+# docs/work/M12-101.md): a shard that names directories takes new files and holds at most 500 s,
+# `core` 480; another with services at most 515; a plain one at most 530, and each plain job 11
+# minutes. No shard is over 530. Little room is left. The new test files of M13-38, merged after
+# those runs, run where they land (`core`, `oper`, `github`): with them `oper` holds at most 505 s
+# and `github` 520. The sums below are without them.
 #
 # Seconds of test time per shard under this map, the sum over the shard's files of each file's median
 # in 11 runs of `ci` of `main` from 51892362502 to 51917115057, for the files that use the Zoekt

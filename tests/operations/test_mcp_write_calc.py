@@ -473,6 +473,11 @@ def test_each_tool_that_writes_says_its_kind_and_to_look_before_a_repeat() -> No
         text = texts[name]
         assert "This is carried out at once, without a person." in text
         assert "After `unavailable`, or a call without an answer, nobody knows" in text
+        if name in ("disable_source", "unapprove_source"):  # what it looks like says too little
+            assert "or those requests ended: call this again" in text
+            assert ("call this once more" in text) is (name == "unapprove_source")
+            assert "This also ends every request in the queue or under way that would" in text
+            continue
         look = "`list_sources`" if name == "add_source" else "`get_source`"
         assert f"look with {look} before you repeat it" in text
         limited = "At most 10 calls a minute that write" in text
