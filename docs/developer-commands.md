@@ -61,10 +61,16 @@ server has a token of its own, `operator_mcp_token` ("Operator MCP server" below
   or a deletion outside is not seen: the process keeps the old token, and it works, until the mount is renewed by a restart of the
   container. Emptying the file in place is seen at once.
 - A missing, empty, unreadable, short, long or malformed file refuses every request. The log then has one warning, `operator token
-  not usable`, with `reason` `unavailable` (missing, unreadable, not UTF-8 or empty), `malformed` (length or characters) or `slow`.
-- `slow`: the file could not be read within 4 seconds, its turn included. One thread reads at a time, and each request reads for
-  itself, so on a slow secrets volume sign-ins wait for each other and a few requests a second, with any token, can keep the
-  operator out. They are refused, never let in. When the volume answers again the next request works, without a restart.
+  not usable`, with `reason` `unavailable` (missing, unreadable, not UTF-8 or empty) or `malformed` (length or characters), and the
+  answer is `401`.
+- **`503`: nobody could compare the token, so try again.** It says nothing about the token: a right and a wrong one get the same. The
+  console keeps the session and says to try again. The log has one warning, the same text, each time it begins, with `reason`
+  - `slow`: the file could not be read within 4 seconds, its turn included. One thread reads at a time, and one read serves everybody
+    who was waiting before it began, so many requests, with any token, do not keep the operator out. When the volume answers again
+    the next request works, without a restart. While it hangs, a stop of the process takes 2 seconds longer;
+  - `error`: the read raised, or its thread could not be started; `error` has the class name of the exception, and nothing else of it.
+  - No such warning, only `operator refused` with `status` 503: the check's own limit of 5 seconds ended the wait first. Then the process
+    itself stood still for a time, and not the volume. Every `503` of the check has that record, at the level `INFO`.
 - The token alone gives no access. `BRAIN_OPERATOR_IDENTITIES` must list `operator`, and the service identity `operator` must exist,
   enabled and empty: no principals and no sources (`python -m brain.operations.operator_identity add operator`, below).
 - The name is a platform secret: no source can bind or read it.
@@ -1816,15 +1822,15 @@ These two ask for something that is done a moment later, and take it back ("Test
 - Everything else about the file is as in "Operator token": 32 to 4096 characters, read on every request, one warning for each state. Without
   the file the console works and `/mcp` is `401`.
 - **Refusals.** `401`: no token, a wrong one, no usable file (none, empty, too short, the same as the console's), or, where the file is mounted
-  alone, one that was replaced without a restart. **Under a flood of requests also the right token**, because the file could not be read within
-  4 seconds (`reason` `slow` in the log): try again. `403`: `operator-mcp` is not in `BRAIN_OPERATOR_IDENTITIES`, or any `Origin` header
-  is sent (no browser is a client); at a tool call also when the identity does not exist or is disabled. `404`: the port is the
+  alone, one that was replaced without a restart. `403`: `operator-mcp` is not in `BRAIN_OPERATOR_IDENTITIES`, or any `Origin` header is
+  sent (no browser is a client); at a tool call also when the identity does not exist or is disabled. `404`: the port is the
   console's, 8081, which was the address before M13-36; the process is `python -m brain.operations`, which has no such endpoint; or a proxy before it does
   not pass `/mcp` on. **No connection at all:** `BRAIN_OPERATOR_MCP_HTTP_PORT` is not set. `405`: another method
   than `POST`. `413`: a body over 320 KiB,
   or more than 2 KiB of it are something else than the arguments of the tool (the client's name, its capabilities, the id of the request; an
-  ordinary client sends a few hundred bytes there). `503`: the body did
-  not come within `BRAIN_OPERATOR_TIMEOUT_SECONDS`, or 16 requests with the token are under way (from before the body to the end of the answer),
+  ordinary client sends a few hundred bytes there). `503`: the file of the token could not be read within 4 seconds (`reason` `slow` in the
+  log, "Operator token"), which says nothing about the token: try again. Or the body did not come within `BRAIN_OPERATOR_TIMEOUT_SECONDS`,
+  or 16 requests with the token are under way (from before the body to the end of the answer),
   or it is a body of more than 8 KiB while four of those are under way, or its turn did not come within that time ("Large bodies take turns" below).
   **The connection ends without an answer:** the call was too large, the server was busy, or it was refused, each of them before all of the call was
   read. A server that answers early closes the connection, and a client that is still sending can lose the answer: it did with bodies of 50 KB and
@@ -1864,7 +1870,7 @@ These two ask for something that is done a moment later, and take it back ("Test
   2 KiB at a time, a head of at most about 16 KiB and 100 lines (more is `400`), and some 10 KiB of a body. The rest is read as the server
   asks for it, which it does only for the right token. A call with 300 KB takes a tenth of a second longer for it.
 - **Whoever reaches the console's port, 8081, can stop the page by opening connections without end, or with a few that send a request in
-  very many small pieces,** without a token. The server cannot tell a person from anybody else there, so it has no bound. A person's request can then wait for a minute and more and end with an error, `401`
+  very many small pieces,** without a token. The server cannot tell a person from anybody else there, so it has no bound. A person's request can then wait for a minute and more and end with an error, `503`
   with a good token too. The page comes back by itself within about half a minute once they stop. Who may reach that port is for the network
   or a proxy that takes the whole request before it passes it on (deploy/README.md, "A proxy in front of the console and the operator MCP server"). The command below switched a source off meanwhile.
 - **A command switches a source off without the console,** also when the page does not answer: `python -m brain.worker.onboard disable NAME`

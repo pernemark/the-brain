@@ -6,14 +6,17 @@ The operator MCP server has a second one, with the file ``operator_mcp_token`` a
 (``docs/work/M13-15.md`` decision 2). Use them through ``brain.core.identity.authenticate``, which
 bounds the wait and gives every failure one answer.
 
-- The file is read on every authentication and nothing is cached: replacing it rotates the token at
-  the next request, and deleting it locks everyone out.
+- The file is read for every authentication, after it was asked for, and nothing is cached:
+  replacing it rotates the token at the next request, and deleting it locks everyone out.
 - It is read in a thread of its own, one read at a time (``brain.core.single_thread``), so a secrets
   volume that hangs holds one thread and no other work of the process, and no other work keeps the
-  operator from signing in (``docs/work/M13-7.md`` decision 7). Two requests never share a read: one
-  that comes after a rotation never sees the old token. A request waits
-  :data:`read_timeout_seconds` at most, its turn included, and is then refused. The accepted cost:
-  on a slow volume, requests with any token make the operator wait or be refused; none is let in.
+  operator from signing in (``docs/work/M13-7.md`` decision 7). One read serves everybody who was
+  waiting for it before it began (``brain.core.shared_read``, ``docs/work/M12-103.md``), so one that
+  comes after a rotation never sees the old token, and a flood of requests with any token costs two
+  reads at most: the one under way and the next.
+- A request waits :data:`read_timeout_seconds` at most, its turn included. One whose read did not
+  end in time, or failed, is refused as ``AuthenticationUndecided``: nobody has judged its token,
+  and the answer is the same for every token.
 - A usable token is 32 to 4 096 characters in the form of a bearer token. Any other content, like
   a file that is missing, refuses every request (spec D5: fail closed).
 - The SHA-256 digests of both tokens are compared in constant time, whatever the presented token
@@ -46,7 +49,13 @@ from typing import Final
 from pydantic import SecretStr
 
 from brain.config import MissingSecret, Settings, read_secret
-from brain.core.identity import MAX_CREDENTIAL_LENGTH, AuthenticationFailed, Caller
+from brain.core.identity import (
+    MAX_CREDENTIAL_LENGTH,
+    AuthenticationFailed,
+    AuthenticationUndecided,
+    Caller,
+)
+from brain.core.shared_read import ReadFailed, SharedRead
 from brain.core.single_thread import SingleThread
 
 # The names of the files, both in `PLATFORM_SECRET_NAMES`.
@@ -59,12 +68,14 @@ CALLER_LIFETIME = timedelta(seconds=60)
 
 # Why the token is not usable: fixed codes for the log. `malformed` covers the length too; `slow`:
 # the file, or the one it is compared with, could not be read in time; `same_as_operator`: it is the
-# console's token; `operator_unreadable`: whether it is that one cannot be told.
+# console's token; `operator_unreadable`: whether it is that one cannot be told; `error`: the read
+# raised, or its thread could not be started, and the warning has the class name of the exception.
 UNAVAILABLE = "unavailable"
 MALFORMED = "malformed"
 SLOW = "slow"
 SAME = "same_as_operator"
 NOT_TOLD = "operator_unreadable"
+ERROR = "error"
 THREAD_NAME = "operator-token"
 SECOND_THREAD_NAME = "operator-mcp-token"
 
@@ -124,14 +135,18 @@ class OperatorTokenAuthenticator:
         self._name = name
         self._stored_token = _READERS[secret]
         self._second = secret != OPERATOR_TOKEN_SECRET  # it must not hold the console's token
-        self._thread = SingleThread(SECOND_THREAD_NAME if self._second else THREAD_NAME)
+        thread = SingleThread(SECOND_THREAD_NAME if self._second else THREAD_NAME)
+        self._shared = SharedRead(thread, self._read)
         self._warned: str | None = None  # the reason of the last warning; None while usable
 
     def __repr__(self) -> str:
         return "<OperatorTokenAuthenticator>"
 
     async def authenticate(self, credentials: str) -> Caller:
-        stored, problem = await self._stored()
+        found = await self._stored()
+        if found is None:
+            raise AuthenticationUndecided("authentication failed") from None
+        stored, problem = found
         self._note(problem)
         if (
             stored is None
@@ -141,13 +156,18 @@ class OperatorTokenAuthenticator:
             raise AuthenticationFailed("authentication failed") from None
         return Caller("service", self._name, self._clock() + CALLER_LIFETIME)
 
-    async def _stored(self) -> tuple[SecretStr | None, str | None]:
-        """What this request's own read gives, and ``slow`` when it did not end in time."""
+    async def _stored(self) -> tuple[SecretStr | None, str | None] | None:
+        """What a read gave that began after this was asked; None, with its warning, when there is
+        none in time. When the guard's own limit ends the wait first, there is no warning: the event
+        loop stood still, which says nothing about the volume."""
         try:
             async with asyncio.timeout(read_timeout_seconds):
-                return await self._thread.run(self._read)
+                return await self._shared.read()
         except TimeoutError:
-            return None, SLOW
+            self._note(SLOW)
+        except ReadFailed as failed:
+            self._note(ERROR, failed.error)
+        return None
 
     def _read(self) -> tuple[SecretStr | None, str | None]:
         """The file's content, and why it is not usable. Runs in a thread. The error names the
@@ -175,9 +195,11 @@ class OperatorTokenAuthenticator:
         )
         return SAME if same else None
 
-    def _note(self, problem: str | None) -> None:
+    def _note(self, problem: str | None, error: str | None = None) -> None:
         if problem is not None and problem != self._warned:
             fields = {"reason": problem}
+            if error is not None:
+                fields["error"] = error
             if self._second:
                 fields["file"] = self._secret
             logger.warning("operator token not usable", extra={"fields": fields})

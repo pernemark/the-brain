@@ -123,11 +123,16 @@ def _exit_gate(pipes: Pipes) -> None:
     os._exit = gated
 
 
+_token_reads = [0]
+
+
 def _token_gate(pipes: Pipes) -> None:
-    """The first read of the token is held with what it has read; the later ones are free."""
+    """The first read of a token is held with what it has read; the later ones are free. How many
+    there were is at ``/tokens`` (``routes``)."""
     first = threading.Lock()
 
     def read(*args: Any) -> Any:
+        _token_reads[0] += 1
         found = read_secret(*args)
         if first.acquire(blocking=False):
             pipes.ask("token")
@@ -237,7 +242,8 @@ def _more_routes(pipes: Pipes) -> None:
     thread of the default pool hangs; ``/held`` answers once it is told to, and ``/loop`` holds the
     event loop until then; ``/fault`` raises. ``/files`` says how many files the process has open,
     and had at most when the MCP port accepted a connection; ``/reads`` the largest read of the MCP
-    port, and what each of its connections has read in all. ``/end`` closes a listener under the
+    port, and what each of its connections has read in all; ``/tokens`` how often a token's file was
+    read (``hold-token``). ``/end`` closes a listener under the
     running server (0 the console's, 1 the MCP port's), and ``/break`` its socket alone."""
     real = create_operator_app
     crashed = threading.Event()
@@ -292,6 +298,10 @@ def _more_routes(pipes: Pipes) -> None:
         @app.get("/reads")
         async def reads() -> dict[str, Any]:
             return {"largest": largest[0], "taken": list(taken.values())}
+
+        @app.get("/tokens")
+        async def tokens() -> dict[str, int]:
+            return {"reads": _token_reads[0]}
 
         @app.get("/end/{number}")
         async def end(number: int) -> None:

@@ -9,6 +9,7 @@ import secrets
 import threading
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -20,6 +21,7 @@ from starlette.types import Message, Receive, Scope, Send
 from brain.config import Settings
 from brain.core import operator_token
 from brain.core.asgi_call import OPERATOR_DOOR, request
+from brain.core.identity import AuthenticationUndecided, Caller
 from brain.core.operator_token import OPERATOR_MCP_TOKEN_SECRET, OperatorTokenAuthenticator
 from brain.operations import console_body_policy as rules
 from brain.operations import operator_door
@@ -33,12 +35,13 @@ from tests.mcp.support import MODES, Headers, no_store, protocol_headers
 from tests.operations.console_support import LIST, UNKNOWN, add, directories
 from tests.operations.console_write_support import Bench
 from tests.operations.fact_support import ROUTES
-from tests.operations.mcp_support import CLIENT, Server, identities, serving
+from tests.operations.mcp_support import CLIENT, UNAVAILABLE, Server, identities, serving
 from tests.operations.support import (
     FORBIDDEN_BODY,
     HOUR,
     OPERATOR,
     UNAUTHORIZED_BODY,
+    UNAVAILABLE_BODY,
     AConn,
     operator,
 )
@@ -426,7 +429,7 @@ def bearer(token: str) -> Headers:
 
 async def assert_refused(server: Server, headers: Headers, status: int, mode: str) -> None:
     """The fixed refusal of every kind of request, before a byte of its body is read."""
-    expected = UNAUTHORIZED_BODY if status == 401 else FORBIDDEN_BODY
+    expected = {401: UNAUTHORIZED_BODY, 403: FORBIDDEN_BODY, 503: UNAVAILABLE_BODY}[status]
     for method in ASKED:
         found, body, sent = await unread(server.app, headers, method, mode)
         assert (found, body) == (status, expected), method
@@ -487,11 +490,44 @@ async def test_a_file_that_hangs_refuses_and_the_console_works(
     monkeypatch.setattr(operator_token, "read_timeout_seconds", 0.1)
     try:
         async with files.serving(db_url) as server:
-            await assert_refused(server, bearer(files.mcp_token), 401, mode)
+            for token in (files.mcp_token, "wrong" * 8):  # the same for a good and a wrong one
+                await assert_refused(server, bearer(token), 503, mode)
+            assert server.connections.borrows == 0
             monkeypatch.setattr(operator_token, "read_timeout_seconds", 4.0)
             assert (await server.console.get(LIST, files.console_token)).status_code == 200
     finally:
         release.set()
+
+
+async def test_a_tool_whose_own_check_meets_a_slow_read_is_unavailable(
+    db_url: str, aconn: AConn, mode: str
+) -> None:
+    """The edge let the request in; the check inside the tool's call is another one (M12-103)."""
+    await identities(aconn)
+    source_id = await add(aconn, "synthetic-on", enabled=True)
+    slow = SlowInside()
+    async with serving(db_url, mcp_authenticator=slow) as server:
+        for tool, arguments in (
+            ("list_sources", {}),
+            ("disable_source", {"source": str(source_id)}),
+        ):
+            slow.asked = 0
+            answer = await server.call(tool, arguments, bearer("a" * 40), mode=mode)
+            assert (answer, slow.asked) == (UNAVAILABLE, 2), tool
+    cursor = await aconn.execute("SELECT enabled FROM sources WHERE id = %s", (source_id,))
+    assert await cursor.fetchone() == (True,)
+
+
+class SlowInside:
+    """Knows its operator at the edge, and cannot tell at the second question of a request."""
+
+    asked = 0
+
+    async def authenticate(self, credentials: str) -> Caller:
+        self.asked += 1
+        if self.asked == 2:
+            raise AuthenticationUndecided("authentication failed")
+        return Caller("service", MCP_NAME, datetime.now(UTC) + HOUR)
 
 
 async def test_no_right_credentials_are_refused(
