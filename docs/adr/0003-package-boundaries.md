@@ -213,3 +213,16 @@ No listener of the platform reads a request without the bounds of `brain.core.ht
 `listeners`: each use of `uvicorn.run` and `uvicorn.Config` is a call that takes its options from `server_options` of `brain.api.__main__` or of `brain.operations.__main__`, or names the class `ReadsOnDemand` itself; what the two functions return has the class; and uvicorn's own command and its workers are not imported. With the class named, uvicorn chooses no other parser (`httptools`, for example) when a dependency brings one; the two patterns of `h11-patterns` would do nothing for that one.
 
 The rule reads the text of the code: it catches mistakes, not a hostile author, and does not see an option that is changed in a dictionary later. `tests/worker/test_listeners.py` looks at the running processes for that.
+
+### 2026-12-26 (M13-38)
+
+What ends the requests that would undo a switching off (`docs/work/M13-38.md` decisions 1 and 8).
+
+`operator-requests` and `mcp-requests`: `brain.core.operator_request_stop` is one more of `OPERATOR_REQUESTS_MODULES`. The routes and the commands that switch off call it; a tool of the operator MCP server reaches it through the routes only.
+
+`stored-operator` also refuses, outside `operator_read`:
+
+- `Operator` that another module gives on (a re-export), imported or as its attribute;
+- in a module that imports from `operator_read`: the class as anything but a type (an annotation, or between the brackets of a type such as `Callable[...]`, and in no call there), so no call, subclass, second name, argument, default value or entry of a list, and its name in a string; `type(...)` of an object, unless it is compared or gives its `__name__`; `.__class__` and `.__replace__`; `replace` of `dataclasses` or `copy` as a value, and called with `name`, `door` or `**`. `console_write_routes.py` replaces `stops` alone: that makes nobody another operator, and stays allowed.
+
+What a rule over the text cannot see: `object.__setattr__`; a copy whose `__dict__` is written; `getattr` with a name that is put together; and a module that is given an operator and does not import from `operator_read`. That is for whoever reviews a change.

@@ -144,6 +144,7 @@ paths = [
 ignore = [
   "tests/worker/test_console_end.py",
   "tests/worker/test_console_requests.py",  # `ghwork` runs it (M13-29)
+  "tests/worker/test_off_ends_requests.py",  # and it (M13-38)
   # Two files that `page` runs (M13-21).
   "tests/worker/test_request_process.py",
   "tests/worker/test_request_steps.py",
@@ -351,6 +352,7 @@ ignore = [
   "tests/core/test_operator_requests_migration.py",
   "tests/core/test_operator_requests_races.py",
   "tests/core/test_operator_requests_table.py",
+  "tests/core/test_operator_request_stop.py",  # M13-38
   # Two files that `conn` runs and four that `office` runs (M12-95).
   "tests/core/test_store_refuses.py",
   "tests/core/test_reconcile_refused.py",
@@ -463,6 +465,9 @@ ignore = [
   "tests/operations/test_mcp_request_calc.py",
   "tests/operations/test_request_performer.py",
   "tests/operations/test_request_quiet.py",
+  # Two files that `purge` runs (M13-38).
+  "tests/operations/test_off_ends_requests.py",
+  "tests/operations/test_off_ends_requests_commands.py",
 ]
 
 # The purge of operations and of the core's content, the bucket check and a file of `conn`: a
@@ -485,6 +490,10 @@ paths = [
   "tests/core/test_content_purge.py",
   # From `oper` (M12-82): that shard takes new files and needed the room.
   "tests/connectors/files/test_cost.py",
+  # Off ends the requests (M13-38), about 45 s: `oper`, where they would land, is over its 400 s, and
+  # this shard's job took 494 s in the median of four runs, with its 130 s of set-up.
+  "tests/operations/test_off_ends_requests.py",
+  "tests/operations/test_off_ends_requests_commands.py",
 ]
 
 # Everything else and one search file. tests/search/leak must not join tests/api in one
@@ -536,6 +545,7 @@ paths = [
   "tests/connectors/github/test_request_costs.py",  # from `github`
   "tests/worker/test_console_end.py",  # from `office`
   "tests/worker/test_console_requests.py",  # `github` had no room (M13-29); about 45 s, the job 525 s
+  "tests/worker/test_off_ends_requests.py",  # nor for this one (M13-38), about 35 s
   "tests/search/test_code_index_groups.py",  # from `extr`
   "tests/core/test_job_query_plans.py",  # from `extr`
   "tests/core/test_reconcile_limited.py",  # from `extr`
@@ -567,6 +577,7 @@ paths = [
   "tests/core/test_operator_requests_migration.py",
   "tests/core/test_operator_requests_races.py",
   "tests/core/test_operator_requests_table.py",
+  "tests/core/test_operator_request_stop.py",  # M13-38
 ]
 
 # The shards below use no service (M12-83). `ghfree` and `pgfree` run side by side in the job

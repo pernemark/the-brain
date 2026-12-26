@@ -4,6 +4,7 @@ compares it. Real PostgreSQL and a real directory for credentials; synthetic dat
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -12,10 +13,12 @@ import psycopg
 import pytest
 
 from brain.core.source_secret_names_policy import source_secret_name
+from brain.operations import onboard_source
 from brain.operations.onboard_commands import UNAPPROVED_NOTE
 from tests.operations.console_write_support import Bench, make_bench
 from tests.operations.onboard_support import Desk, bound
 from tests.operations.shown_state_support import FOR_B, A, B, away_and_back, held
+from tests.operations.unconfirmed_support import second_session, until_a_lock
 
 pytestmark = pytest.mark.anyio
 Json = dict[str, Any]
@@ -190,3 +193,22 @@ async def test_what_an_old_show_said_does_not_approve_the_credential_of_somebody
     assert (now["digest"], now["note"]) == (shown["digest"], UNAPPROVED_NOTE)
     await desk.ok(*command, now["source_state"])
     assert await bench.job_reads(source) == FOR_B
+
+
+async def test_the_scene_commits_while_the_command_waits_for_the_row(
+    desk: Desk, bench: Bench
+) -> None:
+    """Mutation: the state of the row as it was before the lock."""
+    source = await bench.store(await bench.add("wiki", A))
+    shown = await desk.ok("show", "wiki")
+    own = source_secret_name(UUID(source["id"]), "token")
+    command = ("bind", "wiki", "--digest", shown["digest"], "--secret", own, "--source-state")
+    async with second_session(bench.url) as other:
+        async with other.transaction():
+            await onboard_source.locked(other, UUID(source["id"]))
+            waits = asyncio.create_task(desk.run(*command, shown["source_state"], "--json"))
+            await until_a_lock(bench.conn)
+            await other.execute("UPDATE sources SET updated_at = now()")
+        found = await waits
+    assert (found.code, found.json["code"]) == (3, "changed")
+    assert await bench.rows("SELECT 1 FROM source_secret_bindings") == []

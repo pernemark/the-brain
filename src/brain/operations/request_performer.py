@@ -77,7 +77,9 @@ class RequestPerformer:
             self._task.cancel()
 
     async def _carry_out(self, request: Request, steps: Steps) -> str | None:
-        """The steps in their order, until one is not done."""
+        """The steps in their order, until one is not done. ``at_work`` is true only from when a
+        step begins until the next one is looked at: one that is stopped before it began, while it
+        waits for the place among others, is ``not_started``."""
         try:
             operator = self._reads.stored_operator(request.decided_by or request.asked_by)
         except HTTPException:
@@ -91,12 +93,14 @@ class RequestPerformer:
     async def _step(
         self, operator: Operator, request: Request, step: dict[str, Any], steps: Steps
     ) -> str | None:
+        steps.at_work = False  # the loop says so of the whole request
         action = step["action"]
         do = self._steps.actions.get(action)
         if do is None:  # of a version that carries out more
             return INVALID
 
         def begun() -> None:
+            steps.at_work = True
             fields = {
                 "event": "step",
                 "number": request.number,
