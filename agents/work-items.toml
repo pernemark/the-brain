@@ -2258,6 +2258,14 @@ depends = ["M12-91"]
 security_critical = true
 title = "fix(core): reconcile fetches an item again whose stored content is lost"
 
+# The size is a bound, not a permission. With tests that the reviews of PR #754 and PR #751 asked for.
+[[item]]
+key = "M12-94"
+issue = 760
+lane = "core"
+depends = ["M12-93"]
+title = "fix(core): the ledger holds the size of the bytes that were put"
+
 # Low priority.
 [[item]]
 key = "M12-60"
@@ -2747,6 +2755,15 @@ depends = ["M13-34"]
 security_critical = true
 shared = ["compose.yaml", "src/brain/config.py"]
 title = "feat(infra): the operator MCP server listens on a port of its own"
+
+# Rule (c): the edge of the readers' MCP server, before the token is verified. Soon: worse than before M13-34.
+[[item]]
+key = "M13-37"
+issue = 759
+lane = "mcp"
+depends = ["M13-34"]
+security_critical = true
+title = "fix(mcp): a client that floods does not shut out the larger calls of others"
 
 # Rule (d). It takes the word `planned` out of the parity table of M13-15. migrations/: the search path of the two
 # trigger functions of 0029 (docs/work/M13-plan.md).
