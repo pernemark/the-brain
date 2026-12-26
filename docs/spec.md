@@ -192,7 +192,7 @@ An item's content and its permissions come from different requests, so there is 
 
 - **D5, added: a permission read counts for the content that an item has now only if the source still gave that content after the read.** Where the content and its permissions come from one and the same answer of the source, that answer is enough. Somebody whom a read names that was not confirmed this way is not known to have had access to the content that is held, so the read does not make it visible to them.
 - **Those whom both name,** such a read and the evidence that the held content had before, keep it: they had access to it and still have access to the item. Everybody else loses it at once, as with every withdrawal (D13).
-- **An item whose content was new in that read and was not confirmed** is invisible until it is read again, unless a second read right after it settles the question.
+- **New content that was not confirmed** is read a second time right after. If it still is not, it is not shown: the item keeps the content it had, for those whom both name and marked `stale`, until it is read again. An item that had none is not there yet.
 - **What the source gives** is meant as the source means it: where the readers of a repository may read its history, an older text that is part of the history still counts as given when the content is confirmed.
 
 **Section 5, the connector interface, one more optional call:**
