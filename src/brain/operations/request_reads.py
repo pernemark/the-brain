@@ -1,5 +1,6 @@
 """The requests of an operator as the routes show them (``docs/work/M13-29.md`` decision 7): the
-list and one request, each from one snapshot.
+list and one request, each from one snapshot. And the source of a request under its lock, for
+whoever asks and whoever carries it out.
 
 The list reads short rows alone: the names of the steps and not what they say, and of a source its
 id, name, type and state, and no settings. So what a request holds does not add to it.
@@ -12,10 +13,19 @@ from datetime import datetime
 from typing import Any, Final
 from uuid import UUID
 
-from brain.core.catalog import secret_bindings
+from brain.core.catalog import secret_bindings, sources
+from brain.core.catalog.sources import Source
 from brain.core.operator_requests import count_waiting, get, list_requests
 from brain.operations.console_answer_calc import Directory
-from brain.operations.console_reads import CredentialDirectory, UnreadableSettings, read_source
+from brain.operations.console_reads import (
+    CredentialDirectory,
+    UnreadableSettings,
+    note_unreadable,
+    read_source,
+)
+from brain.operations.console_settings_policy import source_digest
+from brain.operations.onboard_source import REMOVED, locked
+from brain.operations.onboard_source import Refused as SourceRefused
 from brain.operations.operator_read import Operator, OperatorReads
 from brain.operations.read_snapshot import Connection
 from brain.operations.request_answer_calc import (
@@ -25,7 +35,7 @@ from brain.operations.request_answer_calc import (
     list_answer,
     one_answer,
 )
-from brain.operations.request_body_policy import NOT_FOUND, Page, Refused
+from brain.operations.request_body_policy import CHANGED, NOT_FOUND, Page, Refused
 
 _SOURCES: Final = (
     "SELECT s.id, s.name, s.connector_type, s.enabled, s.removed_at, "
@@ -39,6 +49,24 @@ async def line_sources(conn: Connection, ids: Collection[UUID]) -> dict[UUID, Li
     """These sources without their settings."""
     cursor = await conn.execute(_SOURCES, (list(ids),))
     return {row[0]: LineSource(*row) for row in await cursor.fetchall()}
+
+
+async def locked_source(conn: Connection, source_id: UUID) -> tuple[Source, str]:
+    """The live source, its row locked until the caller's transaction ends, and the digest of its
+    settings. Else onboarding's ``Refused``: ``not_found``, ``removed``, or ``changed`` for settings
+    that cannot be read, which are those of no digest. A database that does not answer is none of
+    these."""
+    state = await sources.lock_state(conn, source_id)  # reads no settings
+    if state is None:
+        raise SourceRefused(NOT_FOUND, "unknown source")
+    if state.removed_at is not None:
+        raise SourceRefused(REMOVED, "the source was removed", source_id=source_id)
+    try:
+        row = await locked(conn, source_id)
+        return row, source_digest(row)
+    except (ValueError, RecursionError):  # what Python does not read; its text could show it
+        note_unreadable(source_id)
+    raise SourceRefused(CHANGED, "the settings cannot be read", source_id=source_id)
 
 
 class RequestReads:

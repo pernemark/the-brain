@@ -11,7 +11,7 @@ from typing import Any
 
 import httpx
 import pytest
-from starlette.types import Receive, Scope, Send
+from starlette.types import Message, Receive, Scope, Send
 
 from brain.core.asgi_call import OPERATOR_DOOR
 from brain.core.identity import CallerAuthenticator
@@ -38,11 +38,22 @@ class Asked:
     door: object
 
 
+@dataclass(frozen=True)
+class Answered:
+    """What the app answered a request that a tool made."""
+
+    method: str
+    path: str
+    status: int
+    body: bytes
+
+
 @dataclass
 class Server:
     console: Console
     mcp_fake: FakeAuthenticator
     asked: list[Asked] = field(default_factory=list)
+    answered: list[Answered] = field(default_factory=list)
 
     @property
     def app(self) -> Any:
@@ -94,17 +105,32 @@ class Server:
 
 
 class _Recorder:
-    """Outermost in the app: notes the requests that were made inside the process."""
+    """Outermost in the app: notes the requests that were made inside the process, and their
+    answers."""
 
-    def __init__(self, app: Any, asked: list[Asked]) -> None:
+    def __init__(self, app: Any, asked: list[Asked], answered: list[Answered]) -> None:
         self.app = app
         self.asked = asked
+        self.answered = answered
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http" and OPERATOR_DOOR in scope:
-            told = (scope["method"], scope["path"], list(scope["headers"]), scope["client"])
-            self.asked.append(Asked(*told, scope[OPERATOR_DOOR]))
-        await self.app(scope, receive, send)
+        if scope["type"] != "http" or OPERATOR_DOOR not in scope:
+            await self.app(scope, receive, send)
+            return
+        told = (scope["method"], scope["path"], list(scope["headers"]), scope["client"])
+        self.asked.append(Asked(*told, scope[OPERATOR_DOOR]))
+        status, parts = 0, []
+
+        async def noting(message: Message) -> None:
+            nonlocal status
+            if message["type"] == "http.response.start":
+                status = message["status"]
+            else:
+                parts.append(message.get("body", b""))
+            await send(message)
+
+        await self.app(scope, receive, noting)
+        self.answered.append(Answered(*told[:2], status, b"".join(parts)))
 
 
 @asynccontextmanager
@@ -121,7 +147,7 @@ async def serving(
     changes.setdefault("operator_identities", IDENTITIES)
     console = build_console(url, mcp_authenticator=mcp_authenticator or fake, **changes)
     server = Server(console, fake)
-    console.app.add_middleware(_Recorder, asked=server.asked)
+    console.app.add_middleware(_Recorder, asked=server.asked, answered=server.answered)
     with pytest.MonkeyPatch.context() as patched:
         if not performs:
             patched.setattr(RequestPerformer, "start", lambda _: None)

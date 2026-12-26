@@ -21,7 +21,6 @@ from brain.core import operator_requests
 from brain.core.operator_request_policy import ACTIONS, InvalidSteps, plan
 from brain.core.operator_requests import RequestLine
 from brain.operations import onboard_source
-from brain.operations.console_settings_policy import source_digest
 from brain.operations.operator_read import Operator, OperatorReads
 from brain.operations.read_snapshot import Connection
 from brain.operations.request_answer_calc import WAITING, LineSource, request_answer
@@ -38,7 +37,7 @@ from brain.operations.request_body_policy import (
     Asked,
     Refused,
 )
-from brain.operations.request_reads import line_sources
+from brain.operations.request_reads import line_sources, locked_source
 
 CARRIED_OUT: Final = frozenset({"test"})
 """The actions that a tool can ask for now."""
@@ -119,8 +118,8 @@ class RequestWrites:
             raise Refused(INVALID, DIGEST)
 
         async def action(conn: Connection) -> Changed:
-            row = await onboard_source.locked(conn, source_id)
-            if source_digest(row) != asked.expected_digest:
+            row, digest = await locked_source(conn, source_id)
+            if digest != asked.expected_digest:
                 raise Refused(CHANGED)
             if _needs_person(asked.steps, channel, unconfirmed=row.unconfirmed):
                 raise Refused(INVALID, STEPS)

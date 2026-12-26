@@ -41,6 +41,7 @@ from brain.operations.dry_run import dry_run
 from brain.operations.onboard_source import REMOVED
 from brain.operations.operator_read import Operator, OperatorReads
 from brain.operations.read_snapshot import Connection
+from brain.operations.request_reads import locked_source
 from brain.operations.test_place import Busy, GaveWay, Place
 
 PERFORMER: Final = "console"
@@ -141,7 +142,7 @@ class RequestSteps:
         assert source_id is not None  # the loop has looked: a test is about a source
 
         async def action(conn: Connection) -> Source | None:
-            row = await onboard_source.locked(conn, source_id)
+            row, _ = await locked_source(conn, source_id)  # its digest is compared in ``dry_run``
             return row if await extend(conn, request.number, PERFORMER) else None
 
         try:
