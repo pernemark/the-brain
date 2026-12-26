@@ -2559,12 +2559,11 @@ lost:** settings of sources and what they exclude, sources switched off or remov
 identities switched off or cut. Nothing reports that, and a reconcile does not mend it: it reads by the old settings. So readers stay out
 and every source is off until a person has looked at it. Whoever stops halfway has shown nothing.
 
-1. **Stop everything that uses the database:** the API, the MCP server, the console, the worker, the request runner, the schedules, your daily `save`
-   (step 2) until the last step; no purge, `content_check` or `rebuild_index`. Before a restore wait until the process of every worker has **ended**:
+1. **Stop everything that uses the database:** the API, the MCP server, the console, the worker, the request runner, the schedules; no
+   purge, `content_check` or `rebuild_index`. Before a restore wait until the process of every worker has **ended**:
    a reconcile that goes on over it can show a deleted item again. After a failover end them at once (a second signal, or a kill).
 2. **If the old database still answers, save what people decided,** to compare with. **Leave this step out once the database was restored or a replica
-   took over:** what answers then is the one that came back, or an old server that already follows it. `$BACKUPS` is where your backups are, outside
-   the checkout:
+   took over.** `$BACKUPS` is where your backups are, outside the checkout:
 
    ```bash
    umask 077
@@ -2586,15 +2585,14 @@ and every source is off until a person has looked at it. Whoever stops halfway h
    has changed nothing: stop that process, and run this step again. A sync that goes on does **not** hold it up. Then
    `operator_identity disable operator-mcp`, if there is one. (A whole dump restores the requests. One of the data alone,
    into a schema that is there, is refused by their table, unless the triggers are off.)
-5. **Put right what `compare` shows,** first what gives more access now than before. **Which file counts** (all times in UTC, as in its name):
-   - one of the **old** database: made **before the restore or the failover.** For a failover that nobody started, the platform of the database has
-     the time;
-   - and **after the moment that the database came back to:** that of the backup or of the recovery; of a replica, asked on it before it is
-     restarted, `SELECT pg_last_xact_replay_timestamp() AT TIME ZONE 'UTC';`;
-   - of these the newest.
+5. **Put right what `compare` shows,** first what gives more access now than before. **Its first line says whether the file counts:**
+   - `shows-nothing`: no, unless the data alone was put into the tables that were there;
+   - the others (after a snapshot of the volume always `cannot-tell`): only if made from the database that was **lost, before the restore or the
+     failover** (with more than one, before the first) and **after the moment that the database came back to:** that of the backup or of the
+     recovery; of a replica, asked on it before it is restarted, `SELECT pg_last_xact_replay_timestamp() AT TIME ZONE 'UTC';`. Take the newest,
+     by the UTC time in its name. `a-replica` never counts if that replica **took over;** else what had not reached it is missing.
 
-   Any other one hides what was lost, and nothing in it says so. **If in doubt, no file counts: then a person looks at each source before it is
-   switched on, and what they do not know stays off.**
+   **If in doubt, none counts: then a person looks at each source before it is switched on, and what they do not know stays off.**
 
    ```bash
    BRAIN_UID=$(id -u) docker compose run --rm --no-deps -v "$BACKUPS/decisions-TIME.json:/decisions.json:ro" operator-identity \
@@ -2922,6 +2920,7 @@ scripts/dev/smoke-git-mirrors.sh                                         # the r
 scripts/dev/smoke-console.sh                                             # the running stack: the console, its volume and mounts, lock-out, rotation, stops, leaks
 scripts/dev/smoke-operator-mcp.sh                                        # the running stack: the operator MCP server off, on and off again (smoke-console.sh runs it)
 scripts/dev/smoke-search-index.sh                                        # the running stack: the secured index, wrong settings refused, a synced document found
+scripts/dev/smoke-decisions-origin.sh                                    # no stack: which database a file of `decisions save` is of, with real replicas and restores
 scripts/dev/smoke-console-browser.sh                                     # the running stack in Chrome: a source added, synced and removed in the console (below)
 ```
 

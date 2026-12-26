@@ -405,6 +405,8 @@ ignore = [
   "tests/operations/test_decisions.py",  # `rest` runs these four (M12-84)
   "tests/operations/test_decisions_calc.py",
   "tests/operations/test_decisions_roles.py",
+  "tests/operations/test_decisions_origin.py",  # and these two (M12-97)
+  "tests/operations/test_decisions_origin_calc.py",
   "tests/operations/test_restored_rights.py",
   "tests/operations/test_database_roles_check.py",
   "tests/operations/test_role_minimum.py",
@@ -480,6 +482,10 @@ paths = [
   "tests/operations/test_decisions.py",
   "tests/operations/test_decisions_calc.py",
   "tests/operations/test_decisions_roles.py",
+  # From which database a saved file was made (M12-97): 12 s here. The job took 542 s in the median of
+  # eleven runs, with its 130 s of set-up.
+  "tests/operations/test_decisions_origin.py",
+  "tests/operations/test_decisions_origin_calc.py",
   "tests/operations/test_restored_rights.py",
   # What the console carries out for a client (M13-29), about 30 s. The job: 505 s, counted as above.
   "tests/operations/test_connection_place.py",
