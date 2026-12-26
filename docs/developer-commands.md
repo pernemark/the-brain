@@ -1423,9 +1423,11 @@ well-formed token, because the list is a constant.
     Who leaves while he waits is out of the line. A body whose turn has not come within 10 seconds gets `503`, and nothing was asked.
   - **What is left:** the token is not verified before the parse. So whoever opens connections faster and in greater number than the server
     can take them can keep out the calls over 2 KiB of everybody else, and slow down or stop this server altogether, the health routes
-    included, until the ingress bounds the connections. With the 20 connections for each client of the nginx example in
-    [deploy/README.md](../deploy/README.md) one client does not get there. The process lets the system hold 64 new connections (its
-    `backlog`); of more that come at the same moment some wait a second, until their systems try again.
+    included, until the ingress bounds the connections **and takes the whole body before it passes it on.** Both are needed: a body in many
+    small chunks costs the server up to a third of a second before the token is looked at, and 20 connections that send such bodies hold the
+    health routes for ten seconds. The nginx example in [deploy/README.md](../deploy/README.md) does both.
+  - The process lets the system hold 64 new connections (its `backlog`); of more that come at the same moment some wait a second, until
+    their systems try again.
 - **A client that goes away** does not end its call: it runs to its end, at most `BRAIN_API_RUN_TIMEOUT_SECONDS` after it got its place, and keeps its connection and its place among the searches or reads until then. A search or a read may wait for that place first, up to a quarter of that time. A client with a shorter time limit of its own that asks again at once can so hold both places of `read`, those of `search`, and with `related` the connections of the whole MCP process, for up to that limit.
 - **Logs.** The process logs no query, argument, title or text. **A proxy before it must not log request or answer bodies**: they
   hold what people ask and what they may read. Logger `mcp` stays at `WARNING`, because at `DEBUG` the SDK logs bodies that it
