@@ -1,6 +1,7 @@
-"""What a sync writes for one entry of a batch without a read of the source for it: a deletion,
-what a retired collection holds back, and an item hidden until the retry of a batch that met a rate
-limit (``brain.core.ingest_item`` decides which entry gets what).
+"""What a sync writes for one entry of a batch without its content: a deletion,
+what a retired collection holds back, and an item hidden until the retry of a batch that left out an
+entry of it; and what the read of its permissions takes away from an item whose new content was not
+stored (``brain.core.ingest_item`` decides which entry gets what).
 
 Every function runs in the batch transaction, under the source's checkpoint lock.
 ``Context.identified`` names the item whose write is running: if it raises, the batch rolls back
@@ -18,12 +19,14 @@ from uuid import UUID
 import psycopg
 
 from brain.core.catalog import assets, evidence, known, retired_reads, snapshot
+from brain.core.catalog.errors import CatalogError
 from brain.core.connector_api import Change, CheckedConnector, RateLimited, Source
 from brain.core.content_store import ContentStore
 from brain.core.engine_counts import Counts
-from brain.core.item_reads import FetchMeter
-from brain.core.item_writes import record_outcome
+from brain.core.item_reads import FetchMeter, ItemCalls, read_permissions
+from brain.core.item_writes import record_outcome, record_withdrawal
 from brain.core.job_types import Clock, read_clock
+from brain.core.store_refusals import NOT_STORED, Refusals
 
 
 @dataclass
@@ -36,8 +39,20 @@ class Context:
     counts: Counts
     identified: str | None = None
     limit: RateLimited | None = None  # what ended the reads of this batch
-    left_out: set[str] = field(default_factory=set)  # items with an entry left out because of it
+    refusals: Refusals = field(default_factory=Refusals)  # the first ends the run with its batch
+    left_out: set[str] = field(default_factory=set)  # items with an entry left out for either
+    applied: set[str] = field(default_factory=set)  # items with an entry applied in this batch
     meter: FetchMeter = field(default_factory=FetchMeter)  # of the attempt, over its batches
+
+    @property
+    def failure(self) -> Exception | None:
+        """What ends the run after this batch: the limit, whose wait says when a retry can work,
+        before the store's error."""
+        return self.limit or self.refusals.error
+
+    def next_batch(self) -> None:
+        self.counts = Counts()
+        self.applied.clear()
 
     def leave_out(self, external_id: str) -> None:
         self.left_out.add(external_id)
@@ -67,12 +82,49 @@ async def hide(ctx: Context, conn: psycopg.AsyncConnection[Any], external_id: st
     """The entry comes after one of the same item that was left out: applied now, it would be out of
     order. ``error`` evidence on the stored item if it is live, with no key, so the item is
     invisible at once (D13) and the retry still applies its entries in their order."""
+    await _hide_live(ctx, conn, external_id)
+    ctx.leave_out(external_id)
+
+
+async def _hide_live(ctx: Context, conn: psycopg.AsyncConnection[Any], external_id: str) -> None:
     ctx.identified = external_id
     state = await snapshot.lock_asset(conn, ctx.source_id, external_id)
     if state is not None and state.live:
         await evidence.record_unreadable(conn, state.id, "error", read_clock(ctx.clock))
     ctx.identified = None
-    ctx.leave_out(external_id)
+
+
+async def not_stored(
+    ctx: Context, conn: psycopg.AsyncConnection[Any], change: Change, connector: ItemCalls
+) -> None:
+    """The content of the entry was not stored (``docs/work/M12-95.md`` decisions 2, 3 and 6):
+    nothing of it is written, and what the item's permissions take away now is. They are read only
+    while its evidence is ``known``: else there is nothing to take away. The read is younger than
+    every entry of the batch, so the item's later entries need none.
+
+    An item with an entry applied earlier in this batch is hidden unread, whatever its permissions
+    say (the amendment's point 8): that entry can have put the rights of now on a text of before,
+    or an older text under rights that were there already."""
+    ctx.counts.add(NOT_STORED)
+    ctx.left_out.add(change.external_id)
+    if change.external_id in ctx.applied:
+        await _hide_live(ctx, conn, change.external_id)
+        return
+    asset_id = await evidence.known_asset(conn, ctx.source_id, change.external_id)
+    if asset_id is None:
+        return
+    read = await read_permissions(connector, ctx.source, change.ref, ctx.clock)
+    ctx.identified = change.external_id
+    item = Counts()
+    try:
+        async with conn.transaction():
+            await record_withdrawal(conn, asset_id, read, item)
+    except CatalogError:
+        async with conn.transaction():
+            await evidence.record_unreadable(conn, asset_id, "error", read_clock(ctx.clock))
+    else:
+        ctx.counts.merge(item)
+    ctx.identified = None
 
 
 async def gone_key(ctx: Context, conn: psycopg.AsyncConnection[Any], change: Change) -> str:

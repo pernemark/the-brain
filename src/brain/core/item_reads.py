@@ -13,7 +13,9 @@ without the bytes. Which outcome is which (M02-8 3, M02-10 1):
   never recorded as one of these (``docs/work/M12-20.md`` decision 3);
 * any other ``ConnectorError`` is ``failed`` with its class name (never its text).
 
-An exception from ``put`` is not caught: every store failure is whole-batch (M02-9 2).
+An exception from ``put`` is not caught here. ``brain.core.store_refusals`` takes a refusal of the
+content store, which leaves only this item without its content (``docs/work/M12-95.md``); any other,
+one of the database in the ledger too, ends the batch or the attempt.
 ``read_permissions`` lets ``RateLimited`` through too, turns ``PermissionUnknown`` into ``unknown``
 and any other error into ``error`` (D5); neither carries principals. Cancellation is never caught.
 

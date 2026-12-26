@@ -287,18 +287,20 @@ async def test_a_store_that_is_unavailable_writes_no_error_evidence_for_anyone(r
 async def test_a_rolled_back_batch_leaves_a_finished_run_row_with_the_error_class(
     rig: Rig,
 ) -> None:
+    """An error of the database in the ledger's step of a ``put``: a refusal of the store does not
+    roll the batch back (``test_ingest_refused``)."""
     rig.add("a")
 
     async def down(data: bytes, media_type: str) -> Any:
-        raise ContentStoreUnavailable
+        raise psycopg.OperationalError
 
     rig.store.put = down  # type: ignore[method-assign]
-    with pytest.raises(ContentStoreUnavailable):
+    with pytest.raises(psycopg.OperationalError):
         await rig.sync()
     assert await rig.rows(
         "SELECT status, finished_at IS NOT NULL, counts FROM sync_runs WHERE source_id = %s",
         rig.source_id,
-    ) == [("failed", True, {"error_class": "ContentStoreUnavailable"})]
+    ) == [("failed", True, {"error_class": "OperationalError"})]
 
 
 class Poisoned(Exception):
