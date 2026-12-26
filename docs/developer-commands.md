@@ -231,7 +231,7 @@ release takes away only what the release before it no longer used: the old proce
 release with migration `0030` takes more (M08-31): a purge of the release before that is still at work can then fail in its step `code`, and the
 next purge does it. The release with migration `0031` needs a right more (M10-17): without `apply`, a `/read` that names a revision is
 a `503`, and every other answer is as before.
-Then let a reconcile of each source finish: the text of an item that changes before its first one is lost for older citations. What it cannot repair it refuses and names, with nothing changed: a role
+Then let a reconcile of each source finish: the text of an item that changes before its first one is lost for older citations. What `apply` cannot repair it refuses and names, with nothing changed: a role
 that is missing or has an attribute, a second membership, an object that a role owns, a right that somebody else gave, a table or a
 function that the list does not name. Exit codes: 0 applied or no difference, 1 the database failed, 2 usage, settings or a server
 older than 16, 3 a role is missing or a difference was found.
@@ -1384,6 +1384,10 @@ An item that does not exist, that the caller may not see, or that cannot be cite
 
 - **Who can open an older citation** (M10-17): whoever may see the item now and was named by the last permissions read while the
   cited revision was the current one, and nobody for a revision that was replaced before a read was recorded for it.
+- **Where the link of an older revision leads** (M10-18): to the item as it is now, where its last fetch found it, and for a file or a
+  commit in a Git repository to the commit of the cited text in the repository of now. It is never the link that was captured with
+  the older text, since that can name a place which the reader never saw. Which text it was is said by `revision` and
+  `captured_at`. If the item has no link now, its older revisions are `revision_unavailable`.
 - **Lines are source text.** `lines=` gives the exact lines of the source, line ends included. For an HTML page that is everything
   the extracted text leaves out too: tags and their attribute values, comments, scripts, styles and the head. Without a range an
   HTML page gives its extracted text; plain text, source code and Markdown give the whole source text.

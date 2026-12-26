@@ -40,6 +40,8 @@ TRANSACTION_SQL = re.compile(
     r"\b(BEGIN|START\s+TRANSACTION|COMMIT|ROLLBACK|SAVEPOINT|SET\s+TRANSACTION)\b",
     re.IGNORECASE,
 )
+# The whole of one string of one module, no statement: a part of an address at a Git host (M10-18).
+NO_SQL = frozenset({("citation_policy.py", "/commit/")})
 CONNECTION_ATTRIBUTES = frozenset(
     {"autocommit", "isolation_level", "read_only", "deferrable", "prepare_threshold"}
 )
@@ -275,7 +277,7 @@ def boundaries(modules: Mapping[str, str]) -> list[str]:
                 found.append(f"{name}:{line}: references {label}")
         if name != "snapshot.py":
             for line, text in _strings(tree):
-                if TRANSACTION_SQL.search(text):
+                if TRANSACTION_SQL.search(text) and (name, text) not in NO_SQL:
                     found.append(f"{name}:{line}: transaction SQL")
     return found
 
@@ -405,6 +407,9 @@ BOUNDARY_BAD = {
     },
     "commit": {"run_identity.py": "async def f(c):\n    await c.commit()\n"},
     "begin sql": {"run_reads.py": "Q = 'BEGIN'\n"},
+    "commit sql beside the address": {"citation_policy.py": "Q = 'COMMIT'\n"},
+    "more than the address": {"citation_policy.py": "Q = '/commit/;COMMIT'\n"},
+    "the address in another module": {"read_route.py": "Q = '/commit/'\n"},
     "isolation sql": {"app.py": "Q = 'SET TRANSACTION ISOLATION LEVEL READ COMMITTED'\n"},
     "run_context used": {"app.py": "from brain.api.run_identity import run_context\n"},
     "resolve used": {"run_reads.py": "def f(run_identity):\n    return run_identity.resolve\n"},
