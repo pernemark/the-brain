@@ -423,8 +423,8 @@ request to reindex a source, or to check or rebuild the index. Its records:
   again.
 
 **To stop one that is at work,** disable the identity that confirmed it, or that asked for it if nobody had to confirm it
-(`python -m brain.operations.operator_identity disable NAME`), and leave it disabled until the request has ended. Whatever is carried out in
-that name ends within about two minutes, with `not_allowed`; when the worker cannot look whether NAME may still act, after 5 minutes at the
+(`python -m brain.operations.operator_identity disable NAME`). You can enable it again at once. Whatever is carried out in
+that name ends within about two minutes, with `not_allowed`, or `stopped` when it was enabled again; what is in the queue is ended at once. When the worker cannot look whether NAME may still act, after 5 minutes at the
 latest, with `unavailable`. Disabling only the client that asked does not stop what a person has confirmed.
 A `reindex` is done once its job is queued; the job goes on. Until that job has ended, another request to reindex the same source is `busy`.
 
@@ -1694,7 +1694,7 @@ uv run python -m brain.worker.console                                          #
 ```bash
 uv run python -m brain.operations.operator_identity add operator       # enabled and empty; repeating it is no error
 uv run python -m brain.operations.operator_identity show operator      # state, numbers of principals and sources, listed or not
-uv run python -m brain.operations.operator_identity disable operator   # locks the operator out at the next request
+uv run python -m brain.operations.operator_identity disable operator   # locks the operator out at the next request, and ends what is done in its name
 uv run python -m brain.operations.operator_identity enable operator
 ```
 
@@ -1703,7 +1703,11 @@ uv run python -m brain.operations.operator_identity enable operator
   refuses a disabled one: somebody locked it out, so use `enable`. The command never removes a principal or a source.
 - `disable` and `show` take any service identity, since switching off is the emergency stop. **A mistaken `disable` of an identity that is no
   operator is not undone by `enable`**: that needs the name in `BRAIN_OPERATOR_IDENTITIES` while the identity is empty, or SQL.
-- Exit codes: 0 success, 2 usage, 3 refused (`not_listed`, `unknown`, `disabled`, `not_empty`), 1 anything else. `--json` prints one
+- **`disable` ends every request that is done in that name** ("How to stop a confirmed request"), also when the identity was off already, and
+  `enable` ends what is left of them before it switches on: nothing from before goes on once the name acts again. An identity that is on
+  keeps its requests.
+- Exit codes: 0 success, 2 usage, 3 refused (`not_listed`, `unknown`, `disabled`, `not_empty`), 1 anything else. **1 with "its requests were not ended":** a
+  `disable` that is done, so the identity is off, and whose requests go on: run it again. After any other 1 of `enable` it is as it was. `--json` prints one
   object. An unknown name is always refused, so a mistyped `disable` never looks like success.
 
 ## Operator MCP server (M13-15, M13-17, M13-29)
@@ -1911,20 +1915,23 @@ connection" does. The console's process carries it out, one after the other, by 
   | `done`, `failed` | it has ended. `failed_code` says why it failed, and `result` what became of each step, with the report of a test |
   | `rejected`, `withdrawn` | a person rejected it, or the client took it back. Nothing was done |
   | `expired` | it waited, or was in the queue, for 24 hours. Nothing was done, and nothing will be |
-  | `lost` | the process that carried it out has stopped, and nobody knows what was done |
+  | `lost` | the process that carried it out has stopped, and nobody knows what was done. Or it was in the queue and was ended there, because the client was switched off (below): then nothing was done |
 
 - **`failed_code` of a test:** `test_failed` (the test ran, and its report says which call failed and why), `changed`, `removed`, `gave_way`, `busy`,
-  `stopped` (the console was stopped, or it stood still for too long), `not_allowed` (the client's identity was disabled or is not listed any more),
+  `stopped` (the console was stopped, it stood still for too long, or the request was ended because somebody switched off what it is for), `not_allowed` (the client's identity was disabled or is not listed any more),
   `credential_entry_off` (the directory of the entered credentials cannot be read), `unavailable` (PostgreSQL did not answer), `invalid` (this version
   does not know the request) and `error` (the platform made a mistake; the log has the class of the error).
 - **`lost`: what to do.** Nothing repeats it. A test changes nothing, so ask for another one; the lost one is not in its way. It happens when the
   console was killed during a test, or stopped while a connector did not end. Until the lease of the request is over, up to five minutes, it is still
   shown as `running`, and a new test of that source is `already_waiting`.
 - **An orderly stop of the console** ends a test that is at work with `stopped`. What is in the queue stays there for the next start.
-- **Switching the client off** (`operator_identity disable operator-mcp`, or its name taken off `BRAIN_OPERATOR_IDENTITIES`, which needs a restart):
-  - a test that is at work ends within about two minutes, with `not_allowed`;
-  - one in the queue ends with `not_allowed` when its turn comes. **It is carried out when the identity was enabled again before that,** within 24
-    hours after it was asked for (until M13-18);
+- **A connection test that a client asked for goes on when its source is edited, removed or switched off, or its approval is taken away,**
+  with the credential and the address that it began with, until it ends, up to its `timeout_seconds`, 15 minutes at most. To end it: "Test
+  connection" of any source on the page, at once, or disable `operator-mcp`, within about two minutes.
+- **Switching the client off** with `operator_identity disable operator-mcp`:
+  - a test that is at work ends within about two minutes, with `not_allowed`, or with `stopped` when the identity was enabled again meanwhile;
+  - one in the queue is ended at once, and shown as `lost`. It is not carried out, also when the identity is enabled again;
+  - with its name taken off `BRAIN_OPERATOR_IDENTITIES` instead, which needs a restart, one in the queue ends with `not_allowed` at its turn;
   - **taking the token away alone stops no request.** Disable the identity as well.
 - **After a restore of the database** the queue of the backup is there again: `python -m brain.operations.decisions sources-off` empties it before
   anything is started ("After a restore of the database" in [deploy/README.md](../deploy/README.md)).
@@ -1973,8 +1980,8 @@ commands of the identity; on one that is not, they end with an error and change 
    ```
 
    This refuses the tool calls. It does not stop the reading of bodies: a client that floods goes on taking some of the page's time. A connection
-   test that the client asked for and that is at work ends within about two minutes. One in the queue ends with `not_allowed` at its turn, but is carried
-   out when you enable the identity again before that, within its 24 hours.
+   test that the client asked for and that is at work ends within about two minutes. One in the queue is ended by the command itself: nobody carries it
+   out, also when you enable the identity again.
 
    For good, and against a client that floods: empty the file as well, in place. Everything is `401` then, `initialize` too, and no body is read
    any more, from the next request on. This alone stops no request that was asked for before, so disable the identity too:
@@ -2006,7 +2013,7 @@ commands of the identity; on one that is not, they end with an error and change 
 refuses, and changes nothing, when somebody has switched it on.
 
 Tests: `uv run pytest tests/operations/test_mcp_*.py tests/operations/test_draft_bounds.py tests/operations/test_operator_parity.py tests/worker/test_console_mcp*.py tests/worker/test_console_ports*.py tests/core/test_http_reads.py` needs PostgreSQL.
-`uv run pytest tests/operations/test_request_tools.py tests/operations/test_request_answers.py tests/operations/test_request_performer.py tests/operations/test_request_quiet.py tests/worker/test_console_requests.py`
+`uv run pytest tests/operations/test_request_tools.py tests/operations/test_request_answers.py tests/operations/test_request_performer.py tests/operations/test_request_quiet.py tests/operations/test_off_ends_requests.py tests/operations/test_off_ends_requests_commands.py tests/worker/test_off_ends_requests.py tests/worker/test_console_requests.py`
 are those of the requests, and need PostgreSQL; the last one needs the `BRAIN_TEST_S3_*` variables too.
 `uv run pytest tests/operations/test_manifests_operator_mcp.py` needs nothing; it holds the commands above to those of the script.
 
@@ -2082,10 +2089,10 @@ The console process ("Operator console", above) serves these routes: `create_ope
 | `PUT /api/sources/{id}` | Replaces the settings and both schedules; the switch stays |
 | `PUT /api/sources/{id}/credentials/{field}` | Stores a credential that the settings name as `console:<field>` |
 | `POST /api/sources/{id}/approve` | Binds exactly the given names to the current settings |
-| `POST /api/sources/{id}/unapprove` | Takes that approval away, whatever the settings are now; the stored values stay; repeating is no error. The page has no button for it |
+| `POST /api/sources/{id}/unapprove` | Takes that approval away, whatever the settings are now; the stored values stay; repeating is no error. Ends the requests that would approve again; 503 when it could not, and the approval is gone: repeat it. The page has no button for it |
 | `POST /api/sources/{id}/test` | One dry run of the settings with the given `expected_digest`, else 409 `changed`; at most 135 seconds; one at a time in the process, another one is 503. A test that a client asked for gives way to it |
 | `POST /api/sources/{id}/enable` | Switches on the settings with the given `expected_digest`, else 409 `changed`; repeating with the `source_state` of the last answer is no error, the same body again is `changed` |
-| `POST /api/sources/{id}/disable` | Switches off, whatever the settings are now; repeating is no error |
+| `POST /api/sources/{id}/disable` | Switches off, whatever the settings are now; repeating is no error. Ends the requests that would switch it on; 503 when it could not, and the source is off: repeat it |
 | `POST /api/sources/{id}/sync` | Queues a sync unless one waits |
 | `DELETE /api/sources/{id}` | Removes the source for good, then its credential files |
 
@@ -2196,7 +2203,10 @@ uv run python -m brain.worker.onboard disable team-wiki               # switch i
 
   - **The source is off when the command has ended with exit code 0, and only then.** `changed` says whether it was on before. 3 is a name
     that no source has, or a removed source, and 2 a line that it does not understand: nothing was done. After 1 run it again: that does no
-    harm, and `changed` says whether the source was still on.
+    harm, and `changed` says whether the source was still on. With "its requests were not ended" the source is off, and a request goes on that
+    would switch it on again.
+  - It ends every request in the queue or under way that would switch the source on, and `unbind` those that would approve its credentials
+    ("How to stop a confirmed request"). No other one ends with it.
   - Quote a name with blanks. Before one that begins with `-` put `--`: `python -m brain.worker.onboard disable -- -h`. It has no `--help`.
   - Readers no longer find its content, and it gets no further job. A job that runs goes on to its end.
   - **When somebody holds the source,** for example a console that stands still in the middle of a write, the command waits as long as that
@@ -2594,9 +2604,29 @@ one of these actions**, so for now it finds nothing to do.
 
 ### How to stop a confirmed request
 
-For now nobody can confirm a request: that comes with M13-33.
+For now nobody can confirm a request: that comes with M13-18.
 
-A purge, or a repair of the bucket: stop the process `request-runner`. It ends within 30 seconds. A rebuild of the index: disable the operator that
+Switching off the client that asked does not stop a request that a person has confirmed: it is carried out in the name of that person. To stop
+it, do one of these:
+
+- Switching a source off ends every request that would switch it on. Taking its approval away ends every request that would approve its
+  credentials. This holds also when the source was off, or there was no approval, already. For a source that is off or a draft, switch it off
+  with the command `python -m brain.worker.onboard disable NAME`: the switch on the page can only switch such a source on. **Do not count on it
+  for any other request.** One that tests the connection goes on. One that approves the credentials can go on when you only switch the source
+  off: take the approval away as well.
+- For every request, whatever it does, or when you are in doubt: disable the operator that confirmed it. The page of the request names it.
+  First look with `operator_identity show NAME`: `listed` must be true, `principals` and `sources` 0, else it cannot be enabled again with this
+  command. Then `operator_identity disable NAME`, then `operator_identity enable NAME`. This ends everything that is under way or in the queue in
+  that name: what is in the queue at once, what is under way within about two minutes.
+- If a token has leaked, disable the operator and do not enable it before it has a new token ("Off, at once").
+
+What was done by then stays done.
+
+**Exit code 1 with "its requests were not ended, run this again":** the source is off, its approval is gone, or the operator is disabled, and the
+requests go on. Somebody held one of them, or the role of the command lacks a right (`database_roles apply`). Run the same line again until it
+ends with 0; on the page and over MCP the same is `unavailable`.
+
+**The request runner's own.** A purge, or a repair of the bucket: stop the process `request-runner`. It ends within 30 seconds. A rebuild of the index: disable the operator that
 confirmed it; it ends within about two minutes, and the search goes on with the index that is in use.
 
 Before you start `request-runner` again, make sure that nothing of it is left in the queue: else it goes on with the next request.
@@ -2624,7 +2654,7 @@ Only then:
 docker compose start request-runner
 ```
 
-To disable an operator: `python -m brain.operations.operator_identity disable NAME`.
+The commands above: `python -m brain.operations.operator_identity disable NAME`, and `show` and `enable` like it ("The operator identity").
 
 Tests: `uv run pytest tests/operations/test_request_runner.py tests/operations/test_runner_*.py` needs PostgreSQL, the object store, OpenSearch and
 Zoekt. `scripts/dev/smoke-request-runner.sh` tries it on the running stack.

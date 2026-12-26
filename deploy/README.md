@@ -455,9 +455,11 @@ and no manifest does either. The commands of the identity run in the operator po
 
    This refuses the tool calls. It does not stop the reading of bodies: a client that floods goes on taking some of the page's time.
 
-   **What the client asked for before** (a connection test, `test_source`): one that is at work ends within about two minutes. One in the queue ends
-   with `not_allowed` at its turn, but is carried out when you enable the identity again before that, within 24 hours after it was asked for (until
-   M13-18). Taking the token away alone, as below, stops no request: disable the identity as well.
+   **What the client asked for before** (a connection test, `test_source`): one that is at work ends within about two minutes. One in the queue
+   is ended by the command itself: nobody carries it out, also when you enable the identity again. Taking the token away alone, as below, stops no request: disable the identity as well.
+   A connection test that a client asked for goes on when its source is edited, removed or switched off, or its approval is taken away,
+   with the credential and the address that it began with, until it ends, up to its `timeout_seconds`, 15 minutes at most. To end it: "Test
+   connection" of any source on the page, at once, or disable `operator-mcp`, within about two minutes.
 
    **No operator pod runs** (it ends itself after 8 hours), a client floods, or it is off for good: delete the Secret, and restart the console
    with the last line of step 1. Then no body is read any more. Until that restart the old token can go on working:
@@ -527,7 +529,8 @@ nginx does by itself.
 person runs"). It needs the database alone and asks nothing back, so take it when the page does not answer. **The source is off when the
 command has ended with exit code 0, and only then:** 3 is a name that no source has, or a removed source; 2 is a line that it does not
 understand (quote a name with blanks, and put `--` before one that begins with `-`); 1 is anything else. After 1 run it again: that does no harm, and `changed` says
-whether the source was still on. The command waits as long as somebody holds the source, for example a console that stands still in the
+whether the source was still on. With "its requests were not ended" the source is off, and a request goes on that would switch it on again
+("How to stop a confirmed request"). The command waits as long as somebody holds the source, for example a console that stands still in the
 middle of a write. When it has waited for 10 seconds it says so: restart the console (the last line of step 1), which frees the source, and
 the command goes on by itself. **When the page stood still, restart the console in any case and run the command once more:** when it goes on,
 the console can still carry out a "Switch on" that somebody had clicked before. `python -m brain.operations.onboard` is not a command: it
@@ -571,9 +574,29 @@ kubectl apply -n brain -k overlay -l brain.example/phase=schedules
 
 ## How to stop a confirmed request
 
-For now nobody can confirm a request: that comes with M13-33.
+For now nobody can confirm a request: that comes with M13-18.
 
-A purge, or a repair of the bucket: stop the process `request-runner`. It ends within 30 seconds. A rebuild of the index: disable the operator that
+Switching off the client that asked does not stop a request that a person has confirmed: it is carried out in the name of that person. To stop
+it, do one of these:
+
+- Switching a source off ends every request that would switch it on. Taking its approval away ends every request that would approve its
+  credentials. This holds also when the source was off, or there was no approval, already. For a source that is off or a draft, switch it off
+  with the command `python -m brain.worker.onboard disable NAME`: the switch on the page can only switch such a source on. **Do not count on it
+  for any other request.** One that tests the connection goes on. One that approves the credentials can go on when you only switch the source
+  off: take the approval away as well.
+- For every request, whatever it does, or when you are in doubt: disable the operator that confirmed it. The page of the request names it.
+  First look with `operator_identity show NAME`: `listed` must be true, `principals` and `sources` 0, else it cannot be enabled again with this
+  command. Then `operator_identity disable NAME`, then `operator_identity enable NAME`. This ends everything that is under way or in the queue in
+  that name: what is in the queue at once, what is under way within about two minutes.
+- If a token has leaked, disable the operator and do not enable it before it has a new token ("Off, at once").
+
+What was done by then stays done.
+
+**Exit code 1 with "its requests were not ended, run this again":** the source is off, its approval is gone, or the operator is disabled, and the
+requests go on. Somebody held one of them, or the role of the command lacks a right (`database_roles apply`). Run the same line again until it
+ends with 0; on the page and over MCP the same is `unavailable`.
+
+**The request runner's own.** A purge, or a repair of the bucket: stop the process `request-runner`. It ends within 30 seconds. A rebuild of the index: disable the operator that
 confirmed it; it ends within about two minutes, and the search goes on with the index that is in use.
 
 Before you start `request-runner` again, make sure that nothing of it is left in the queue: else it goes on with the next request.
@@ -598,8 +621,9 @@ Only then:
 kubectl scale -n brain deployment/request-runner --replicas=1
 ```
 
-An `apply` of the phase `schedules` starts it as well, so do not run one before the queue is empty. To disable an operator, in the operator pod:
-`python -m brain.operations.operator_identity disable NAME`.
+An `apply` of the phase `schedules` starts it as well, so do not run one before the queue is empty.
+
+The commands above are run in the operator pod: `python -m brain.operations.operator_identity disable NAME`, and `show` and `enable` like it.
 
 ## The ingress in front of the MCP server and the API
 
