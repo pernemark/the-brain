@@ -38,8 +38,9 @@ earlier write.
 * An item whose new content was not stored, because the content store refused it or is asked no more
   (``Unit.not_stored``, ``docs/work/M12-95.md`` decisions 2 and 3), keeps what it has: no change,
   revision, coverage or path. The collection it is listed in is written alone, so that retiring that
-  one hides the item (``docs/work/M12-96.md``, amendment 2). Of the read of its permissions only what it takes away is
-  written (``evidence_withdrawal``), since the older text stands here, on a changed item too.
+  one hides the item (``docs/work/M12-96.md``, amendment 2). Of the read of its permissions only
+  what it takes away is written (``evidence_withdrawal``), since the older text stands here, on a
+  changed item too.
   One that was fetched only for ``Unit.recheck`` is counted ``unconfirmed``, and the rule above for
   a logged key holds for it.
 * ``UnknownAsset`` is caught before any other ``CatalogError``: the item is counted
@@ -70,7 +71,7 @@ from typing import Any
 
 import psycopg
 
-from brain.core.catalog import asset_place, assets, evidence, replays, retired_reads, snapshot
+from brain.core.catalog import assets, evidence, replays, retired_reads, snapshot
 from brain.core.catalog.errors import CatalogError, UnknownAsset
 from brain.core.catalog.snapshot import AssetState
 from brain.core.connector_refusals import RefusedItem
@@ -82,6 +83,7 @@ from brain.core.item_writes import (
     record_failure,
     record_outcome,
     record_read,
+    set_collection,
 )
 from brain.core.job_types import read_clock
 from brain.core.reconcile_calc import CHANGED, DELETED, FAILED, run_key
@@ -176,7 +178,7 @@ async def _not_stored(
     named = unit.item.collection_id
     collection = w.collections.get(named or "")
     if collection is not None and current.live and named != current.collection:
-        await asset_place.set_collection(conn, current.id, collection)
+        await set_collection(conn, current.id, collection)
     if unit.recheck:
         w.counts.add("unconfirmed")
     if await hidden_since(conn, unit.old, current):

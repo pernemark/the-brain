@@ -19,13 +19,13 @@ from uuid import UUID
 
 import psycopg
 
-from brain.core.catalog import asset_place, assets, evidence, known, retired_reads, snapshot
+from brain.core.catalog import assets, evidence, known, retired_reads, snapshot
 from brain.core.catalog.errors import CatalogError
 from brain.core.connector_api import Change, CheckedConnector, RateLimited, Source
 from brain.core.content_store import ContentStore
 from brain.core.engine_counts import Counts
 from brain.core.item_reads import FetchMeter, ItemCalls, read_permissions
-from brain.core.item_writes import collection_of, record_outcome, record_withdrawal
+from brain.core.item_writes import collection_of, record_outcome, record_withdrawal, set_collection
 from brain.core.job_types import Clock, read_clock
 from brain.core.store_refusals import NOT_STORED, Refusals
 
@@ -75,9 +75,12 @@ async def retired(
     held = hold == retired_reads.HELD
     ctx.identified = external_id
     state = await snapshot.lock_asset(conn, ctx.source_id, external_id)
-    if state is not None and state.live:
-        if not (held and await evidence.hidden_since_retirement(conn, state.id)):
-            await evidence.record_unreadable(conn, state.id, "error", read_clock(ctx.clock))
+    if (
+        state is not None
+        and state.live
+        and not (held and await evidence.hidden_since_retirement(conn, state.id))
+    ):
+        await evidence.record_unreadable(conn, state.id, "error", read_clock(ctx.clock))
     ctx.identified = None
     ctx.counts.add("retired")
     return True
@@ -114,7 +117,7 @@ async def place(
             async with conn.transaction():
                 collection_id = await collection_of(conn, ctx.source_id, named)
                 assert collection_id is not None
-                await asset_place.set_collection(conn, state.id, collection_id)
+                await set_collection(conn, state.id, collection_id)
         except CatalogError:  # where it is now is not known: nobody sees it
             async with conn.transaction():
                 await evidence.record_unreadable(conn, state.id, "error", read_clock(ctx.clock))
