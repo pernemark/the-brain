@@ -446,8 +446,9 @@ In the order in which they give the owner something.
 | M13-29 | #663 | operations: requests are asked for, listed, withdrawn and carried out; `test_source` for a confirmed source. What needs a person is refused until M13-18 | yes | M13-17, M13-21, M13-32 |
 | M13-40 | #780 | operations, with the page: an approval holds only for the state of the source that was shown, so that a credential entered for one address does not go to another; `confirm` uses the same value | yes | M13-30, M13-31 |
 | M13-38 | #773 | operations: switching off a source, taking an approval away and disabling an operator end the requests that would undo it; what the reviews of M13-29 left open | yes | M13-29, M13-34, M13-35 |
-| M13-18 | #631 | operations: a person confirms or rejects; the test of a source that nobody has confirmed; a client's test gives way to a confirmed request. Its work file holds the contract | yes | M13-29, M13-40, M13-38 |
-| M13-39 | #774 | operations: `set_up_source` with its steps `credentials`, `approve` and `enable`; when a credential was stored | yes | M13-18 |
+| M13-41 | #794 | operations, with the page: an approval covers only the stored credential that was shown; when it was stored; a question before it goes to another address | yes | M13-40, M13-38 |
+| M13-18 | #631 | operations: a person confirms or rejects; the test of a source that nobody has confirmed; a client's test gives way to a confirmed request. Its work file holds the contract | yes | M13-29, M13-41 |
+| M13-39 | #774 | operations: `set_up_source` with its steps `credentials`, `approve` and `enable` | yes | M13-18 |
 | M13-19 | #632 | console: the page lists the requests and shows what one asks for, built against the exact JSON in the work file of M13-18, as M13-9 was before its API. It sends no write | yes | M13-31, M13-32 |
 | M13-30 | #668 | console: a person enters the credentials of a request and confirms or rejects it | yes | M13-19 |
 | M13-25 | #642 | operations: what else a person confirms: `edit_source`, `remove_source`, `retire_collection`, `reinstate_collection`, `change_operator`, with what the page shows for them | yes | M13-39, M13-30, M13-20 |
@@ -467,6 +468,7 @@ What the owner has after which item:
 | M13-29 | testing the connection of a source that a person has confirmed |
 | M13-40 | nothing new; an approval in the console is refused when the source has changed since it was shown |
 | M13-38 | nothing new; switching off also ends what was asked for, and the guides say how to stop a request |
+| M13-41 | nothing new; the console says when a credential was stored, and asks before it goes to another address |
 | M13-18 and M13-30 | testing the connection of a source that a client added, once a person has confirmed it in the console |
 | M13-39 | a whole new source, credential included, with one confirmation in the console |
 | M13-25 | changing and removing a confirmed source, retiring collections, operator identities |
@@ -475,7 +477,7 @@ What the owner has after which item:
 
 M13-17 and M13-18 were split on 2026-12-24 after the first reviews of PR #660, each into two pull requests that can be read whole: M13-28 is the first part of M13-17 and M13-29 the first of M13-18. The page was split the same day with its work file: M13-19 shows and sends nothing but `GET`, M13-30 decides. **M13-18 was split again on 2026-12-26,** when M13-29 had merged with 4,800 changed lines and eleven amendments had been added to it since: M13-38 is what stops a request, before anybody can confirm one; M13-39 is setting up a source.
 
-- **The order** (changed 2026-12-25, so that more can be built side by side). One after the other in the lane `operations`: M13-28, M13-17, M13-34, M13-29, M13-40, M13-38, M13-18, M13-39, M13-25, M13-33 (M12-97 before M13-40; *changed 2026-12-26*); M12-84 shares this lane and can go between any two of them after M13-34, and M12-97 likewise after M12-84; M12-85 goes after both and after M13-25. Beside them:
+- **The order** (changed 2026-12-25, so that more can be built side by side). One after the other in the lane `operations`: M13-28, M13-17, M13-34, M13-29, M13-40, M13-38, M13-41, M13-18, M13-39, M13-25, M13-33 (M12-97 before M13-40; *changed 2026-12-26*); M12-84 shares this lane and can go between any two of them after M13-34, and M12-97 likewise after M12-84; M12-85 goes after both and after M13-25. Beside them:
   - lane `console`: M13-32 now, M13-31 after M13-28, M13-19 after both, M13-30;
   - lane `worker`: M13-21, and M13-35 before M13-18; lane `infra`: M13-22 after it, and after M12-83, which holds this lane first; then M13-36, after M13-34 and beside M13-29 and M13-18 (ready at the same time as M13-29, it merges first; `docs/work/M13-36.md`);
   - lane `mcp`: M13-37, soon after M13-34 and beside all of them.
@@ -483,7 +485,7 @@ M13-17 and M13-18 were split on 2026-12-24 after the first reviews of PR #660, e
 - **What was moved for that:** the page's part of M13-28 is M13-31. M13-21 and M13-22 carry out what nobody can ask for yet, so they wait for no page and no tool; the tools stand together in M13-33. The contract's examples and check are M13-32, which M13-19 and M13-29 would both have written.
 - M13-17 can be built after M13-28 and merges only after M13-31: a test of it in Chrome is red until then. Otherwise a client's draft could be switched on by a page that does not say whose settings they are.
 - **M13-21 stays whole.** Its loop could be an item of its own, for which M13-29 and M13-22 would wait less. But M13-29 waits longer for M13-17 anyway, what M13-22 carries out is needed only by M13-33, near the end, and one more item is one more round of three reviews. The lane `core`, where the loop belongs, is taken; `worker` is free, so M13-21 is in it and has the files of the core authorised.
-- **Not split out:** `source_secrets.py` and the time of a stored file, from M13-39 (M13-18 until 2026-12-26). One move and one small function would cost a security review of their own and hold the lane `core`.
+- **Not split out:** `source_secrets.py` and the time of a stored file, from the item that first needs it (M13-18, then M13-39; M13-41 since 2026-12-26). One move and one small function would cost a security review of their own and hold the lane `core`.
 - Each item has one pull request; the merge gate lets no second one through.
 - `migrations/` is held until a pull request has merged, so M13-16 and M12-75 are built one after the other, M12-75 first.
 - The work file of M13-18 is written before M13-19 starts; it holds the contract. Until the routes are there, the page shows no Requests.
