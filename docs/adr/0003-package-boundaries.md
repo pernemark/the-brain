@@ -218,3 +218,9 @@ What ends the requests that would undo a switching off (`docs/work/M13-38.md` de
 - in a module that imports from `operator_read`: the class as anything but a type (an annotation, or between the brackets of a type such as `Callable[...]`, and in no call there), so no call, subclass, second name, argument, default value or entry of a list, and its name in a string; `type(...)` of an object, unless it is compared or gives its `__name__`; `.__class__` and `.__replace__`; `replace` of `dataclasses` or `copy` as a value, and called with `name`, `door` or `**`. `console_write_routes.py` replaces `stops` alone: that makes nobody another operator, and stays allowed.
 
 What a rule over the text cannot see: `object.__setattr__`; a copy whose `__dict__` is written; `getattr` with a name that is put together; and a module that is given an operator and does not import from `operator_read`. That is for whoever reviews a change.
+
+### 2026-12-26 (M13-41)
+
+What the credential directory holds is listed by a module of its own (`docs/work/M13-41.md`, "Lane and shared files"), `brain.core.source_secret_listing`; `brain.core.source_secrets` stores and deletes, and opens the directory through it.
+
+`source-secrets-write` covers both modules in the same way: only `brain.operations`, `brain.testing` and the two themselves reach either. `file-secret-reader`: `open_source_secrets` is named in `brain.core.source_secret_dir`, `brain.core.secret_refs` and `brain.core.source_secret_listing` only, no longer in `brain.core.source_secrets`.

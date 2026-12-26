@@ -9,7 +9,8 @@ a bound name is read by the next job without a new binding.
 This module decides nothing about who may call it (an architecture rule keeps it to
 ``brain.operations`` and ``brain.testing``) and does not read the catalog: the caller holds the
 source row's lock, so no two calls for one source overlap. Every function does blocking file
-operations: an async caller runs it in a thread.
+operations: an async caller runs it in a thread. What the directory holds is read by
+``source_secret_listing``, whose functions this module gives too.
 
 **Two steps** (``docs/work/M12-62.md`` decision 1). ``store`` writes and syncs a temporary file and
 renames it. The console, which can lose its lock while a volume hangs, asks it for the first step
@@ -28,8 +29,7 @@ from __future__ import annotations
 import logging
 import os
 import secrets
-import stat
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from uuid import UUID
@@ -38,11 +38,17 @@ from brain.config import Settings
 from brain.core.catalog.errors import InvalidInput
 from brain.core.secret_binding_policy import MAX_BOUND_NAMES
 from brain.core.secret_refs import MAX_SECRET_BYTES, Secret
-from brain.core.source_secret_dir import SourceSecretsUnavailable, open_source_secrets
+from brain.core.source_secret_dir import SourceSecretsUnavailable
+from brain.core.source_secret_listing import (
+    FAILED,
+    Held,
+    check_source_id,
+    held,
+    in_directory,
+    stored_fields,
+)
 from brain.core.source_secret_names_policy import (
-    RESERVED_PREFIX,
     belongs_to,
-    field_of,
     is_field,
     is_temporary_of,
     source_secret_name,
@@ -64,22 +70,6 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 FILE_MODE = 0o640  # the console owns the file; the worker reads it through the group
-FAILED = "the source secrets directory could not be read or changed"
-
-
-def _run[T](settings: Settings, action: Callable[[int], T]) -> T:
-    """``action`` on the open directory; an operating system error becomes fixed text."""
-    try:
-        with open_source_secrets(settings) as directory:
-            return action(directory)
-    except OSError:
-        pass
-    raise SourceSecretsUnavailable(FAILED)  # outside the handler: the caught error names a file
-
-
-def _check_source_id(source_id: object) -> None:
-    if type(source_id) is not UUID:
-        raise InvalidInput("the source id must be a UUID")
 
 
 def _checked_value(value: object) -> bytes:
@@ -151,7 +141,7 @@ def put_in_place(settings: Settings, written: Written, still: Callable[[], bool]
         os.fsync(directory)
         return True
 
-    if not _run(settings, action):
+    if not in_directory(settings, action):
         return False
     fields = {"source_id": str(written.source_id), "stored": written.stored}
     logger.info("source credential stored", extra={"fields": fields})
@@ -165,7 +155,7 @@ def drop(settings: Settings, written: Written) -> None:
         with suppress(FileNotFoundError):
             os.unlink(written.temporary, dir_fd=directory)
 
-    _run(settings, action)
+    in_directory(settings, action)
 
 
 def store(
@@ -183,7 +173,7 @@ def store(
     With ``in_place`` false only the temporary file is written and synced: the caller ends the
     store with :func:`put_in_place` or :func:`drop`.
     """
-    _check_source_id(source_id)
+    check_source_id(source_id)
     if not is_field(field):
         raise InvalidInput("the field of a source credential is not valid")
     data = _checked_value(value)
@@ -197,7 +187,7 @@ def store(
         _write_temporary(directory, temporary, data)
         return Written(source_id, temporary, name, len(names | {name}))
 
-    written = _run(settings, action)
+    written = in_directory(settings, action)
     if in_place:
         try:
             put_in_place(settings, written)
@@ -208,70 +198,12 @@ def store(
     return written
 
 
-@dataclass(frozen=True, repr=False)
-class Held:
-    """What the directory holds for one source. ``fields``: the fields with a regular file (a
-    symlink or any other kind of file is not one, and the reader refuses it too). ``left``: true
-    when it has any entry that :func:`delete_all` would try to remove, of whatever kind, a
-    temporary file of a crash included."""
-
-    fields: frozenset[str]
-    left: bool
-
-    def __repr__(self) -> str:
-        return "<Held>"
-
-
-def _source_of(entry: str, wanted: Mapping[str, UUID]) -> UUID | None:
-    """The one of ``wanted`` (by the hex form of its id) that ``entry`` may be of: the id has a
-    fixed place in both forms of a name. It keeps one listing for many sources linear; the rule
-    itself stays ``field_of`` and ``is_temporary_of``."""
-    start = len(RESERVED_PREFIX)
-    return wanted.get(entry.removeprefix(".")[start : start + 32])
-
-
-def held(settings: Settings, source_ids: Iterable[UUID]) -> dict[UUID, Held]:
-    """What the directory holds for each of ``source_ids``, from one listing of it. Raises when
-    the directory is not configured or not readable, so no ``fields`` means that no credential of
-    the source can be read; a temporary file with a value in it can be left, as ``left`` tells."""
-    ids = list(source_ids)
-    for source_id in ids:
-        _check_source_id(source_id)
-    wanted = {source_id.hex: source_id for source_id in ids}
-
-    def action(directory: int) -> dict[UUID, Held]:
-        fields: dict[UUID, set[str]] = {source_id: set() for source_id in ids}
-        left: set[UUID] = set()
-        for entry in os.listdir(directory):
-            source_id = _source_of(entry, wanted)
-            if source_id is None:
-                continue
-            field = field_of(entry, source_id)
-            if field is None:
-                if is_temporary_of(entry, source_id):
-                    left.add(source_id)
-                continue
-            with suppress(FileNotFoundError):  # removed since the listing
-                status = os.stat(entry, dir_fd=directory, follow_symlinks=False)
-                left.add(source_id)
-                if stat.S_ISREG(status.st_mode):
-                    fields[source_id].add(field)
-        return {each: Held(frozenset(fields[each]), each in left) for each in ids}
-
-    return _run(settings, action)
-
-
-def stored_fields(settings: Settings, source_id: UUID) -> frozenset[str]:
-    """``Held.fields`` of one source. Raises as :func:`held` does."""
-    return held(settings, [source_id])[source_id].fields
-
-
 def delete_all(settings: Settings, source_id: UUID) -> int:
     """Remove every credential of the source, and every temporary file of it that a crash left;
     the number of files removed. It tries all of them even when one fails, and then raises
     :class:`SourceSecretsUnavailable`: a second call finishes the work. No other file is touched.
     """
-    _check_source_id(source_id)
+    check_source_id(source_id)
 
     def action(directory: int) -> tuple[int, int]:
         removed = left = 0
@@ -294,7 +226,7 @@ def delete_all(settings: Settings, source_id: UUID) -> int:
         os.fsync(directory)  # also when nothing was removed: an earlier call may have failed here
         return removed, left
 
-    removed, left = _run(settings, action)
+    removed, left = in_directory(settings, action)
     if left:
         raise SourceSecretsUnavailable(FAILED)
     return removed
