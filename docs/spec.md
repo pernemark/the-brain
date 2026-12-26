@@ -233,3 +233,14 @@ A source can ask for more than one right before it shows an item: the space and 
 **Section 5, the connector interface:** permission evidence may say that it was true at one moment. Evidence that does not say so is read twice where it would let somebody in. No component, external service, dependency or setting is added.
 
 The design is in `docs/work/M12-104.md`, `docs/work/M05-24.md` and `docs/work/M12-105.md`.
+
+### 2026-12-26: the link of an older revision
+
+Taken by the Architect. The sections above stand; this amendment adds to them.
+
+D4 asks for a source link with every result, and for a mutable path cited with the captured revision and time. It does not say which link an older revision has when the item has moved since.
+
+- **D4, added: a link names the place where the item is now, whatever revision is cited.** The place where the text was captured can be one that the reader was never let into, and often there is nothing any more. The revision and the time of capture say which text it was.
+- **Code stays pinned to a commit:** the link names the repository and the path of now, and the commit of the cited text.
+
+No component, external service, dependency or setting is added. The design is in `docs/work/M10-18.md`.

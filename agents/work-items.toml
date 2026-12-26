@@ -1552,6 +1552,15 @@ shared = ["migrations/"]
 security_critical = true
 title = "fix(permissions): an older revision only for those who could read it"
 
+# Rule (a): what an answer tells of a place (spec amendment of 2026-12-26). From the Security review of PR #795.
+[[item]]
+key = "M10-18"
+issue = 798
+lane = "api"
+depends = ["M10-12", "M10-17"]
+security_critical = true
+title = "fix(api): the link of an older revision names no place that the reader never saw"
+
 # ---- M11 -------------------------------------------------------------------------------
 
 [[item]]
