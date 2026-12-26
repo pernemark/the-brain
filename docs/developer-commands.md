@@ -2452,33 +2452,35 @@ and every source is off until a person has looked at it. Whoever stops halfway h
 
    ```bash
    umask 077
-   BRAIN_UID=$(id -u) docker compose run --rm --no-deps -T operator-identity python -m brain.operations.decisions save > decisions.json
+   BRAIN_UID=$(id -u) docker compose run --rm --no-deps -T operator-identity python -m brain.operations.decisions save > "decisions-$(date -u +%Y%m%dT%H%M%SZ).json"
    ```
 
-   Go on only when it ended with 0: step 3 can overwrite the database that it came from. **Keep the file as safely as a backup:** it holds
-   addresses, names and principals, and a secret in the settings under a key that does not say so. **Make one beside each backup too:** it is all
-   you have when the old database does not answer.
+   Go on only when it ended with 0: step 3 can overwrite the database that it came from. **Keep the file as safely as a backup:** it holds addresses,
+   names and principals, and a secret in the settings that no key names as one, or that is a key itself. **Make one after each change of what people
+   decide, and at least each day:** when the old database does not answer, only a file that is newer than the backup shows what was lost.
 3. **Restore the database and the directory of entered credentials together** ("Entered source credentials"). Then, after a failover too:
    - `python -m brain.core.migrate upgrade`, then, if you use the roles, `python -m brain.operations.database_roles apply` and
      `check` ("Database roles"). A copy of the whole server (a volume, a base backup, a replica) also has the logins and passwords of its
      day, and perhaps its `pg_hba.conf`: set the passwords again and look at the logins.
    - If the bucket is older or newer than the database: `python -m brain.core.content_check --dry-run` ("Checking the bucket").
-4. **Switch every source off,** before any process starts: `python -m brain.operations.decisions sources-off`, run as in step 2. No reader sees an item
-   of a source that is off, and the worker does not read it. **It also takes every request out of the queue** that a client or a person had
-   asked for; the processes would carry out by themselves what the backup still has as queued, **a purge that was confirmed before the restore too.**
-   They are shown as `lost` then; who still wants one asks for it again. When a process still holds a row it ends with 1 after 30 seconds and has
-   changed nothing: back to step 1. A sync that goes on does **not** hold it up. Then `operator_identity disable operator-mcp`, if there is one.
+4. **Switch every source off,** before any process starts: `python -m brain.operations.decisions sources-off`, run as in step 2. **Keep what it
+   prints:** a source that it does not name was off already. No reader sees an item of a source that is off. **It also takes every request out of the
+   queue** that a client or a person had asked for and the processes would carry out by themselves, **a purge that was confirmed before the restore
+   too.** They are shown as `lost` then; who still wants one asks for it again. When a process still holds a row it ends with 1 after 30 seconds and
+   has changed nothing: back to step 1. A sync that goes on does **not** hold it up. Then `operator_identity disable operator-mcp`, if there is one.
    (A whole dump restores the requests. One of the data alone, into a schema that is there, is refused by their table, unless the triggers are off.)
-5. **Put right what `compare` shows,** first what gives more access now than before. It ends with 4 with a difference, with 0 without one:
+5. **Put right what `compare` shows,** first what gives more access now than before. **Take the newest file, and only if it was made after the
+   backup,** or after the last moment of the replica: one of that time shows nothing, an older one hides what is still known. With a difference it
+   ends with 4, else with 0:
 
    ```bash
-   BRAIN_UID=$(id -u) docker compose run --rm --no-deps -v "$PWD/decisions.json:/decisions.json:ro" operator-identity \
+   BRAIN_UID=$(id -u) docker compose run --rm --no-deps -v "$PWD/decisions-TIME.json:/decisions.json:ro" operator-identity \
      python -m brain.operations.decisions compare /decisions.json
    ```
 
    A source that was on and is off may be switched on once all is right; **one that was off has no line and stays off.** Settings that are
-   `unreadable`, or have a value `that is not shown`, you compare yourself. Run it again at the end. Without the file go by your own records, and
-   **what you do not know stays off.**
+   `unreadable`, or have a value `that is not shown`, you compare yourself. Run it again at the end. Without such a file, and for what
+   was decided after it, go by your own records: a source that step 4 did not name stays off, and **so does what you do not know.**
    - **First every service identity, before the console starts:** the console's own `operator`, which whoever has a token that was lost
      could use at once, and those that read content (`decisions save` lists them all).
      Look with `operator_identity show` at each name in `BRAIN_OPERATOR_IDENTITIES`: an older backup brings back one that was disabled since.

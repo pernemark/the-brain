@@ -1,8 +1,9 @@
 """The three subcommands of ``python -m brain.operations.decisions``, over a connection in
 autocommit mode (``docs/work/M12-84.md`` decisions 1 to 3).
 
-:func:`read` reads all of it in one snapshot and writes nothing. No value of a credential is in
-what it gives: the settings are those that the console shows. A source whose settings cannot be
+:func:`read` reads all of it in one snapshot and writes nothing. The settings are those that the
+console shows, without the values under a key that names a credential; one that somebody put where
+no key says so is not found. A source whose settings cannot be
 read is ``unreadable``, and the others are read all the same. Of a removed source the settings and
 the approval are left out, since nothing but its removal is to be done again.
 

@@ -71,7 +71,8 @@ EXCEPTIONS: Final[Mapping[int, str]] = MappingProxyType(
         3: "It needs the password of the owner of all tables, and runs with each installation.",
         4: "It reads a test set and writes a report on the machine of whoever compares models.",
         5: "The endpoint is in one of these processes; the deployment starts and stops them.",
-        6: "Backup and restore: it runs while the platform stands still, this endpoint too.",
+        6: "Backup and restore: what is saved is as sensitive as a backup, and the rest runs "
+        "while the platform stands still, this endpoint too.",
     }
 )
 

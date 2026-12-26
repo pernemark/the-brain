@@ -462,8 +462,8 @@ paths = [
   "tests/operations/test_runner_purge.py",  # from `oper` (M13-22), which had no room
   "tests/core/test_removed_title.py",  # from `extr` (M13-30), which was over its room
   # What a restore brings back (M12-84): `oper`, where they would land, is over its 400 s, and this
-  # shard's job took 515 s in the median of three runs, with its 130 s of set-up. They took 17 s on a
-  # developer's machine.
+  # shard's job took 515 s in the median of three runs, with its 130 s of set-up. They took 14 s in
+  # their first run (51872280046), and the shard 377 s.
   "tests/operations/test_decisions.py",
   "tests/operations/test_decisions_calc.py",
   "tests/operations/test_decisions_roles.py",

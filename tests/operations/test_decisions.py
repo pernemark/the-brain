@@ -144,10 +144,10 @@ async def test_each_decision_that_a_restore_lost_has_its_line(desk: Desk) -> Non
         assert (await run(desk, "sources-off", url=older)).code == 0
         found = await run(desk, "compare", str(file), url=older)
         on = ("broken", "fewer", "late", "settings", "shut", "unapproved")
-        now_off = sorted([("removed", "removed"), *((name, "on") for name in on)])
         assert found.out.splitlines() == [
+            line("more", "source", "removed", "-", "removed", "off"),
             *lost,
-            *(line("-", "source", name, "-", was, "off") for name, was in now_off),
+            *(line("-", "source", name, "-", "on", "off") for name in on),
             *rest,
         ]
 
@@ -199,6 +199,21 @@ async def test_what_the_file_holds(desk: Desk, aconn: AConn) -> None:
             }
         ],
     }
+
+
+async def test_every_page_of_the_collections_is_read(
+    desk: Desk, aconn: AConn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(collection_states, "MAX_LIMIT", 2)
+    for name in ("a", "b"):
+        made = await add(aconn, name)
+        for number in range(5):
+            await retire(aconn, made, f"c{number}")
+    found = json.loads((await saved(desk)).read_text())["retired_collections"]
+    assert len(found) == 10
+    await aconn.execute("UPDATE collections SET retired_at = NULL")
+    compared = await run(desk, "compare", str(desk.tmp / "decisions.json"))
+    assert compared.out.count("is: not retired") == 10
 
 
 async def test_two_saves_of_one_state_are_the_same_bytes(desk: Desk, aconn: AConn) -> None:

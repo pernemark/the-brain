@@ -133,10 +133,24 @@ def test_an_approval_that_fits_the_settings_again_gives_more() -> None:
     assert of_sources(now, was)[0][0] is None
 
 
+def test_an_approval_for_the_settings_that_a_person_puts_back_gives_more() -> None:
+    """It was taken back, and the backup has it for the settings of the file beside other ones."""
+    now = source(approval=Approval(("token",), NEW), digest=OLD, settings={"page": 0})
+    is_ = f"token (digest {NEW}, not for these settings)"
+    assert of_sources(source(), now)[0] == ("more", "approval", "wiki", None, None, is_)
+    had = source(approval=Approval(("token",), NEW))
+    assert of_sources(had, now)[0][0] is None  # it was approved then
+    third = replace(now, approval=Approval(("token",), "b" * 64))
+    assert of_sources(source(), third)[0][0] is None  # for neither of the two
+
+
 def test_a_source_that_was_removed_is_only_removed_again() -> None:
     was = source(state="removed", digest=None, settings=None)
     now = source(state="off", approval=Approval(("a",), NEW), schedule="0 1 * * *")
-    assert of_sources(was, now) == [(None, "source", "wiki", None, "removed", "off")]
+    assert of_sources(was, now) == [("more", "source", "wiki", None, "removed", "off")]
+    assert lines(Decisions([was]), Decisions()) == [
+        (None, "source", "wiki", None, "removed", "absent")
+    ]
     retired = Decisions([was], frozenset({(ID, "c")}))
     assert lines(retired, Decisions([now]), {(ID, "c")}) == lines(retired, Decisions([now]))
     assert [row[1] for row in lines(retired, Decisions([now]), {(ID, "c")})] == ["source"]

@@ -4,8 +4,9 @@ differ (``docs/work/M12-84.md`` decision 2). Pure. The form of the file is ``dec
 A difference tells what it is about, its name, ``was`` (the file) and ``is`` (the database). It
 never holds a value of the settings: only the name of the key, and that the value is another one.
 
-**What gives more access now than before comes first:** a source that is on, an approval that
-holds, a collection that is not retired, an identity that is on or has more.
+**What gives more access now than before comes first:** a source that is on, or not removed any
+more; an approval that holds now, or will once the settings are as they were; a collection that is
+not retired; an identity that is on or has more.
 """
 
 from __future__ import annotations
@@ -163,11 +164,13 @@ def _approval(was: SavedSource, now: SavedSource) -> Iterator[Difference]:
     before, after = _approval_text(was), _approval_text(now)
     if before == after:
         return
-    more = _holds(now)
-    if more and _holds(was) and was.digest == now.digest:  # for the same settings: more names?
-        assert was.approval is not None
-        assert now.approval is not None
-        more = not set(now.approval.names) <= set(was.approval.names)
+    more = False
+    # It opens the settings as they are, or as they were, which a person puts back.
+    if now.approval is not None and now.approval.digest in (now.digest, was.digest):
+        held: Sequence[str] = ()
+        if was.approval is not None and was.approval.digest == was.digest == now.approval.digest:
+            held = was.approval.names
+        more = not set(now.approval.names) <= set(held)
     yield Difference(APPROVAL, now.name, before, after, more=more)
 
 
@@ -187,7 +190,8 @@ def _sources(was: Decisions, now: Decisions) -> Iterator[Difference]:
         shown = new or old
         assert shown is not None
         if old_state != new_state:
-            yield Difference(SOURCE, shown.name, old_state, new_state, more=new_state == ON)
+            back = old_state == REMOVED and new_state != ABSENT
+            yield Difference(SOURCE, shown.name, old_state, new_state, more=back or new_state == ON)
         if old is None or new is None:
             continue
         if REMOVED not in (old_state, new_state):  # a removed one is removed again, no more

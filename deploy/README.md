@@ -254,12 +254,13 @@ the operator's database user, which may not do all of it. The rest is done here 
 - step 1, everything stopped: both `patch` lines above, then
   `kubectl scale -n brain deployment/api deployment/mcp deployment/console deployment/worker deployment/request-runner deployment/metrics --replicas=0`, and
   wait until no pod of the worker and none of the request runner is there: a purge can still be at work in it;
-- step 2, in the operator pod ("Commands a person runs"). The file holds addresses, names and principals: keep it as safely as a backup, and make one
-  beside each backup too:
+- step 2, in the operator pod ("Commands a person runs"). The file holds addresses, names and principals: keep it as safely as a backup. **Make one
+  after each change of what people decide, and at least each day:** when the old database does not answer, only a file that is newer than the
+  backup shows what was lost:
 
   ```bash
   umask 077
-  kubectl exec -n brain operator -- python -m brain.operations.decisions save > decisions.json
+  kubectl exec -n brain operator -- python -m brain.operations.decisions save > "decisions-$(date -u +%Y%m%dT%H%M%SZ).json"
   ```
 
 - step 3, the migrations and the rights of the database's roles: delete the job `migrate`, then the phases `setup` and `migrate` as above, which
@@ -267,12 +268,14 @@ the operator's database user, which may not do all of it. The rest is done here 
   API and the MCP server with the others;
 - step 4, in the operator pod: `python -m brain.operations.decisions sources-off` switches every source off **and takes every request out of the
   queue.** Without that the console, the worker and the request runner carry out by themselves what the backup still has as queued, a purge that
-  was confirmed before the restore too. A request that was taken out is shown as `lost`, and nobody carries it out. Then
-  `operator_identity disable operator-mcp`, if there is one;
-- step 5: what differs. It ends with 4 when something does, with 0 when nothing does:
+  was confirmed before the restore too. A request that was taken out is shown as `lost`, and nobody carries it out. **Keep what it
+  prints:** a source that it does not name was off already and stays off. Then `operator_identity disable operator-mcp`, if there is one;
+- step 5: what differs. **Take the newest file, and only if it was made after the backup,** or after the last moment that the replica has: an older one, or one
+  made with the backup, shows nothing of what was lost, so without a newer one go by your own records, and what you do not know stays off. It ends
+  with 4 when something differs, with 0 when nothing does:
 
   ```bash
-  kubectl cp -n brain decisions.json operator:/tmp/decisions.json
+  kubectl cp -n brain decisions-TIME.json operator:/tmp/decisions.json
   kubectl exec -n brain operator -- python -m brain.operations.decisions compare /tmp/decisions.json
   ```
 
