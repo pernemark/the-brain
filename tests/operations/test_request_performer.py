@@ -328,7 +328,7 @@ async def counted(bench: Bench) -> AsyncIterator[list[int]]:
 
 async def test_a_test_gives_way_to_a_person(bench: Bench) -> None:
     source, other = await bench.add("wiki", {}), await bench.add("other", {})
-    first, second = Gate(), Gate()
+    first, second = Gate(over=asyncio.Event()), Gate()
 
     async def hook(used: Any) -> None:
         await (first if str(used.id) == source["id"] else second)(used)
@@ -339,8 +339,13 @@ async def test_a_test_gives_way_to_a_person(bench: Bench) -> None:
         await first.reached()
         assert rig.server.connections.active == 0  # nothing is borrowed while a connector works
         page = asyncio.create_task(rig.bench.post(other, "test"))
+        await until(lambda: first.cancelled == 1)
+        for _ in range(20):  # as many turns as the person's test would need to be at work
+            await rig.bench.detail(other)
+        assert not second.entered.is_set()
+        assert first.over is not None
+        first.over.set()
         await second.reached()
-        assert first.cancelled == 1
         wanted = ("failed", "gave_way", [("failed", "gave_way")])
         assert await rig.outcome(number) == wanted
         # The next one waits for the person's.

@@ -85,10 +85,12 @@ async def put_ended(
 
 @dataclass
 class Gate:
-    """A connector call that waits inside until the test lets it go, or until it is cancelled."""
+    """A connector call that waits inside until the test lets it go, or until it is cancelled;
+    then it takes until ``over`` to end."""
 
     entered: asyncio.Event = field(default_factory=asyncio.Event)
     go: asyncio.Event = field(default_factory=asyncio.Event)
+    over: asyncio.Event | None = None
     cancelled: int = 0
 
     async def __call__(self, _: Source) -> None:
@@ -97,6 +99,8 @@ class Gate:
             await self.go.wait()
         except asyncio.CancelledError:
             self.cancelled += 1
+            if self.over is not None:
+                await self.over.wait()
             raise
 
     async def reached(self) -> None:
