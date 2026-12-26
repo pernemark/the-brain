@@ -116,7 +116,8 @@ def test_calls_at_both_ports_and_the_test_of_a_source(
     site: Site, lock: psycopg.Connection, tmp_path: Path, finish: bool
 ) -> None:
     """The test that a client asked for (M13-29) is a task of the lifespan: it goes on while the
-    calls at both ports have their time, and is stopped after them, within the same limit."""
+    calls at both ports have their time, and is stopped after it, within the same limit. Calls that
+    are cut then may still end beside it: uvicorn does not wait for those that it has cancelled."""
     token = site.serve_mcp()
     with started(site) as process:
         source = process.add({"do": "once", "mark": str(tmp_path / "canary-mark")})
@@ -139,7 +140,7 @@ def test_calls_at_both_ports_and_the_test_of_a_source(
         requests = places(process, "operator request")
         noted = [process.records()[each]["event"] for each in requests]
         assert noted[-1] == "ended"
-        assert places(process, "tool call")[-1] < requests[-1]
+        assert places(process, "tool call" if finish else "Cancel ")[-1] < requests[-1]
     assert row(site, number) == ("failed", "stopped")
 
 

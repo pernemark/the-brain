@@ -233,20 +233,25 @@ def head(lines: int, size: int) -> bytes:
         (head(300, 20), 400),
         (head(50, 410), 400),
         (head(4000, 5), 400),
+        (b"\x01no HTTP" + b"\r\n" * 150, 400),
         (head(90, 136), 200),
     ],
-    ids=["300 lines", "20 KiB", "tiny lines", "ordinary"],
+    ids=["300 lines", "20 KiB", "tiny lines", "no HTTP", "ordinary"],
 )
 def test_a_head_has_its_limits(sent: bytes, expected: int) -> None:
+    """One answer: what the parser has refused is not refused again for its lines."""
     port = Port()
+    errors: list[Any] = []
 
     async def test() -> None:
+        asyncio.get_running_loop().set_exception_handler(lambda _, error: errors.append(error))
         async with serving(port, echo(port)), client(port) as (reader, writer):
             with contextlib.suppress(ConnectionError):
                 writer.write(sent)
             assert await status(reader) == expected
             assert port.asked == (expected == 200)
             assert port.taken <= HEAD + READ
+        assert errors == []
 
     run(test)
 
