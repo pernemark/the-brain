@@ -2470,8 +2470,8 @@ and every source is off until a person has looked at it. Whoever stops halfway h
    queue** that a client or a person had asked for and the processes would carry out by themselves, **a purge that was confirmed before the restore
    too.** They are shown as `lost` then; who still wants one asks for it again. When a process still holds a row it ends with 1 after 30 seconds and
    has changed nothing: stop that process, and run this step again. A sync that goes on does **not** hold it up. Then
-   `operator_identity disable operator-mcp`, if there is one. (A whole dump restores the requests. One of the data alone, into a schema that is there, is refused by their table,
-   unless the triggers are off.)
+   `operator_identity disable operator-mcp`, if there is one. (A whole dump restores the requests. One of the data alone,
+   into a schema that is there, is refused by their table, unless the triggers are off.)
 5. **Put right what `compare` shows,** first what gives more access now than before. **Which file counts** (all times in UTC, as in its name):
    - one of the **old** database: made **before the restore or the failover.** For a failover that nobody started, the platform of the database has
      the time;
