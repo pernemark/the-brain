@@ -1916,6 +1916,7 @@ def _operators_made(
     The class stands in types alone: an annotation, or between the brackets of ``Callable[...]``.
     ``type(x)`` is compared, or gives its ``__name__``. ``replace`` is called where it is named."""
     types: set[int] = set()
+    made: set[int] = set()  # what is in a call there is no type
     named: set[int] = set()  # a ``type(x)`` that is looked at and not kept
     called: set[int] = set()
     for node in ast.walk(tree):
@@ -1932,7 +1933,11 @@ def _operators_made(
             named |= {id(each) for each in (node.left, *node.comparators)}
         elif isinstance(node, ast.Call):
             called.add(id(node.func))
-        types |= {id(part) for each in held if each is not None for part in ast.walk(each)}
+        parts = [part for each in held if each is not None for part in ast.walk(each)]
+        calls = [part for part in parts if isinstance(part, ast.Call)]
+        types |= {id(part) for part in parts}
+        made |= {id(part) for each in calls for part in ast.walk(each)}
+    types -= made
     for node in ast.walk(tree):
         line = getattr(node, "lineno", 0)
         name = node.id if isinstance(node, ast.Name) else None
@@ -6095,6 +6100,8 @@ STORED_OPERATOR_BAD = {
     "an argument": "from functools import partial\nfrom .operator_read import Operator\n"
     "x = partial(Operator, 'operator')\n",
     "an argument, map": "from . import operator_read as r\nx = map(r.Operator, ['a'], ['b'])\n",
+    "between brackets": "from .operator_read import Operator\nd = {}\nd[Operator('a', 'b')] = 1\n",
+    "in an annotation": "from .operator_read import Operator\nx: Operator('a', 'b')\n",
     "a subclass": "from .operator_read import Operator\n\n\nclass P(Operator):\n    pass\n",
     "in a list": "from .operator_read import Operator\nx = [Operator]\n",
     "a default": "from .operator_read import Operator\n\n\ndef f(make=Operator):\n    pass\n",
@@ -6102,13 +6109,42 @@ STORED_OPERATOR_BAD = {
 }
 
 
-@pytest.mark.parametrize("source", STORED_OPERATOR_BAD.values(), ids=STORED_OPERATOR_BAD.keys())
+# The one check that refuses the form; every other form: the class as a value.
+STORED_OPERATOR_FINDS = {
+    "called": "attribute stored_operator",
+    "taken": "attribute stored_operator",
+    "getattr": "a string naming it",
+    "given on": "has the class Operator from brain.operations.request_reads",
+    "given on, renamed": "has the class Operator from brain.operations.request_reads",
+    "given on, module": "has the class Operator from another module",
+    "given on, not called": "has the class Operator from another module",
+    "copied, type": "has the class of an object as a value",
+    "copied, type kept": "has the class of an object as a value",
+    "copied, class": "reaches __class__, which makes another one of an object",
+    "copied, method": "reaches __replace__, which makes another one of an object",
+    "copied, renamed later": "has replace as a value",
+    "copied, partial": "has replace as a value",
+    "copied, by its name": "names the class Operator in a string",
+    **{
+        f"copied, {how}": "copies an object with another name or door"
+        for how in ("name", "door", "anything", "renamed", "module", "copy", "copy, module")
+    },
+}
+
+
+@pytest.mark.parametrize("form", STORED_OPERATOR_BAD)
 @pytest.mark.parametrize("module", ["request_steps", "request_routes", "mcp_server", "app"])
-def test_the_stored_operator_rule_fails_on(tmp_path: Path, module: str, source: str) -> None:
-    found = check_stored_operator(build_tree(tmp_path, {f"operations/{module}.py": source}))
-    assert {(v.rule, v.path) for v in found} == {
-        ("stored-operator", f"brain/operations/{module}.py")
+def test_the_stored_operator_rule_fails_on(tmp_path: Path, module: str, form: str) -> None:
+    files = {
+        f"operations/{module}.py": STORED_OPERATOR_BAD[form],
+        # Without it the import of the class alone would be refused.
+        "operations/operator_read.py": "class Operator: ...\n",
     }
+    detail = STORED_OPERATOR_FINDS.get(form, "has the class Operator as a value")
+    found = check_stored_operator(build_tree(tmp_path, files))
+    assert [(v.rule, v.path, v.detail) for v in found] == [
+        ("stored-operator", f"brain/operations/{module}.py", detail)
+    ]
 
 
 def test_the_stored_operator_rule_allows_its_two_modules_and_the_type(tmp_path: Path) -> None:
