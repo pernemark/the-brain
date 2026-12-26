@@ -178,6 +178,10 @@ paths = [
   "tests/connectors/jira",
   "tests/connectors/web",
   "tests/console/test_review_dialog.py",  # from `pgfree`, which had no room (M13-19)
+  # A store that refuses writes (M12-95): `core`, where they would land, had no room.
+  "tests/core/test_store_refuses.py",
+  "tests/core/test_reconcile_refused.py",
+  "tests/core/test_refused_random.py",
 ]
 ignore = [
   # Three SMB files that `office` runs (M12-43).
@@ -228,6 +232,8 @@ ignore = [
   # One file each that `ghwork` and `office` run (M12-83).
   "tests/search/test_code_search_wall_time.py",
   "tests/search/test_code_index_unchanged.py",
+  # One file that `office` runs (M12-95).
+  "tests/search/test_refused_object.py",
 ]
 
 # The search over every source type (M08-8), an SMB file of `conn`, the MCP server (M10-7), the leak
@@ -336,6 +342,13 @@ ignore = [
   "tests/core/test_operator_requests_migration.py",
   "tests/core/test_operator_requests_races.py",
   "tests/core/test_operator_requests_table.py",
+  # Three files that `conn` runs and three that `office` runs (M12-95).
+  "tests/core/test_store_refuses.py",
+  "tests/core/test_reconcile_refused.py",
+  "tests/core/test_refused_random.py",
+  "tests/core/test_ingest_refused.py",
+  "tests/core/test_refused_trigger.py",
+  "tests/core/test_real_store_refuses.py",
 ]
 
 # Files that other shards had no room for: SMB files of `conn`, a web file, two search files and
@@ -363,6 +376,11 @@ paths = [
   "tests/operations/test_leaving_clients.py",
   "tests/search/test_code_index_unchanged.py",
   "tests/connectors/web/test_scheduled_sync.py",
+  # A store that refuses writes (M12-95): `core` and `search` had no room.
+  "tests/core/test_ingest_refused.py",
+  "tests/core/test_refused_trigger.py",
+  "tests/core/test_real_store_refuses.py",
+  "tests/search/test_refused_object.py",
 ]
 
 # Relationships but one file, the leak suite of the MCP server (M10-8) but one file, and two files

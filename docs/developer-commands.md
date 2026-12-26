@@ -351,7 +351,8 @@ A pipeline package (extraction, indexing, relationships, reindex) adds one `brai
 the registrations the composition root (M04-12, `src/brain/worker/registry.py`) passes to `engine.serve(env, stop_event, extra=...)` or
 `engine.run_worker(...)`; the core never imports a pipeline package. `kind` matches `[a-z][a-z0-9_]{0,62}` and is not `sync`,
 `reconcile` or `run`. `after` is `"run"` (enqueued when a sync or reconcile run succeeds, in the transaction that marks it
-`succeeded`), the kind of another registered handler (enqueued in the transaction that completes that kind's job, for the same run), or
+`succeeded`; and by the last attempt of a job that leaves an item without its new content, with the run that it marks `failed`: "A
+content store that refuses writes" below), the kind of another registered handler (enqueued in the transaction that completes that kind's job, for the same run), or
 `None` (enqueued by its owner). `job_registry.build` refuses a duplicate kind, a core kind, an unknown `after` and a cycle with
 `InvalidRegistration`, before anything is leased. The worker leases exactly the registered kinds.
 
@@ -1148,10 +1149,9 @@ met the loss before:
   item is gone, it is deleted.
 - **Many lost items that the source does not give, and a limit on its requests:** each reconcile asks for all of them again, as for
   `denied` items, and may then never succeed (`error_class` `RateLimited`). What it has read is written all the same.
-- **While the store takes no writes** (a full disk, say) nothing heals, but permissions and deletions still go through: the run fetches
-  one such item, keeps it and the others as above, and logs one warning, `the content store refused a write`, with their number. When
-  the store takes writes again, the next reconcile heals them; the one that was tried may take one more, with an `extract` job between.
-  An item that is new, changed or `stale` still ends the attempt, and the job is tried again.
+- **While the store takes no writes** (a full disk, say) nothing heals, but permissions and deletions still go through: "A content store
+  that refuses writes" below. When the store takes writes again, the next reconcile heals the items; one that was tried may take one
+  more, with an `extract` job between.
 - **A result and its source blob both gone:** when the index job meets the lost result, the extraction leaves the stall `blob_missing`,
   and the next reconcile heals the item without the bucket check.
 - **A wrong bucket in the settings** gives stalls too, and the reconcile fetches those items into that bucket. A `reindex` meanwhile marks
@@ -1160,6 +1160,28 @@ met the loss before:
   gives again (a read of it says `not_ready`). A source without a `reconcile_schedule` needs one, since nothing else starts a reconcile.
   To put a blob back, store the object from the backup under its key, `sha256/<first two characters>/<content_hash>`; if its row is
   gone, the bucket check gives it one.
+
+### A content store that refuses writes
+
+When the store refuses the new content of an item (a full disk, a wrong key, no answer), the item keeps its old revision, path and
+collection, and a new item is not made. Everything else of the run is written: the other items, withdrawn rights and deletions (M12-95).
+
+- **Who sees such an item:** nobody new, since the old text still stands there. A right that the source has withdrawn goes at once. If
+  the source has also named somebody new, the item is hidden from everybody until its content is stored; the same when it goes from
+  `public` to a group, or from a group to `public`.
+- **What you see:** the run is `failed` with `error_class` `ContentStoreUnavailable` (`ContentIntegrityError` when what was stored did not
+  match), and its counts (`sync_runs.counts`) have `not_stored`: how many items wait for their content. The log has one warning for each
+  attempt, `the content store refused a write: items were left without their new content`, with `source_id`, `count` and the error's
+  class. A reconcile whose refused items were only checked again (lost, `stale`, `denied` or with `failed` coverage) succeeds, and they
+  count `unconfirmed`. Neither the coverage nor the figures of "Ingestion lag" say anything of an item that waits.
+- **An attempt fetches nothing more after three refusals in a row or ten in all.** One object that is refused for good keeps no other item
+  from its content. A store that does not answer costs an attempt up to three times 45 seconds.
+- **What to do:** make the store take writes again. The job is tried five times, for about eight minutes, and then the next `sync` or
+  `reconcile` of the schedule brings what is missing; nothing has to be started by hand. The last attempt queues the `extract` job and
+  what follows it, so the items that were stored are found also while one is still refused.
+- **One object that is refused for good** holds up the syncs of its source: they do not go past the batch it is in, and the reconcile
+  brings what comes behind it. A source without a `reconcile_schedule` has nothing that does, and withdrawals and deletions behind that
+  batch then wait for the freshness window: give the source a `reconcile_schedule`, or exclude the item, where its type's settings can (`exclude`).
 
 ## Parts of large extraction results (M07-13)
 

@@ -18,6 +18,8 @@ import pytest
 from brain.core.catalog import evidence
 from brain.core.connector_api import ConnectorError, PermissionUnknown, RateLimited
 from brain.core.content_store import ContentIntegrityError
+from brain.testing import services
+from brain.testing.postgres import temporary_database
 from tests.core.coverage_support import check
 from tests.core.limit_support import ALL, ONLY_H, SourceLimit, batch_size, is_current, pass_note
 from tests.core.retired_support import A1, A2_PUBLIC, B1, B2, LOOSE, NEW, HoldRig, hold_rig
@@ -260,16 +262,39 @@ async def test_an_item_that_is_hidden_is_not_read_and_stays_hidden(
 # --- criterion 3 ----------------------------------------------------------------------------------
 
 
-async def test_the_next_attempt_brings_everything_when_the_store_takes_it(
-    hold: HoldRig, store: Refusing, tries: Tries
-) -> None:
-    """Beside a source that never met a refusal: ``refused_random``."""
+def everything_moves(hold: HoldRig) -> None:
     hold.edit(A1)
     hold.move(B1, "A")
     hold.add(NEW, "B", "g", "h")
     grant(hold, A2_PUBLIC, "h")
     hold.rig.backend.rename(B2, "docs/renamed.txt")
     hold.rig.backend.delete(LOOSE)
+
+
+async def catalog_of(hold: HoldRig) -> dict[str, list[Any]]:
+    """What the catalog says of every item, without ids, times and the number of evidence rows."""
+    source = "WHERE a.source_id = %s ORDER BY a.external_id"
+    queries = {
+        "items": "SELECT a.external_id, a.path, a.title, a.canonical_url, a.deleted_at IS NULL, "
+        "r.source_revision, r.crawl_status, r.content_hash, c.external_id, e.status, "
+        "cardinality(e.principals) FROM assets a "
+        "LEFT JOIN asset_revisions r ON r.id = a.current_revision_id "
+        "LEFT JOIN collections c ON c.id = a.collection_id "
+        f"LEFT JOIN permission_evidence e ON e.id = a.current_evidence_id {source}",
+        "coverage": "SELECT a.external_id, i.state, i.reason FROM coverage_items i "
+        f"JOIN assets a ON a.id = i.asset_id {source}",
+        "log": "SELECT a.external_id, l.kind FROM asset_changes l "
+        f"JOIN assets a ON a.id = l.asset_id {source}, l.observed_at, l.kind",
+    }
+    return {name: await hold.rig.rows(q, hold.rig.source_id) for name, q in queries.items()}
+
+
+async def test_the_next_attempt_brings_everything_when_the_store_takes_it(
+    hold: HoldRig, store: Refusing, tries: Tries
+) -> None:
+    """The end is that of a twin that never met a refusal. Mutations: a key logged for the missing
+    item; the checkpoint saved."""
+    everything_moves(hold)
     store.everything = True
     for _ in range(2):
         await tries.fails()
@@ -279,14 +304,16 @@ async def test_the_next_attempt_brings_everything_when_the_store_takes_it(
     counts = await tries.succeeds()
 
     assert "not_stored" not in counts
-    assert await hold.deleted(LOOSE)
+    assert sorted(await queued(hold)) == ["extract", "notify"]
     for item in (A1, A2_PUBLIC, B1, B2, NEW):
         assert await is_current(hold, item)
-        assert (await hold.rig.asset(item))[1] == hold.rig.backend.items[item].path
         assert await hold.seen_by(item) == (ONLY_H if item == A2_PUBLIC else ALL)
-    assert await hold.stored_in(B1) == await hold.collection_id("A")
-    assert sorted(await queued(hold)) == ["extract", "notify"]
     await check(hold.rig)
+    with temporary_database(services.database_url()) as url:
+        async with hold_rig(url) as twin:
+            everything_moves(twin)
+            await Tries(twin, tries.job.kind).succeeds()
+            assert await catalog_of(hold) == await catalog_of(twin)
 
 
 # --- criterion 4: one object, and the counts ------------------------------------------------------
