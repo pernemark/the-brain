@@ -219,3 +219,28 @@ What follows from it, and what stays:
 - The contract test kit holds both ways. No component, external service, dependency or setting is added.
 
 The reason: an item that is cleaned of something confidential and then opened to more people could be shown to them here as it was before. The design is in `docs/work/M12-99.md` and `docs/work/M12-100.md`. Older revisions that are read by name have the amendment before this one.
+
+### 2026-12-26: rights that were true at one moment
+
+Taken by the Architect. The sections above stand; this amendment adds to them.
+
+A source can ask for more than one right before it shows an item: the space and the page, the project and the security level, every directory and the file. A connector then puts the permission evidence together from several requests. If one of these rights is taken away and another is given while it reads, the evidence can name somebody who never had all of them. Tried with the stand-ins of Confluence, Jira, GitHub and the file share: such a person saw the item until the next reconcile.
+
+- **D5, added: evidence lets somebody in only if he had every right at one and the same moment.** It is known where one answer of the source says all of it, where the connector confirmed what it read first after what it read last, or where two reads in a row both name him. Whoever is named otherwise is not known to have access.
+- **A withdrawal** that either of two reads shows takes effect at once (D13).
+- **Accepted:** a right that is taken away and given again between two reads of it, within the seconds that they take, is not noticed, and nor is a mixture that comes from an item being moved within them. And somebody who had lost an item before it was read, and whom such a mixed read names once more, can keep the content that he had for one more period of the reconcile. New content he does not get.
+
+**Section 5, the connector interface:** permission evidence may say that it was true at one moment. Evidence that does not say so is read twice where it would let somebody in. No component, external service, dependency or setting is added.
+
+The design is in `docs/work/M12-104.md`, `docs/work/M05-24.md` and `docs/work/M12-105.md`.
+
+### 2026-12-26: the link of an older revision
+
+Taken by the Architect. The sections above stand; this amendment adds to them.
+
+D4 asks for a source link with every result, and for a mutable path cited with the captured revision and time. It does not say which link an older revision has when the item has moved since.
+
+- **D4, added: a link names the place where the item is now, whatever revision is cited.** The place where the text was captured can be one that the reader was never let into, and often there is nothing any more. The revision and the time of capture say which text it was.
+- **Code stays pinned to a commit:** the link names the repository and the path of now, and the commit of the cited text.
+
+No component, external service, dependency or setting is added. The design is in `docs/work/M10-18.md`.

@@ -1552,6 +1552,15 @@ shared = ["migrations/"]
 security_critical = true
 title = "fix(permissions): an older revision only for those who could read it"
 
+# Rule (a): what an answer tells of a place (spec amendment of 2026-12-26). From the Security review of PR #795.
+[[item]]
+key = "M10-18"
+issue = 798
+lane = "api"
+depends = ["M10-12", "M10-17"]
+security_critical = true
+title = "fix(api): the link of an older revision names no place that the reader never saw"
+
 # ---- M11 -------------------------------------------------------------------------------
 
 [[item]]
@@ -2331,6 +2340,24 @@ depends = ["M05-24", "M10-17", "M12-96", "M12-99"]
 security_critical = true
 title = "fix(core): new readers do not see a text from before they were let in"
 
+# Rule (a): which names of a permission read are recorded (spec amendment of 2026-12-26). Directly after M12-100.
+[[item]]
+key = "M12-104"
+issue = 792
+lane = "core"
+depends = ["M05-24", "M12-99", "M12-100"]
+security_critical = true
+title = "fix(core): rights that were never true at one moment let nobody in"
+
+# Rules (a) and (c). Before the first large share over SMB, not before real content.
+[[item]]
+key = "M12-105"
+issue = 793
+lane = "connector/files"
+depends = ["M12-73", "M12-104"]
+security_critical = true
+title = "perf(connector/files): a group of files is confirmed on one connection"
+
 # Low priority.
 [[item]]
 key = "M12-60"
@@ -2785,11 +2812,21 @@ depends = ["M13-29", "M13-34", "M13-35"]
 security_critical = true
 title = "fix(operations): switching off ends the requests that would undo it"
 
+# Rules (a) and (b). A fault on main (Security review of PR #791): somebody else's new credential follows a change of
+# address. M13-18 compares the same value, so it comes first. The page is authorised.
+[[item]]
+key = "M13-41"
+issue = 794
+lane = "operations"
+depends = ["M13-40", "M13-38"]
+security_critical = true
+title = "fix(operations): an approval covers only the stored credential that was shown"
+
 [[item]]
 key = "M13-18"
 issue = 631
 lane = "operations"
-depends = ["M13-29", "M13-40", "M13-38"]
+depends = ["M13-29", "M13-41"]
 security_critical = true
 title = "feat(operations): a person confirms or rejects what a client asked for over MCP"
 
