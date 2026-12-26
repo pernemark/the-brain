@@ -516,12 +516,11 @@ console. Taking the token away ("Off, at once" above: the Secret deleted and the
 looked at before a body is read. Disabling the identity refuses the client's calls, but its bodies are read and parsed all the same.
 `list_gaps` waits only for another `list_gaps`.
 
-**Whoever reaches the console's own port, 8081, can stop the page by opening connections without end, or with a few that send a request in very
-many small pieces,** without a token. There the server
+**Whoever reaches the console's own port, 8081, can stop the page by opening connections without end,** without a token. There the server
 cannot tell a person from anybody else, so it has no bound. A person's request can then wait for a minute and more and end with an error; the
 page comes back by itself within about half a minute once they stop. So let only people's browsers reach that port, through a proxy that
-bounds the connections of each ("A proxy in front of the console and the operator MCP server") and takes the whole body before it passes it on, as
-nginx does by itself.
+bounds the connections of each ("A proxy in front of the console and the operator MCP server"). What one connection may cost before its token is
+looked at is bounded by the server, there and at every other listener (`docs/developer-commands.md`, "What a listener reads before the token").
 
 **A command switches a source off without the console:** `python -m brain.worker.onboard disable NAME`, in the operator pod ("Commands a
 person runs"). It needs the database alone and asks nothing back, so take it when the page does not answer. **The source is off when the
