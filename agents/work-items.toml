@@ -2258,7 +2258,7 @@ depends = ["M12-91"]
 security_critical = true
 title = "fix(core): reconcile fetches an item again whose stored content is lost"
 
-# The size is a bound, not a permission. With tests that the reviews of PR #754 and PR #751 asked for.
+# The size is a bound, not a permission. With tests that the reviews of PR #754 asked for.
 [[item]]
 key = "M12-94"
 issue = 760

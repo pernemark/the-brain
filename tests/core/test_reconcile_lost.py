@@ -28,7 +28,7 @@ from brain.core.connector_api import (
     ItemTooLarge,
     RateLimited,
 )
-from brain.core.content_store import ContentStoreUnavailable
+from brain.core.content_store import ContentIntegrityError, ContentStoreUnavailable
 from brain.core.reconcile_calc import needs_fetch, needs_ingest, only_lost, unconfirmed
 from brain.testing.fake_connector import revision_of
 from tests.core.coverage_support import check, state_of
@@ -119,11 +119,15 @@ def text(number: int, item: str) -> bytes:
 
 
 @contextmanager
-def refusing(hold: HoldRig, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+def refusing(
+    hold: HoldRig,
+    monkeypatch: pytest.MonkeyPatch,
+    error: type[Exception] = ContentStoreUnavailable,
+) -> Iterator[None]:
     """The store takes no object."""
 
     async def refused(*_: object) -> None:
-        raise ContentStoreUnavailable
+        raise error
 
     with monkeypatch.context() as patch:
         patch.setattr(hold.rig.store, "_write", refused)
@@ -471,6 +475,39 @@ async def test_after_a_refusal_no_other_lost_item_is_fetched(
     for item in lost_items:
         assert await there(hold, item)
         assert await hold.seen_by(item) == ALL
+
+
+async def test_an_object_that_the_store_gives_back_wrong_is_a_refusal_too(
+    hold: HoldRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every error of the content store counts. Mutation: only an unreachable store caught."""
+    lost_items = [A1, B1, B2]
+    await by_the_ledger(hold, *lost_items)
+    hold.forget_reads()
+    with refusing(hold, monkeypatch, ContentIntegrityError):
+        await run_reconcile(hold, "r1")
+    assert len(hold.connector.fetched) == 1
+    counts = await hold.counts()
+    assert (counts["content_lost"], counts["unconfirmed"]) == (1, 3)
+    for item in lost_items:
+        assert await hold.seen_by(item) == ALL
+
+
+@pytest.mark.parametrize("failing", [A1, B1, B2])
+async def test_an_error_of_the_source_at_one_lost_item_does_not_stop_the_others(
+    hold: HoldRig, failing: str
+) -> None:
+    """Only a refusal by the store does. Mutation: the stop taken for a fetch that failed."""
+    lost_items = [A1, B1, B2]
+    await by_the_ledger(hold, *lost_items)
+    hold.connector.fail_fetch[failing] = ConnectorError("no answer")
+    hold.forget_reads()
+
+    await run_reconcile(hold, "r1")
+
+    assert sorted(hold.connector.fetched) == sorted(lost_items)
+    for item in lost_items:
+        assert await there(hold, item) is (item != failing)
 
 
 async def test_a_refusal_after_an_earlier_attempt_wrote_the_item_hides_it_for_that_run(

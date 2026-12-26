@@ -7,6 +7,7 @@ without a row one.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from datetime import datetime
@@ -21,6 +22,12 @@ ConnectionProvider = Callable[[], AbstractAsyncContextManager[psycopg.AsyncConne
 _FORGET = "DELETE FROM content_objects WHERE content_hash = %s"
 # The media type of a row that the bucket check adds: the object does not say, and nothing reads it.
 ADOPTED_MEDIA_TYPE = "application/octet-stream"
+_log = logging.getLogger(__name__)
+_RECORD = (
+    "INSERT INTO content_objects (content_hash, size, media_type) VALUES (%s, %s, %s) "
+    "ON CONFLICT (content_hash) DO UPDATE SET stored_at = now() RETURNING size"
+)
+_SIZE = "UPDATE content_objects SET size = %s WHERE content_hash = %s"
 # `COLLATE "C"`: the pages are merged with a listing in byte order, whatever the database's locale.
 _PAGE = (
     'SELECT content_hash, stored_at <= %s FROM content_objects WHERE content_hash COLLATE "C" > %s '
@@ -49,13 +56,28 @@ async def touch(connect: ConnectionProvider, content_hash: str) -> None:
 
 async def record(connect: ConnectionProvider, ref: BlobRef) -> None:
     """Step 3 of a ``put``: add the blob's row. A blob that already has one keeps it (the first
-    media type stays) with ``stored_at`` set to now."""
+    media type stays) with ``stored_at`` set to now.
+
+    A row that says another size gets the size of the bytes just written: the bucket check adopts an
+    object with the size that the bucket lists, which is that of what was left of a cut one. In a
+    second statement, only then: PostgreSQL asks for the right on every column that a statement
+    names, so naming ``size`` above would make every ``put`` need it. And in a savepoint: before
+    ``database_roles apply`` has given the worker that right, the ``put`` goes through and the size
+    stays, for the next ``put`` of the bytes to set."""
     async with connect() as conn:
-        await conn.execute(
-            "INSERT INTO content_objects (content_hash, size, media_type) VALUES (%s, %s, %s) "
-            "ON CONFLICT (content_hash) DO UPDATE SET stored_at = now()",
-            (ref.content_hash, ref.size, ref.media_type),
-        )
+        cursor = await conn.execute(_RECORD, (ref.content_hash, ref.size, ref.media_type))
+        row = await cursor.fetchone()
+        assert row is not None  # the insert or the update gives back exactly one row
+        if row[0] != ref.size:
+            await _set_size(conn, ref)
+
+
+async def _set_size(conn: psycopg.AsyncConnection[Any], ref: BlobRef) -> None:
+    try:
+        async with conn.transaction():
+            await conn.execute(_SIZE, (ref.size, ref.content_hash))
+    except psycopg.errors.InsufficientPrivilege:
+        _log.warning("content_size_not_set")
 
 
 async def forget(
