@@ -11,14 +11,22 @@ import asyncio
 import contextlib
 import logging
 from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import uuid4
 
 import httpx
 import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
+from brain.api.app import create_app
 from brain.core import service_identities
-from brain.core.identity import Caller
+from brain.core.identity import (
+    AuthenticationFailed,
+    AuthenticationUndecided,
+    Caller,
+    CallerAuthenticator,
+)
 from brain.operations import operator_access
 from brain.operations.app import create_operator_app
 from tests.operations.support import (
@@ -31,12 +39,14 @@ from tests.operations.support import (
     AConn,
     Harness,
     build,
+    fetch,
     operator,
     raw,
     settings,
 )
 
 pytestmark = pytest.mark.anyio
+CANARY = "canary-of-an-adapter"
 
 
 class Raising:
@@ -51,12 +61,23 @@ class Stalling:
 
 
 class Late:
-    """Swallows the guard's cancellation and answers after the deadline."""
+    """Swallows the guard's cancellation and answers after the deadline: with the operator, or with
+    the error that it was made with."""
+
+    def __init__(self, error: Exception | None = None) -> None:
+        self.error = error
 
     async def authenticate(self, credentials: str) -> Caller:
         with contextlib.suppress(asyncio.CancelledError):
-            await asyncio.sleep(5)
+            await asyncio.Event().wait()
+        if self.error is not None:
+            raise self.error
         return Caller("service", OPERATOR, datetime.now(UTC) + HOUR)
+
+
+class Undecided:
+    async def authenticate(self, credentials: str) -> Caller:
+        raise AuthenticationUndecided(CANARY)
 
 
 @pytest.fixture
@@ -99,15 +120,13 @@ async def test_missing_or_malformed_credentials_are_401_without_a_borrow(
     assert (await harness.get(token)).status_code == 200  # control
 
 
-async def test_adapter_refusal_failure_timeout_and_late_answer_are_401(
-    db_url: str, aconn: AConn, short_auth_timeout: None
+async def test_adapter_refusal_and_failure_and_an_expired_caller_are_401(
+    db_url: str, aconn: AConn
 ) -> None:
     await operator(aconn)
     harnesses = [
         build(db_url),  # refuses: an unknown token
         build(db_url, authenticator=Raising()),
-        build(db_url, authenticator=Stalling()),
-        build(db_url, authenticator=Late()),
     ]
     answers = [await h.get("not-a-known-token") for h in harnesses]
     expired = build(db_url)
@@ -118,6 +137,51 @@ async def test_adapter_refusal_failure_timeout_and_late_answer_are_401(
         assert_401(response)
         assert raw(response) == raw(answers[0])
     assert all(h.connections.borrows == 0 for h in [*harnesses, expired])
+
+
+async def test_a_token_that_nobody_judged_in_time_is_one_503_whatever_the_token(
+    db_url: str, aconn: AConn, short_auth_timeout: None, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A late caller, a late refusal and a late error have the same bytes: the difference would
+    tell whether the token is right (M12-103 decision 2)."""
+    caplog.set_level(logging.INFO)
+    await operator(aconn)
+    adapters: list[CallerAuthenticator] = [
+        Undecided(),
+        Stalling(),
+        Late(),
+        Late(AuthenticationFailed("authentication failed")),
+        Late(RuntimeError(CANARY)),
+    ]
+    harnesses = [build(db_url, authenticator=each) for each in adapters]
+    answers = [await h.get("not-a-known-token") for h in harnesses]
+    for response in answers:
+        assert (response.status_code, response.content) == (503, UNAVAILABLE_BODY)
+        assert response.headers["cache-control"] == "no-store"
+        assert "www-authenticate" not in response.headers
+        assert raw(response) == raw(answers[0])
+        assert CANARY not in str(raw(response))
+    assert all(h.connections.borrows == 0 for h in harnesses)
+    # One record of the check for each, and no warning, which a flood would fill the log with.
+    records = [r for r in caplog.records if r.name == "brain.operations.access"]
+    assert [(r.levelno, r.getMessage(), r.__dict__["fields"]) for r in records] == [
+        (logging.INFO, "operator refused", {"status": 503, "door": "console"})
+    ] * len(adapters)
+    assert CANARY not in caplog.text + "".join(repr(r.__dict__) for r in caplog.records)
+
+
+async def test_the_read_api_answers_an_undecided_token_with_its_401(caplog: Any) -> None:
+    """It knows one refusal, and this is a kind of it."""
+    caplog.set_level(logging.DEBUG)
+    answers = []
+    for adapter in (Raising(), Undecided()):
+        app = create_app(settings(), checks={}, authenticator=adapter)
+        sent = [("X-Request-ID", REQUEST_ID), ("Authorization", f"Bearer {'a' * 40}")]
+        answers.append(await fetch(app, f"/related/{uuid4()}", sent))
+    for response in answers:
+        assert (response.status_code, response.content) == (401, UNAUTHORIZED_BODY)
+        assert raw(response) == raw(answers[0])
+    assert CANARY not in caplog.text
 
 
 async def test_no_authenticator_is_401(db_url: str, aconn: AConn) -> None:

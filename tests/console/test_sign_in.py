@@ -232,6 +232,66 @@ def test_a_401_asks_again_over_the_view(operator: Operator, page: Page, stub: St
     page.wait_text("docs-site is off.")
 
 
+UNDECIDED = Answer(503, {"detail": "unavailable"})
+"""What the operator check answers when it could not read its token in time (M12-103)."""
+AGAIN = "The service is not ready. Try again in a moment."
+
+
+def test_a_token_that_was_not_judged_in_time_ends_no_session(
+    page: Page, stub: Stub, fake: FakeConsole
+) -> None:
+    """At the sign-in, the lists, a refresh and the writes: the page says to try again, or that it
+    could not refresh, and the next request has the same token without a new sign-in."""
+    operator = Operator(page, stub, fake)
+    stub.once("GET", "api/sources", UNDECIDED)
+    page.fill("Operator token", TOKEN)
+    page.click("Sign in", "button")
+    page.wait_text(AGAIN)
+    assert "not accepted" not in page.visible_text()
+    operator.sign_in()
+
+    def kept() -> None:
+        page.quiet()
+        assert not page.exists(".sign-in")
+        assert stub.requests[-1].headers["authorization"] == f"Bearer {TOKEN}"
+        page.js("document.querySelectorAll('#toasts button').forEach((each) => each.click())")
+        page.wait("!document.querySelector('#toasts button')")  # so the next text is a new one
+
+    stub.once("GET", "api/sources", UNDECIDED)
+    page.tick()
+    page.wait_text("Could not refresh.")
+    kept()
+    for hash_, asked in (("#/", "api/sources"), (f"#/sources/{fake.row('docs-site').id}", ".*")):
+        operator.go("#/none-such")
+        stub.once("GET", asked, UNDECIDED)
+        operator.go(hash_)
+        page.wait_text(AGAIN)
+        kept()
+        page.click("Try again")
+        page.wait("!document.querySelector('.load-failure')")
+        operator.settled()
+    operator.sources()
+    stub.once("POST", ".*/disable", UNDECIDED)
+    operator.flip("docs-site")
+    page.wait_text(AGAIN)
+    kept()
+    assert operator.card("docs-site")["on"] is True
+    operator.flip("docs-site")
+    page.wait_text("docs-site is off.")
+    row = fake.row("platform-repos")
+    operator.edit(row)
+    page.fill("Sync schedule", "7 7 * * *")
+    stub.once("PUT", "api/sources/[^/]+", UNDECIDED)
+    operator.press_main()
+    page.wait_text(AGAIN)
+    kept()
+    assert page.value("Sync schedule") == "7 7 * * *"
+    operator.idle()
+    operator.press_main()
+    page.wait_text("platform-repos is saved")
+    kept()
+
+
 def test_a_late_401_does_not_end_a_newer_sign_in(
     operator: Operator, page: Page, stub: Stub
 ) -> None:

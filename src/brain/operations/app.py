@@ -17,9 +17,9 @@ counts, whatever the read entitlement of its service identity.
 A scrape of ``/metrics``:
 
 1. Phase one (``operator_access.authenticate_operator``), with no connection borrowed: the bearer
-   credentials through the deployment's authenticator (401 if they fail or none is configured),
-   then the caller must be a ``service`` whose name is exactly in ``BRAIN_OPERATOR_IDENTITIES``
-   (403 otherwise).
+   credentials through the deployment's authenticator (401 if they fail or none is configured, 503
+   if it could not judge them in time), then the caller must be a ``service`` whose name is exactly
+   in ``BRAIN_OPERATOR_IDENTITIES`` (403 otherwise).
 2. One pooled connection and one ``REPEATABLE READ READ ONLY`` snapshot with ``SET LOCAL
    statement_timeout`` (``brain.operations.operator_read``), always rolled back; an
    ``asyncio.timeout`` of the same length bounds the whole read. Inside it, the stored service

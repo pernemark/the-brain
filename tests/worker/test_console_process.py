@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 import shutil
 import socket
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +16,16 @@ import pytest
 from brain.operations import console_page
 from brain.worker import console
 from tests.console.stub import HEADERS
-from tests.worker.console_process import API, ENTERED, TYPE, Site, started, stated, until
+from tests.worker.console_process import (
+    API,
+    ENTERED,
+    LIMIT,
+    TYPE,
+    Site,
+    started,
+    stated,
+    until,
+)
 
 UNAUTHORIZED = {"detail": "invalid_credentials"}
 IDENTITY = "brain.operations.operator_identity"
@@ -225,8 +235,8 @@ def test_a_hung_token_read_refuses_and_holds_nothing_else(site: Site) -> None:
         assert not first.done()
         answers = [each.result(20) for each in (first, *rest)]
         assert max(each.elapsed.total_seconds() for each in answers) < 6  # 4, and a slow runner
-        assert {each.status_code for each in answers} == {401}
-        assert {each.content for each in answers} == {b'{"detail":"invalid_credentials"}'}
+        assert {each.status_code for each in answers} == {503}
+        assert {each.content for each in answers} == {b'{"detail":"unavailable"}'}
         slow = warnings(process, "operator token not usable")
         assert [each["reason"] for each in slow] == ["slow"]
         process.go()  # the volume answers again
@@ -247,6 +257,77 @@ def test_a_request_after_a_rotation_never_gets_the_old_token(site: Site) -> None
         assert before.result(20).status_code == 200  # it came before the rotation
         assert old.result(20).status_code == 401
         assert fresh.result(20).status_code == 200
+
+
+BROKEN = b"Authorization: Bearer wrong-token\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n"
+"""The rest of a head with a wrong token, and a chunk that is none (M12-103 criterion 5)."""
+
+
+def flood(port: int, line: bytes, count: int) -> None:
+    """So many come with a broken body, get the server's own ``400`` while the app goes on with
+    their request, and go."""
+
+    def one(_: int) -> bytes:
+        with socket.create_connection(("127.0.0.1", port), timeout=60) as conn:
+            conn.sendall(line + b" HTTP/1.1\r\nHost: x\r\n" + BROKEN)
+            return conn.recv(1 << 12)[:12]
+
+    with ThreadPoolExecutor(16) as pool:
+        assert set(pool.map(one, range(count))) == {b"HTTP/1.1 400"}
+
+
+def test_a_flood_that_nobody_waits_for_keeps_no_person_from_a_switch(site: Site) -> None:
+    """Counted and not timed: 400 left requests cost one read, and the person's own one more."""
+    site.identity()
+    with started(site, "hold-token", "routes") as process:
+        source_id = in_use(site)
+        held = process.later("GET", API)
+        process.heard("token")
+        flood(site.port, b"POST /api/sources", 400)
+        stop = process.later("POST", f"{API}/{source_id}/disable", {})
+        assert process.send("GET", "/healthz").status_code == 200
+        process.go()
+        assert stop.result(LIMIT).status_code == 200
+        assert process.send("GET", "/tokens").json()["reads"] <= 1 + 2
+        assert held.result(LIMIT).status_code in (200, 503)  # it may have waited over 4 seconds
+        assert site.sql("SELECT enabled FROM sources") == [(False,)]
+
+
+def test_a_flood_at_the_port_of_the_tools_keeps_no_client_from_a_switch(site: Site) -> None:
+    """The same there. A tool's call asks twice, at the edge and inside, and so may read once more
+    after its first read."""
+    token = site.serve_mcp()
+    with started(site, "hold-token", "routes") as process:
+        source_id = in_use(site)
+        wrong = {**mcp_headers("wrong-token"), "Content-Type": "application/json"}
+        url = f"http://127.0.0.1:{site.mcp_port}/mcp"
+        held = process.later("POST", url, {}, headers=wrong)
+        process.heard("token")
+        flood(site.mcp_port, b"POST /mcp", 400)
+        call = {"name": "disable_source", "arguments": {"source": source_id}}
+        body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call}
+        stop = process.later("POST", url, body, headers=mcp_headers(token))
+        assert process.send("GET", "/healthz").status_code == 200
+        process.go()
+        answer = stop.result(LIMIT)
+        assert (answer.status_code, answer.json()["result"].get("isError", False)) == (200, False)
+        assert process.send("GET", "/tokens").json()["reads"] <= 1 + 2
+        assert held.result(LIMIT).status_code in (401, 503)
+        assert site.sql("SELECT enabled FROM sources") == [(False,)]
+
+
+def in_use(site: Site) -> str:
+    """A source that is on."""
+    sql = "INSERT INTO sources (connector_type, name, enabled) VALUES (%s, %s, true) RETURNING id"
+    return str(site.sql(sql, TYPE, "canary-wiki")[0][0])
+
+
+def mcp_headers(token: str) -> dict[str, str]:
+    return {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/json, text/event-stream",
+        "MCP-Protocol-Version": "2025-06-18",
+    }
 
 
 def test_a_full_default_pool_keeps_nobody_from_signing_in(site: Site) -> None:

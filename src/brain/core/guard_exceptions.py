@@ -14,7 +14,8 @@ fixed-text error outside the ``except`` block; if True, it re-raises the same ob
   depth, or (ii) the surrounding task is being cancelled (``cancelling`` above 0), since
   converting it could swallow a cancellation such as a worker shutdown. Otherwise it gets the
   guard's fixed answer: its time-out answer if its own time-out fired (iii), else its fixed-text
-  error (iv); in every guard here both are the same error with the same text.
+  error (iv). In every guard here both have the same text, and the same class but for
+  ``authenticate``, whose time-out answer is ``AuthenticationUndecided``.
 
 Classes are read from the real type (``issubclass(type(exc), ...)``), never with ``isinstance``,
 which a lying ``__class__`` property can fool. A group's members are read with the base class's
