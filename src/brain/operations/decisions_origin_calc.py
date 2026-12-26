@@ -32,7 +32,7 @@ MEANS: Final = {
     CANNOT_TELL: "whether it was made from this database or from the one that was lost cannot be "
     "told: go by its time, what you know of the event, and the rules of the guide",
 }
-_SYSTEM: Final = re.compile(r"-?[1-9][0-9]{0,18}")  # a bigint, below zero from 2038 on
+_IDENTIFIER: Final = re.compile(r"-?[1-9][0-9]{0,18}")  # a bigint, below zero from 2038 on
 _MAX_NUMBER: Final = 2**32 - 1
 
 
@@ -44,7 +44,7 @@ class Made:
     ``table_file`` the number of the file that holds it."""
 
     at: datetime
-    system: str | None = None
+    identifier: str | None = None
     timeline: int | None = None
     database: int | None = None
     table: int | None = None
@@ -58,7 +58,7 @@ def word(file: Made | None, now: Made) -> str:
     if file is None:
         return CANNOT_TELL
     places = (
-        (file.system, now.system),
+        (file.identifier, now.identifier),
         (file.database, now.database),
         (file.table, now.table),
     )
@@ -98,7 +98,7 @@ def _time_text(value: datetime) -> str:
 def table_of(made: Made) -> dict[str, Any]:
     return {
         "at": _time_text(made.at),
-        "system_identifier": made.system,
+        "system_identifier": made.identifier,
         "timeline": made.timeline,
         "database_oid": made.database,
         "sources_oid": made.table,
@@ -129,17 +129,19 @@ def parsed(value: Any) -> Made | None:
     """What :func:`table_of` gave, or None when it is anything else."""
     if type(value) is not dict or value.keys() != _KEYS:
         return None
-    system, in_recovery = value["system_identifier"], value["in_recovery"]
+    identifier, in_recovery = value["system_identifier"], value["in_recovery"]
     timeline, started_at = value["timeline"], value["server_started_at"]
     at, started = _time(value["at"]), _time(started_at)
     numbers = (timeline, value["database_oid"], value["sources_oid"], value["sources_file"])
     if (
         at is None
         or (started is None and started_at is not None)
-        or not (system is None or (type(system) is str and _SYSTEM.fullmatch(system)))
+        or not (
+            identifier is None or (type(identifier) is str and _IDENTIFIER.fullmatch(identifier))
+        )
         or not (in_recovery is None or type(in_recovery) is bool)
         or not all(_is_number(each) for each in numbers)
         or not (timeline is None or in_recovery is False)
     ):
         return None
-    return Made(at, system, *numbers, in_recovery, started)
+    return Made(at, identifier, *numbers, in_recovery, started)

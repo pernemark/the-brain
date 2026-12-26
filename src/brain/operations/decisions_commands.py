@@ -49,7 +49,7 @@ _PLACE: Final = (
     b"SELECT d.oid, c.oid, c.relfilenode FROM pg_catalog.pg_database d, pg_catalog.pg_class c "
     b"WHERE d.datname = pg_catalog.current_database() AND c.oid = 'sources'::regclass"
 )
-_SYSTEM: Final = b"SELECT system_identifier::text FROM pg_catalog.pg_control_system()"
+_IDENTIFIER: Final = b"SELECT system_identifier::text FROM pg_catalog.pg_control_system()"
 _RECOVERY: Final = b"SELECT pg_catalog.pg_is_in_recovery()"
 _STARTED: Final = b"SELECT pg_catalog.pg_postmaster_start_time()"
 # Its name begins with the timeline, in eight hexadecimal digits. The control file still has the old
@@ -135,14 +135,14 @@ async def _made(conn: Conn) -> Made:
     (in_recovery,) = await _asked(conn, _RECOVERY) or (None,)
     asked = await _asked(conn, _WAL_FILE) if in_recovery is False else None
     (wal_file,) = asked or (None,)
-    (system,) = await _asked(conn, _SYSTEM) or (None,)
+    (identifier,) = await _asked(conn, _IDENTIFIER) or (None,)
     (started,) = await _asked(conn, _STARTED) or (None,)
     database, table, table_file = await _asked(conn, _PLACE) or (None, None, None)
     row = await (await conn.execute(b"SELECT now()")).fetchone()
     assert row is not None
     return Made(
         at=row[0],
-        system=system,
+        identifier=identifier,
         timeline=None if wal_file is None else int(wal_file[:8], 16),
         database=database,
         table=table,

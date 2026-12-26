@@ -113,7 +113,7 @@ def test_each_row_of_the_table(came_back: Made, of_the_old: str, of_itself: str)
             replace(FOLLOWS, started=None), replace(PROMOTED, started=None), REPLICA, id="no start"
         ),
         pytest.param(
-            replace(FOLLOWS, system="1"), PROMOTED, REPLICA, id="a replica of another server"
+            replace(FOLLOWS, identifier="1"), PROMOTED, REPLICA, id="a replica of another server"
         ),
         pytest.param(PROMOTED, OLD, UNSURE, id="a higher timeline"),
         pytest.param(PROMOTED, replace(PROMOTED, timeline=3), COUNTS, id="between two events"),
@@ -121,12 +121,15 @@ def test_each_row_of_the_table(came_back: Made, of_the_old: str, of_itself: str)
             replace(OLD, table_file=1), replace(OLD, timeline=2), COUNTS, id="timeline and file"
         ),
         pytest.param(
-            replace(OLD, timeline=None, in_recovery=None, system="1"),
+            replace(OLD, timeline=None, in_recovery=None, identifier="1"),
             *(OLD, COUNTS),
             id="another server, and the rest is not known",
         ),
         pytest.param(
-            replace(OLD, system=None), PROMOTED, COUNTS, id="a lower timeline, without the server"
+            replace(OLD, identifier=None),
+            PROMOTED,
+            COUNTS,
+            id="a lower timeline, without the server",
         ),
         pytest.param(Made(AT), Made(AT), UNSURE, id="nothing is known of either"),
     ],
@@ -169,7 +172,7 @@ def of(made: Made | None) -> dict[str, Any]:
     "made",
     [
         *(OLD, PROMOTED, FOLLOWS, Made(AT)),
-        replace(OLD, system="-9223372036854775808", table_file=2**32 - 1),
+        replace(OLD, identifier="-9223372036854775808", table_file=2**32 - 1),
         replace(OLD, at=AT + timedelta(microseconds=1), started=START.replace(year=1)),
         replace(OLD, at=AT.astimezone(timezone(timedelta(hours=-8)))),
     ],
