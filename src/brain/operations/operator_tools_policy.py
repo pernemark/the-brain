@@ -71,6 +71,8 @@ EXCEPTIONS: Final[Mapping[int, str]] = MappingProxyType(
         3: "It needs the password of the owner of all tables, and runs with each installation.",
         4: "It reads a test set and writes a report on the machine of whoever compares models.",
         5: "The endpoint is in one of these processes; the deployment starts and stops them.",
+        6: "Backup and restore: what is saved is as sensitive as a backup, and the rest runs "
+        "while the platform stands still, this endpoint too.",
     }
 )
 
@@ -225,6 +227,10 @@ _COMMANDS: Final[Mapping[str, Line]] = {
     _ROLES + "check --prefix": _by("check_database_roles", "prefix"),
     _ROLES + "apply": _never(3),
     _ROLES + "apply --prefix": _never(3),
+    "brain.operations.decisions save": _never(6),
+    "brain.operations.decisions compare": _never(6),
+    "brain.operations.decisions compare FILE": _never(6),
+    "brain.operations.decisions sources-off": _never(6),
     "brain.worker.reindex": _planned("M13-33", "reindex_source"),
     "brain.worker.reindex --source": _planned("M13-33", "reindex_source", "source"),
     "brain.worker.rebuild_index check": _planned("M13-33", "check_index"),

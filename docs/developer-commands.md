@@ -766,7 +766,8 @@ change the index, because whoever can write the index decides the text shown und
 | `indices:data/write/bulk*`, `indices:data/write/index`, `indices:data/write/update`, `indices:data/write/delete` | yes | - |
 
 Index patterns of both: `<alias>` and `<alias>-m*`. A missing permission ends a job or a search with `IndexRejected` (a refused item of a
-multi-get: `IndexUnavailable`); only OpenSearch's own log or answer names the permission.
+multi-get: `IndexUnavailable`); only OpenSearch's own log or answer names the permission. Writes that a full disk blocks end a job with
+`IndexBlocked`, a kind of `IndexRejected` ("A disk that is nearly full" below).
 
 To set them up, run this in a directory outside the repository that has a copy of `opensearch-roles.json`, the CA certificate, and in
 `admin_password` the password (without `"` or `\`) of a user that may change the node's security settings. The names and the address are
@@ -820,6 +821,30 @@ As any internal user, each can also change its own password through the security
 `tests/search/test_opensearch_roles.py` loads this file and shows that the roles are enough, that every permission is needed, and what
 they are refused, on the pinned version (3.10.1) only. Permission names can change with a version: run it again when the pin
 changes, and before you use the roles on another version.
+
+### A disk that is nearly full (M12-87)
+
+As the disk that holds OpenSearch's data fills, OpenSearch blocks work. The two marks are its own settings
+(`cluster.routing.allocation.disk.watermark.*`), here with their defaults:
+
+| Disk used | What OpenSearch refuses | What goes on |
+|---|---|---|
+| over 90 % (high watermark) | a new index: the first `index` job of an installation, `rebuild_index rebuild` | everything on the indexes that are there |
+| over 95 % (flood stage) | also writing, changing and removing documents, and changing an alias | searches, other reading, and deleting a whole unused index by its name |
+
+A job or command that meets such a block ends with `IndexBlocked` (`the search index takes no writes now, usually because its disk is
+nearly full`); the job's log line has `error_class=IndexBlocked`, and its row `last_error = 'IndexBlocked'`. "Usually": an administrator can
+set the same blocks by hand. Searches go on. A purge that has to remove documents ends in the same error and is run again when there is
+space; a document that is left in the index meanwhile is not shown, since the catalog decides that.
+
+**Free space, and nothing else.** The one exception: an index that the platform no longer uses may be deleted by hand, when it is what
+fills the disk. A purge or a rebuild cannot delete it over the flood stage; how to find it and delete it is in "An unused index on a full
+disk" below.
+
+OpenSearch takes both blocks off by itself once there is space again (by default it looks at the disk every 30 seconds). A job that failed
+is tried again after up to 30, 60, 120 and 240 seconds. After the fifth attempt it is `dead`, and the next successful sync of its source
+leads to a new index job that writes what is left, also when the sync brought nothing new. So nothing has to be queued by hand. Whoever
+does not want to wait runs `python -m brain.worker.reindex --source NAME` ("Reindexing one source" below).
 
 ### Rebuilding the document index (M08-9)
 
@@ -879,7 +904,7 @@ with an error of the database or with `IndexUnavailable`, run `rebuild` again.
 
 **An unused index on a full disk.** A purge or a rebuild deletes an unused index in a request that names the live one too. While
 OpenSearch blocks changes to the live index because its disk is nearly full (`cluster_block_exception`; from 95 % by default), it refuses
-that request: the command ends with `IndexRejected` and deletes nothing. If you can free space in another way, do that and run the command
+that request: the command ends with `IndexBlocked` and deletes nothing. If you can free space in another way, do that and run the command
 again. If not, delete the unused index by hand, when no `rebuild` or purge runs (suspend their schedule) and none ended in
 the last minutes with `IndexUnavailable` or an error of the database, or was killed: its switch can still arrive.
 As the user with the role `brain_index`, with the names of the example above:
@@ -1087,8 +1112,8 @@ ORDER BY s.name, s.id, t.first_at, t.revision_id;
 | `reason` | Meaning and what to do |
 |---|---|
 | `service_unavailable` | The service behind the adapter in `extractor` could not be used for this revision. Check that it is up and of the pinned version. A document that stalls while others pass is one the service fails on every time |
-| `blob_missing` | The stored source blob is gone. Restore it in the object store (if its row is gone too, "Checking the bucket", `python -m brain.core.content_check`, gives it back), or let the connector fetch a new revision |
-| `blob_damaged` | The stored source blob does not match its hash. Replace it from a backup |
+| `blob_missing` | The stored source blob is gone. The source's next reconcile fetches the item again, and the `extract` job behind it ends the stall: "Lost source content" below, also for what is left to you |
+| `blob_damaged` | The stored source blob does not match its hash. As `blob_missing` |
 | `result_not_reproduced` | The stored result was lost, and running the same adapter version did not give the recorded result. Possible causes: `BRAIN_MAX_ITEM_BYTES` was lowered below the blob's size (restore it), or the adapter's output changed without a new version. Otherwise restore the result blob and its `content_objects` row (database and bucket from a backup, or the object alone and then `python -m brain.core.content_check`, "Checking the bucket"): the loss is read from that row, so an object put back in the bucket alone leaves the revision stalled. A result whose object is gone while its row stays is found by the check too, which deletes the row so that it is made again. A lost or damaged result is also found by the index job ("A lost extraction result" below), which has it made again by the same rules |
 
 ### A lost extraction result
@@ -1102,6 +1127,38 @@ nothing to do by hand. A rebuild meets such a result without marking it; the sou
 be made again gives a stall above (`blob_missing` when the source blob is gone too, `result_not_reproduced`). Each index job logs
 the warning again until the item is whole. A result that is there and does not decode is not lost: the item is indexed by its
 title and is done.
+
+### Lost source content
+
+The next reconcile of a source fetches an item again whose stored source blob is lost (M12-93), and stores it under the same
+revision. An item counts as lost when its current revision has the stall `blob_missing` or `blob_damaged` and the content was not
+stored again since, or when its blob has no row in `content_objects`. The reconcile does not ask the bucket, so somebody has to have
+met the loss before:
+
+| The blob | The item still has to be extracted | The item was extracted before |
+|---|---|---|
+| gone | healed by the next reconcile | healed by the first reconcile after the bucket check has deleted the row ("Checking the bucket"), which leaves the row of a blob that was last put less than 24 hours ago |
+| damaged | healed by the next reconcile | not healed by itself: see `blob_damaged` in "Link parsing set aside" |
+
+- The counts of the run (`sync_runs.counts`) have `content_lost`: how many items it fetched only for this. While the source does not
+  give an item, it keeps its revision and its evidence is read as always, it is counted `unconfirmed` too, and every reconcile asks again.
+  Two answers of the source take the item away, though its old text was still served, as in every other fetch: with other bytes under
+  the same revision the item is hidden and its coverage says `failed` until its revision changes; and when the source says that the
+  item is gone, it is deleted.
+- **Many lost items that the source does not give, and a limit on its requests:** each reconcile asks for all of them again, as for
+  `denied` items, and may then never succeed (`error_class` `RateLimited`). What it has read is written all the same.
+- **While the store takes no writes** (a full disk, say) nothing heals, but permissions and deletions still go through: the run fetches
+  one such item, keeps it and the others as above, and logs one warning, `the content store refused a write`, with their number. When
+  the store takes writes again, the next reconcile heals them; the one that was tried may take one more, with an `extract` job between.
+  An item that is new, changed or `stale` still ends the attempt, and the job is tried again.
+- **A result and its source blob both gone:** when the index job meets the lost result, the extraction leaves the stall `blob_missing`,
+  and the next reconcile heals the item without the bucket check.
+- **A wrong bucket in the settings** gives stalls too, and the reconcile fetches those items into that bucket. A `reindex` meanwhile marks
+  every item of the source, so the next reconcile then fetches all of them. The platform deletes nothing for it, and it ends when the setting is right.
+- **What is left to you:** a backup is the only way for an item that its source no longer gives and for an older revision, which no source
+  gives again (a read of it says `not_ready`). A source without a `reconcile_schedule` needs one, since nothing else starts a reconcile.
+  To put a blob back, store the object from the backup under its key, `sha256/<first two characters>/<content_hash>`; if its row is
+  gone, the bucket check gives it one.
 
 ## Parts of large extraction results (M07-13)
 
@@ -1141,13 +1198,17 @@ and a database error still fail the job.
 
 | `reason` | Meaning and what to do |
 |---|---|
-| `blob_missing` | The stored source blob is gone, or has no `content_objects` row. **Both** the object and its row must be back (database and bucket from a backup, or the object from a backup and then "Checking the bucket", `python -m brain.core.content_check`, which gives it its row): this job reads the recorded size first and reads no blob without one, unlike `extract`. Otherwise let the connector fetch a new revision |
-| `blob_damaged` | The stored source blob does not match its hash. Replace it from a backup, or let the connector fetch a new revision |
+| `blob_missing` | The stored source blob is gone, or has no `content_objects` row: this job reads the recorded size first and reads no blob without one, unlike `extract`. Such an item is often extracted already, and then nothing records the loss until the bucket check: run `python -m brain.core.content_check` ("Checking the bucket"), at once if you like, and the source's first reconcile after it heals the item. The check leaves the row of a blob that was last put less than 24 hours ago. For an item that its source no longer gives, a backup: "Lost source content" above |
+| `blob_damaged` | The stored source blob does not match its hash. With a stall `blob_damaged` for the revision the next reconcile heals it. **Without one it is yours:** neither the bucket check nor a reconcile reads the bytes. Put the object back from a backup. Without a backup, delete the damaged object (its key: query below), run the bucket check, which deletes its row once the blob was last put more than 24 hours ago, and wait for the source's next reconcile, which fetches the item. A new revision of the item ends it too |
 | `result_unreadable` | The revision's extraction result cannot be used. See "Extraction stalls" first. With no stall for the revision, check the object `sha256/<first two characters>/<result_hash>` (query below). **Gone, or not matching its hash**: restore nothing. If the item is not yet in the index with its text, the index job notices the loss and it is made again by itself ("A lost extraction result" above). If it is, no index job reads the result again: `reindex` the source once, which does, and the next sync or reconcile makes it again (for a gone one `python -m brain.core.content_check` does it too, without embedding everything again). **There and matching its hash**: it does not decode (written in a format this release does not read), and restoring it does not help. It stays set aside until a release that reads it is deployed, or the revision gets another extraction (a new adapter version, or new content at the source) |
 
 ```sql
 SELECT e.result_hash FROM revision_extractions l JOIN extractions e ON e.id = l.extraction_id
 WHERE l.revision_id = '<revision_id of the warning>';
+-- The source blob: its key, and when it was last put (nothing without a row in content_objects).
+SELECT 'sha256/' || left(r.content_hash, 2) || '/' || r.content_hash AS key, c.stored_at
+FROM asset_revisions r LEFT JOIN content_objects c ON c.content_hash = r.content_hash
+WHERE r.id = '<revision_id of the warning>';
 ```
 
 ## Inference set aside (M09-15)
@@ -2323,9 +2384,10 @@ uv run python -m brain.operations.purge [--json]
 
 `python -m brain.core.content_check` (M12-32) compares the bucket with the ledger `content_objects`. An object without a row
 (a `put` that crashed between the object and its row, or an object restored from a backup) is **adopted**: it gets a row, so that a
-purge can find it. A row whose object is gone is deleted when it is at least 24 hours old, so that the next `extract` job makes a
-lost extraction result again. A part of a large result ("Parts of large extraction results") that is gone counts as a lost result
-(`lost_results`), and the next `extract` job makes it again. The check itself deletes no object.
+purge can find it. A row whose object is gone is deleted when the object was last put at least 24 hours ago, so that the next
+`extract` job makes a lost extraction result again and the source's next reconcile fetches an item whose source blob is lost. A
+part of a large result ("Parts of large extraction results") that is gone counts as a lost result (`lost_results`), and the next
+`extract` job makes it again. The check itself deletes no object.
 
 The index job notices a lost result too, when it has to write the item ("A lost extraction result"), and has it made again without
 the check. An installation that ran an earlier version can hold items that were indexed without their text and count as done: after
@@ -2359,9 +2421,24 @@ uv run python -m brain.core.content_check [--json]
   (rows of the ledger), `adopted`, `lost_results`, `lost_sources`, `lost_unused` (rows deleted, by what names the blob) and
   `foreign` (keys under `sha256/` that are no blob's key: never touched; keys outside `sha256/` are not listed). With `--dry-run`
   and before a refusal these are what the first, counting pass found: what would be done.
-- **Lost sources.** A source blob that a revision names is not made again by the platform. Restore the object from a backup and run
-  the check, which gives it its row back (with `--allow-unknown` when there are more than 10), or let the connector fetch a new
-  revision.
+- **Lost sources** (`lost_sources`) are source blobs that a revision names. For the current revision of an item the source's next
+  reconcile fetches it again ("Lost source content"). What is left to you: an item that its source no longer gives, a source without
+  a reconcile schedule, and an older revision. For those restore the object from a backup and run the check, which gives it its row
+  back (with `--allow-unknown` when there are more than 10).
+- **Every week.** Only the check finds a loss that no job meets, so let it run by itself. On Kubernetes the CronJob `content-check` does.
+  Elsewhere a line in the crontab of the user who runs the stack; for Compose, Sundays at 03:41, with that user's id and the
+  directory of `compose.yaml`:
+
+  ```
+  41 3 * * 0 cd /srv/the-brain && BRAIN_UID=1000 docker compose run --rm --no-deps -T request-runner python -m brain.core.content_check
+  ```
+
+  The line uses the service `request-runner` for its database user. Compose as it comes has one user for all, the owner of the tables.
+  With "Database roles" the check needs a member of `brain_purge` (`brain_purge_user`), the only one of the six roles that may delete
+  rows of `content_objects`; as the worker's user it ends with 1 as soon as a row has to go.
+
+  Every exit but 0 needs a look: cron mails what was printed, not the code, so watch for a line `refused:` or `content_check:`. Take the
+  line out while a database or a bucket is being restored.
 - **Exit codes.** 0 done; 1 the store or the database failed, or (`content_check: LimitReached`) the bucket or the ledger changed
   during the run so that more would be deleted or adopted than the counting pass allows: what was done until then stays, and a new
   run starts over; 2 usage or settings; 3 refused.
@@ -2415,8 +2492,14 @@ docker compose stop request-runner
 
 A `docker compose up` starts it again as well, so do not run one before the queue is empty.
 
-Then take every request out of the queue, those that wait for the worker too: the statement in step 4 of "After a restore" below, as the owner of
-the tables. They are shown as `lost`, and nobody takes them. Only then:
+Then take every request out of the queue, those that wait for the worker too, as the owner of the tables. They are shown as `lost`, and nobody
+takes them; who still wants one asks for it again.
+
+```sql
+UPDATE operator_requests SET state = 'running', started_at = now(), lease_until = now() WHERE state = 'queued';
+```
+
+Only then:
 
 ```bash
 docker compose start request-runner
@@ -2434,48 +2517,58 @@ lost:** settings of sources and what they exclude, sources switched off or remov
 identities switched off or cut. Nothing reports that, and a reconcile does not mend it: it reads by the old settings. So readers stay out
 and every source is off until a person has looked at it. Whoever stops halfway has shown nothing.
 
-1. **Stop everything that uses the database:** the API, the MCP server, the console, the worker, the request runner, the schedules; no purge,
-   `content_check` or `rebuild_index`. Before a restore wait until the process of every worker has **ended**: a reconcile that goes on over it can show
-   a deleted item again. After a failover end them at once (a second signal, or a kill).
-2. **If the old database still answers, keep what people decided,** to compare with. The file holds addresses, names
-   and principals and should hold no credential; keep it as safely as a backup. `$DATABASE` is the address of the database, for example
-   `postgresql://OWNER@HOST/brain`. This and all SQL below run as the **owner of the tables**: the roles of the processes may not read it
-   all.
+1. **Stop everything that uses the database:** the API, the MCP server, the console, the worker, the request runner, the schedules, your daily `save`
+   (step 2) until the last step; no purge, `content_check` or `rebuild_index`. Before a restore wait until the process of every worker has **ended**:
+   a reconcile that goes on over it can show a deleted item again. After a failover end them at once (a second signal, or a kill).
+2. **If the old database still answers, save what people decided,** to compare with. **Leave this step out once the database was restored or a replica
+   took over:** what answers then is the one that came back, or an old server that already follows it. `$BACKUPS` is where your backups are, outside
+   the checkout:
 
    ```bash
-   umask 077; set -o pipefail
-   pg_dump --data-only -t sources -t source_secret_bindings -t collections -t service_identities \
-     -t service_identity_principals -t service_identity_sources "$DATABASE" \
-     | grep -Ev '^\\(un)?restrict ' | sort > decisions-before.txt
+   umask 077
+   BRAIN_UID=$(id -u) docker compose run --rm --no-deps -T operator-identity python -m brain.operations.decisions save > "$BACKUPS/decisions-$(date -u +%Y%m%dT%H%M%SZ).json"
    ```
 
-   Go on only when it ended without an error and the file is not empty: step 3 can overwrite the database that it came from.
+   Go on only when it ended with 0: step 3 can overwrite the database that it came from. **Keep the file as safely as a backup:** it holds addresses,
+   names and principals, and a secret in the settings that is not the value of a key such as `password`. **Make one after each change of what people
+   decide, and at least each day:** the old database may not answer when you need one.
 3. **Restore the database and the directory of entered credentials together** ("Entered source credentials"). Then, after a failover too:
    - `python -m brain.core.migrate upgrade`, then, if you use the roles, `python -m brain.operations.database_roles apply` and
      `check` ("Database roles"). A copy of the whole server (a volume, a base backup, a replica) also has the logins and passwords of its
      day, and perhaps its `pg_hba.conf`: set the passwords again and look at the logins.
    - If the bucket is older or newer than the database: `python -m brain.core.content_check --dry-run` ("Checking the bucket").
-   - The command of step 2 again, into `decisions-after.txt`; `diff` shows what was lost. The names of the columns are in the `COPY` lines
-     of the file. A source that differs in `updated_at` alone needs nothing.
-4. **Switch every source off,** before any process starts: `UPDATE sources SET enabled = false, updated_at = now();`. No reader
-   sees an item of a source that is off, and the worker does not read it. The same for `operator-mcp`, if there is one:
-   `operator_identity disable operator-mcp`. **And take every request out of the queue** that a client or a person had asked for: the
-   console, the worker and the request runner carry out by themselves what the backup still has as queued, in the first 24 hours after it.
-   **A purge that was confirmed before the restore is among it:** it would run against a database and a bucket that nobody has compared yet.
+4. **Switch every source off,** before any process starts: `python -m brain.operations.decisions sources-off`, run as in step 2. **Keep what it
+   prints:** a source that it does not name was off already. No reader sees an item of a source that is off. **It also takes every request out of the
+   queue** that a client or a person had asked for and the processes would carry out by themselves, **a purge that was confirmed before the restore
+   too.** They are shown as `lost` then; who still wants one asks for it again. When a process still holds a row it ends with 1 after 30 seconds and
+   has changed nothing: stop that process, and run this step again. A sync that goes on does **not** hold it up. Then
+   `operator_identity disable operator-mcp`, if there is one. (A whole dump restores the requests. One of the data alone,
+   into a schema that is there, is refused by their table, unless the triggers are off.)
+5. **Put right what `compare` shows,** first what gives more access now than before. **Which file counts** (all times in UTC, as in its name):
+   - one of the **old** database: made **before the restore or the failover.** For a failover that nobody started, the platform of the database has
+     the time;
+   - and **after the moment that the database came back to:** that of the backup or of the recovery; of a replica, asked on it before it is
+     restarted, `SELECT pg_last_xact_replay_timestamp() AT TIME ZONE 'UTC';`;
+   - of these the newest.
 
-   ```sql
-   UPDATE operator_requests SET state = 'running', started_at = now(), lease_until = now() WHERE state = 'queued';
+   Any other one hides what was lost, and nothing in it says so. **If in doubt, no file counts: then a person looks at each source before it is
+   switched on, and what they do not know stays off.**
+
+   ```bash
+   BRAIN_UID=$(id -u) docker compose run --rm --no-deps -v "$BACKUPS/decisions-TIME.json:/decisions.json:ro" operator-identity \
+     python -m brain.operations.decisions compare /decisions.json
    ```
 
-   They are shown as `lost` then, and nobody takes them; who still wants one asks for it again. (A whole dump restores the requests. One
-   of the data alone, into a schema that is there, is refused by their table, unless the triggers are off.)
-5. **Put right what `diff` shows.** Without the first file go by your own records, and **what you do not know stays off.**
+   It ends with 4 with a difference, else with 0. **A source may be switched on, once all is right, only when it was `on` in the file and step 4 named
+   it:** one that step 4 did not name was off in the database that came back, where somebody may have switched it off since. **A line without `more`
+   can be a decision made there too:** give no access back because of the file alone. Settings that are `unreadable`, or have a value `that is not
+   shown`, you compare yourself. Run it again at the end: such a value may show only then. For what was decided after the file go by your own records.
    - **First every service identity, before the console starts:** the console's own `operator`, which whoever has a token that was lost
-     could use at once, and those that read content. No command lists them (`SELECT * FROM service_identities;` and the two other tables).
+     could use at once, and those that read content (`decisions save` lists them all).
      Look with `operator_identity show` at each name in `BRAIN_OPERATOR_IDENTITIES`: an older backup brings back one that was disabled since.
      `operator-mcp` stays disabled in any case, and comes last.
      `operator_identity disable NAME` for each that was switched off, or had sources or principals taken away. To take those away again,
-     and to switch such an identity on after that, there is only SQL.
+     and to switch such an identity on after that, there is only SQL, as the **owner of the tables** (step 7 too).
    - **Then start the console.** For every source, in this order:
      - whether it was removed: remove it again, and nothing else is to be done for it;
      - the settings: scope, exclude rules, what counts as public, addresses. **No connection test and no `dry-run` before they are right:**
@@ -2513,7 +2606,7 @@ freshness window (`BRAIN_PERMISSION_FRESHNESS_SECONDS`, a day by default, or tha
 collection of the source was retired since.
 
 **Not about access:** what was purged since is back, and its retention begins anew. Sources added since are gone, but not their entered
-credentials: replace those at their source. Commands in place of `pg_dump` and SQL are planned as M12-84 and M12-85.
+credentials: replace those at their source. Commands in place of the SQL on service identities are planned as M12-85.
 
 ## Finding gaps
 
@@ -2757,7 +2850,8 @@ docker compose down -v                           # stop and delete the stack's d
     This deletes only the index. The `index` job after each source's next sync writes that source again from the catalog and the content
     store; `docker compose exec worker python -m brain.worker.reindex --source NAME` does it at once. Never use
     `docker compose down -v` for this: it deletes every volume.
-  - An `index` job that fails with `IndexRejected` on a disk that is over 90 % full: OpenSearch then blocks new indexes. Free some space.
+  - An `index` job that fails with `IndexBlocked`: the disk is nearly full (over 90 %, OpenSearch refuses a new index). Free some space;
+    see "A disk that is nearly full" under "Search index".
 - The dev stack is for local work only. Its credentials are generated on your machine, and the CI service containers
   use different, fixed synthetic ones.
 - Troubleshooting (issue #30): if `up` failed with "address already in use" for a published port, free the port, then run

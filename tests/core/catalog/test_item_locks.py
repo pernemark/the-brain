@@ -3,8 +3,8 @@ they let the foreign keys of an index job pass, and nothing else. Real PostgreSQ
 only.
 
 Mutations, each red: one of the five statements back to ``FOR UPDATE`` (criterion 1); one of them
-without a lock, or with ``FOR KEY SHARE`` (criterion 2); the purge of a removed source with
-``FOR NO KEY UPDATE`` (criterion 3).
+without a lock, or with ``FOR KEY SHARE`` (criterion 2); ``lock_asset`` with ``FOR SHARE``; the
+purge of a removed source with ``FOR NO KEY UPDATE`` (criterion 3).
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from brain.core.catalog import assets, evidence, purge, revisions
+from brain.core.catalog import assets, evidence, purge, revisions, snapshot
 from brain.core.catalog.revisions import RevisionInput
 from tests.core.catalog.conftest import AConn
 from tests.core.catalog.helpers import past, sha
@@ -118,6 +118,23 @@ async def test_the_second_writer_of_an_item_sees_what_the_first_committed(
     aconn: AConn, source_id: UUID, connect: Connect, first: str, second: str
 ) -> None:
     await compare(aconn, source_id, connect, WRITES[first], WRITES[second])
+
+
+async def test_two_sessions_that_both_lock_an_item_wait_for_each_other(
+    aconn: AConn, source_id: UUID, connect: Connect
+) -> None:
+    """Both by ``lock_asset`` alone. In the pairs above the first has the row by a statement of the
+    test, so a lock that two sessions can hold at once would wait there too, and pass."""
+    item = await an_item(aconn, source_id)
+    holder, waiter = await connect(), await connect()
+    for conn in (holder, waiter):
+        await conn.execute("BEGIN")
+    mine = await snapshot.lock_asset(holder, source_id, item.external_id)
+    async with begun(snapshot.lock_asset(waiter, source_id, item.external_id)) as task:
+        assert await waits(aconn, task, holder), "the second has the lock too"
+        await holder.execute("COMMIT")
+        assert await result(task) == mine
+    await waiter.execute("COMMIT")
 
 
 def known(*principals: str) -> Write:

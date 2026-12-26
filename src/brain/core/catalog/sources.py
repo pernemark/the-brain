@@ -206,6 +206,23 @@ async def disable(conn: psycopg.AsyncConnection[Any], source_id: UUID) -> bool:
     return cursor.rowcount == 1
 
 
+async def disable_every(conn: psycopg.AsyncConnection[Any]) -> list[tuple[str, SourceState]]:
+    """Switch every source off, for a database that a restore brought back
+    (``docs/work/M12-84.md`` decision 3): the name and the state, before, of each that was on, in
+    the order of the ids. The rows are locked in that order, and no settings are read. **Each row
+    gets a new ``updated_at``,** one that is off or removed too: a request that was confirmed before
+    then finds the source changed since."""
+    if conn.info.transaction_status != TransactionStatus.INTRANS:
+        raise CatalogError("a source is locked only inside a transaction")
+    cursor = await conn.execute(
+        "SELECT name, id, connector_type, enabled, removed_at FROM sources ORDER BY id "
+        "FOR NO KEY UPDATE"
+    )
+    held = [(row[0], SourceState(*row[1:])) for row in await cursor.fetchall()]
+    await conn.execute("UPDATE sources SET enabled = false, updated_at = now()")
+    return [(name, state) for name, state in held if state.enabled]
+
+
 async def list_scheduled(conn: psycopg.AsyncConnection[Any]) -> list[Scheduled]:
     """Every enabled source, by name; no settings or times, so an unreadable one fails nothing."""
     cursor = await conn.execute(

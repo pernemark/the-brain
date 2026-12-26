@@ -239,6 +239,9 @@ One `set_up_source` holds all the steps that a new source needs, in the order cr
 | `... reinstate SOURCE COLLECTION` | `reinstate_collection` | P | M13-25 |
 | `brain.operations.operator_identity show NAME` | `get_operator` | R | M13-20 |
 | `... add NAME`, `enable NAME`, `disable NAME` | `change_operator` | P; one case is **exception 2** | M13-25 |
+| `brain.operations.decisions save` | none | **exception 6** | - |
+| `... compare FILE` | none | **exception 6** | - |
+| `... sources-off` | none | **exception 6** | - |
 | `brain.operations.database_roles check --prefix` | `check_database_roles` | R | M13-20 |
 | `... apply --prefix` | none | **exception 3** | - |
 | `brain.worker.reindex --source` | `reindex_source` | D | M13-21, M13-33 |
@@ -285,7 +288,7 @@ It refuses every call until the owner has chosen how callers sign in ("Caller au
 | 3 | `migrate upgrade`, `database_roles apply` | they need the password of the owner of all tables. A server that held it would make every limit between the processes worthless. A running server also has only the migrations that are applied already | both run by themselves with each installation and update (`migrate` in Compose, the job `migrate` in Kubernetes). `check_database_roles` tells over MCP when something differs |
 | 4 | the evaluation of an embedding model | it reads a directory with a test set and writes a report beside it, on the machine of whoever compares models, with the settings of a model that the platform does not use yet | the command, on that machine |
 | 5 | starting and stopping the processes | the endpoint is in one of them | Compose or Kubernetes |
-| 6 | backup and restore | the platform has no command for it: they are made with the tools of the database, the bucket and the volumes. A process that could make one would have to read everything there is, passwords' files included; one that could restore would overwrite the very records that say what a person has confirmed, and has to run while the platform stands still | the deployment's own tools; what belongs together is in `docs/developer-commands.md` |
+| 6 | backup and restore | they are made with the tools of the database, the bucket and the volumes. The three commands of `brain.operations.decisions` (M12-84) are part of it: what `save` prints, beside a platform that works, is as sensitive as a backup, and `compare` and `sources-off` run while the platform stands still, the console with its MCP endpoint too. A process that could make one would have to read everything there is, passwords' files included; one that could restore would overwrite the very records that say what a person has confirmed, and has to run while the platform stands still | the deployment's own tools and those three commands; what belongs together is in `docs/developer-commands.md` |
 
 Settings (`BRAIN_*`) and the platform's own secrets are the deployment's, not commands. No tool changes them.
 
@@ -297,7 +300,7 @@ Settings (`BRAIN_*`) and the platform's own secrets are the deployment's, not co
 - **The purge and the bucket need the runner,** which is off until an owner switches it on, as the endpoint itself is: `count_purge`, `purge`, `check_content_store`, `repair_content_store` and `ensure_bucket` do nothing before the overlay gives `request-runner` one replica, and such a request is shown as `expired` after 24 hours. It is off so that no update starts a process that deletes for somebody who has suspended the purge because of a legal hold (M13-22, decision 4). Without it the schedule and the commands do this work.
 - **A purge needs a count** of the last 24 hours (`count_purge`; M13-33, decision 3). The schedule and the command need none.
 
-**The test that keeps this true** (M13-15): it finds every module under `src/brain` that can be run, every subcommand and option of it, every route of the operator app and of the read API, and every action behind the console's catch-all routes, and looks each up in the table of the code (`operator_tools_policy.py`): a tool, one of the exceptions 1 to 5, or "no action". Something that is in neither the table nor served, or in the table and not served, is red. Until M13-24 a line may say `planned` with its item; M13-24 takes that word out of the code.
+**The test that keeps this true** (M13-15): it finds every module under `src/brain` that can be run, every subcommand and option of it, every route of the operator app and of the read API, and every action behind the console's catch-all routes, and looks each up in the table of the code (`operator_tools_policy.py`): a tool, one of the exceptions 1 to 6, or "no action". Something that is in neither the table nor served, or in the table and not served, is red. Until M13-24 a line may say `planned` with its item; M13-24 takes that word out of the code.
 
 ## Which process does what, with which rights
 
@@ -439,6 +442,7 @@ In the order in which they give the owner something.
 | M13-34 | #739 | operations: large bodies take turns before they are parsed, so that the page goes on beside a client that floods | yes | M13-17 |
 | M13-35 | #738 | worker: the command `onboard disable`, which switches a source off without the console | yes | M13-17 |
 | M13-36 | #752 | infra: a port of its own for the operator MCP server, with a bound on its connections, so that a client that opens them without end does not stop the page | yes | M13-34 |
+| M13-37 | #759 | mcp: a client that floods the readers' MCP server does not shut out the calls over 2 KiB of the others | yes | M13-34 |
 | M13-29 | #663 | operations: requests are asked for, listed, withdrawn and carried out; `test_source` for a confirmed source. What needs a person is refused until M13-18 | yes | M13-17, M13-21, M13-32 |
 | M13-18 | #631 | operations: a person confirms or rejects; `set_up_source` with its four steps; what the page is given. Its work file holds the contract | yes | M13-29, M13-34, M13-35 |
 | M13-19 | #632 | console: the page lists the requests and shows what one asks for, built against the exact JSON in the work file of M13-18, as M13-9 was before its API. It sends no write | yes | M13-31, M13-32 |
@@ -467,7 +471,8 @@ M13-17 and M13-18 were split on 2026-12-24 after the first reviews of PR #660, e
 
 - **The order** (changed 2026-12-25, so that more can be built side by side). One after the other in the lane `operations`: M13-28, M13-17, M13-34, M13-29, M13-18, M13-25, M13-33; M12-84 shares this lane and can go between any two of them after M13-34, M12-85 goes after M13-25. Beside them:
   - lane `console`: M13-32 now, M13-31 after M13-28, M13-19 after both, M13-30;
-  - lane `worker`: M13-21, and M13-35 before M13-18; lane `infra`: M13-22 after it, and after M12-83, which holds this lane first; then M13-36, after M13-34 and beside M13-29 and M13-18 (ready at the same time as M13-29, it merges first; `docs/work/M13-36.md`).
+  - lane `worker`: M13-21, and M13-35 before M13-18; lane `infra`: M13-22 after it, and after M12-83, which holds this lane first; then M13-36, after M13-34 and beside M13-29 and M13-18 (ready at the same time as M13-29, it merges first; `docs/work/M13-36.md`);
+  - lane `mcp`: M13-37, soon after M13-34 and beside all of them.
   - M13-24 at the end.
 - **What was moved for that:** the page's part of M13-28 is M13-31. M13-21 and M13-22 carry out what nobody can ask for yet, so they wait for no page and no tool; the tools stand together in M13-33. The contract's examples and check are M13-32, which M13-19 and M13-29 would both have written.
 - M13-17 can be built after M13-28 and merges only after M13-31: a test of it in Chrome is red until then. Otherwise a client's draft could be switched on by a page that does not say whose settings they are.
