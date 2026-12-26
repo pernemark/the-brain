@@ -5,8 +5,9 @@ It serves the operator app with the console's page and API, the operator MCP ser
 (``docs/work/M13-15.md``), and ``/metrics`` too: in a deployment with a console it takes the place
 of ``python -m brain.operations``, with the same listener and settings. It is here because only the
 composition root registers connector types and accepts an operator's tokens. It leases no job and
-runs no scheduler. A missing directory, database, token file or identity does not stop the start:
-each request answers for that.
+runs no scheduler; a task of the app carries out the connection tests that a client asked for
+(``docs/work/M13-29.md``). A missing directory, database, token file or identity does not stop the
+start: each request answers for that.
 
 **The end.** A credential store on a hung volume keeps its thread, its transaction and the row lock
 of its source; the lock must outlive the thread, or a file could appear after a removal. Closing
@@ -16,7 +17,8 @@ So the loop is never closed: once ``serve()`` was called, :func:`_serve` ends th
 1. The signals get uvicorn's own handler before ``serve()``, so one that comes before the port is
    open is not lost, and the one uvicorn raises again at its end does nothing.
 2. A request has :data:`REQUEST_SECONDS` to finish. One that has not is cancelled, which cancels a
-   connection test and leaves a store that has begun alone. Then the lifespan ends.
+   connection test and leaves a store that has begun alone. Then the lifespan ends, and with it
+   the test of a client that is under way: its end is written while the pool is still open.
 3. Tasks that still run get :data:`SETTLE_SECONDS`. Nothing is cancelled.
 4. :meth:`_End.now` logs ``console_stopped``, flushes and calls ``os._exit``.
 

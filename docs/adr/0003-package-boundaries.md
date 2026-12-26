@@ -188,4 +188,6 @@ Who reaches the requests over MCP, and who acts without a token (`docs/work/M13-
 
 `stored-operator`: `OperatorReads.stored_operator` gives an operator for a name that a stored request holds, without a token. Only `brain.operations.request_performer` reaches it, as an attribute, a name or a string. Only `operator_read` makes an `Operator`: another module may name the class, and does not call it.
 
+What neither can see: `app.py` builds the server and the requests' parts side by side, and could hand a function of the one to the other. That is for whoever reviews a change of it.
+
 Both rules read the text of the code: they catch mistakes, not a hostile author.

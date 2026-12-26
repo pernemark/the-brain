@@ -131,9 +131,9 @@ async def asked_for(bench: Bench, role: CountingConnections, source: dict[str, A
 @asynccontextmanager
 async def console_work(place: Place) -> AsyncIterator[Work]:
     """Sign in, ask the operator's facts, look at a source that a client added, call the tools of a
-    client, add, read, store and approve a credential, test, carry out what a client asks
-    for, switch on, sync, edit, switch off and remove; a refused request; and the metrics, which this process
-    serves too. The facts come early: a right that they alone need is refused soon."""
+    client, add, read, store and approve a credential, test, carry out what a client asks for,
+    switch on, sync, edit, switch off and remove; a refused request; and the metrics, which this
+    process serves too. The facts come early: a right that they alone need is refused soon."""
     async with await psycopg.AsyncConnection.connect(place.url, autocommit=True) as conn:
         base = place.tmp / f"console-{uuid4().hex[:8]}"
         base.mkdir()
