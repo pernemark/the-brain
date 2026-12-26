@@ -18,6 +18,7 @@ from dataclasses import dataclass
 
 import httpx
 
+import brain.core.h11_patterns  # noqa: F401
 from brain import __version__
 from brain.config import Settings
 from brain.core import embeddings_policy as policy

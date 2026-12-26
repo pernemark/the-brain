@@ -117,7 +117,7 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
         PURGE: _on(SELECT, INSERT, DELETE),
     },
     "permission_evidence": {
-        API: _read("id", "asset_id", "status", "principals", "read_at"),
+        API: _read("id", "asset_id", "status", "principals", "read_at", "revision_id"),
         WORKER: _on(SELECT, INSERT),
         CONSOLE: _read("id", "asset_id", "status", "principals"),
         OPERATOR: _on(SELECT),

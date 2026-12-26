@@ -1,9 +1,12 @@
-"""Leak suite of the revision facts and the partial sources (M10-11 criterion 11). Real
-PostgreSQL, the corpus of ``corpus.py``; synthetic data only.
+"""Leak suite of the revision facts and the partial sources (M10-11 criterion 11, M10-17
+criterion 9). Real PostgreSQL, the corpus of ``corpus.py``; synthetic data only.
 
 Every asset of the corpus, and the other source's, is given an older fetched revision whose
-``source_revision`` and link carry ``OLDNAME-CANARY-<n>``. Nothing of an asset the caller may not
-see, and no word of why, may appear in an answer or in a log record."""
+``source_revision`` and link carry ``OLDNAME-CANARY-<n>`` and which was public when it was the
+current one, so that only the evidence of now can hide it. It is given a second one,
+``OLDLOCK-CANARY-<n>``, which nobody of the suite could read. Nothing of an asset the caller may
+not see, nothing of the second revision, and no word of why, may appear in an answer or in a log
+record."""
 
 from __future__ import annotations
 
@@ -46,22 +49,34 @@ UNREADABLE = serialise(UNAVAILABLE)
 NUMBERS = {**{p.key: p.n for p in PLAN}, "other": 21}
 
 
+NOBODY = "fake:team/nobody-of-the-suite"
+
+
 def old_name(key: str) -> str:
     return f"OLDNAME-CANARY-{NUMBERS[key]:03d}"
 
 
+def locked_name(key: str) -> str:
+    return f"OLDLOCK-CANARY-{NUMBERS[key]:03d}"
+
+
 @pytest.fixture
 async def old(conn: AConn, corpus: Corpus) -> dict[str, UUID]:
-    """The older fetched revision of every asset; the asset ids by key, the other's included."""
+    """The older fetched revisions of every asset; the asset ids by key, the other's included."""
     assert corpus.other_asset is not None
     targets = {**corpus.ids, "other": corpus.other_asset}
     for key, asset_id in targets.items():
-        await conn.execute(
-            "INSERT INTO asset_revisions (asset_id, source_revision, content_hash, canonical_url, "
-            "crawl_status, evidence_id, fetched_at) SELECT id, %s, %s, %s, 'fetched', "
-            "current_evidence_id, now() - interval '9 days' FROM assets WHERE id = %s",
-            (old_name(key), "cd" * 32, f"https://e.test/{old_name(key)}", asset_id),
-        )
+        for name, readers in ((old_name(key), "public"), (locked_name(key), NOBODY)):
+            await conn.execute(
+                "WITH r AS (INSERT INTO asset_revisions (asset_id, source_revision, content_hash, "
+                "canonical_url, crawl_status, evidence_id, fetched_at) SELECT id, %s, %s, %s, "
+                "'fetched', current_evidence_id, now() - interval '9 days' FROM assets "
+                "WHERE id = %s RETURNING asset_id, id) "
+                "INSERT INTO permission_evidence (asset_id, status, principals, read_at, "
+                "revision_id) SELECT asset_id, 'known', ARRAY[%s], now() - interval '9 days', id "
+                "FROM r",
+                (name, "cd" * 32, f"https://e.test/{name}", asset_id, readers),
+            )
     return targets
 
 
@@ -70,14 +85,16 @@ def hidden_canaries(corpus: Corpus, name: str) -> list[str]:
     return [
         *corpus.invisible_canaries(name),
         *(old_name(key) for key in NUMBERS if key not in shown),
+        *(locked_name(key) for key in NUMBERS),
+        NOBODY,
     ]
 
 
 async def outputs(
     conn: Any, corpus: Corpus, name: str, old: dict[str, UUID], cache: DecisionCache | None = None
 ) -> dict[str, str]:
-    """Every answer to ``name``: one batch over every id, and per asset its older and current
-    revision, an unknown one and one of another asset."""
+    """Every answer to ``name``: one batch over every id, and per asset its two older revisions
+    and the current one, an unknown one and one of another asset."""
     subject, scope = corpus.subject(name), corpus.scope(name)
     out = {"facts": await current_facts(conn, subject, scope, [*old.values(), NEVER], cache)}
     for key, asset_id in {**old, "never": NEVER}.items():
@@ -85,6 +102,7 @@ async def outputs(
         foreign = old_name("a3" if key != "a3" else "a4")
         asked = {
             "old": old_name(key) if key in NUMBERS else "gone",
+            "locked": locked_name(key) if key in NUMBERS else "gone",
             "now": corpus.names.get(key, "none"),
             "unknown": "UNKNOWN-REVISION",
             "foreign": foreign,
@@ -109,17 +127,18 @@ async def test_no_canary_and_one_answer_per_kind(
             assert shown.canary in found["facts"]
             assert old_name(shown.key) in found[f"old:{shown.key}"]
             assert corpus.names[shown.key] in found[f"now:{shown.key}"]
-            assert found[f"unknown:{shown.key}"] == found[f"foreign:{shown.key}"] == UNREADABLE
+            for which in ("locked", "unknown", "foreign"):
+                assert found[f"{which}:{shown.key}"] == UNREADABLE, (which, shown.key)
         visible = {p.key for p in corpus.visible(name)}
         fetched = {p.key for p in corpus.verified(name)}
         assert visible > fetched or name == "bob"
         for key in visible - fetched:  # visible, its current revision not fetched or none
             assert found[f"one:{key}"] == EMPTY_FACTS, key
-            for which in ("old", "now", "unknown", "foreign"):
+            for which in ("old", "locked", "now", "unknown", "foreign"):
                 assert found[f"{which}:{key}"] == UNREADABLE, (which, key)
         for key in {*old, "never"} - visible:
             assert found[f"one:{key}"] == EMPTY_FACTS, key
-            for which in ("old", "now", "unknown", "foreign"):
+            for which in ("old", "locked", "now", "unknown", "foreign"):
                 assert found[f"{which}:{key}"] == EMPTY_ASSET, (which, key)
         assert found["notes"] == EMPTY_NOTES  # nothing of the source out of scope
 
@@ -196,7 +215,8 @@ async def test_no_log_record_says_anything(
         assert "permission facts unavailable: OperationalError" in caplog.text
         assert set(found.values()) == {EMPTY_ASSET, EMPTY_FACTS, EMPTY_NOTES}
     text = "\n".join([caplog.text, *(repr(vars(record)) for record in caplog.records)])
-    secret = [f"{kind}-CANARY" for kind in ("LEAK", "REASON", "OLDNAME")]
+    secret = [f"{kind}-CANARY" for kind in ("LEAK", "REASON", "OLDNAME", "OLDLOCK")]
+    secret += [NOBODY]
     secret += [corpus.rig.principal(group) for group in ("readers", "editors", "admins")]
     secret += [planned(p.key).path for p in PLAN]
     secret += [*corpus.names.values(), "UNKNOWN-REVISION", STALE_PATH_CANARY, OTHER_SOURCE_CANARY]

@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import socket
 import ssl
+import time
 from dataclasses import replace
 from ipaddress import ip_address
 from pathlib import Path
@@ -284,3 +285,41 @@ async def test_connect_refused_is_connect() -> None:
     with pytest.raises(FetchFailed) as info:
         await client.get(f"http://closed.test:{port}/")
     assert info.value.reason == "connect"
+
+
+CHUNKED = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nx\r\n"
+BLANKS = b" " * 60_000
+SLOW_LINES = {  # each ends so that h11 looks at it: with the empty line, or with its CRLF
+    "header": b"HTTP/1.1 200 OK\r\na:" + BLANKS + b"a\0\r\n\r\n",
+    "trailer": CHUNKED + b"0\r\na:" + BLANKS + b"a\0\r\n\r\n",
+    "chunk": CHUNKED + b"1;x" + BLANKS + b"\n\r\n",
+}
+
+
+@pytest.mark.parametrize("answer", SLOW_LINES.values(), ids=SLOW_LINES.keys())
+async def test_an_answer_with_a_line_of_blanks_does_not_hold_the_loop(answer: bytes) -> None:
+    """Criterion 4 of M12-102. How long the loop was held is counted in the CPU of its thread
+    between two turns of a task beside the request, so a busy machine changes nothing."""
+    held = 0.0
+
+    async def tick() -> None:
+        nonlocal held
+        while True:
+            began = time.thread_time()
+            await asyncio.sleep(0.005)
+            held = max(held, time.thread_time() - began)
+
+    async with serve(answer, close=True) as server:
+        allowed = [entry("r.test", [server.port], ["127.0.0.1/32"])]
+        client, _, _ = fetcher({"r.test": ("127.0.0.1",)}, allowed)
+        ticking = asyncio.create_task(tick())
+        await asyncio.sleep(0)  # it has begun to count
+        began = time.thread_time()
+        with pytest.raises(FetchFailed) as caught:
+            await client.get(f"http://r.test:{server.port}/")
+        used = time.thread_time() - began
+        await asyncio.sleep(0.01)  # one more turn, which ends what was held last
+        ticking.cancel()
+    assert caught.value.reason == "protocol"
+    assert used < 1
+    assert held < 0.5

@@ -95,7 +95,7 @@ class AssetFacts:
     """What the catalog holds about one asset, as read for a decision.
 
     ``evidence_id`` is ``assets.current_evidence_id``; ``status``, ``principals`` and ``read_at``
-    belong to that row (all None when there is none). Only current evidence is ever read.
+    belong to that row (all None when there is none). Only current evidence is ever read here.
     """
 
     asset_id: UUID
@@ -116,12 +116,12 @@ def _aware(value: object) -> bool:
     return type(value) is datetime and value.utcoffset() is not None
 
 
-def _granted(facts: AssetFacts) -> frozenset[str] | None:
+def _granted(principals: tuple[str, ...] | None) -> frozenset[str] | None:
     """The evidence principals as parsed values, or None when any is malformed."""
-    if type(facts.principals) is not tuple:
+    if type(principals) is not tuple:
         return None
     try:
-        return frozenset(parse_principal(value).value for value in facts.principals)
+        return frozenset(parse_principal(value).value for value in principals)
     except InvalidPrincipal:
         return None
 
@@ -130,6 +130,20 @@ def _held(subject: Subject) -> frozenset[str] | None:
     if type(subject) is not Subject:
         return None
     return frozenset(principal.value for principal in subject.principals)
+
+
+def _named(subject: Subject, granted: frozenset[str]) -> bool:
+    held = _held(subject)
+    return held is not None and (PUBLIC in granted or bool(held & granted))
+
+
+def names(subject: Subject, principals: tuple[str, ...] | None) -> bool:
+    """Whether evidence with these ``principals`` names ``subject``: point 6 of the rule alone,
+    and False when one of them is malformed. It is not a decision about an asset:
+    ``brain.permissions.revision_facts`` asks it of the evidence of an older revision, beside
+    :func:`decide`. Never raises."""
+    granted = _granted(principals)
+    return granted is not None and _named(subject, granted)
 
 
 def remaining(facts: AssetFacts, now: datetime, freshness: Freshness) -> timedelta:
@@ -161,7 +175,7 @@ def decide(
         return invisible("deleted")
     if facts.evidence_id is None:
         return invisible("no_evidence")
-    granted = _granted(facts)
+    granted = _granted(facts.principals)
     if (
         facts.status != KNOWN
         or granted is None
@@ -179,9 +193,4 @@ def decide(
         or facts.source_id not in scope.sources
     ):
         return invisible("out_of_scope")
-    held = _held(subject)
-    if held is None:
-        return invisible("no_grant")
-    if PUBLIC in granted or held & granted:
-        return VISIBLE
-    return invisible("no_grant")
+    return VISIBLE if _named(subject, granted) else invisible("no_grant")

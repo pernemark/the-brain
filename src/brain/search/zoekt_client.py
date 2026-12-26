@@ -17,6 +17,7 @@ from uuid import UUID
 
 import httpx
 
+import brain.core.h11_patterns  # noqa: F401
 from brain.config import Settings
 from brain.search import zoekt_answer_calc as answers
 from brain.search import zoekt_query_policy as query

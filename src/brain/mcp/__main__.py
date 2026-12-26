@@ -10,6 +10,7 @@ from typing import Final
 
 import uvicorn
 
+import brain.core.h11_patterns  # noqa: F401
 from brain.api.__main__ import server_options
 from brain.config import Settings
 from brain.core.log import configure

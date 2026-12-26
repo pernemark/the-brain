@@ -28,6 +28,7 @@ from pathlib import Path
 import anyio
 import httpcore
 
+import brain.core.h11_patterns  # noqa: F401
 from brain.core.connector_errors import FetchFailed, FetchRefused
 from brain.core.fetch_adapters import Headers, Hop, check_hop
 from brain.core.fetch_header_policy import MAX_RESPONSE_HEADER_BYTES

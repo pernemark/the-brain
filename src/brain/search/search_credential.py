@@ -12,6 +12,7 @@ from collections.abc import Generator
 import httpx
 from pydantic import SecretStr
 
+import brain.core.h11_patterns  # noqa: F401
 from brain.config import Settings, read_secret
 
 SEARCH_PASSWORD_SECRET = "search_password"  # the file's name, in `PLATFORM_SECRET_NAMES`
