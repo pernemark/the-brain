@@ -112,6 +112,12 @@ def test_a_queue_of_hundreds_is_let_in_a_few_at_a_time(site: Site) -> None:
                 client.close()
 
 
+def test_the_numbers_are_those_of_the_decision() -> None:
+    """The reserve of the test above hides a queue that is only somewhat longer."""
+    assert (console_listeners.CONNECTIONS, console_listeners.BACKLOG) == (CONNECTIONS, BACKLOG)
+    assert console_listeners.HEAD_SECONDS == 10
+
+
 def test_the_warning_comes_once_a_minute_at_most() -> None:
     """With a made-up clock."""
     places = console_listeners._Places()
