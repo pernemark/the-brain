@@ -40,12 +40,13 @@ class Asked:
 
 @dataclass(frozen=True)
 class Answered:
-    """What the app answered a request that a tool made."""
+    """What the app answered a request that a tool made. A test that looks for a text in what the
+    app holds finds this list too, so the body is not shown."""
 
     method: str
     path: str
     status: int
-    body: bytes
+    body: bytes = field(repr=False)
 
 
 @dataclass
