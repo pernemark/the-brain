@@ -292,8 +292,8 @@ def test_every_pattern_of_h11_is_known() -> None:
 def test_a_pattern_of_h11_is_quick_with_every_line(name: str) -> None:
     pattern = h11_patterns()[name]
     match = pattern.search if name == "_receivebuffer.blank_line_regex" else pattern.fullmatch
-    slow = [line[:20] for line in grid() if cpu(lambda line=line: match(line), 0.05) >= 0.05]  # type: ignore[misc]
-    assert slow == []
+    for line in grid():  # the first slow one is enough: all of them would take minutes
+        assert cpu(lambda line=line: match(line), 0.05) < 0.05, line[:20]  # type: ignore[misc]
 
 
 @pytest.mark.parametrize(
@@ -395,11 +395,13 @@ def test_no_line_of_blanks_holds_h11(which: str, where: str) -> None:
 @pytest.mark.parametrize("which", SIDES)
 @pytest.mark.parametrize("where", ["header", "trailer", "chunk"])
 def test_no_whole_read_of_blanks_holds_h11(which: str, where: str) -> None:
-    """A listener takes up to 256 KiB in one read, whatever its limit for a head is."""
+    """asyncio gives up to 256 KiB in one read, whatever the limit for a head is. A shorter one
+    first: with a slow pattern the whole takes minutes."""
     first = before(which, where)
     start, end = (b"1;x", b"\n\r\n") if where == "chunk" else (b"a:", b"a\0\r\n\r\n")
-    blanks = b" " * ((256 << 10) - len(first + start + end))
-    assert not held(which, first + start + blanks + end)
+    for size in (16 << 10, 256 << 10):
+        blanks = b" " * (size - len(first + start + end))
+        assert not held(which, first + start + blanks + end), size
 
 
 @pytest.mark.parametrize("which", SIDES)
