@@ -14,7 +14,8 @@ from brain.permissions.revision_facts import RevisionFacts
 
 
 def citation(facts: RevisionFacts, anchor: Anchor | None) -> Citation | None:
-    """The citation of the revision of ``facts``, or ``None`` when it has no usable link."""
+    """The citation of the revision of ``facts``, or ``None`` when it has no usable link: that of
+    an older revision is the asset's, never the one captured with it (``citation_policy``)."""
     return cite(
         revision_link=facts.revision_link,
         asset_link=facts.asset.canonical_url,
@@ -27,7 +28,7 @@ def citation(facts: RevisionFacts, anchor: Anchor | None) -> Citation | None:
 
 
 def citable(facts: RevisionFacts) -> bool:
-    """Whether an answer may show the asset of ``facts``."""
+    """Whether an answer may show the asset of ``facts`` at that revision."""
     try:
         return citation(facts, None) is not None
     except InvalidCitation:

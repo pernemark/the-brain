@@ -73,15 +73,24 @@ class Library:
     async def add(self, source: UUID, name: str, media_type: str, content: bytes) -> str:
         """A new current revision of the item ``name``; its name at the source."""
         revision = f"rev-{uuid4().hex}"
+        link = f"https://example.test/{name}"
         ref = await self.store.put(content, media_type)
         observed = RevisionInput(
             revision,
             content_hash=ref.content_hash,
             media_type=media_type,
-            canonical_url=f"https://example.test/{name}/{revision}",
+            canonical_url=link,
             fetched_at=datetime.now(UTC),
         )
-        change = Change(source, name, "added", revision, path=f"docs/{name}", revision=observed)
+        change = Change(
+            source,
+            name,
+            "added",
+            revision,
+            path=f"docs/{name}",
+            canonical_url=link,
+            revision=observed,
+        )
         async with self.world.connect() as conn:
             done = await assets.apply_change(conn, change)
         assert done.asset_id is not None

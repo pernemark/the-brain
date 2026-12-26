@@ -1,8 +1,11 @@
 """An older text of a file and of an issue is read only by those who could read it (M10-17
-criterion 1), through the real sync and reconcile, over HTTP and MCP. Synthetic data only."""
+criterion 1), and the link of an older text of a file names the repository of now at the commit of
+that text (M10-18 criteria 1 and 2): through the real sync and reconcile, over HTTP and MCP.
+Synthetic data only."""
 
 from __future__ import annotations
 
+import subprocess
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 
@@ -13,6 +16,7 @@ from brain.connectors.github.thread_policy import external_id
 from brain.testing import services
 from brain.testing.fake_git import add_commits
 from brain.testing.postgres import temporary_database
+from tests.api.older_link_support import told_of_now
 from tests.connectors.github.git_support import git  # noqa: F401
 from tests.connectors.github.kit_scenario import user
 from tests.connectors.github.org_engine_support import OrgRig, org_rig
@@ -87,3 +91,40 @@ async def test_an_issue_that_was_cleaned_and_opened(rig: OrgRig) -> None:
     await passes(rig)
     async with readers(rig, [MEMBER], [GUEST]) as seen:
         await seen.only_for_before(ext, older, WAS, NOW)
+
+
+def at_commit(remote: Path, commit: str, path: bytes) -> bytes:
+    """What ``commit`` of ``remote`` has at ``path``."""
+    env = {"PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1", "HOME": str(remote)}
+    command = ["/usr/bin/git", f"--git-dir={remote}", "show", f"{commit}:{path.decode()}"]
+    return subprocess.run(command, env=env, capture_output=True, check=True).stdout
+
+
+async def test_the_link_after_the_repository_was_renamed(rig: OrgRig) -> None:
+    """M10-18: who became a collaborator after the renaming gets the older text and not the name of
+    before. The link has the commit of that text, and the repository has the text there."""
+    remote, repo = rig.remotes.paths[ALPHA], rig.model.repos[ALPHA]
+    (then,) = await add_commits(remote, [{CELLAR: cellar(WAS)}])
+    await passes(rig)
+    ext = paths.file_id(ALPHA, CELLAR)
+    older = (await rig.current_revision(ext))[0]
+    repo.name = "synthetic-cellars"
+    rig.remotes.urls[f"https://github.com/{repo.owner}/{repo.name}.git"] = remote
+    await add_commits(remote, [{b"docs/other.md": b"Another file.\n"}])
+    await passes(rig)
+    repo.collaborators.append(9)
+    await passes(rig)
+    assert await rig.current_revision(ext) == (older, "fetched")
+    assert GUEST in (await rig.current_evidence(ext))[1]
+    await add_commits(remote, [{CELLAR: cellar(NOW)}])
+    await passes(rig)
+    async with readers(rig, [MEMBER], [GUEST]) as seen:
+        await told_of_now(
+            seen,
+            ext,
+            older,
+            text=WAS,
+            link=f"https://github.com/{repo.owner}/{repo.name}/blob/{then}/docs/cellar.md",
+            former=["alpha"],
+        )
+    assert at_commit(remote, then, CELLAR) == cellar(WAS)
