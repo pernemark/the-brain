@@ -45,6 +45,7 @@ class Explorer:
         self.steps: list[str] = []
         self.version = 0
         self.contents: dict[str, bytes] = {}
+        self.shown: dict[str, set[Shown]] = {}  # every state of an item so far
         self.untold: set[str] = set()  # their last change came without an event
 
     # --- the source -------------------------------------------------------------------------------
@@ -59,6 +60,7 @@ class Explorer:
             if not item.deleted:
                 self.contents[revision_of(item.content)] = item.content
                 shown = (item.path, item.content)
+                self.shown.setdefault(name, set()).add(shown)
                 for group in self.at_source(name):
                     self.allowed.add((name, shown, group))
 
@@ -80,7 +82,10 @@ class Explorer:
         chosen = [group for group in GROUPS if self.random.random() < 0.5]
         return principals(self.hold, *chosen)
 
-    def mutate(self) -> None:
+    def mutate(self, *, raced: bool = False) -> None:
+        """One change at the source. ``raced``: between the listing of a reconcile and its reads,
+        which can then give an old text the rights of a new one, with or without a refusal. That is
+        no matter of this item ("Out of scope" of its work file), so it is allowed for."""
         backend, name = self.hold.rig.backend, f"x{self.random.randrange(ITEMS)}"
         item = self.items.get(name)
         events = len(backend.events)
@@ -112,6 +117,9 @@ class Explorer:
             self.untold.discard(name)
         self.steps.append(f"{name}: {what} {self.at_source(name)}")
         self.note()
+        if raced:
+            for shown in self.shown[name]:
+                self.allowed |= {(name, shown, group) for group in self.at_source(name)}
 
     # --- the store and the limit ------------------------------------------------------------------
 
@@ -166,7 +174,7 @@ class Explorer:
         self.steps.append(f"{kind} {tries.job.attempts}: {ended}")
         seen = await self.nobody_gains()
         if between is None and ended != "RateLimited":
-            read = set(self.hold.connector.permission_reads)
+            read = {name for method, name in self.limit.answered if method == "permissions"}
             if kind == "sync":
                 read |= pending - self.untold
             else:
@@ -179,7 +187,7 @@ class Explorer:
     def is_read(self, name: str) -> bool:
         item = self.items.get(name)
         gone = item is None or item.deleted
-        return gone or name in self.hold.connector.permission_reads
+        return gone or ("permissions", name) in self.limit.answered
 
     async def waiting_events(self) -> list[Any]:
         return self.hold.rig.backend.events[int(await self.hold.rig.checkpoint() or 0) :]
@@ -208,7 +216,7 @@ class Explorer:
 
     async def other_sync(self) -> None:
         for _ in range(self.random.randrange(3)):
-            self.mutate()
+            self.mutate(raced=True)
         budget, self.limit.budget = self.limit.budget, None
         try:
             await Tries(self.hold, "sync").attempt()
