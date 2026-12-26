@@ -2382,6 +2382,14 @@ depends = ["M12-83"]
 shared = [".github/workflows/ci.yml"]
 title = "ci: the images are downloaded first, with a bounded number of tries"
 
+# From the figures in PR #776. When the lane is free after M13-36; nobody waits for it.
+[[item]]
+key = "M12-99"
+issue = 782
+lane = "infra"
+depends = ["M12-83"]
+title = "ci: the test shards have room again"
+
 # Rule (c), as M12-77: what an address of a crawled page can cost. From the Security review of PR #718.
 [[item]]
 key = "M12-90"
@@ -2792,6 +2800,16 @@ lane = "mcp"
 depends = ["M13-34"]
 security_critical = true
 title = "fix(mcp): a client that floods does not shut out the larger calls of others"
+
+# Rule (c): the outermost edge of every endpoint, before any token. It widens the protocol class of M13-36; the text of
+# the guide on the readers' server is M13-37's until that has merged.
+[[item]]
+key = "M12-98"
+issue = 772
+lane = "core"
+depends = ["M13-36", "M13-37"]
+security_critical = true
+title = "fix(core): no listener lets a request in small pieces hold up the others"
 
 # Rule (d). It takes the word `planned` out of the parity table of M13-15. migrations/: the search path of the two
 # trigger functions of 0029 (docs/work/M13-plan.md).
