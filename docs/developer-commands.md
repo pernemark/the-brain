@@ -841,7 +841,8 @@ space; a document that is left in the index meanwhile is not shown, since the ca
 fills the disk. A purge or a rebuild cannot delete it over the flood stage; how to find it and delete it is in "An unused index on a full
 disk" below.
 
-OpenSearch takes both blocks off by itself once there is space again (by default it looks at the disk every 30 seconds). A job that failed
+OpenSearch takes both blocks off by itself once there is space again (by default it looks at the disk every 30 seconds): the disk has
+to be under the high watermark (90 % by default), and not only under the one that set the block (95 % for the flood stage). A job that failed
 is tried again after up to 30, 60, 120 and 240 seconds. After the fifth attempt it is `dead`, and the next successful sync of its source
 leads to a new index job that writes what is left, also when the sync brought nothing new. So nothing has to be queued by hand. Whoever
 does not want to wait runs `python -m brain.worker.reindex --source NAME` ("Reindexing one source" below).
@@ -1121,7 +1122,7 @@ ORDER BY s.name, s.id, t.first_at, t.revision_id;
 An `index` or `reindex` job that cannot read the stored result of an item (gone, or not matching its hash) logs the warning
 `extraction_result_lost` (`revision_id`, `extraction_id`), writes the item with its title only and leaves its entry pending, so
 `python -m brain.worker.rebuild_index check` counts it. It reads only the items that it has to write: a result that is lost after
-its item was indexed is met at the item's next change, or by `reindex`. It also marks the revision, and the `extract` job after the source's next
+its item was indexed is met at the next change that makes the index job write the item, not at any change, or by `reindex`. It also marks the revision, and the `extract` job after the source's next
 sync or reconcile reads the result once and makes it again unless it is whole; the index job behind it writes the text. There is
 nothing to do by hand. A rebuild meets such a result without marking it; the source's next index job marks. A result that cannot
 be made again gives a stall above (`blob_missing` when the source blob is gone too, `result_not_reproduced`). Each index job logs
@@ -1319,7 +1320,7 @@ Any other or repeated parameter, or a value that is not exactly of its form, is 
 
 ```sh
 curl -G -H "Authorization: Bearer <token>" --data-urlencode "revision=<revision>" --data-urlencode "range=<anchor>" \
-  http://127.0.0.1:8080/read/<asset>
+  http://127.0.0.1:8000/read/<asset>
 ```
 
 An item that does not exist, that the caller may not see, or that cannot be cited is one `404`. For any other, `status` is:

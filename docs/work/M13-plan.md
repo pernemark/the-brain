@@ -469,7 +469,7 @@ What the owner has after which item:
 
 M13-17 and M13-18 were split on 2026-12-24 after the first reviews of PR #660, each into two pull requests that can be read whole: M13-28 is the first part of M13-17 and M13-29 the first of M13-18. The page was split the same day with its work file: M13-19 shows and sends nothing but `GET`, M13-30 decides.
 
-- **The order** (changed 2026-12-25, so that more can be built side by side). One after the other in the lane `operations`: M13-28, M13-17, M13-34, M13-29, M13-18, M13-25, M13-33; M12-84 shares this lane and can go between any two of them after M13-34, M12-85 goes after M13-25. Beside them:
+- **The order** (changed 2026-12-25, so that more can be built side by side). One after the other in the lane `operations`: M13-28, M13-17, M13-34, M13-29, M13-18, M13-25, M13-33; M12-84 shares this lane and can go between any two of them after M13-34, and M12-97 likewise after M12-84; M12-85 goes after both and after M13-25. Beside them:
   - lane `console`: M13-32 now, M13-31 after M13-28, M13-19 after both, M13-30;
   - lane `worker`: M13-21, and M13-35 before M13-18; lane `infra`: M13-22 after it, and after M12-83, which holds this lane first; then M13-36, after M13-34 and beside M13-29 and M13-18 (ready at the same time as M13-29, it merges first; `docs/work/M13-36.md`);
   - lane `mcp`: M13-37, soon after M13-34 and beside all of them.
