@@ -17,6 +17,7 @@ from brain.core.connector_api import ConnectorError
 from brain.operations import dry_run as dry_run_module
 from brain.operations import request_steps
 from brain.operations.operator_access import MCP_NAME
+from brain.operations.test_place import Place
 from tests.core.operator_request_support import ENABLE, TEST, put, update
 from tests.core.secret_hang_support import Held as HeldThreads
 from tests.operations.console_write_support import shown_for_a_test
@@ -397,6 +398,47 @@ async def test_a_test_that_gave_way_says_so_whatever_its_connector_makes_of_it(
         gate.go.set()
         assert (await page)["report"]["passed"] is True
         assert await rig.outcome(number) == ("failed", "gave_way", [("failed", "gave_way")])
+
+
+@pytest.mark.parametrize("how", ["the process ends", "nobody may act"])
+async def test_a_step_that_waits_for_the_place_has_not_begun(bench: Bench, how: str) -> None:
+    """Mutation: ``at_work`` set before the wait."""
+    source, other, gate = await bench.add("wiki", {}), await bench.add("other", {}), Gate()
+    bench.connector.hook = gate
+    async with requests(bench) as rig:
+        page = asyncio.create_task(rig.bench.post(other, "test"))
+        await gate.reached()
+        number = await rig.ask(source)
+        await rig.time.asleep(300)  # it waits for the place
+        await rig.time.asleep(60)
+        if how == "the process ends":
+            code = "stopped"
+            await rig.performer.ended()
+        else:
+            code = "not_allowed"
+            await operator(bench.conn, MCP_NAME, enabled=False)
+            rig.time.go_on(60)
+        assert await console_outcome(rig, number) == ("failed", code, NOT_STARTED)
+        gate.go.set()
+        await page
+    assert [str(each.id) for each in bench.connector.sources] == [other["id"]]
+
+
+async def test_an_error_before_a_step_begins(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The class of the error is in the log alone: no step has a report."""
+    source = await bench.add("wiki", {})
+
+    async def broken(*_: object) -> Any:
+        raise LookupError("canary")
+
+    monkeypatch.setattr(Place, "for_request", broken)
+    async with requests(bench) as rig:
+        number = await rig.ask(source)
+        assert await rig.outcome(number) == ("failed", "error", NOT_STARTED)
+        assert (await rig.get(number))["result"]["steps"][0]["report"] is None
+    assert "LookupError" in str([getattr(r, "fields", None) for r in caplog.records])
 
 
 async def test_a_request_does_not_wait_for_ever(bench: Bench) -> None:
