@@ -1,6 +1,7 @@
 """What each role may do with the table of the operator requests (M13-16 criterion 7; M13-21
 criterion 10; M13-22 criterion 7): the worker and the request runner carry them out and never
-confirm one, the operator's commands empty a queue that a restore brought back, and nobody else has
+confirm one, the operator's commands empty a queue that a restore brought back
+and end the requests that would undo what they switch off (M13-38), and nobody else has
 a right. Real PostgreSQL, synthetic data."""
 
 from __future__ import annotations
@@ -73,7 +74,10 @@ def test_what_each_role_may_do_with_the_table() -> None:
             Role.WORKER: {*reads(*columns), *writes(*ENDING), *EVERY_READING},
             Role.PURGE: {*reads(*columns), *writes(*ENDING), *EVERY_READING},
             Role.OPERATOR: {
-                *(*reads("state"), *EVERY_READING),
+                # What the ending of requests looks at (M13-38), and never how one ended.
+                *reads("number", "state", "steps", "source_id", "asked_by", "asked_at"),
+                *reads("decided_by", "decided_at", "started_at", "lease_until"),
+                *EVERY_READING,
                 *writes("state", "started_at", "lease_until"),
             },
         }

@@ -29,6 +29,7 @@ refusal is given back as a value. After a 503 of a write nobody can say whether 
 from __future__ import annotations
 
 import asyncio
+import math
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
@@ -87,19 +88,28 @@ class Budget:
 
     def __init__(self, seconds: float | None) -> None:
         self._left = seconds
+        self._since: float | None = None  # when the block began that spends now
+
+    def left(self) -> float:
+        """The seconds that are left now, also inside :meth:`spend`; without a bound infinite."""
+        if self._left is None:
+            return math.inf
+        if self._since is None:
+            return self._left
+        return self._left - (asyncio.get_running_loop().time() - self._since)
 
     @asynccontextmanager
     async def spend(self) -> AsyncIterator[None]:
         """``TimeoutError`` when what is left is used up inside the block, which then has two more
         seconds to end (``brain.core.run_bound``)."""
-        loop = asyncio.get_running_loop()
-        started = loop.time()
+        self._since = asyncio.get_running_loop().time()
         try:
             async with run_bound(self._left):
                 yield
         finally:
             if self._left is not None:
-                self._left = max(0.0, self._left - (loop.time() - started))
+                self._left = max(0.0, self.left())
+            self._since = None
 
 
 def _ignored(error: str) -> None:

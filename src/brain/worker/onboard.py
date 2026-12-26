@@ -12,8 +12,11 @@ Results and refusals go to stdout, log records to stderr. Exit codes: 0 success;
 A usage error never repeats what was typed.
 
 ``disable`` is the emergency stop (``docs/work/M13-35.md``): it needs the database alone, and 0
-means that "off" is committed. It waits without a limit for whoever holds the source's row, and
-says once on stderr that it still waits.
+means that "off" is committed and that no request is left that would switch the source on again.
+When those could not be ended (``docs/work/M13-38.md`` decision 2) the result is printed, since the
+source is off, then a fixed text on stderr, and the exit code is 1. So for ``unbind``. ``disable``
+waits without a limit for whoever holds the source's row, and says once on stderr that it still
+waits.
 """
 
 from __future__ import annotations
@@ -46,6 +49,7 @@ from brain.worker.connectors import CONNECTORS
 
 OK, FAILED, USAGE, REFUSED, NOT_PASSED = 0, 1, 2, 3, 4
 FAILED_TEXT = "onboard: the command failed"
+NOT_ENDED_TEXT = "onboard: its requests were not ended, run this again."
 WAITING_SECONDS = 10.0
 WAITING_TEXT = (
     "onboard: still waiting, the source is not switched off yet. "
@@ -189,6 +193,9 @@ def _run(args: argparse.Namespace, connectors: Entries, out: TextIO) -> int:
         shown = [as_json(result.fields)] if args.json else text_lines(result.fields)
         for line in shown:
             print(line, file=out)
+        if not result.requests_ended:
+            print(NOT_ENDED_TEXT, file=sys.stderr)
+            return FAILED
         return OK if result.passed else NOT_PASSED
     except Refused as refused:
         # Its text may hold a secret's name: for the operator's eyes, never for the log.

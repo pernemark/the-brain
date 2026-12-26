@@ -4,7 +4,8 @@ a service identity an operator, or locks one out (``docs/work/M13-7.md`` decisio
 
 Whoever can run it with the deployment's settings and the database password is the operator: it
 has no login of its own and serves no port. Results go to stdout, log records to stderr. Exit codes:
-0 success, 2 usage, 3 refused, 1 anything else. No error repeats what was typed.
+0 success, 2 usage, 3 refused, 1 anything else: also a ``disable`` that is committed and could not
+end the requests that are done in that name, which it says. No error repeats what was typed.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from brain.operations.retire_calc import as_json
 
 OK, FAILED, USAGE, REFUSED = 0, 1, 2, 3
 FAILED_TEXT: Final = "operator_identity: the command failed"
+NOT_ENDED_TEXT: Final = "operator_identity: its requests were not ended ({}), run this again."
 REFUSALS: Final[Mapping[str, str]] = {
     commands.NOT_LISTED: "BRAIN_OPERATOR_IDENTITIES does not list this name",
     commands.UNKNOWN: "there is no service identity of this name",
@@ -38,8 +40,9 @@ HELPS: Final[Mapping[str, str]] = {
     "show": "show the state of a service identity and whether its name is listed",
     "enable": "switch a listed, empty identity on again",
     "disable": (
-        "lock an identity out at its next request; takes any service identity, and one whose name "
-        "is not listed or that is not empty cannot be switched on again with this command"
+        "lock an identity out at its next request, and end what is done in its name; takes any "
+        "service identity, and one whose name is not listed or that is not empty cannot be "
+        "switched on again with this command"
     ),
 }
 
@@ -68,6 +71,17 @@ def parser() -> argparse.ArgumentParser:
     return top
 
 
+def _say(fields: commands.Fields, args: argparse.Namespace, out: TextIO) -> None:
+    for line in [as_json(fields)] if args.json else text_lines(fields):
+        print(line, file=out)
+
+
+def _refuse(code: str, args: argparse.Namespace, out: TextIO) -> None:
+    commands.logger.info("refused", extra={"fields": {"code": code}})
+    text = REFUSALS[code]
+    print(as_json({"refused": text, "code": code}) if args.json else f"refused: {text}", file=out)
+
+
 async def _execute(args: argparse.Namespace, settings: Settings) -> commands.Fields:
     listed = settings.operator_identities
     async with await psycopg.AsyncConnection.connect(
@@ -83,23 +97,26 @@ async def _execute(args: argparse.Namespace, settings: Settings) -> commands.Fie
 
 
 def _run(args: argparse.Namespace, out: TextIO) -> int:
-    log = commands.logger
     try:
         settings = Settings()
         configure(settings)
-        found = asyncio.run(_execute(args, settings))
-        for line in [as_json(found)] if args.json else text_lines(found):
-            print(line, file=out)
+        _say(asyncio.run(_execute(args, settings)), args, out)
         return OK
     except commands.Refused as refused:
-        log.info("refused", extra={"fields": {"code": refused.code}})
-        text = REFUSALS[refused.code]
-        fields = {"refused": text, "code": refused.code}
-        print(as_json(fields) if args.json else f"refused: {text}", file=out)
+        _refuse(refused.code, args, out)
         return REFUSED
+    except commands.NotEnded as left:  # what is written is committed: the identity is off
+        if left.written is None:
+            _refuse(commands.UNKNOWN, args, out)
+        else:
+            _say(left.written, args, out)
+        print(NOT_ENDED_TEXT.format(left.error), file=sys.stderr)
+        return FAILED
     except (Exception, KeyboardInterrupt) as error:
         # The type only: exception text may hold connection data or what was typed.
-        log.error("command failed", extra={"fields": {"exc_type": type(error).__name__}})
+        commands.logger.error(
+            "command failed", extra={"fields": {"exc_type": type(error).__name__}}
+        )
         print(FAILED_TEXT, file=sys.stderr)
         return FAILED
 

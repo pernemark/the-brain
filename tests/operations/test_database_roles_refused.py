@@ -135,11 +135,13 @@ BOUNDS: dict[Role, list[str]] = {
         "DELETE FROM service_identities",
         "INSERT INTO service_identity_principals (name, principal) VALUES ('x', 'y')",
         "INSERT INTO service_identity_sources DEFAULT VALUES",
-        # It takes a restored request out of the queue, and does not see how one ended (M13-21).
+        # It takes a restored request out of the queue (M13-21), and ends those that would undo what
+        # it switches off (M13-38). It does not see how one ended.
         "INSERT INTO operator_requests DEFAULT VALUES",
         "DELETE FROM operator_requests",
         "SELECT result FROM operator_requests",
-        "SELECT decided_by FROM operator_requests",
+        "SELECT failed_code FROM operator_requests",
+        "SELECT settings_digest FROM operator_requests",
         "UPDATE operator_requests SET finished_at = now()",
         "UPDATE operator_requests SET result = '{}'",
         "UPDATE operator_requests SET failed_code = 'error'",
