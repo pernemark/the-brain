@@ -23,6 +23,9 @@ So the loop is never closed: once ``serve()`` was called, :func:`_serve` ends th
 3. Tasks that still run get :data:`SETTLE_SECONDS`. Nothing is cancelled.
 4. :meth:`_End.now` logs ``console_stopped``, flushes and calls ``os._exit``.
 
+After an error, a listener that has ended by itself among them, step 2 is left out: no request gets
+its time, the lifespan does not end, and the other port accepts until the process is gone.
+
 :data:`STOP_SECONDS` after uvicorn began to stop, a timer thread ends the process, whatever still
 waits, but not when the reader of the log hangs: it logs first, and blocks on that output too. Only
 the supervisor's SIGKILL ends that one, so a deployment needs a stop time over ten seconds.
