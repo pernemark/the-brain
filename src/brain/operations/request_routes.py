@@ -1,0 +1,172 @@
+"""The routes of the requests of an operator (``docs/work/M13-29.md`` decisions 2, 6 and 8; the
+JSON is "The contract" in ``docs/work/M13-18.md``). They exist exactly when the console's do.
+
+**The door.** Whoever has the console's token lists requests and looks at one; asking and
+withdrawing are for the door ``mcp`` alone, and anyone else is refused before a byte of the body is
+read. Each action of :attr:`RequestRoutes.operations` has a route of its own, so the table of the
+operator's tools has a line for each. Every other path below ``/api/requests/`` is a 404 once the
+operator check has passed; the door ``mcp`` answers none of them (``operator_door``).
+
+**Order,** as for the console's writes: phase one of the check without a connection, the door, the
+body, a transaction with phase two, and only then any refusal.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable, Mapping
+from typing import Any, Final
+from urllib.parse import parse_qsl
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
+
+from brain.operations import operator_access
+from brain.operations import request_body_policy as rules
+from brain.operations.console_routes import ConsoleReads
+from brain.operations.operator_read import Operator
+from brain.operations.read_snapshot import Connection
+from brain.operations.request_body_policy import REQUESTS, Refused
+from brain.operations.request_reads import RequestReads
+from brain.operations.request_writes import RequestWrites
+
+ASK: Final = "ask"
+WITHDRAW: Final = "withdraw"
+REQUEST_REST: Final = REQUESTS + "/{number:operator_rest}"  # everything after it, unparsed
+
+OK: Final = 200
+CREATED: Final = 201
+Answer = tuple[int, dict[str, Any]]
+_BOTH: Final = (operator_access.CONSOLE, operator_access.MCP)
+_CLIENT: Final = (operator_access.MCP,)
+
+_log = logging.getLogger("brain.operations.requests")
+
+
+async def _nothing(conn: Connection) -> None:
+    """A snapshot only to confirm the operator, before a refusal that needs no read."""
+
+
+async def _body(request: Request, limit: int, seconds: float) -> bytes:
+    """The body, counted as it comes: ``Content-Length`` is not believed."""
+    raw = bytearray()
+    async with asyncio.timeout(seconds):
+        async for chunk in request.stream():
+            raw += chunk
+            if len(raw) > limit:
+                raise Refused(rules.TOO_LARGE)
+    return bytes(raw)
+
+
+def _pairs(query: bytes) -> list[tuple[str, str]]:
+    if not query:
+        return []
+    try:
+        text = query.decode("ascii")
+        return parse_qsl(text, keep_blank_values=True, strict_parsing=True, errors="strict")
+    except ValueError:
+        raise Refused(rules.INVALID) from None
+
+
+class RequestRoutes:
+    """Built once per app. Holds no caller and no part of a request."""
+
+    def __init__(self, console: ConsoleReads, wake: Callable[[], None]) -> None:
+        self._reads = console.reads
+        self._shown = RequestReads(
+            console.reads, console.clock, console.directory, console.settings_named
+        )
+        self._writes = RequestWrites(console.reads, console.clock, wake)
+        self.operations: Mapping[str, Callable[[Operator, Request], Awaitable[Answer]]] = {
+            ASK: self._ask,
+            WITHDRAW: self._withdraw,
+        }
+
+    def __repr__(self) -> str:
+        return "<RequestRoutes>"
+
+    async def _ask(self, operator: Operator, request: Request) -> Answer:
+        raw = await _body(request, rules.MAX_ASK_BYTES, self._reads.timeout)
+        return CREATED, await self._writes.ask(operator, rules.asked(raw))
+
+    async def _withdraw(self, operator: Operator, request: Request) -> Answer:
+        number = rules.number_of(request.path_params["number"])
+        if number is None:
+            raise Refused(rules.NOT_FOUND)
+        rules.nothing(await _body(request, rules.MAX_EMPTY_BYTES, self._reads.timeout))
+        return OK, await self._writes.withdraw(operator, number)
+
+    async def _list(self, operator: Operator, request: Request) -> Answer:
+        page = rules.page_of(_pairs(request.scope["query_string"]))
+        return OK, await self._shown.listed(operator, page)
+
+    async def _one(self, operator: Operator, request: Request) -> Answer:
+        if request.scope["query_string"]:
+            raise Refused(rules.INVALID)
+        number = rules.number_of(request.path_params["number"])
+        return OK, await self._shown.one(operator, number)
+
+    async def _nowhere(self, operator: Operator, request: Request) -> Answer:
+        raise Refused(rules.NOT_FOUND)
+
+    async def _answer(
+        self,
+        request: Request,
+        operate: Callable[[Operator, Request], Awaitable[Answer]],
+        doors: tuple[str, ...],
+        *,
+        asking: bool = False,
+    ) -> JSONResponse:
+        """The whole answer, a refusal of the contract, or a fixed 401, 403 or 503."""
+        door = operator_access.door_of(request.scope)
+        operator = await self._reads.authenticate(request.headers.getlist("authorization"), door)
+        if door not in doors:
+            raise operator_access.refusal(403)
+        failed: HTTPException
+        try:
+            try:
+                status, content = await operate(operator, request)
+            except Refused as refused:
+                # Nobody who is no operator any more is told why.
+                await self._reads.read_as(operator, _nothing)
+                status, content = refused.answer(asking=asking)
+                fields = {"code": refused.code, "channel": door}
+                _log.info("operator request refused", extra={"fields": fields})
+            return JSONResponse(content, status_code=status)
+        except HTTPException as error:
+            failed = error  # one of the fixed answers, logged where it was made
+        except Exception as error:
+            failed = operator_access.unavailable(type(error).__name__)
+        raise failed from None  # outside the handler: no chained exception
+
+    async def shown_list(self, request: Request) -> JSONResponse:
+        return await self._answer(request, self._list, _BOTH)
+
+    async def shown_one(self, request: Request) -> JSONResponse:
+        return await self._answer(request, self._one, _BOTH)
+
+    async def operate(self, action: str, request: Request) -> JSONResponse:
+        asking = action == ASK
+        return await self._answer(request, self.operations[action], _CLIENT, asking=asking)
+
+    async def nowhere(self, request: Request) -> JSONResponse:
+        return await self._answer(request, self._nowhere, _BOTH)
+
+
+def path_of(action: str) -> str:
+    """Where the action is asked for."""
+    return REQUESTS if action == ASK else f"{REQUEST_REST}/{action}"
+
+
+def add_request_routes(app: FastAPI, requests: RequestRoutes) -> None:
+    def add(action: str) -> None:
+        @app.post(path_of(action))
+        async def operate(request: Request) -> JSONResponse:
+            return await requests.operate(action, request)
+
+    app.get(REQUESTS)(requests.shown_list)
+    app.get(REQUEST_REST)(requests.shown_one)
+    for each in requests.operations:
+        add(each)
+    app.post(REQUEST_REST)(requests.nowhere)

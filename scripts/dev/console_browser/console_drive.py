@@ -46,9 +46,6 @@ GROUP = "synthetic-readers"
 BASE_URL = f"{ORIGIN}/jira"
 SETTINGS = {"base_url": BASE_URL, "token_ref": "console:token", "projects": [{"key": "SMOKE"}]}
 CONSOLE = "http://127.0.0.1:8081"
-# The page asks once after the sign-in for the number of requests. Until M13-29 brings the route,
-# its 404 is the one answer that is no success; M13-29 puts the empty list back.
-REQUESTS = f"404 {CONSOLE}/api/requests?state=waiting&limit=1"
 ITEMS = ["20001", "comment:30001"]
 VOLUME = "/data/source-credentials"
 HOLD = ".hold"
@@ -407,7 +404,7 @@ class Drive:
         page = self.page
         need(page.js("window.smokeTab") == "the same tab", "the page was loaded anew")
         need(page.documents == 1, f"{page.documents} documents were loaded")
-        need(page.refusals() == [REQUESTS], f"answers that are no success: {page.refusals()}")
+        need(page.refusals() == [], f"answers that are no success: {page.refusals()}")
         page.finish()
         passed("one tab, no reload, no page error, no policy violation, no request elsewhere")
 

@@ -100,7 +100,9 @@ class Station:
     def start(
         self, *argv: str, stderr: int | IO[str] = subprocess.PIPE, **env: str
     ) -> Iterator[subprocess.Popen[str]]:
-        """The process, killed at the end when it still runs: one that waits would wait for ever."""
+        """The process, killed at the end when it still runs: one that waits would wait for ever.
+        It takes Ctrl+C also when these tests do not: what a shell starts in the background ignores
+        SIGINT, and its children with it."""
         with subprocess.Popen(
             [sys.executable, *argv],
             cwd=REPO,
@@ -108,6 +110,7 @@ class Station:
             stdout=subprocess.PIPE,
             stderr=stderr,
             text=True,
+            preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
         ) as process:
             try:
                 yield process

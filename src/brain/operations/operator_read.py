@@ -38,6 +38,7 @@ from typing import Final, Protocol
 from psycopg.pq import TransactionStatus
 
 from brain.config import Settings
+from brain.core import service_identities
 from brain.core.identity import CallerAuthenticator
 from brain.core.own_task import LostStatements, OwnTasks
 from brain.core.run_bound import run_bound
@@ -63,8 +64,9 @@ class _Transaction(Protocol):
 
 @dataclass(frozen=True, repr=False)
 class Operator:
-    """A caller that passed phase one. Made by :meth:`OperatorReads.authenticate` only. ``stops``:
-    it asks for the emergency stop."""
+    """A caller that passed phase one. Made by :meth:`OperatorReads.authenticate`, and by
+    :meth:`OperatorReads.stored_operator` for the one in whose name a request is carried out.
+    ``stops``: it asks for the emergency stop."""
 
     name: str
     door: str
@@ -146,6 +148,19 @@ class OperatorReads:
             ),
             door,
         )
+
+    def stored_operator(self, name: str) -> Operator:
+        """Phase one for a name that a request holds, without a token: it is still listed, or the
+        fixed 403. ``brain.operations.request_performer`` alone may ask for this (an architecture
+        rule): whoever can, acts as any operator."""
+        if name not in self.operators:
+            raise operator_access.refusal(403)
+        fits = name == operator_access.MCP_NAME
+        return Operator(name, operator_access.MCP if fits else operator_access.CONSOLE)
+
+    async def may_act(self, conn: Connection, name: str) -> bool:
+        """Whether this name is an operator now: listed, and enabled in the catalog."""
+        return name in self.operators and await service_identities.is_enabled(conn, name)
 
     async def read[T](
         self, authorization: list[str], door: str, action: Callable[[Connection], Awaitable[T]]

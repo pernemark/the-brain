@@ -6,18 +6,22 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Any
 from uuid import UUID, uuid4
 
 import psycopg
 
 from brain.core.connector_api import Source
 from brain.operations.database_grants_policy import Role
+from tests.core.operator_request_support import put
 from tests.operations.console_support import add, approve
 from tests.operations.console_write_support import ENTERED, Bench, make_bench, shown
 from tests.operations.fact_support import ROUTES, Catalog
 from tests.operations.mcp_write_support import doors
+from tests.operations.request_tool_support import requests
 from tests.operations.role_work import Place, Work, scraped, seed_metrics
 from tests.operations.support import OPERATOR, CountingConnections, Harness, operator
+from tests.operations.test_request_answers import NOT_STORED_AT
 from tests.operations.unconfirmed_support import insert
 from tests.search.support import World
 
@@ -105,12 +109,31 @@ async def client(bench: Bench, role: CountingConnections) -> None:
             await both.one(tool, source)
 
 
+async def asked_for(bench: Bench, role: CountingConnections, source: dict[str, Any]) -> None:
+    """The tools for requests (M13-29) and what the process does with them: asked for, taken,
+    carried out and ended; looked at; and one that waits is withdrawn. The owner of the table puts
+    that one there, and empties it first, for its bounds."""
+    await bench.conn.execute("TRUNCATE operator_requests")
+    async with requests(bench, connections=role) as rig:
+        number = await rig.ask(source)
+        assert await rig.outcome(number) == ("done", None, [("done", None)])
+        waits = await put(
+            bench.conn,
+            "waiting",
+            source_id=UUID(source["id"]),
+            settings_digest=source["settings_digest"],
+        )
+        assert len((await rig.ok("list_requests"))["requests"]) == 2
+        assert (await rig.get(waits, NOT_STORED_AT))["confirmable"] is True
+        await rig.ok("withdraw_request", number=waits)
+
+
 @asynccontextmanager
 async def console_work(place: Place) -> AsyncIterator[Work]:
     """Sign in, ask the operator's facts, look at a source that a client added, call the tools of a
-    client, add, read, store and approve a credential, test, switch
-    on, sync, edit, switch off and remove; a refused request; and the metrics, which this process
-    serves too. The facts come early: a right that they alone need is refused soon."""
+    client, add, read, store and approve a credential, test, carry out what a client asks for,
+    switch on, sync, edit, switch off and remove; a refused request; and the metrics, which this
+    process serves too. The facts come early: a right that they alone need is refused soon."""
     async with await psycopg.AsyncConnection.connect(place.url, autocommit=True) as conn:
         base = place.tmp / f"console-{uuid4().hex[:8]}"
         base.mkdir()
@@ -134,6 +157,7 @@ async def console_work(place: Place) -> AsyncIterator[Work]:
             await world.add(UUID(source["id"]), "known")
             tested = (await bench.post(source, "test"))["report"]
             assert tested["passed"] is True, tested
+            await asked_for(bench, role, source)
             await bench.post(source, "enable")
             await bench.post(source, "sync")
             detail = await bench.detail(source)

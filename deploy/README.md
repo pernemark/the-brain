@@ -444,6 +444,10 @@ and no manifest does either. The commands of the identity run in the operator po
 
    This refuses the tool calls. It does not stop the reading of bodies: a client that floods goes on taking some of the page's time.
 
+   **What the client asked for before** (a connection test, `test_source`): one that is at work ends within about two minutes. One in the queue ends
+   with `not_allowed` at its turn, but is carried out when you enable the identity again before that, within 24 hours after it was asked for (until
+   M13-18). Taking the token away alone, as below, stops no request: disable the identity as well.
+
    **No operator pod runs** (it ends itself after 8 hours), a client floods, or it is off for good: delete the Secret, and restart the console
    with the last line of step 1. Then no body is read any more. Until that restart the old token can go on working:
 
@@ -463,7 +467,7 @@ and no manifest does either. The commands of the identity run in the operator po
 
 6. **What the client sees** goes to the provider of its model: names of sources, their settings and addresses, names and external ids of
    collections, the names of operator identities that are asked for, names of the database's roles, login users and objects, names of
-   adapters, error classes, counts, times, and the revision ids of stalled items. `check_database_roles` tells the provider how the
+   adapters, error classes, counts, times, the revision ids of stalled items, and of the requests who confirmed or rejected each. `check_database_roles` tells the provider how the
    database's users are called, and some can be persons. It also names objects of the whole database, outside the platform's schema too, says what weakens it (extra
    attributes, rights given to a user by name), and answers for each `prefix` in the same PostgreSQL. No password is among it. The name and the external id of
    a collection can be the address of a site or the name of a person, for a personal space. The counts of `list_gaps` include items that nobody may see: they are for
@@ -473,8 +477,9 @@ and no manifest does either. The commands of the identity run in the operator po
 
 **What a client may change.** What nobody has confirmed yet, a client may change; what a person has confirmed, only a person changes. So it can
 add sources, which stay off and are read by nobody until a person has confirmed their settings, and change those; it can switch every source off,
-sync one that is on, take an approval away, and change the schedules of every source whose settings are not over 128 KiB. It cannot enter or approve a credential, test the
-connection, switch a source on, or remove one. The limits, and what to do when a client meets the bound of 20 sources that nobody has
+sync one that is on, take an approval away, and change the schedules of every source whose settings are not over 128 KiB. It can ask for a connection test of a source whose
+settings a person has confirmed; the console carries it out, and it stops when a person tests a connection. It cannot enter or approve a
+credential, test a source that nobody has confirmed, switch a source on, or remove one. The limits, and what to do when a client meets the bound of 20 sources that nobody has
 confirmed: `docs/developer-commands.md`, "Operator MCP server".
 
 **One client can block it.** At most 16 requests with the token are held at once, and one more is `503`. A client that does not read its

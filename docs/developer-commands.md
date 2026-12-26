@@ -187,7 +187,7 @@ one list of these rights, with the rows of the tables and their columns in `data
 |---|---|
 | `brain_api` | the read API and the MCP server: reads only |
 | `brain_worker` | the worker |
-| `brain_console` | the console, and what its process answers over MCP. Since M13-20 it also reads what the gap report, the collections and the extraction stalls need: names of collections, states and reasons of items, no title, path or hash. Run `apply` with the upgrade: without these rights four of its routes are 503, and the tool `check_database_roles` says which are missing |
+| `brain_console` | the console, and what its process answers over MCP. Since M13-20 it also reads what the gap report, the collections and the extraction stalls need: names of collections, states and reasons of items, no title, path or hash. Since M13-29 it adds and carries out requests (`operator_requests`), and cannot write who confirmed one. Run `apply` with the upgrade: without these rights those routes are 503, and the tool `check_database_roles` says which are missing |
 | `brain_metrics` | the metrics listener (`python -m brain.operations`): reads only |
 | `brain_operator` | the commands a person runs: `brain.worker.onboard`, `reindex` and `rebuild_index`, `brain.operations.retire`, `gaps` and `operator_identity` |
 | `brain_purge` | the purge and the bucket check, by their commands and by the request runner. Since M13-22 it reads the requests of an operator and the service identities' names and states, and writes how a request goes on: run `apply` with the upgrade |
@@ -1578,7 +1578,7 @@ min_over_time(brain_purge_items{state="left"}[3d]) > 0   # items stay after seve
 
 `python -m brain.worker.console` serves the console's page, its API and `/metrics` on the operator listener
 (`BRAIN_OPERATOR_HTTP_HOST` and `BRAIN_OPERATOR_HTTP_PORT`). In a deployment with a console it takes the place of
-`python -m brain.operations`. It runs no job: the worker does.
+`python -m brain.operations`. It runs no job: the worker does. It carries out the connection tests that a client asked for ("Testing a source" below).
 
 From nothing, with the database settings and `database_password` in `BRAIN_SECRETS_DIR` as for the worker:
 
@@ -1624,8 +1624,7 @@ uv run python -m brain.worker.console                                          #
     something that this version of the page does not know). Change the settings in the form, or remove the source.
   - **"Cancel" changes nothing.** A test counts as going on: it confirms the settings too.
 - **Requests** (M13-19, M13-30). What a client may not do by itself it asks for, and a person decides. "Requests (3)" at the top of each view says
-  how many wait. The link is there only when the deployment has the routes for it (M13-29 and M13-18), and has no number when the page
-  could not read it. Nothing opens or sounds when a request comes in.
+  how many wait. The link has no number when the page could not read it. Deciding on a request needs the routes of M13-18, and until then no client can make one that waits. Nothing opens or sounds when a request comes in.
   - **The list** has two filters, "Waiting" and "All", newest first, 50 at a time. It is read again every 30 seconds without moving a
     row: one that was decided elsewhere stays and says "No longer waiting", and new ones come in with "Show them". After "Older" it is not
     read again by itself; "Read again" does that.
@@ -1669,7 +1668,7 @@ uv run python -m brain.operations.operator_identity enable operator
 - Exit codes: 0 success, 2 usage, 3 refused (`not_listed`, `unknown`, `disabled`, `not_empty`), 1 anything else. `--json` prints one
   object. An unknown name is always refused, so a mistyped `disable` never looks like success.
 
-## Operator MCP server (M13-15, M13-17)
+## Operator MCP server (M13-15, M13-17, M13-29)
 
 The console's process ("Operator console" above) serves a second MCP server at `POST /mcp` on the operator listener, for a client that
 helps an operator. It is not the server of "MCP server": that one reads content for callers, this one shows the platform's sources and
@@ -1697,6 +1696,8 @@ uv run python -m brain.worker.console                                           
 | `check_database_roles` | `prefix` (default `brain`) | `GET /api/database-roles`: what `database_roles check` finds; `apply` stays a command |
 | `list_stalls` | `source` (its id), `after` (a revision id), `limit` (1 to 500, default 100) | `GET /api/stalls`: the revisions set aside ("Extraction stalls") |
 | `check_source` | `name`, `connector_type`, `settings`; `schedule`, `reconcile_schedule` | `POST /api/sources/check`: what `add_source` would refuse, and what a person would have to look at. Stores nothing |
+| `list_requests` | `state`, `before` (a number), `limit` (1 to 100, default 50) | `GET /api/requests`: what was asked for, the newest first ("Testing a source" below) |
+| `get_request` | `number` (required) | `GET /api/requests/{number}`: one request, its steps, and how each ended |
 
 These five change something, at once and without a person. Each is the console's own request ("Console writes") and gives its answer, but for
 `disable_source`, which answers with the source's `id`, `name` and `state` alone, also when its settings cannot be read:
@@ -1709,7 +1710,14 @@ These five change something, at once and without a person. Each is the console's
 | `sync_source` | `source` | queues a sync of a source that is on |
 | `unapprove_source` | `source` | takes the approval of its credentials away |
 
-- **What a client cannot do:** enter or approve a credential, test the connection, switch a source on, remove one. These requests are
+These two ask for something that is done a moment later, and take it back ("Testing a source" below):
+
+| Tool | Arguments | Does |
+|---|---|---|
+| `test_source` | `source`, `expected_digest`, both required; `sample` (1 to 20 items, default 5), `timeout_seconds` (1 to 900, default 120) | asks for a connection test of a source whose settings a person has confirmed. The answer is the number of the request, never a result |
+| `withdraw_request` | `number` (required) | takes back a request that waits for a person. No client can make such a request yet (M13-18), and a test never waits for one |
+
+- **What a client cannot do:** enter or approve a credential, test a source that nobody has confirmed, switch a source on, remove one. These requests are
   `403` with its token. Nor can it change settings that a person has confirmed, also not after it has switched the source off or taken its
   approval away: `needs_person`. A person changes them in the console.
 - **A source that a client added** is read by nobody until a person has confirmed its settings: "Settings that no person has confirmed" under
@@ -1731,7 +1739,7 @@ These five change something, at once and without a person. Each is the console's
   on somebody else's servers cannot reach it, and the listener is not for the internet.
 - **What leaves.** The client sends what a tool answers to the provider of its model: names of sources, their settings and addresses, names and external ids of
   collections, the names of operator identities that are asked for, names of the database's roles, login users and objects, names of
-  adapters, error classes, counts, times, and the revision ids of stalled items. `check_database_roles` tells the provider how the
+  adapters, error classes, counts, times, the revision ids of stalled items, and of the requests who confirmed or rejected each. `check_database_roles` tells the provider how the
   database's users are called, and some can be persons. It also names objects of the whole database, outside the platform's schema too, says what weakens it (extra
   attributes, rights given to a user by name), and answers for each `prefix` in the same PostgreSQL. No password is among it. The name and the external id of
   a collection can be the address of a site or the name of a person, for a personal space. The counts of `list_gaps` include items that nobody may see: they are for
@@ -1761,7 +1769,8 @@ These five change something, at once and without a person. Each is the console's
   `old_server` (as JSON, "Console API"; a tool that changes something has those of "Console writes" and the three above),
   `rate_limited <seconds>` and `unavailable`. After `unavailable` from a tool that changes something nobody knows whether it was done.
 - **Limits,** for all clients together, counted in the console's process and begun anew with it: 120 calls a minute and 4 at once; of these 10 a
-  minute that change something, and 30 added sources an hour. **`disable_source` is held back by none of them.** It has places of its own: one
+  minute that change something or ask for it, and 30 added sources an hour. In the database: 30 requests an hour (`too_many_requests`), and for each
+  source one test that is not finished (`already_waiting`). **`disable_source` is held back by none of them.** It has places of its own: one
   call for each source, two at once over all, and ten that wait. None of the limits counts the console's page or its API, so a person can
   switch a source off while a client uses all of its own. The page also needs database connections: the call that works and two `disable_source` can
   each hold one until `BRAIN_OPERATOR_TIMEOUT_SECONDS`, and a `list_gaps` beside them with a larger `timeout_seconds` for up to 120 seconds,
@@ -1810,14 +1819,58 @@ These five change something, at once and without a person. Each is the console's
 - **No name is checked.** The server does not look at the `Host` header; the token protects it. A proxy is the place to refuse a name.
 - **Locking the client out:** `uv run python -m brain.operations.operator_identity disable operator-mcp` refuses every tool call from the next
   one on; emptying the file refuses everything. A change that was let in before can still be stored for as long as
-  `BRAIN_OPERATOR_TIMEOUT_SECONDS`. The console's identity is another one.
+  `BRAIN_OPERATOR_TIMEOUT_SECONDS`. The console's identity is another one. **What was asked for before that is another matter:** see "Switching the
+  client off" under "Testing a source".
 - **Logs.** One record for each call, `tool call`, with the tool, the outcome, `channel` `mcp` and the id of the source when it is about one; no
   argument, name or setting. The console's records of a change (`console write`, `console write refused`, `console write not stored`) say with
-  `channel` whether it came from the page (`console`) or from a client (`mcp`). A refused token or
+  `channel` whether it came from the page (`console`) or from a client (`mcp`). What becomes of a request is in `operator request`, with its number and
+  the `event`: `asked`, `withdrawn`, `started`, `step`, `ended` (with the code) or `lost`; `step` names the operator in whose name it was done. A refused token or
   identity is `operator refused` with `door` `mcp` or `console`. **A proxy before it must not log bodies.**
 - **For a developer: every command, option, route and action has a line** in `src/brain/operations/operator_tools_policy.py`. A new one
   without a line, or a line for one that is gone, fails `tests/operations/test_operator_parity.py`. The line names the tool that does it or the
   item that will bring it; the reasons why something is not done over MCP are a closed list (`docs/work/M13-plan.md`).
+
+### Testing a source (M13-29)
+
+The client looks at the source with `get_source`, asks with `test_source` and the `settings_digest` that it got, and reads with `get_request` how it
+went, a few seconds later. The test reads the first items of the source with its credentials and stores nothing, as the button "Test
+connection" does. The console's process carries it out, one after the other, by itself: there is nothing to switch on.
+
+- **Only a source whose settings a person has confirmed.** For any other the answer is `invalid` with the field `steps`, and nothing is stored: a test
+  sends the credential to the address in the settings. A person tests it in the console, which confirms the settings.
+- **The settings are those that the client looked at.** When they, or a schedule, were changed before the test read them, it ends with `changed`. Look again and
+  ask again.
+- **A person goes first.** When somebody tests a connection in the console, a client's test that is at work is stopped and ends with `gave_way`; ask
+  again. The other way round the client's test waits, up to 5 minutes, then it ends with `busy`.
+- **The states** of a request:
+
+  | `state` | Meaning |
+  |---|---|
+  | `waiting` | a person has to confirm it. Nobody can yet (M13-18) |
+  | `queued` | it will be carried out. When the console does not run, that is after its next start |
+  | `running` | it is being carried out, or the console was killed less than five minutes ago |
+  | `done`, `failed` | it has ended. `failed_code` says why it failed, and `result` what became of each step, with the report of a test |
+  | `rejected`, `withdrawn` | a person rejected it, or the client took it back. Nothing was done |
+  | `expired` | it waited, or was in the queue, for 24 hours. Nothing was done, and nothing will be |
+  | `lost` | the process that carried it out has stopped, and nobody knows what was done |
+
+- **`failed_code` of a test:** `test_failed` (the test ran, and its report says which call failed and why), `changed`, `removed`, `gave_way`, `busy`,
+  `stopped` (the console was stopped, or it stood still for too long), `not_allowed` (the client's identity was disabled or is not listed any more),
+  `credential_entry_off` (the directory of the entered credentials cannot be read), `unavailable` (PostgreSQL did not answer), `invalid` (this version
+  does not know the request) and `error` (the platform made a mistake; the log has the class of the error).
+- **`lost`: what to do.** Nothing repeats it. A test changes nothing, so ask for another one; the lost one is not in its way. It happens when the
+  console was killed during a test, or stopped while a connector did not end. Until the lease of the request is over, up to five minutes, it is still
+  shown as `running`, and a new test of that source is `already_waiting`.
+- **An orderly stop of the console** ends a test that is at work with `stopped`. What is in the queue stays there for the next start.
+- **Switching the client off** (`operator_identity disable operator-mcp`, or its name taken off `BRAIN_OPERATOR_IDENTITIES`, which needs a restart):
+  - a test that is at work ends within about two minutes, with `not_allowed`;
+  - one in the queue ends with `not_allowed` when its turn comes. **It is carried out when the identity was enabled again before that,** within 24
+    hours after it was asked for (until M13-18);
+  - **taking the token away alone stops no request.** Disable the identity as well.
+- **After a restore of the database** the queue of the backup is there again: `python -m brain.operations.decisions sources-off` empties it before
+  anything is started ("After a restore of the database" in [deploy/README.md](../deploy/README.md)).
+- **Without the rights** of the role `brain_console` for `operator_requests` (an upgrade without `database_roles apply`) these four tools are
+  `unavailable`, and the log has `operator request loop` with `InsufficientPrivilege` every 30 seconds. Everything else works.
 
 ### On, off and a new token in the Compose stack (M13-23)
 
@@ -1859,10 +1912,12 @@ commands of the identity; on one that is not, they end with an error and change 
    BRAIN_UID=$(id -u) docker compose run --rm --no-deps operator-mcp-identity python -m brain.operations.operator_identity disable operator-mcp
    ```
 
-   This refuses the tool calls. It does not stop the reading of bodies: a client that floods goes on taking some of the page's time.
+   This refuses the tool calls. It does not stop the reading of bodies: a client that floods goes on taking some of the page's time. A connection
+   test that the client asked for and that is at work ends within about two minutes. One in the queue ends with `not_allowed` at its turn, but is carried
+   out when you enable the identity again before that, within its 24 hours.
 
    For good, and against a client that floods: empty the file as well, in place. Everything is `401` then, `initialize` too, and no body is read
-   any more, from the next request on:
+   any more, from the next request on. This alone stops no request that was asked for before, so disable the identity too:
 
    ```bash
    truncate -s 0 secrets/operator_mcp_token
@@ -1891,6 +1946,8 @@ commands of the identity; on one that is not, they end with an error and change 
 refuses, and changes nothing, when somebody has switched it on.
 
 Tests: `uv run pytest tests/operations/test_mcp_*.py tests/operations/test_draft_bounds.py tests/operations/test_operator_parity.py tests/worker/test_console_mcp.py` needs PostgreSQL.
+`uv run pytest tests/operations/test_request_tools.py tests/operations/test_request_answers.py tests/operations/test_request_performer.py tests/operations/test_request_quiet.py tests/worker/test_console_requests.py`
+are those of the requests, and need PostgreSQL; the last one needs the `BRAIN_TEST_S3_*` variables too.
 `uv run pytest tests/operations/test_manifests_operator_mcp.py` needs nothing; it holds the commands above to those of the script.
 
 ## Console API (M13-5, M13-6)
@@ -1906,9 +1963,13 @@ The console process ("Operator console", above) serves these routes: `create_ope
 | `GET /api/collection` | The object of `retire show --json`. Query: `source` and `collection` (an external id), both required |
 | `GET /api/operator` | The object of `operator_identity show --json`. Query: `name` (required) |
 | `GET /api/database-roles` | `prefix`, `differences` (the lines of `database_roles check`) and `total`. Query: `prefix` (default `brain`) |
+| `GET /api/requests` | The requests of clients, the newest first, without what their steps say. Query: `state`, `before` (a number), `limit` (1 to 100, default 50) |
+| `GET /api/requests/{number}` | One request with its steps, its result and, while it waits, all that a person looks at before confirming it |
 | `GET /api/stalls` | The extraction stalls: `source`, `revision_id`, `reason`, `extractor`, `attempts`, `first_at`, `last_at`. Query: `source` (an id), `after` (a revision id), `limit` (1 to 500, default 100) |
 
-- **The last six (M13-20)** are the reads of four commands and of the query of "Extraction stalls", for the tools of the operator MCP server;
+- **The two of the requests (M13-29)** are for the page and the tools alike. Their JSON is "The contract" in `docs/work/M13-18.md`. `POST /api/requests` and
+  `POST /api/requests/{number}/withdraw` are for the operator MCP server alone: with the console's token they are 403. Confirming and rejecting come with M13-18.
+- **The other six (M13-20)**, from `/api/gaps` on, are the reads of four commands and of the query of "Extraction stalls", for the tools of the operator MCP server;
   the page has no view of them. The bodies are ASCII: any other character of a name is written with an escape.
   - **Pages.** A page ends at `limit` or before it would pass 256 KiB, never without one row. `next` is null, or what to give as `after`
     with the same query. **Each page is a snapshot of its own**, so two pages can be of two states of the catalog. The list of
@@ -1962,7 +2023,7 @@ The console process ("Operator console", above) serves these routes: `create_ope
 | `PUT /api/sources/{id}/credentials/{field}` | Stores a credential that the settings name as `console:<field>` |
 | `POST /api/sources/{id}/approve` | Binds exactly the given names to the current settings |
 | `POST /api/sources/{id}/unapprove` | Takes that approval away, whatever the settings are now; the stored values stay; repeating is no error. The page has no button for it |
-| `POST /api/sources/{id}/test` | One dry run of the settings with the given `expected_digest`, else 409 `changed`; at most 135 seconds; one at a time in the process, another one is 503 |
+| `POST /api/sources/{id}/test` | One dry run of the settings with the given `expected_digest`, else 409 `changed`; at most 135 seconds; one at a time in the process, another one is 503. A test that a client asked for gives way to it |
 | `POST /api/sources/{id}/enable` | Switches on the settings with the given `expected_digest`, else 409 `changed`; repeating is no error |
 | `POST /api/sources/{id}/disable` | Switches off, whatever the settings are now; repeating is no error |
 | `POST /api/sources/{id}/sync` | Queues a sync unless one waits |

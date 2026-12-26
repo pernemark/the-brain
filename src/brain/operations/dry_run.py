@@ -136,8 +136,10 @@ async def dry_run(
     in no transaction.
 
     With ``expected_digest`` (the console's, with the schedules in it), a row with other settings
-    is :class:`Refused` (``changed``) before a connector is built or a secret is read. Without it,
-    settings that no person has confirmed are refused (``unconfirmed``). What was compared is what
+    is :class:`Refused` (``changed``) before a connector is built or a secret is read. So is one
+    whose settings no person has confirmed: a person who tests them has confirmed them before this
+    is called, and nobody else has them tested (``docs/work/M13-29.md`` decision 3). Without a
+    digest such a row is refused too (``unconfirmed``). What was compared is what
     is used. The row is loaded and compared again once its credentials were read, as for a job; a
     later change does not reach this run. One that is changed at both looks is ``changed`` as well.
 
@@ -150,11 +152,11 @@ async def dry_run(
         async with connect() as conn:
             loaded = await load(conn, ref)
         row = live(loaded.row)
-        if expected_digest is not None and expected_digest != source_digest(row):
-            text = "the settings were changed since they were read"
-            raise Refused(CHANGED, text, source_id=row.id)
         if expected_digest is None:
             seen(row, None)
+        elif row.unconfirmed or expected_digest != source_digest(row):
+            text = "the settings were changed since they were read"
+            raise Refused(CHANGED, text, source_id=row.id)
         if row.connector_type not in registered_types():
             raise Refused(
                 INVALID,

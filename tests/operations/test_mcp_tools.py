@@ -17,6 +17,7 @@ from brain.core.secret_refs import Secret
 from brain.core.source_secrets import store
 from brain.operations import mcp_texts
 from brain.operations.mcp_turns import Turns
+from tests.core.operator_request_support import DIGEST, TEST, put
 from tests.mcp.support import LEGACY, MODERN, MODES, Told
 from tests.operations.console_support import (
     LIST,
@@ -108,7 +109,7 @@ async def test_the_tools_that_are_listed(db_url: str, aconn: AConn, mode: str) -
         *("list_sources", "get_source", "get_metrics", "list_gaps", "list_collections"),
         *("get_collection", "get_operator", "check_database_roles", "list_stalls"),
         *("check_source", "add_source", "edit_source", "disable_source", "sync_source"),
-        "unapprove_source",
+        *("unapprove_source", "test_source", "list_requests", "get_request", "withdraw_request"),
     ]
     assert [tool.name for tool in mcp_texts.TOOLS] == [tool["name"] for tool in listed]
     hints = {tool["name"]: tool["annotations"] for tool in listed}
@@ -118,6 +119,11 @@ async def test_the_tools_that_are_listed(db_url: str, aconn: AConn, mode: str) -
         "add_source": {**changes, "destructiveHint": False, "idempotentHint": False},
         "edit_source": {**changes, "destructiveHint": True, "idempotentHint": True},
         **dict.fromkeys(("disable_source", "sync_source", "unapprove_source"), again),
+        "test_source": {
+            **{"openWorldHint": True, "readOnlyHint": False},  # it reaches the source
+            **{"destructiveHint": False, "idempotentHint": False},
+        },
+        "withdraw_request": again,
     }.items():
         assert hints.pop(name) == expected, name
     assert {json.dumps(each, sort_keys=True) for each in hints.values()} == {
@@ -169,7 +175,8 @@ async def test_each_tool_gives_what_its_route_gives(
 async def test_a_digest_is_given_only_with_its_settings(
     db_url: str, aconn: AConn, tmp_path: Path
 ) -> None:
-    """Of every tool there is: one without an example here is an error of this test."""
+    """Of every tool there is: one without an example here is an error of this test. A request
+    alone shows the digest that it was asked for with (``docs/work/M13-29.md`` decision 1)."""
     await identities(aconn)
     changes = directories(tmp_path)
     seeded = await seed(aconn, changes)
@@ -188,7 +195,14 @@ async def test_a_digest_is_given_only_with_its_settings(
         "disable_source": [{"source": str(seeded["Draft"])}],
         "sync_source": [{"source": str(seeded["on"])}],
         "unapprove_source": [{"source": str(seeded["ready"])}],
+        "list_requests": [{}, {"state": "waiting"}],
     }
+    done, waits = [
+        await put(aconn, state, source_id=seeded["on"], steps=[TEST])
+        for state in ("done", "waiting")
+    ]
+    examples["get_request"] = [{"number": done}]
+    examples["withdraw_request"] = [{"number": waits}]
     await aconn.execute(
         "INSERT INTO collections (source_id, external_id, name) VALUES (%s, 'A', 'a')",
         (seeded["on"],),
@@ -202,6 +216,10 @@ async def test_a_digest_is_given_only_with_its_settings(
                 **{key: off[key] for key in ("settings", "schedule", "reconcile_schedule")},
             }
         ]
+        ready = (await server.console.detail(seeded["ready"]))["source"]
+        examples["test_source"] = [
+            {"source": ready["id"], "expected_digest": ready["settings_digest"]}
+        ]
         for tool in mcp_texts.TOOLS:
             for arguments in examples[tool.name]:
                 told = await server.call(tool.name, arguments)
@@ -209,7 +227,12 @@ async def test_a_digest_is_given_only_with_its_settings(
                 if tool.name == "get_metrics":
                     assert "settings_digest" not in told.text
                     continue
-                assert digests_alone(json.loads(told.text)) == [], tool.name
+                answer = json.loads(told.text)
+                if tool.name == "get_request":
+                    assert digests_alone(answer) == [answer["request"]]
+                    assert answer["request"].pop("settings_digest") == DIGEST
+                    continue
+                assert digests_alone(answer) == [], tool.name
                 seen += told.text.count('"settings_digest"')
                 assert tool.name != "list_sources" or "digest" not in told.text
     assert seen == len(seeded) + 3  # what adds, edits and takes an approval away
