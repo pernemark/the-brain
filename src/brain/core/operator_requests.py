@@ -224,8 +224,9 @@ async def extend(conn: psycopg.AsyncConnection[Any], number: int, performer: str
 async def abandon_queued(conn: psycopg.AsyncConnection[Any]) -> int:
     """After a restore of the database, before any process starts: take every queued request out of
     the queue, whoever would carry it out and whoever confirmed it. How many. They are ``lost``
-    from now on, so nobody takes them; who still wants one asks for it again. Both guides have the
-    statement ("After a restore")."""
+    from now on, so nobody takes them; who still wants one asks for it again. The command
+    ``decisions sources-off`` does it, and both guides have the statement ("How to stop a confirmed
+    request")."""
     cursor = await conn.execute(
         "UPDATE operator_requests SET state = 'running', started_at = now(), lease_until = now() "
         "WHERE state = 'queued'"

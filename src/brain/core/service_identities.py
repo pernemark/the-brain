@@ -76,6 +76,16 @@ class IdentityState:
         return self.principals == 0 and self.sources == 0
 
 
+@dataclass(frozen=True, repr=False)
+class HeldIdentity:
+    """An identity as it is stored, a disabled one too (:func:`every`)."""
+
+    name: str
+    enabled: bool
+    principals: frozenset[str]
+    sources: frozenset[UUID]
+
+
 def _check_name(name: object) -> str:
     if not isinstance(name, str) or not is_name(name):
         raise InvalidServiceIdentity("a service identity name must be [a-z][a-z0-9-]{0,31}")
@@ -157,6 +167,22 @@ async def state(
     )
     row = await cursor.fetchone()
     return None if row is None else IdentityState(row[0], row[1], row[2])
+
+
+async def every(conn: psycopg.AsyncConnection[Any]) -> list[HeldIdentity]:
+    """Every identity with all that it holds, the disabled ones too, by name, for the operator who
+    looks at what is stored (``docs/work/M12-84.md``). One statement, so one snapshot. A stored
+    principal is given as it is, also one that :func:`load` would refuse: nobody runs by this."""
+    cursor = await conn.execute(
+        "SELECT s.name, s.enabled, "
+        "ARRAY(SELECT p.principal FROM service_identity_principals AS p WHERE p.name = s.name), "
+        "ARRAY(SELECT r.source_id FROM service_identity_sources AS r WHERE r.name = s.name) "
+        "FROM service_identities AS s ORDER BY s.name"
+    )
+    return [
+        HeldIdentity(row[0], row[1], frozenset(row[2]), frozenset(row[3]))
+        for row in await cursor.fetchall()
+    ]
 
 
 async def is_enabled(conn: psycopg.AsyncConnection[Any], name: str) -> bool:

@@ -12,7 +12,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from brain.core.catalog import source_config_policy, sources
-from brain.core.catalog.errors import InvalidInput, SourceConflict, SourceRemoved
+from brain.core.catalog.errors import CatalogError, InvalidInput, SourceConflict, SourceRemoved
 from brain.core.catalog.source_removal import remove
 from tests.core.catalog.conftest import AConn
 
@@ -245,6 +245,39 @@ async def test_disable_switches_off_a_live_source_once_whatever_its_settings_hol
     assert await sources.disable(aconn, source.id) is False
     assert await sources.get(aconn, source.id) == off
     assert await sources.disable(aconn, uuid4()) is False
+
+
+async def test_disable_every_switches_all_off_and_gives_those_that_were_on(aconn: AConn) -> None:
+    """``docs/work/M12-84.md`` decision 3. Each row gets a new time, settings are not looked at, and
+    the names come in the order of the ids."""
+    async with aconn.transaction(force_rollback=True):
+        await aconn.execute("UPDATE sources SET enabled = false")  # those of other tests
+        made = [await sources.upsert(aconn, name=f"s-{uuid4()}", connector_type="a") for _ in "123"]
+        off = await sources.upsert(aconn, name=f"s-{uuid4()}", connector_type="a", enabled=False)
+        gone = await sources.upsert(aconn, name=f"s-{uuid4()}", connector_type="a")
+        await remove(aconn, gone.id)
+        await aconn.execute(
+            "UPDATE sources SET config = '{\"n\": 1e5000}' WHERE id = %s", (made[0].id,)
+        )
+        await aconn.execute("UPDATE sources SET updated_at = now() - interval '1 day'")
+        found = await sources.disable_every(aconn)
+        assert found == [
+            (each.name, sources.SourceState(each.id, "a", True, None))
+            for each in sorted(made, key=lambda each: each.id)
+        ]
+        cursor = await aconn.execute(
+            "SELECT id, enabled, removed_at IS NULL, updated_at = now() FROM sources"
+        )
+        rows = {row[0]: row[1:] for row in await cursor.fetchall()}
+        assert {rows[each.id] for each in (*made, off)} == {(False, True, True)}
+        assert rows[gone.id] == (False, False, True)
+        assert {row[2] for row in rows.values()} == {True}
+        assert await sources.disable_every(aconn) == []
+
+
+async def test_disable_every_outside_a_transaction_is_an_error(aconn: AConn) -> None:
+    with pytest.raises(CatalogError):
+        await sources.disable_every(aconn)
 
 
 async def test_the_id_comes_from_the_exact_name_alone(aconn: AConn) -> None:
