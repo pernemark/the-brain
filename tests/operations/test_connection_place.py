@@ -205,7 +205,8 @@ async def test_a_request_waits_for_a_person_and_not_for_ever(case: Case) -> None
     await case.time.asleep(WAIT_SECONDS)
     case.time.go_on(WAIT_SECONDS)
     with pytest.raises(Busy):
-        await request
+        async with asyncio.timeout(BOUND):  # without the look at the time it waits for ever
+            await request
     assert (again.cancelled, "late begins" in case.log) == (0, False)
     again.go.set()
     await person
