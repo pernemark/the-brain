@@ -143,8 +143,9 @@ export function requestCredentials(typed, store) {
     },
     /** Send each value that was typed, one after the other, for the settings of `request`, which is
      *  the one on the screen, and give the words for it. Each is sent with the state of the source
-     *  in the answer to the one before (`docs/work/M13-41.md` decision 6). Stops with a `Failure` at the first that is
-     *  not taken: `before` has the words for what was stored until then, and for which one it is. */
+     *  in the answer to the one before (`docs/work/M13-41.md` decision 6). Stops with a
+     *  `Failure` at the first that is not taken: `before` has the words for what was stored until
+     *  then, and for which one it is. */
     async send(which, request) {
       const { id, settings_digest: digest } = request.source_detail;
       let state = request.source_state;

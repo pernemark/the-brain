@@ -219,6 +219,7 @@ async def test_an_update_of_a_disabled_source_leaves_it_disabled(desk: Desk) -> 
 async def test_a_source_may_reference_its_own_entered_credential(
     desk: Desk, tmp_path: Path
 ) -> None:
+    (tmp_path / "entered").mkdir()
     desk.setting("source_secrets_dir", str(tmp_path / "entered"))
     added = await desk.ok("add", desk.file("wiki"))
     own = source_secret_name((await desk.source()).id, "token")
@@ -334,6 +335,7 @@ async def test_show_and_bind(desk: Desk) -> None:
 
 
 async def test_bind_refuses(desk: Desk, tmp_path: Path) -> None:
+    (tmp_path / "entered").mkdir()
     desk.setting("source_secrets_dir", str(tmp_path / "entered"))
     digest = (await desk.ok("add", desk.file("wiki", TWO)))["digest"]
     await desk.ok("bind", "wiki", "--digest", digest, "--secret", "site_key")

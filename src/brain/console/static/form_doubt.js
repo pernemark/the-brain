@@ -95,6 +95,7 @@ export function doubt(form, settings, fields, review) {
   return (end) => [
     one ? `The credential that was ${since} goes to ` : `The credentials that were ${since} go to `,
     ...whereTo(review),
-    ` now. ${one ? "It" : "They"} may have been entered for another address. ${end(one ? "it" : "them")}`,
+    ` now. ${one ? "It" : "They"} may have been entered for another address. `,
+    end(one ? "it" : "them"),
   ];
 }
