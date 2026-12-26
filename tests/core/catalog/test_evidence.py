@@ -16,7 +16,7 @@ from uuid import UUID, uuid4
 import psycopg
 import pytest
 
-from brain.core.catalog import assets, evidence, evidence_principals, sources
+from brain.core.catalog import assets, evidence, evidence_values, sources
 from brain.core.catalog.assets import Change
 from brain.core.catalog.errors import CatalogError, InvalidInput, UnknownAsset
 from brain.core.catalog.revisions import RevisionInput
@@ -256,7 +256,7 @@ def test_the_hook_uses_parse_principal(monkeypatch: pytest.MonkeyPatch) -> None:
         seen.append(value)
         raise InvalidPrincipal("refused")
 
-    monkeypatch.setattr(evidence_principals, "parse_principal", parse)
+    monkeypatch.setattr(evidence_values, "parse_principal", parse)
     with pytest.raises(InvalidInput):
         evidence.validated_principals(["public"])
     assert seen == ["public"]

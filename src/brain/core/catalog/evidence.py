@@ -24,8 +24,7 @@ Nothing in this module logs, and no error message carries a principal or a datab
 from __future__ import annotations
 
 from collections.abc import Collection
-from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -33,42 +32,15 @@ import psycopg
 
 from brain.core.catalog import pieces
 from brain.core.catalog.errors import CatalogError, InvalidInput, UnknownAsset
-from brain.core.catalog.evidence_principals import lacks_a_principal as lacks_a_principal
-from brain.core.catalog.evidence_principals import validated_principals as validated_principals
+from brain.core.catalog.evidence_values import STATUSES, checked_read_at
+from brain.core.catalog.evidence_values import CurrentEvidence as CurrentEvidence
+from brain.core.catalog.evidence_values import RecordedEvidence as RecordedEvidence
+from brain.core.catalog.evidence_values import lacks_a_principal as lacks_a_principal
+from brain.core.catalog.evidence_values import validated_principals as validated_principals
 from brain.core.connector_known import evidence_digest
-from brain.core.utc_times import to_utc
-
-STATUSES = ("known", "unknown", "error")
 
 # Whether an asset ``a`` of the surrounding query has evidence, current or not (the purge asks).
 HAS_EVIDENCE = "EXISTS (SELECT 1 FROM permission_evidence p WHERE p.asset_id = a.id)"
-
-
-@dataclass(frozen=True)
-class RecordedEvidence:
-    """``is_current`` is False when a newer read of the asset's evidence already applies."""
-
-    id: UUID
-    is_current: bool
-
-
-@dataclass(frozen=True)
-class CurrentEvidence:
-    """The status and the age of an asset's current evidence; never its principals."""
-
-    status: str
-    read_at: datetime
-
-
-def _checked_read_at(read_at: datetime) -> datetime:
-    # A new stdlib UTC datetime (`to_utc`): never the caller's tzinfo, whose code could raise or
-    # shift the time after this check, and a `datetime` subclass could fake the comparison.
-    normalised = to_utc(read_at)
-    if normalised is None:
-        raise InvalidInput("read_at must be timezone-aware")
-    if normalised > datetime.now(UTC):
-        raise InvalidInput("read_at must not be in the future")
-    return normalised
 
 
 async def _write(
@@ -201,7 +173,7 @@ async def record(
     stored = validated_principals(principals)
     if status != "known" and stored:
         raise InvalidInput("principals are only stored with status known")
-    read_at = _checked_read_at(read_at)
+    read_at = checked_read_at(read_at)
     return await _write(conn, asset_id, status, stored, read_at, not_before_current=False)
 
 
@@ -252,7 +224,7 @@ async def record_unreadable(
     """
     if type(status) is not str or status not in ("unknown", "error"):
         raise InvalidInput("unreadable evidence is unknown or error")
-    return await _write(conn, asset_id, status, [], _checked_read_at(now), not_before_current=True)
+    return await _write(conn, asset_id, status, [], checked_read_at(now), not_before_current=True)
 
 
 async def forget(conn: psycopg.AsyncConnection[Any], asset_ids: Collection[UUID]) -> None:

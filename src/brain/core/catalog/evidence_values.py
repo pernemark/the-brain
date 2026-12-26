@@ -1,5 +1,5 @@
-"""The principals of permission evidence as strings: which may be stored, and whether one read names
-fewer than another (pure; no I/O).
+"""The values of permission evidence and what a read must be to be stored; and whether one read
+names fewer principals than another (pure; no I/O).
 
 ``brain.core.catalog.evidence`` stores what passes here. Nothing here interprets a principal, and no
 message carries one.
@@ -8,10 +8,32 @@ message carries one.
 from __future__ import annotations
 
 from collections.abc import Collection
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from uuid import UUID
 
 from brain.core.catalog.errors import InvalidInput
 from brain.core.exact_types import is_exactly
 from brain.core.principals import RESERVED_NAMESPACES, InvalidPrincipal, parse_principal
+from brain.core.utc_times import to_utc
+
+STATUSES = ("known", "unknown", "error")
+
+
+@dataclass(frozen=True)
+class RecordedEvidence:
+    """``is_current`` is False when a newer read of the asset's evidence already applies."""
+
+    id: UUID
+    is_current: bool
+
+
+@dataclass(frozen=True)
+class CurrentEvidence:
+    """The status and the age of an asset's current evidence; never its principals."""
+
+    status: str
+    read_at: datetime
 
 
 def validated_principals(principals: Collection[str]) -> list[str]:
@@ -37,6 +59,17 @@ def validated_principals(principals: Collection[str]) -> list[str]:
             raise InvalidInput("a principal is in a reserved namespace")
         checked.append(principal.value)
     return checked
+
+
+def checked_read_at(read_at: datetime) -> datetime:
+    # A new stdlib UTC datetime (`to_utc`): never the caller's tzinfo, whose code could raise or
+    # shift the time after this check, and a `datetime` subclass could fake the comparison.
+    normalised = to_utc(read_at)
+    if normalised is None:
+        raise InvalidInput("read_at must be timezone-aware")
+    if normalised > datetime.now(UTC):
+        raise InvalidInput("read_at must not be in the future")
+    return normalised
 
 
 def lacks_a_principal(read: Collection[str], held: Collection[str]) -> bool:
