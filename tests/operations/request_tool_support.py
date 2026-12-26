@@ -7,7 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
@@ -18,6 +18,7 @@ import pytest
 from brain.core.asgi_call import request
 from brain.core.connector_api import Source
 from brain.operations import app
+from brain.operations.operator_read import OperatorReads
 from brain.operations.request_performer import RequestPerformer
 from brain.operations.test_place import Place
 from tests.console import request_contract as contract
@@ -109,6 +110,7 @@ class Rig:
 
     both: Doors
     time: Time
+    reads: OperatorReads
     performer: RequestPerformer
     place: Place
 
@@ -224,32 +226,25 @@ class Rig:
 
     async def idle(self) -> None:
         """Until the performer rests: there is no request, or an error came before."""
-        seen = 0  # a transaction may take as long as a rest
+        loop = self.performer._loop  # a transaction may take as long as a rest, and has this lock
+        seen = 0
         async with asyncio.timeout(BOUND):
-            while seen < 3:
-                rests = self.time.sleeping(30.0) and self.server.connections.active == 0
+            while seen < 3:  # a transaction that is about to begin has it soon
+                rests = self.time.sleeping(30.0) and not loop._one.locked()
                 seen = seen + 1 if rests else 0
                 await asyncio.sleep(0.005)
 
 
 @asynccontextmanager
-async def requests(
-    bench: Bench,
-    *,
-    performs: bool = True,
-    may_act: Callable[[Any, str], Awaitable[bool]] | None = None,
-    **changes: Any,
-) -> AsyncIterator[Rig]:
+async def requests(bench: Bench, *, performs: bool = True, **changes: Any) -> AsyncIterator[Rig]:
     """The app of ``bench`` with both doors, started. Without ``performs`` what is asked for stays
     in the queue."""
     time = Time()
     made: list[Any] = []
 
-    def performer(reads: Any, steps: Any) -> RequestPerformer:
-        if may_act is not None:
-            reads.may_act = may_act
+    def performer(reads: OperatorReads, steps: Any) -> RequestPerformer:
         found = RequestPerformer(reads, steps, sleep=time.sleep, clock=time.clock)
-        made.append(found)
+        made.extend((reads, found))
         return found
 
     def place() -> Place:
@@ -261,8 +256,8 @@ async def requests(
         patched.setattr(app, "RequestPerformer", performer)
         patched.setattr(app, "Place", place)
         async with doors(bench, performs=performs, **changes) as both:
-            shared, carries = made
-            yield Rig(both, time, carries, shared)
+            shared, reads, carries = made
+            yield Rig(both, time, reads, carries, shared)
 
 
 __all__ = ["REQUESTS", "Bench", "Gate", "Rig", "checked", "put_ended", "requests", "until"]
