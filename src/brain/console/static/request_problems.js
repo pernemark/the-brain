@@ -128,6 +128,9 @@ function unclear(request) {
   if (state !== "waiting") return confirmable;
   const digest = request.source_detail?.settings_digest ?? null;
   if (confirmable && (digest !== request.settings_digest || digest === "")) return true;
+  // The state in which a source was shown goes with the confirmation: none only without a source.
+  const { source_state: shown } = request;
+  if (confirmable && ((source === null) !== (shown === null) || shown === "")) return true;
   return off !== (why === "asker_off") || (confirmable && (source === null
     ? steps.some((step) => entryOf(step)?.source) : source.state === "removed"));
 }

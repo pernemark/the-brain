@@ -28,7 +28,7 @@ from brain.operations.console_actions import Actions, Ask
 from brain.operations.onboard_confirm import confirmed, reviewed
 from brain.operations.operator_access import CONSOLE, MCP
 from tests.operations.console_support import own
-from tests.operations.console_write_support import VALUE, Bench, shown
+from tests.operations.console_write_support import VALUE, Bench, shown, shown_for_a_test
 from tests.operations.unconfirmed_support import (
     Held,
     at_the_load,
@@ -78,7 +78,7 @@ ACTS = {
     "approve": Act(
         "POST", "/approve", lambda source: {**shown(source), "references": ["placed"]}, "placed"
     ),
-    "test": Act("POST", "/test", shown, held=(console_actions, "locked")),
+    "test": Act("POST", "/test", shown_for_a_test, held=(console_actions, "locked")),
     "enable": Act("POST", "/enable", shown),
 }
 EACH = pytest.mark.parametrize("name", ACTS)
@@ -237,6 +237,11 @@ async def test_there_and_back_again_is_what_the_person_saw(bench: Bench, name: s
         await client_edit(bench.conn, source_id, config(source_id, act, url), bench.settings)
     assert await marked(bench.conn, source_id)
     status, body = await do(bench, act, source)
+    if name != "test":  # it approves nothing; the others need the state too (M13-40)
+        assert (status, body["error"]["code"]) == (409, "changed")
+        assert await marked(bench.conn, source_id)
+        source = await bench.detail(source)
+        status, body = await do(bench, act, source)
     assert status == 200, body
     assert not await marked(bench.conn, source_id)
     assert (await state(bench, source_id))[0] == A
@@ -336,7 +341,10 @@ async def test_an_act_that_is_refused_leaves_the_mark(bench: Bench) -> None:
         ),
     )
     for one, method, rest, body, expected in cases:
-        found = await one.refused(method, path + rest, {**digest, **body})
+        sent = {**digest, **body}
+        if rest == "/test":
+            sent.pop("shown_state")
+        found = await one.refused(method, path + rest, sent)
         wanted = (422, "invalid", expected) if isinstance(expected, str) else expected
         assert found == wanted, (rest, body)
     assert await marked(bench.conn, source_id)

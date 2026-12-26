@@ -18,7 +18,7 @@ from brain.operations import request_steps
 from brain.operations.operator_access import MCP_NAME
 from tests.core.operator_request_support import ENABLE, TEST, put, update
 from tests.core.secret_hang_support import Held as HeldThreads
-from tests.operations.console_write_support import shown
+from tests.operations.console_write_support import shown_for_a_test
 from tests.operations.request_tool_support import Bench, Gate, Json, Rig, requests, until
 from tests.operations.support import OPERATOR, operator
 from tests.operations.test_console_unreadable import FORM, spoil
@@ -66,7 +66,7 @@ async def by_a_person(bench: Bench, source: Json) -> None:
 
 async def the_schedule(bench: Bench, source: Json) -> None:
     async with requests(bench, performs=False) as rig:
-        body = bench.edit(source, OLD, schedule="0 * * * *")
+        body = bench.edit_by_a_client(source, OLD, schedule="0 * * * *")
         await rig.both.ok("edit_source", source=source["id"], **body)
 
 
@@ -495,7 +495,7 @@ async def test_a_test_never_takes_the_mark_away(
         assert await marked(bench.conn, source_id)
         assert (opened.threads, bench.connector.sources) == ([], [])
         # The control: the page's own test confirms them, and works.
-        await rig.bench.ok("POST", f"/{source['id']}/test", shown(source))
+        await rig.bench.ok("POST", f"/{source['id']}/test", shown_for_a_test(source))
     assert not await marked(bench.conn, source_id)
     assert len(bench.connector.sources) == 1
 

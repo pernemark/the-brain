@@ -175,7 +175,7 @@ async def test_a_call_that_waits_in_its_route_holds_no_turn_of_the_edge(
         async with await bench.connection() as other, other.transaction():
             await other.execute("SELECT 1 FROM sources WHERE name = 'held' FOR UPDATE")
             config = {"a": "x" * SMALL_BODY_BYTES}
-            arguments = {"source": source["id"], **bench.edit(source, config)}
+            arguments = {"source": source["id"], **bench.edit_by_a_client(source, config)}
             editing = asyncio.create_task(both.call("edit_source", mode=mode, **arguments))
             await until_a_lock(bench.conn)
             waits = asyncio.create_task(

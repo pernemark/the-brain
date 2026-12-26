@@ -2,9 +2,10 @@
 and 5). Pure, no I/O. The contract is ``docs/work/M13-9.md`` decisions 23 and 24.
 
 :func:`parse` gives the values of exactly the keys of the contract, each of the right JSON type, or
-raises ``Refused``. :data:`SHOWN` alone may be left out, by a page that is older than its server,
-and is then false. What a value means (a name, a schedule, a setting) is judged later, by the
-catalog and onboarding. A credential is a ``Secret`` from here on.
+raises ``Refused``. Two may be left out, by a page that is older than its server: :data:`SHOWN` is
+then false, and :data:`SHOWN_STATE` is not there, which a person's request does not get past. What
+a value means (a name, a schedule, a setting) is judged later, by the catalog and onboarding. A
+credential is a ``Secret`` from here on.
 
 :func:`refusal` is the one place where a refusal gets its status, field and text. No text repeats
 a value, an unknown key or a stored name. The texts of ``invalid``, ``name_taken`` and
@@ -95,6 +96,10 @@ _DIGEST: Final = "expected_digest"
 # The page showed this person, for exactly this digest, that nobody has confirmed the settings
 # (``docs/work/M13-31.md`` decision 3).
 SHOWN: Final = "unconfirmed_shown"
+# ``source_state`` as the page showed it to this person, for the requests that approve, and for each
+# one whose answer renews what the page holds (``docs/work/M13-40.md`` decision 3).
+SHOWN_STATE: Final = "shown_state"
+STATED: Final = frozenset({EDIT, CREDENTIAL, APPROVE, ENABLE})
 VALUE: Final = "value"
 _FIELDS: Final = frozenset(
     {"name", "connector_type", "schedule", "reconcile_schedule", _SETTINGS, VALUE, REFERENCES}
@@ -147,12 +152,15 @@ def parse(action: str, raw: bytes) -> dict[str, Any]:
     if _DIGEST in wanted:  # each request that confirms the settings
         found.setdefault(SHOWN, False)
         wanted |= {SHOWN}
+    if action in STATED and SHOWN_STATE in found:
+        wanted |= {SHOWN_STATE}
     if found.keys() != wanted:
         _refuse("The request does not have exactly the keys of this action.")
     if SHOWN in found and type(found[SHOWN]) is not bool:
         _refuse(f"`{SHOWN}` must be true or false")
-    if _DIGEST in found and type(found[_DIGEST]) is not str:
-        _refuse(f"`{_DIGEST}` must be text")
+    for key in (_DIGEST, SHOWN_STATE):
+        if key in found and type(found[key]) is not str:
+            _refuse(f"`{key}` must be text")
     for key in _TEXT_KEYS:
         if key in found and type(found[key]) is not str:
             _refuse(f"`{key}` must be text", key)

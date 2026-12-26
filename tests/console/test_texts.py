@@ -21,6 +21,10 @@ OK, NEUTRAL, BAD = (
 )
 EMPTY = "Nothing is stored yet. Enter the value."
 STORED = "Stored. Enter a value to replace it."
+UNAPPROVED = (
+    "Stored, not approved for these settings. If you do not know for which address it was entered, "
+    "enter it again."
+)
 ALOUD = "A screen reader may read this value aloud."
 
 
@@ -54,10 +58,10 @@ def test_both_hints_describe_every_credential_field(
     row = fake.row("platform-repos")  # its token is stored
     row.settings["private_key_ref"] = "console:private_key"
     operator.edit(row)
-    rest = {"Access token": f"{STORED} {ALOUD}", "Private key": f"{EMPTY} {ALOUD}"}
+    rest = {"Access token": f"{UNAPPROVED} {ALOUD}", "Private key": f"{EMPTY} {ALOUD}"}
     assert _described(page) == rest
     hints = "#main .field:has(.secret) .hint"
-    assert page.texts(hints) == [EMPTY, ALOUD, STORED, ALOUD]
+    assert page.texts(hints) == [EMPTY, ALOUD, UNAPPROVED, ALOUD]
     # An error of the page at the empty field.
     press(operator)
     assert _described(page) == rest | {"Private key": f"Enter a value. {EMPTY} {ALOUD}"}
@@ -68,9 +72,12 @@ def test_both_hints_describe_every_credential_field(
     stub.once("PUT", ".*/token", refusal(422, "invalid", "Not this value.", "value"))
     press(operator)
     assert _described(page) == {
-        "Access token": f"Not this value. {STORED} {ALOUD}",
-        "Private key": f"{STORED} {ALOUD}",
+        "Access token": f"Not this value. {UNAPPROVED} {ALOUD}",
+        "Private key": f"{UNAPPROVED} {ALOUD}",
     }
+    assert page.texts(hints) == [UNAPPROVED, ALOUD, UNAPPROVED, ALOUD]
+    press(operator)  # the second value is taken now, and both are approved
+    page.wait_text("approved.")
     assert page.texts(hints) == [STORED, ALOUD, STORED, ALOUD]
     for dark in (False, True):
         page.media(dark=dark)

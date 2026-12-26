@@ -37,7 +37,7 @@ from tests.operations.console_write_support import (
     VALUE,
     Bench,
     BlockedCall,
-    seen,
+    stated,
     until,
 )
 from tests.operations.onboard_support import Desk
@@ -51,7 +51,7 @@ PEM = "-----BEGIN SYNTHETIC-----\nAAAA\nBBBB\n-----END SYNTHETIC-----\n"
 
 
 def body(source: dict[str, Any], value: Any = VALUE) -> dict[str, Any]:
-    return {"expected_digest": source["settings_digest"], "value": value}
+    return {**stated(source), "value": value}
 
 
 def path(source: dict[str, Any], field: str = "token") -> str:
@@ -129,7 +129,7 @@ async def test_a_new_value_needs_no_new_approval(bench: Bench) -> None:
     source = await bench.add("wiki", A)
     await bench.store(source)
     assert await bench.job_reads(source) is None  # stored, and not approved
-    await bench.approve(source)
+    source = await bench.approve(source)
     assert await bench.job_reads(source) == VALUE
     found = await bench.store(source, "rotated")
     assert found["credential_state"] == "ready"
@@ -151,7 +151,7 @@ async def test_an_old_approval_does_not_come_back(bench: Bench, desk: Desk, back
     now = await bench.detail(source)
     assert (now["settings"], now["credential_state"]) == (A, "unapproved")
     assert await bench.job_reads(source) is None
-    found = await bench.refused("POST", f"/{source['id']}/enable", seen(source))
+    found = await bench.refused("POST", f"/{source['id']}/enable", stated(now))
     assert found == (409, "not_ready", None)
 
 
@@ -171,14 +171,13 @@ async def test_an_old_approval_does_not_come_back_when_the_store_does_not_end_we
 
     source = await bench.ready("wiki", A)
     for fault in (fails, stores_then_fails):
-        await bench.approve(source)
-        edited = await bench.edited(source, B)
+        edited = await bench.edited(await bench.approve(source), B)
         monkeypatch.setattr(source_secrets, "put_in_place", fault)
         response = await bench.send("PUT", path(source), body(edited, "for-b-only"))
         assert response.json()["error"]["code"] == "credential_entry_off"
         monkeypatch.setattr(source_secrets, "put_in_place", real)
-        await bench.edited(edited, A)
-        assert (await bench.detail(source))["credential_state"] == "unapproved"
+        source = await bench.edited(edited, A)
+        assert source["credential_state"] == "unapproved"
         assert await bench.job_reads(source) is None
 
 

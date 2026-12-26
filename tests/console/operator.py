@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from typing import Any
 
 from tests.console.fake import FakeConsole, Row
 from tests.console.page import LIMIT, Page
@@ -105,6 +106,18 @@ class Operator:
 
     def writes(self) -> list[Request]:
         return self.stub.writes()
+
+    def said(self) -> list[Any]:
+        """The body of each write so far. That it has ``shown_state``, or for a test, a switch-off
+        and the like has none, is checked here; its value by the fake, which knows the state."""
+        bodies = []
+        for request in self.stub.writes():
+            body = dict(request.json or {})
+            place = request.line.partition(" api/sources/")[2].partition("/")[2]
+            one = request.line.startswith("PUT ") or place in ("approve", "enable")
+            assert (type(body.pop("shown_state", None)) is str) is one, request.line
+            bodies.append(body)
+        return bodies
 
     def write_lines(self) -> list[str]:
         """The writes so far, with ``{id}`` for a source's id."""

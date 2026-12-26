@@ -79,7 +79,7 @@ async def test_a_queued_sync_is_run_by_the_worker_and_is_queued_once(bench: Benc
     # Off and on: the content is invisible at the first decision after the switch.
     assert (await bench.post(source, "disable"))["source"]["state"] == "off"
     assert await seen(bench) == 0
-    await bench.post(source, "enable")
+    await bench.post(await bench.detail(source), "enable")
     assert await seen(bench) == 1
     await bench.ok("DELETE", f"/{source['id']}")
     assert await seen(bench) == 0
@@ -178,9 +178,9 @@ async def test_a_change_of_the_source_after_the_limit_queues_a_sync(
     }[act]
     [(before,)] = await bench.rows(f"SELECT {column} FROM {table}")
     if act == "edit":
-        await bench.edited(source, ENTERED, schedule="0 4 * * *")
+        await bench.edited(await bench.detail(source), ENTERED, schedule="0 4 * * *")
     else:
-        await bench.approve(source)
+        await bench.approve(await bench.detail(source))
     [(after,)] = await bench.rows(f"SELECT {column} FROM {table}")
     assert after > before
     await stamp(bench, table, column, FAILED_AT + timedelta(minutes=1 if later else -1))

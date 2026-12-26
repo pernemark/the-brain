@@ -55,17 +55,28 @@ def request_name(method: str, path: str) -> str:
 
 
 def seen(source: dict[str, Any]) -> dict[str, Any]:
-    """The body of ``enable`` and ``test``: the settings are those of ``source`` as it was read."""
+    """The body of ``test``: the settings are those of ``source`` as it was read."""
     return {"expected_digest": source["settings_digest"]}
 
 
+def stated(source: dict[str, Any]) -> dict[str, Any]:
+    """The body of ``enable``, and the first keys of an edit, a store and an approval: the source is
+    in the state in which it was read (M13-40)."""
+    return {**seen(source), "shown_state": source["source_state"]}
+
+
 def shown(source: dict[str, Any]) -> dict[str, Any]:
-    """:func:`seen`, by a page that showed that nobody has confirmed these settings (M13-31)."""
+    """:func:`stated`, by a page that showed that nobody has confirmed these settings (M13-31)."""
+    return {**stated(source), "unconfirmed_shown": True}
+
+
+def shown_for_a_test(source: dict[str, Any]) -> dict[str, Any]:
+    """:func:`shown`, for ``test``, which does not have the state."""
     return {**seen(source), "unconfirmed_shown": True}
 
 
 def posted(source: dict[str, Any], action: str) -> dict[str, Any]:
-    return seen(source) if action in ("enable", "test") else {}
+    return {"enable": stated, "test": seen}.get(action, lambda _: {})(source)
 
 
 @dataclass
@@ -165,12 +176,18 @@ class Bench:
     def edit(self, source: dict[str, Any], config: object, **keys: Any) -> dict[str, Any]:
         """The body of an edit of the source as it was read."""
         found = {
-            "expected_digest": source["settings_digest"],
+            **stated(source),
             "schedule": source["schedule"],
             "reconcile_schedule": source["reconcile_schedule"],
             "settings": config,
         }
         return {**found, **keys}
+
+    def edit_by_a_client(self, source: dict[str, Any], config: object, **keys: Any) -> Any:
+        """The same for the tool, which does not have the state (M13-40)."""
+        found = self.edit(source, config, **keys)
+        found.pop("shown_state", None)
+        return found
 
     async def edited(self, source: dict[str, Any], config: object, **keys: Any) -> dict[str, Any]:
         found: dict[str, Any] = (
@@ -181,7 +198,7 @@ class Bench:
     async def store(
         self, source: dict[str, Any], value: str = VALUE, field: str = "token"
     ) -> dict[str, Any]:
-        body = {"expected_digest": source["settings_digest"], "value": value}
+        body = {**stated(source), "value": value}
         found: dict[str, Any] = (
             await self.ok("PUT", f"/{source['id']}/credentials/{field}", body)
         )["source"]
@@ -190,7 +207,7 @@ class Bench:
     async def approve(self, source: dict[str, Any], *names: str) -> dict[str, Any]:
         """Approve ``names``, or everything the settings reference."""
         listed = list(names) or [each["name"] for each in source["references"]]
-        body = {"expected_digest": source["settings_digest"], "references": listed}
+        body = {**stated(source), "references": listed}
         found: dict[str, Any] = (await self.ok("POST", f"/{source['id']}/approve", body))["source"]
         return found
 
@@ -296,5 +313,8 @@ __all__ = [
     "make_bench",
     "posted",
     "seen",
+    "shown",
+    "shown_for_a_test",
+    "stated",
     "until",
 ]

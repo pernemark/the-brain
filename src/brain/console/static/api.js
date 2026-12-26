@@ -19,7 +19,7 @@ const CODES = new Set([
 ]);
 const FIELDS = new Set([
   "name", "connector_type", "schedule", "reconcile_schedule", "settings", "value", "references",
-  "shown_digest", "asked_at",
+  "shown_digest", "shown_state", "asked_at",
 ]);
 export const NOT_OPERATOR = "This token is valid but its identity is not an enabled operator.";
 

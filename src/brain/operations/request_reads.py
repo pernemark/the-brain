@@ -16,14 +16,14 @@ from uuid import UUID
 from brain.core.catalog import secret_bindings, sources
 from brain.core.catalog.sources import Source
 from brain.core.operator_requests import count_waiting, get, list_requests
-from brain.operations.console_answer_calc import Directory
+from brain.operations.console_answer_calc import Directory, state_json
 from brain.operations.console_reads import (
     CredentialDirectory,
     UnreadableSettings,
     note_unreadable,
     read_source,
 )
-from brain.operations.console_settings_policy import source_digest
+from brain.operations.console_settings_policy import source_digest, source_state
 from brain.operations.onboard_source import REMOVED, locked
 from brain.operations.onboard_source import Refused as SourceRefused
 from brain.operations.operator_read import Operator, OperatorReads
@@ -39,8 +39,8 @@ from brain.operations.request_body_policy import CHANGED, NOT_FOUND, Page, Refus
 
 _SOURCES: Final = (
     "SELECT s.id, s.name, s.connector_type, s.enabled, s.removed_at, "
-    "EXISTS (SELECT 1 FROM sync_runs AS r WHERE r.source_id = s.id) FROM sources AS s "
-    "WHERE s.id = ANY (%s)"
+    "EXISTS (SELECT 1 FROM sync_runs AS r WHERE r.source_id = s.id), s.updated_at "
+    "FROM sources AS s WHERE s.id = ANY (%s)"
 )
 _NOTHING: Final = Directory(configured=False, held=None)
 
@@ -133,6 +133,11 @@ class RequestReads:
         try:
             facts = await read_source(conn, source_id, settings_named=self._settings_named)
         except UnreadableSettings:  # the request can still be rejected
-            return Found(request, source, off)
-        binding = await secret_bindings.get(conn, source_id)
-        return Found(request, source, off, facts, binding)
+            facts = None
+        bound = await secret_bindings.get_bound(conn, source_id)
+        if facts is None:
+            approved = secret_bindings.approved_at(bound, None)
+            state = source_state(source_id, source.updated_at, approved)
+            return Found(request, source, off, source_state=state)
+        binding = None if bound is None else bound.binding
+        return Found(request, source, off, facts, binding, state_json(facts.overview))

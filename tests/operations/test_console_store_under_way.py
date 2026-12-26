@@ -31,7 +31,7 @@ from brain.testing import freezing_proxy as proxies
 from brain.testing.freezing_proxy import FreezingProxy, freezing_proxy
 from tests.api.read_support import CountingFactory, pool_settings
 from tests.operations.console_support import ActiveConnections, Before, BlockedListing, own
-from tests.operations.console_write_support import ENTERED, VALUE, Bench, BlockedCall, until
+from tests.operations.console_write_support import ENTERED, VALUE, Bench, BlockedCall, stated, until
 
 pytestmark = pytest.mark.anyio
 A = {**ENTERED, "url": "https://a.invalid"}
@@ -58,8 +58,15 @@ async def by_the_command(bench: Bench, source: dict[str, Any], url: str = B["url
     await onboard.update(bench.conn, source_id, given, bench.settings, [bench.type], person=True)
     digest = config_digest(bench.type, config)
     names = [own(source_id)]
+    now = await onboard.show(bench.conn, source_id, bench.settings)
     await onboard.bind(
-        bench.conn, source_id, names, expected_digest=digest, settings=bench.settings, person=True
+        bench.conn,
+        source_id,
+        names,
+        expected_digest=digest,
+        expected_state=now.source_state,
+        settings=bench.settings,
+        person=True,
     )
 
 
@@ -68,7 +75,7 @@ def credential(source: dict[str, Any]) -> str:
 
 
 def typed(source: dict[str, Any], value: str = FOR_A) -> dict[str, Any]:
-    return {"expected_digest": source["settings_digest"], "value": value}
+    return {**stated(source), "value": value}
 
 
 async def storing(bench: Bench, source: dict[str, Any], value: str = FOR_A) -> int:
@@ -81,7 +88,7 @@ async def edit(bench: Bench, source: dict[str, Any]) -> int:
 
 
 async def approval(bench: Bench, source: dict[str, Any]) -> int:
-    body = {"expected_digest": source["settings_digest"], "references": ["console:token"]}
+    body = {**stated(source), "references": ["console:token"]}
     return (await bench.send("POST", f"/{source['id']}/approve", body)).status_code
 
 
@@ -210,7 +217,7 @@ async def test_a_store_on_a_frozen_path_puts_nothing_in_place(
         assert bench.file(source).read_text() == VALUE
         changed = await bench.detail(source)
         assert await edit(used, changed) == 200
-        assert await storing(used, changed, "synthetic-later") == 200
+        assert await storing(used, await used.detail(changed), "synthetic-later") == 200
         assert bench.file(source).read_text() == "synthetic-later"
 
 
@@ -251,7 +258,7 @@ async def test_edit_and_approval_wait_for_a_store_that_hangs_in_its_rename(
     late = FOR_A if ending == "renamed" else VALUE
     assert bench.file(source).read_text() == late
     assert bench.files() == [bench.file(source).name]
-    assert await approval(app, source) == 200
+    source = await app.approve(await app.detail(source))
     assert await edit(app, source) == 200
     changed = await app.detail(source)
     await app.approve(await app.store(changed, "synthetic-typed-for-b"))
@@ -476,7 +483,7 @@ async def test_after_a_store_that_did_not_end_well_the_source_can_be_changed(
     await idle(app)
     left = [bench.file(source).name] if ending in ("out of time", "cancelled") else []
     assert bench.files() == left  # and no temporary file
-    assert await approval(app, source) == 200
+    source = await app.approve(await app.detail(source))
     assert await edit(app, source) == 200
 
 

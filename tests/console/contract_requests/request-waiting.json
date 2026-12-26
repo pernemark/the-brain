@@ -30,6 +30,7 @@
         {"action": "enable"}
       ],
       "settings_digest": "c53e8b8fb38548e3fd084be06b917de20d41e31f5c284ac509dd23296770bb45",
+      "source_state": "93b822c87d28661304d061bcb4aaf18cfa84e3e8521574d4e3ed51697eec2fc9",
       "confirmable": true,
       "why_not": null,
       "asker_off": false,
@@ -59,6 +60,7 @@
         "last_sync_success_at": null,
         "last_reconcile_success_at": null,
         "settings_digest": "c53e8b8fb38548e3fd084be06b917de20d41e31f5c284ac509dd23296770bb45",
+        "source_state": "93b822c87d28661304d061bcb4aaf18cfa84e3e8521574d4e3ed51697eec2fc9",
         "unconfirmed": true,
         "settings": {
           "base_url": "https://wiki.example.org",

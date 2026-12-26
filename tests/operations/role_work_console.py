@@ -15,7 +15,7 @@ from brain.core.connector_api import Source
 from brain.operations.database_grants_policy import Role
 from tests.core.operator_request_support import put
 from tests.operations.console_support import add, approve
-from tests.operations.console_write_support import ENTERED, Bench, make_bench, shown
+from tests.operations.console_write_support import ENTERED, Bench, make_bench, shown_for_a_test
 from tests.operations.fact_support import ROUTES, Catalog
 from tests.operations.mcp_write_support import doors
 from tests.operations.request_tool_support import requests
@@ -83,7 +83,7 @@ async def unconfirmed(bench: Bench) -> None:
         assert detail["unconfirmed"] is True
         assert str(other) in str(detail["review"]["credentials"])
         if act == "test":
-            await bench.ok("POST", f"/{detail['id']}/test", shown(detail))
+            await bench.ok("POST", f"/{detail['id']}/test", shown_for_a_test(detail))
         else:
             await bench.edited(detail, {**config, "page": "2"}, unconfirmed_shown=True)
         assert (await bench.detail(source))["unconfirmed"] is False

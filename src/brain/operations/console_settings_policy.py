@@ -38,6 +38,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Iterable, Mapping
+from datetime import UTC, datetime
 from typing import Any, Final
 from uuid import UUID
 
@@ -174,6 +175,21 @@ def settings_digest(
         allow_nan=False,
     )
     return hashlib.sha256(canonical.encode("ascii")).hexdigest()
+
+
+def source_state(source_id: UUID, updated_at: datetime, approved_at: datetime | None) -> str:
+    """``source_state`` (``docs/work/M13-40.md`` decision 1), SHA-256 (hex): the state in which a
+    person was shown a source. The digest of the settings is the same again when somebody has
+    changed them and changed them back; this is not, nor when the approval was given or taken away
+    since. ``approved_at`` is that of ``secret_bindings.approved_at``. No secret: a hash, so that
+    nobody reads a meaning into it."""
+    parts = [str(source_id), *(_moment(each) for each in (updated_at, approved_at))]
+    return hashlib.sha256(json.dumps(parts).encode("ascii")).hexdigest()
+
+
+def _moment(value: datetime | None) -> str | None:
+    """All digits that the database has, the same text in every time zone."""
+    return None if value is None else value.astimezone(UTC).isoformat(timespec="microseconds")
 
 
 def source_digest(row: Source) -> str:

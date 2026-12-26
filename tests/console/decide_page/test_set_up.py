@@ -34,7 +34,12 @@ def test_from_the_request_to_the_source_that_is_on(
     assert page.texts(".request-fields label") == [
         f"Credential {place + 1} of {count}" for place in range(count)
     ]
-    body: dict[str, Any] = {"expected_digest": row.digest, "unconfirmed_shown": True}
+    state = row.source_state  # storing changes no state
+    body: dict[str, Any] = {
+        "expected_digest": row.digest,
+        "shown_state": state,
+        "unconfirmed_shown": True,
+    }
     if fields:
         assert person.offered() == {"reject": "on", "confirm": None, "fields": "on", "why": MISSING}
         for place in range(count):
@@ -60,7 +65,10 @@ def test_from_the_request_to_the_source_that_is_on(
     person.confirm()
     person.says("Request 42 is confirmed.")
     assert person.sent() == [
-        ("POST confirm", {"shown_digest": row.digest, "asked_at": asked.asked_at})
+        (
+            "POST confirm",
+            {"shown_digest": row.digest, "shown_state": state, "asked_at": asked.asked_at},
+        )
     ]
     text = person.section("State")
     assert "Confirmed by operator. It is carried out next." in text

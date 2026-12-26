@@ -16,7 +16,7 @@ from mcp.client.streamable_http import streamable_http_client
 
 from mcp import Client
 from tests.mcp.support import LEGACY, MODERN
-from tests.worker.console_process import API, ENTERED, ConsoleProcess, Site, started, until
+from tests.worker.console_process import API, ENTERED, ConsoleProcess, Site, started, stated, until
 from tests.worker.test_console_end import orderly
 from tests.worker.test_console_mcp import ask, site, token
 
@@ -67,7 +67,7 @@ async def test_the_sdks_client_tests_a_source(
         path = f"{API}/{source['id']}"
         assert process.send(*process.storing(source)).status_code == 200
         digest = {"expected_digest": source["settings_digest"]}
-        approved = {**digest, "references": ["console:token"]}
+        approved = {**stated(source), "references": ["console:token"]}
         assert process.send("POST", f"{path}/approve", approved).status_code == 200
         async with (
             httpx2.AsyncClient(headers={"Authorization": f"Bearer {token}"}) as wire,

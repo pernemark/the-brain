@@ -52,7 +52,7 @@ async def test_64_kib_go_in_and_one_byte_more_does_not(bench: Bench, kind: str) 
         full = await both.add("draft", config)
         assert full["settings"] == config
         small = await both.add("small", {"a": 1})
-        arguments = {"source": small["id"], **both.bench.edit(small, more)}
+        arguments = {"source": small["id"], **both.bench.edit_by_a_client(small, more)}
         before = await both.row(small)
         assert await both.refused("edit_source", **arguments) == "too_large"
         assert await both.row(small) == before
@@ -84,7 +84,7 @@ async def test_what_is_too_large_is_refused_before_it_is_written(
             assert await both.refused("check_source", **bench.definition("small", config)) == (
                 "too_large"
             )
-            arguments = {"source": small["id"], **both.bench.edit(small, config)}
+            arguments = {"source": small["id"], **both.bench.edit_by_a_client(small, config)}
             assert await both.refused("edit_source", **arguments) == "too_large"
 
 
@@ -111,7 +111,7 @@ async def test_what_counts_is_what_the_database_writes(bench: Bench) -> None:
         assert len(json.dumps(config)) < 9 * 1024
         assert await both.refused("add_source", **bench.definition("draft", config)) == "too_large"
         small = await both.add("small", {"a": 1})
-        arguments = {"source": small["id"], **both.bench.edit(small, config)}
+        arguments = {"source": small["id"], **both.bench.edit_by_a_client(small, config)}
         assert await both.refused("edit_source", **arguments) == "too_large"
         # And the other way round: what is written with escapes is shorter there.
         text = {"a": "\u00e9" * (MAX_SETTINGS_BYTES // 2 - 20)}

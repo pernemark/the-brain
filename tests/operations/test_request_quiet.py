@@ -15,7 +15,7 @@ from brain.operations import request_steps
 from brain.operations.operator_access import MCP_NAME
 from tests.core.operator_request_support import put
 from tests.mcp.support import Told
-from tests.operations.console_write_support import make_bench
+from tests.operations.console_write_support import make_bench, stated
 from tests.operations.mcp_support import Answered
 from tests.operations.request_tool_support import Rig, requests
 from tests.operations.support import AConn
@@ -49,7 +49,7 @@ async def test_no_canary_leaves(
     bench = await make_bench(db_url, aconn, base)
     settings = {"credential_ref": "console:token", "base_url": shown["setting"]}
     source = await bench.add(shown["name"], settings)
-    credential = {"expected_digest": source["settings_digest"], "value": hidden["credential"]}
+    credential = {**stated(source), "value": hidden["credential"]}
     await bench.ok("PUT", f"/{source['id']}/credentials/token", credential)
     source = await bench.approve(source)
 

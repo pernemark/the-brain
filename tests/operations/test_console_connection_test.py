@@ -88,7 +88,7 @@ async def test_without_an_approval_or_a_directory_the_secret_is_unavailable(benc
     for each in (bench, bench.rebuilt(source_secrets_dir=None)):
         report = (await each.post(source, "test"))["report"]
         assert (report["failed_call"], report["failed_code"]) == ("discover", "secret-unavailable")
-        await bench.approve(source)
+        source = await bench.approve(source)
 
 
 async def test_a_time_out_in_the_sample_is_a_report(

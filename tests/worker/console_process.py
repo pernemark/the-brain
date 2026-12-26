@@ -106,6 +106,15 @@ class Site:
         return self.entered / source_secret_name(UUID(source_id), "token")
 
 
+def stated(source: dict[str, Any]) -> dict[str, Any]:
+    """``source`` in the state in which it was read: what every request that approves, or whose
+    answer leads to an approval, says of it (M13-40)."""
+    return {
+        "expected_digest": source["settings_digest"],
+        "shown_state": source["source_state"],
+    }
+
+
 class ConsoleProcess:
     """One started process. Its requests run in threads, since one may be held."""
 
@@ -234,7 +243,7 @@ class ConsoleProcess:
 
     def storing(self, source: dict[str, Any]) -> tuple[str, str, dict[str, Any]]:
         """The request that stores the credential of ``source``."""
-        body = {"expected_digest": source["settings_digest"], "value": VALUE}
+        body = {**stated(source), "value": VALUE}
         return "PUT", f"{API}/{source['id']}/credentials/token", body
 
     def stop(self, number: int) -> None:
