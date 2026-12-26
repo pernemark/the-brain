@@ -23,7 +23,15 @@ from brain.testing.postgres import temporary_database
 from tests.core.coverage_support import check
 from tests.core.limit_support import ALL, ONLY_H, SourceLimit, batch_size, is_current, pass_note
 from tests.core.retired_support import A1, A2_PUBLIC, B1, B2, LOOSE, NEW, HoldRig, hold_rig
-from tests.core.store_refusal_support import HANDLERS, Refusing, Tries, grant, principals, queued
+from tests.core.store_refusal_support import (
+    HANDLERS,
+    Refusing,
+    Tries,
+    grant,
+    kept_but_place,
+    principals,
+    queued,
+)
 from tests.core.test_reconcile_unconfirmed import kept_part
 
 pytestmark = pytest.mark.anyio
@@ -87,7 +95,7 @@ async def test_what_needs_no_store_is_written_in_the_first_attempt(
 
     for act in (withdrawn, refused) if order == "withdrawn first" else (refused, withdrawn):
         act()
-    before = {item: await kept_part(hold, item) for item in (changed, moved)}
+    before = {item: await kept_but_place(hold, item) for item in (changed, moved)}
     checkpoint, note = await hold.rig.checkpoint(), await pass_note(hold)
     store.everything = True
 
@@ -99,8 +107,9 @@ async def test_what_needs_no_store_is_written_in_the_first_attempt(
     assert await hold.seen_by(A1) == await hold.seen_by(B2) == []
     assert not await hold.exists(NEW)
     for item, kept in before.items():
-        assert await kept_part(hold, item) == kept
+        assert await kept_but_place(hold, item) == kept
         assert await hold.seen_by(item) == ALL
+    assert await hold.stored_in(moved) == await hold.collection_id("A")  # M12-96, amendment 2
     assert await hold.rig.checkpoint() == checkpoint
     assert await pass_note(hold) == note
     assert await queued(hold) == []

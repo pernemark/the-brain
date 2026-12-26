@@ -224,7 +224,8 @@ async def deleted_before(
 
 def changed(snapshot: AssetState | None, now: AssetState | None) -> bool:
     """True if the asset is not as the snapshot held it: created, gone, re-created under another
-    id, deleted or restored, another current revision, or another number of change rows."""
+    id, deleted or restored, another current revision, another number of change rows, or another
+    collection, which can change without a row (``asset_place``)."""
     if snapshot is None or now is None:
         return snapshot is not now  # absent in both: nothing happened
     return (
@@ -232,4 +233,5 @@ def changed(snapshot: AssetState | None, now: AssetState | None) -> bool:
         or snapshot.deleted_at != now.deleted_at
         or snapshot.current_revision_id != now.current_revision_id
         or snapshot.changes != now.changes
+        or snapshot.collection != now.collection
     )

@@ -173,9 +173,11 @@ async def test_an_entry_behind_a_left_out_one_only_hides_the_item(
 async def test_a_move_into_a_retired_collection_behind_the_limit_hides_the_item(
     hold: HoldRig, limit: SourceLimit, left_out: bool
 ) -> None:
-    """Mutation: skip the retired check after the limit."""
+    """And the held ones get ``error`` evidence, no more (M12-96). Mutation: skip the retired check
+    after the limit."""
     await hold.retire("A")
-    stored = await hold.contents([A1, A2_PUBLIC])
+    held = [A1, A2_PUBLIC]
+    stored = await hold.contents(held, ("asset_changes", "asset_revisions", "coverage_items"))
     entries = [change(hold, STORED[0], "k1")]
     if left_out:
         entries.append(change(hold, B2, "k2"))
@@ -187,7 +189,10 @@ async def test_a_move_into_a_retired_collection_behind_the_limit_hides_the_item(
     counts = await limited_sync(hold, batch(*entries))
     assert counts["retired"] == 3
     assert await hold.seen_by(B2) == []
-    assert await hold.contents([A1, A2_PUBLIC]) == stored
+    kept = await hold.contents(held, ("asset_changes", "asset_revisions", "coverage_items"))
+    assert kept == stored
+    for item in held:
+        assert await hold.rig.current_evidence(item) == ("error", [])
 
 
 async def test_an_item_hidden_behind_the_limit_is_visible_after_a_normal_retry(

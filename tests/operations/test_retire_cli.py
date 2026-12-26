@@ -210,6 +210,9 @@ async def test_entry_point(url: str, tmp_path: Path) -> None:
     done = _entry(env, "reinstate", "entry", "c1")
     assert done.returncode == 0
     assert done.stdout.splitlines()[:2] == ["state: live", "changed: true"]
+    # what an operator has to know of items that changed meanwhile (docs/work/M12-96.md decision 4)
+    assert "stay hidden until their next change or a reconcile" in done.stdout
+    assert "reconcile_schedule" in done.stdout
     assert _entry(env, "retire", "entry", "c2").returncode == 3
     assert _entry(env, "retire").returncode == 2
 

@@ -1182,8 +1182,8 @@ met the loss before:
 
 ### A content store that refuses writes
 
-When the store refuses the new content of an item (a full disk, a wrong key, no answer), the item keeps its old revision, path and
-collection, and a new item is not made. Everything else of the run is written: the other items, withdrawn rights and deletions (M12-95).
+When the store refuses the new content of an item (a full disk, a wrong key, no answer), the item keeps its old revision and path, and
+a new item is not made. An item that moved is in its new collection all the same, so retiring that one hides it at once (M12-96). Everything else of the run is written: the other items, withdrawn rights and deletions (M12-95).
 
 - **Who sees such an item:** nobody new, since the old text still stands there. A right that the source has withdrawn goes at once. If
   the source has also named somebody new, the item is hidden from everybody until its content is stored; the same when it goes from
@@ -1198,7 +1198,7 @@ collection, and a new item is not made. Everything else of the run is written: t
   `unconfirmed`. Neither the coverage nor the figures of "Ingestion lag" say anything of an item that waits.
 - **An attempt fetches nothing more after three refusals in a row or ten in all.** One object that is refused for good keeps no other item
   from its content. Three of them, or ten in one attempt, can stop the new content of all items of the source, redactions too, while
-  withdrawn rights and deletions go on: repair the store, or exclude them as below.
+  withdrawn rights and deletions go on: repair the store. Only a source of the type `web` can leave them out (`exclude`).
 - **How long it takes.** A store that does not answer costs an attempt up to three times 45 seconds, and one that answers now and then
   up to ten times. What a sync has read of its batch by then is written after that, and `retire` waits for the open batch as well: up to
   135 seconds, seven and a half minutes at worst.
@@ -2500,10 +2500,14 @@ uv run python -m brain.operations.retire reinstate SOURCE COLLECTION
 - **Retiring** hides every item of the collection from every caller and service identity, on every surface, in the transaction
   that records it. Nothing is deleted, and the operator counts keep the collection's items (marked retired).
 - **Reinstating** shows the items again where their permission evidence is still fresh. After a long retirement nothing shows
-  until a reconcile of the source has refreshed the evidence; the command does not start one. Items that were purged return only
+  until a reconcile of the source has refreshed the evidence. An item that the source changed while the collection was retired stays
+  hidden until its next change or the next reconcile, since the change may have withdrawn a right (M12-96); after a sync that read the
+  source from its beginning, that is the whole collection. **Nothing starts a reconcile but its schedule,** and the command does not
+  either: a source without a `reconcile_schedule` needs one, or those items stay hidden. Items that were purged return only
   when the source is read again; within the retention window nothing is purged.
-- **Syncs** of the source go on, but skip a retired collection: its items are neither fetched, read nor written, and deletions
-  the source reports still apply. A live item the source reports under a retired collection is hidden too.
+- **Syncs** of the source go on, but skip a retired collection: its items are neither fetched nor read, and all that is written
+  of a change is that the item must be read again before anybody sees it. Deletions the source reports still apply. A live item the
+  source reports under a retired collection is hidden too.
 - **Copies.** Index documents of retired items are never served and leave the index when it is refreshed or rebuilt. Stored
   copies are removed only by the purge, once the collection has been retired for the retention window ("Purging deleted content").
 - **A whole source** is not retired: disable it (`sources.enabled`; the onboarding command enables only, the console of M13-6 will do both).

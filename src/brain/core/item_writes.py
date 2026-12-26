@@ -12,6 +12,8 @@
   it lacks a principal that evidence grants, the item is hidden (``evidence.record_known``, M12-28).
 * ``record_withdrawal`` records of a read only what it takes away, for an item whose new content the
   content store did not take (``docs/work/M12-95.md`` decision 3).
+* ``set_collection`` writes the collection of such an item alone, with the coverage row's copy
+  (``docs/work/M12-96.md``, amendment 2).
 * ``record_failure`` is the failure record of M01-9 8a followed by ``error`` evidence, in its own
   savepoint. On a deleted asset only the log row is written.
 * ``record_outcome`` and ``behind_source`` are the coverage side (M02-6): the events of what the
@@ -34,7 +36,15 @@ import psycopg
 
 from brain.core import coverage
 from brain.core import coverage_policy as policy
-from brain.core.catalog import evidence, failures, revisions, snapshot, sources
+from brain.core.catalog import (
+    asset_place,
+    evidence,
+    evidence_withdrawal,
+    failures,
+    revisions,
+    snapshot,
+    sources,
+)
 from brain.core.catalog.revisions import RevisionInput
 from brain.core.content_ledger import ConnectionProvider
 from brain.core.engine_counts import Counts, class_name
@@ -109,6 +119,13 @@ async def collection_of(
     return (await sources.upsert_collection(conn, source_id, external_id)).id
 
 
+async def set_collection(
+    conn: psycopg.AsyncConnection[Any], asset_id: UUID, collection_id: UUID
+) -> None:
+    await asset_place.set_collection(conn, asset_id, collection_id)
+    await coverage.follow(conn, asset_id)
+
+
 async def record_read(
     conn: psycopg.AsyncConnection[Any], asset_id: UUID, read: Read, counts: Counts
 ) -> None:
@@ -128,8 +145,8 @@ async def record_withdrawal(
     conn: psycopg.AsyncConnection[Any], asset_id: UUID, read: Read, counts: Counts
 ) -> None:
     """``record_read`` for an item whose new content was not stored: the read can take access away
-    and gives none (``evidence.record_withdrawal``)."""
-    recorded = await evidence.record_withdrawal(
+    and gives none (``evidence_withdrawal.record_withdrawal``)."""
+    recorded = await evidence_withdrawal.record_withdrawal(
         conn, asset_id, read.status, read.principals, read.read_at, read.now
     )
     if recorded is None:
