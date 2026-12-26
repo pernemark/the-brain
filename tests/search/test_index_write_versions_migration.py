@@ -4,7 +4,9 @@ first index job after it. Real PostgreSQL and OpenSearch, synthetic data."""
 from __future__ import annotations
 
 import shutil
+from datetime import timedelta
 from pathlib import Path
+from uuid import UUID
 
 import psycopg
 import pytest
@@ -32,6 +34,28 @@ OLD_ENTRY = (
     "FROM assets a JOIN revision_extractions l ON l.revision_id = a.current_revision_id"
 )
 
+OLD_EVIDENCE = (
+    "WITH made AS (INSERT INTO permission_evidence (asset_id, status, principals, read_at) "
+    "VALUES (%s, %s, %s, now() - %s) RETURNING asset_id, id) UPDATE assets a "
+    "SET current_evidence_id = made.id FROM made WHERE a.id = made.asset_id "
+    "RETURNING a.current_evidence_id"
+)
+
+
+class OldWorld(World):
+    """Evidence as the release before stored it: ``evidence.record`` writes the column of 0031."""
+
+    async def grant(
+        self,
+        asset: UUID,
+        principals: tuple[str, ...],
+        status: str = "known",
+        age: timedelta = timedelta(seconds=5),
+    ) -> UUID:
+        ((made,),) = await self.rows(OLD_EVIDENCE, asset, status, list(principals), age)
+        assert isinstance(made, UUID)
+        return made
+
 
 async def test_on_a_filled_database(tmp_path: Path) -> None:
     before = tmp_path / "migrations"
@@ -41,8 +65,8 @@ async def test_on_a_filled_database(tmp_path: Path) -> None:
             shutil.copy(path, before)
     with temporary_database(services.database_url(), migrate=False) as url:
         upgrade(before, url)
-        world = World(url)
-        # Not by `sources.upsert`: the code of today runs on the schema of today (0029) only.
+        world = OldWorld(url)
+        # Not by `sources.upsert`: the code of today runs on the schema of today (0029, 0031) only.
         ((source,),) = await world.rows(OLD_SOURCE)
         assets = [await world.add(source, f"a-{n}", lines(f"text {n}")) for n in range(3)]
         await world.execute(OLD_ENTRY)

@@ -216,10 +216,13 @@ async def test_a_snapshot_without_a_whole_manifest_is_not_asked(code: CodeWorld)
         assert await code.find("needle", source, transport=tapped) == EMPTY
         assert [done.path for done in tapped.exchanges] == ["/api/list"]
     # The revision archived for `b` goes, and its manifest row with it; the shard still holds it.
+    # Its evidence goes too, which the newer revision was stored under.
     await code.add(source, 1, b"b", b"newer needle\n", kind="changed")
+    await code.execute("UPDATE asset_revisions SET evidence_id = NULL")
     await code.execute(
-        "DELETE FROM asset_revisions r USING assets a WHERE a.id = r.asset_id "
-        "AND r.id <> a.current_revision_id AND a.source_id = %s",
+        "WITH gone AS (DELETE FROM asset_revisions r USING assets a WHERE a.id = r.asset_id "
+        "AND r.id <> a.current_revision_id AND a.source_id = %s RETURNING r.id) "
+        "DELETE FROM permission_evidence WHERE revision_id IN (SELECT id FROM gone)",
         source,
     )
     assert await code.rows("SELECT path FROM code_index_files") == [("a",)]

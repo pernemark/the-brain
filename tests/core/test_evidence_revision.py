@@ -167,6 +167,30 @@ async def test_a_late_read_names_no_text(rig: Rig, reconciled: bool) -> None:
     assert await readers(rig, TWO) == ("g" if reconciled else "")
 
 
+@pytest.mark.parametrize("reconciled", [False, True])
+async def test_a_narrowing_that_arrives_late_does_not_count_for_the_text(
+    rig: Rig, reconciled: bool
+) -> None:
+    """Decision 6, accepted: its row names no text and the ``unknown`` row beside it does not
+    count. Whoever it took out has nothing until he is let in again; then he gets the old text he
+    could read, unless a reconcile had recorded the narrowing for it."""
+    rig.add("a", ONE, "g", "h")
+    await rig.sync()
+    at = (await rig.evidence_rows("a"))[-1][2]
+    grant(rig, "g")
+    rig.clock.set(at - 60 * SECOND)
+    await rig.reconcile()
+    assert (await said(rig))[1:] == [("known", "g", None), ("unknown", "", "one")]
+    assert await readers(rig, ONE) == ""
+    rig.clock.set(at + 60 * SECOND)
+    if reconciled:
+        await rig.reconcile()
+    await edited(rig, TWO, "g")
+    assert await readers(rig, ONE) == "g"
+    await edited(rig, THREE, "g", "h")
+    assert await readers(rig, ONE) == ("g" if reconciled else "gh")
+
+
 async def test_a_text_that_the_store_refused_is_named_by_no_read(rig: Rig) -> None:
     """3: only who lost the item is written then, for the text that is still the current one."""
     rig.add("a", ONE, "g", "h")

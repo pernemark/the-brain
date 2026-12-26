@@ -207,12 +207,14 @@ def _recorded(order: int, backwards: bool) -> datetime:
     return CAPTURED + (-order if backwards else order) * STEP
 
 
+@pytest.mark.parametrize("wait", [True, False], ids=["later", "of the same time"])
 @pytest.mark.parametrize("status", ["unknown", "error"])
-async def test_a_failed_read_neither_gives_nor_takes(item: Item, status: str) -> None:
-    """3: it is not the last ``known`` one, and names nobody. Mutation: it is counted."""
+async def test_a_failed_read_neither_gives_nor_takes(item: Item, status: str, wait: bool) -> None:
+    """3: it is not the last ``known`` one, and names nobody. It can have the time of that one
+    (``record_unreadable``). Mutations: it is counted, for the last time or for the rows of it."""
     await item.text("read")
     await item.read(A)
-    await item.read(status=status)
+    await item.read(status=status, wait=wait)
     await item.text("never read")
     await item.read(status=status)
     await item.text("new")
