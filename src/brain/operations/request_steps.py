@@ -1,0 +1,157 @@
+"""What the console's process carries out for an operator who asked for it: ``test``, the
+connection test (``docs/work/M13-29.md`` decisions 3 and 4).
+
+It is the page's test, with the digest of the request, and no person acts in it: it never takes the
+mark ``unconfirmed`` away, and ``dry_run`` refuses a row that has it, on the very row that the
+connector is built from. Nothing else here compares the settings.
+
+A step **begins** once it has the place for a test and its own transaction is committed. That locks
+the source and extends the lease of the request, which says no to a process that hung: then nothing
+is done. What stops a step before that leaves it ``not_started``. No connection is held while the
+connector works.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
+from typing import Any, Final
+
+from fastapi import HTTPException
+
+from brain.config import Settings
+from brain.core.catalog.sources import Source
+from brain.core.connector_source import referenced_secrets
+from brain.core.operator_request_steps_policy import (
+    DONE,
+    FAILED,
+    INVALID,
+    NOT_ALLOWED,
+    STOPPED,
+    UNAVAILABLE,
+    UNKNOWN,
+    Report,
+)
+from brain.core.operator_requests import Request, extend
+from brain.core.source_secret_names_policy import field_of
+from brain.operations import onboard_source
+from brain.operations.console_body_policy import CHANGED, ENTRY_OFF
+from brain.operations.console_reads import CredentialDirectory
+from brain.operations.dry_run import dry_run
+from brain.operations.onboard_source import REMOVED
+from brain.operations.operator_read import Operator, OperatorReads
+from brain.operations.read_snapshot import Connection
+from brain.operations.test_place import Busy, GaveWay, Place
+
+PERFORMER: Final = "console"
+TEST_FAILED: Final = "test_failed"
+BUSY: Final = "busy"
+GAVE_WAY: Final = "gave_way"
+_REFUSALS: Final = frozenset({CHANGED, REMOVED, INVALID})
+
+
+class NotBegun(Exception):
+    """The step did nothing, and the request ends with ``code``."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """How a step that began ended."""
+
+    outcome: str
+    code: str | None = None
+    report: Report | None = None
+
+
+Begun = Callable[[], None]
+"""Called when the step begins."""
+Do = Callable[[Operator, Request, Mapping[str, Any], Begun], Awaitable[Outcome]]
+
+
+class RequestSteps:
+    """Built once per app. Holds no request."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        reads: OperatorReads,
+        directory: CredentialDirectory,
+        place: Place,
+    ) -> None:
+        # A function, not the settings: no `repr` of what this object holds shows a path.
+        self._settings: Callable[[], Settings] = lambda: settings
+        self._reads = reads
+        self._directory = directory
+        self._place = place
+        self.actions: Mapping[str, Do] = {"test": self._test}
+
+    def __repr__(self) -> str:
+        return "<RequestSteps>"
+
+    async def _test(
+        self, operator: Operator, request: Request, step: Mapping[str, Any], begun: Begun
+    ) -> Outcome:
+        async def work() -> Outcome:
+            return await self._tested(operator, request, step, begun)
+
+        try:
+            outcome: Outcome = await self._place.for_request(work)
+        except Busy:
+            raise NotBegun(BUSY) from None
+        except GaveWay:
+            return Outcome(FAILED, GAVE_WAY)
+        return outcome
+
+    async def _tested(
+        self, operator: Operator, request: Request, step: Mapping[str, Any], begun: Begun
+    ) -> Outcome:
+        source = await self._still_ours(operator, request)
+        if isinstance(source, Outcome):
+            return source
+        begun()
+        entered = any(field_of(name, source.id) for name in referenced_secrets(source.config))
+        listed = self._directory.configured and entered
+        if listed and not (await self._directory.read([source.id])).readable:
+            return Outcome(FAILED, ENTRY_OFF)
+        try:
+            report = await dry_run(
+                self._reads.connections,
+                self._settings(),
+                source.id,
+                sample=step["sample"],
+                timeout_seconds=step["timeout_seconds"],
+                expected_digest=request.settings_digest or "",  # never none: that compares nothing
+                threads=self._place.threads,
+            )
+        except onboard_source.Refused as refused:
+            return Outcome(FAILED, refused.code if refused.code in _REFUSALS else INVALID)
+        if report.passed:
+            return Outcome(DONE, None, report.as_dict())
+        return Outcome(FAILED, TEST_FAILED, report.as_dict())
+
+    async def _still_ours(self, operator: Operator, request: Request) -> Source | Outcome:
+        """The source of the request, which is there, with the request's lease extended after the
+        lock of its row; the outcome when the database gave no answer. :class:`NotBegun` when
+        nothing may be done."""
+        source_id = request.source_id
+        assert source_id is not None  # the loop has looked: a test is about a source
+
+        async def action(conn: Connection) -> Source | None:
+            row = await onboard_source.locked(conn, source_id)
+            return row if await extend(conn, request.number, PERFORMER) else None
+
+        try:
+            found = await self._reads.write(operator, action, self._reads.budget())
+        except HTTPException as error:
+            if error.status_code == 403:
+                raise NotBegun(NOT_ALLOWED) from None
+            return Outcome(UNKNOWN, UNAVAILABLE)  # nobody knows whether it was committed
+        if isinstance(found, onboard_source.Refused):
+            raise NotBegun(found.code if found.code in _REFUSALS else INVALID)
+        if found is None:
+            raise NotBegun(STOPPED)
+        return found

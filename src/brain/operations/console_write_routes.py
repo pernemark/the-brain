@@ -40,6 +40,7 @@ from brain.operations.console_sync import ConsoleSync
 from brain.operations.console_writes import ConsoleWrites
 from brain.operations.onboard_source import NOT_FOUND, Refused
 from brain.operations.read_snapshot import Connection
+from brain.operations.test_place import Place
 
 _POSTED: Final = frozenset(
     {rules.APPROVE, rules.UNAPPROVE, rules.TEST, rules.ENABLE, rules.DISABLE, rules.SYNC}
@@ -110,7 +111,7 @@ async def _nothing(conn: Connection) -> None:
 class ConsoleWriteRoutes:
     """What the routes need; built once per app. Holds no caller and no part of a request."""
 
-    def __init__(self, settings: Settings, console: ConsoleReads) -> None:
+    def __init__(self, settings: Settings, console: ConsoleReads, place: Place) -> None:
         # One directory object for reads and writes: at most one thread in the directory.
         parts = (settings, console.reads, console.connector_types, console.clock, console.directory)
         credentials = ConsoleCredentials(*parts)
@@ -123,7 +124,7 @@ class ConsoleWriteRoutes:
             rules.CREDENTIAL: credentials.credential,
             rules.APPROVE: writes.approve,
             rules.UNAPPROVE: checks.unapprove,
-            rules.TEST: ConsoleTest(*parts).test,
+            rules.TEST: ConsoleTest(*parts, place).test,
             rules.ENABLE: writes.enable,
             rules.DISABLE: writes.disable,
             rules.SYNC: ConsoleSync(*parts).sync,

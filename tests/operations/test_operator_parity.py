@@ -42,6 +42,8 @@ from brain.operations.operator_tools_policy import (
     served_routes,
     served_tools,
 )
+from brain.operations.request_routes import RequestRoutes, path_of
+from brain.operations.test_place import Place
 from brain.testing.fake_identity import FakeAuthenticator
 from tests.operations import parity_support
 from tests.operations.parity_support import actions, commands, problems, routes, runnable
@@ -58,15 +60,17 @@ def operator_app() -> FastAPI:
     )
 
 
-def operations() -> frozenset[str]:
-    """The keys of the console's own table of actions."""
-
+def console() -> ConsoleReads:
     def never() -> Any:
         raise AssertionError("nothing is read")
 
     reads = OperatorReads(Settings(), None, never)
-    console = ConsoleReads(Settings(), reads, ["web"], lambda: datetime.now(UTC))
-    return frozenset(ConsoleWriteRoutes(Settings(), console).operations)
+    return ConsoleReads(Settings(), reads, ["web"], lambda: datetime.now(UTC))
+
+
+def operations() -> frozenset[str]:
+    """The keys of the console's own table of actions."""
+    return frozenset(ConsoleWriteRoutes(Settings(), console(), Place()).operations)
 
 
 def of_operator(app: FastAPI, keys: frozenset[str]) -> set[str]:
@@ -160,7 +164,9 @@ SERVED = {
     *("list_sources", "get_source", "get_metrics", "list_gaps", "list_collections"),
     *("get_collection", "get_operator", "check_database_roles", "list_stalls"),
     *("check_source", *WRITING),
+    *("test_source", "list_requests", "get_request", "withdraw_request"),
 }
+ON_REQUESTS = ("test_source", "withdraw_request")
 
 
 def test_the_tools_of_this_kind_have_no_line_to_come(found: frozenset[str]) -> None:
@@ -185,10 +191,14 @@ def test_what_is_served_now() -> None:
         "operator app: GET /api/database-roles",
         "operator app: GET /api/stalls",
         "operator app: POST /api/sources",
+        "operator app: GET /api/requests",
+        "operator app: GET /api/requests/{number:operator_rest}",
+        "operator app: POST /api/requests",
+        "operator app: POST /api/requests/{number:operator_rest}/withdraw",
         *(ACTION + name for name in ("add", "check", "edit", "unapprove", "disable", "sync")),
     }
-    assert {name for name in served_tools() if KINDS[name] != READ} == set(WRITING)
-    assert {KINDS[name] for name in WRITING} == {DIRECT}
+    assert {name for name in served_tools() if KINDS[name] != READ} == {*WRITING, *ON_REQUESTS}
+    assert {KINDS[name] for name in (*WRITING, *ON_REQUESTS)} == {DIRECT}
     assert set(KINDS.values()) == {READ, DIRECT, PERSON}
 
 
@@ -229,9 +239,10 @@ def test_the_facts_are_served_and_their_changes_are_not_yet(found: frozenset[str
 
 
 ASKED_FOR = {ACTION + name for name in ("test", "approve", "enable", "credential", "remove")}
-STORES_REQUESTS: frozenset[str] = frozenset()
-"""The lines of the routes that store a request, which such a tool does call. M13-29 adds the first,
-``POST /api/requests``, and the tools of the kind ``person`` get their uses there."""
+ASK = ROUTE + "POST /api/requests"
+STORES_REQUESTS = frozenset({ASK})
+"""The lines of the routes that store a request, which such a tool does call. The tools of the kind
+``person`` get their uses there."""
 
 
 def without_planned(*items: str) -> dict[str, Line]:
@@ -253,7 +264,7 @@ def test_a_tool_that_stores_a_request_does_not_open_the_route_it_asks_for(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     now = served_routes()
-    later = without_planned("M13-18", "M13-25", "M13-29")
+    later = without_planned("M13-18", "M13-25")
     monkeypatch.setattr(table, "_ROUTES", later)
     monkeypatch.setattr(table, "LINES", later)
     assert {"test_source", "set_up_source", "remove_source", "edit_source"} <= served_tools()
@@ -270,6 +281,30 @@ def test_every_tool_with_a_person_says_that_it_asks() -> None:
         if name.startswith((ROUTE, ACTION)) and name not in STORES_REQUESTS:
             for use in line.uses:
                 assert use.by_request or KINDS[use.tool] != PERSON, (name, use.tool)
+
+
+def test_each_action_on_a_request_has_a_route_and_a_line_of_its_own(found: frozenset[str]) -> None:
+    """The console's actions stand behind catch-all routes; these do not, so a new one is red until
+    it has a line, and no tool is for it until that line says so (``operator_door``)."""
+    keys = RequestRoutes(console(), lambda: None).operations
+    of_them = {f"{ROUTE}POST {path_of(name)}" for name in keys}
+    catch_all = ROUTE + "POST /api/requests/{number:operator_rest}"
+    assert {name for name in found if name.startswith(ASK)} == of_them | {catch_all}
+    assert set(keys) == {"ask", "withdraw"}
+    assert LINES[catch_all].no_action
+    app = operator_app()
+
+    @app.post(path_of("wipe"))
+    async def wipe() -> None: ...
+
+    more = found | of_operator(app, operations())
+    assert differ(more) == [f"{ROUTE}POST {path_of('wipe')}: not in the table"]
+
+
+def test_what_a_person_does_to_a_request_is_no_tool() -> None:
+    """``docs/work/M13-29.md`` criterion 9: nobody confirms or rejects over MCP."""
+    assert not [name for name in served_tools() | served_routes() if "confirm" in name]
+    assert not [name for name in served_tools() | served_routes() if "reject" in name]
 
 
 def test_the_table_is_read_only() -> None:

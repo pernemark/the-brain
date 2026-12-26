@@ -11,21 +11,20 @@
 - A person who tests settings that nobody has confirmed confirms them: the mark goes in a
   transaction of its own, for the digest that the person sent, before the dry run loads the row
   and builds a connector (``docs/work/M13-28.md`` decision 1).
-- One test at a time in the process; another one meanwhile is the fixed 503 at once.
+- One test at a time in the process (``test_place``); another one of a person meanwhile is the
+  fixed 503 at once. One that a client asked for gives way, and is over before this one begins.
 - The request waits :data:`wait_seconds` in all. A test that has not ended by then is cancelled
   and keeps the place until it has ended.
 """
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Callable, Collection
 from datetime import datetime
 from typing import Any
 
 from brain.config import Settings
 from brain.core.catalog.source_overview import REMOVED as IS_REMOVED
-from brain.core.secret_ahead import SecretThreads
 from brain.operations import operator_access
 from brain.operations.console_actions import OK, Actions, Answer, Ask, Done
 from brain.operations.console_answer_calc import SourceFacts, shown_time
@@ -37,6 +36,7 @@ from brain.operations.dry_run import dry_run
 from brain.operations.onboard_source import REMOVED, Refused
 from brain.operations.operator_read import OperatorReads
 from brain.operations.read_snapshot import Connection
+from brain.operations.test_place import Place, PlaceTaken
 
 # Counted from the start of the request; the page waits 150. Read at call time, so a test can
 # shorten it.
@@ -51,28 +51,26 @@ class ConsoleTest(Actions):
         connector_types: Collection[str],
         clock: Callable[[], datetime],
         directory: CredentialDirectory,
+        place: Place,
     ) -> None:
         super().__init__(settings, reads, connector_types, clock, directory)
-        self._threads = SecretThreads()  # one pair for every test of the app
-        self._running: asyncio.Task[dict[str, Any]] | None = None
+        self._place = place
 
     async def test(self, ask: Ask) -> Answer:
         _, facts = await self.facts(ask)
         if facts.overview.state == IS_REMOVED:
             raise Refused(REMOVED, REMOVED)
-        if self._running is not None:
-            raise operator_access.unavailable("TestRunning")
-        task = self._running = asyncio.create_task(self._report(ask, facts))
-        task.add_done_callback(self._ended)
-        left = wait_seconds - (asyncio.get_running_loop().time() - ask.started)
         try:
-            await asyncio.wait({task}, timeout=max(0.0, left))
-        finally:
-            if not task.done():
-                task.cancel()
-        if not task.done() or task.cancelled():
-            raise operator_access.unavailable("TimeoutError")
-        return OK, {"now": shown_time(self.clock()), "report": task.result()}
+            report = await self._place.for_person(
+                lambda: self._report(ask, facts), ask.started + wait_seconds
+            )
+        except PlaceTaken:
+            failed = "TestRunning"
+        except TimeoutError:
+            failed = "TimeoutError"
+        else:
+            return OK, {"now": shown_time(self.clock()), "report": report}
+        raise operator_access.unavailable(failed)
 
     async def _report(self, ask: Ask, facts: SourceFacts) -> dict[str, Any]:
         listed = self.directory.configured and entered(facts)
@@ -85,15 +83,10 @@ class ConsoleTest(Actions):
             self.settings(),
             ask.id,
             expected_digest=ask.body["expected_digest"],
-            threads=self._threads,
+            threads=self._place.threads,
         )
         return report.as_dict()
 
     async def _confirm(self, conn: Connection, ask: Ask) -> Done:
         await self.confirmed(conn, await self.unchanged(conn, ask), ask)
         return Done(True, self.clock())
-
-    def _ended(self, task: asyncio.Task[dict[str, Any]]) -> None:
-        self._running = None
-        if not task.cancelled():
-            task.exception()  # seen: the event loop does not log it, with a connector's text

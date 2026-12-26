@@ -10,11 +10,13 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
+import pytest
 from starlette.types import Receive, Scope, Send
 
 from brain.core.asgi_call import OPERATOR_DOOR
 from brain.core.identity import CallerAuthenticator
 from brain.operations.operator_access import MCP_NAME
+from brain.operations.request_performer import RequestPerformer
 from brain.testing.fake_identity import FakeAuthenticator
 from tests.mcp.support import MODERN, Headers, Told, message, protocol_headers, told
 from tests.operations.console_support import Console, build_console
@@ -107,16 +109,24 @@ class _Recorder:
 
 @asynccontextmanager
 async def serving(
-    url: str, *, mcp_authenticator: CallerAuthenticator | None = None, **changes: Any
+    url: str,
+    *,
+    mcp_authenticator: CallerAuthenticator | None = None,
+    performs: bool = False,
+    **changes: Any,
 ) -> AsyncIterator[Server]:
-    """The app, started."""
+    """The app, started. The part that carries requests out (M13-29) only when it ``performs``: it
+    takes a connection by itself, which a test that counts them would see."""
     fake = FakeAuthenticator()
     changes.setdefault("operator_identities", IDENTITIES)
     console = build_console(url, mcp_authenticator=mcp_authenticator or fake, **changes)
     server = Server(console, fake)
     console.app.add_middleware(_Recorder, asked=server.asked)
-    async with console.app.router.lifespan_context(console.app):
-        yield server
+    with pytest.MonkeyPatch.context() as patched:
+        if not performs:
+            patched.setattr(RequestPerformer, "start", lambda _: None)
+        async with console.app.router.lifespan_context(console.app):
+            yield server
 
 
 async def identities(conn: AConn) -> None:

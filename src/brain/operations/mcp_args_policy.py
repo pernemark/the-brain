@@ -21,6 +21,12 @@ from typing import Any, Final
 from brain.operations import console_body_policy as actions
 from brain.operations import fact_query_policy as routes
 from brain.operations.mcp_answer_calc import Refused, families, invalid, sources_page
+from brain.operations.mcp_request_texts import (
+    GET_REQUEST,
+    LIST_REQUESTS,
+    TEST_SOURCE,
+    WITHDRAW_REQUEST,
+)
 from brain.operations.mcp_texts import (
     CHECK_DATABASE_ROLES,
     GET_COLLECTION,
@@ -41,6 +47,8 @@ from brain.operations.mcp_write_texts import (
     SYNC_SOURCE,
     UNAPPROVE_SOURCE,
 )
+from brain.operations.request_body_policy import DIGEST, REQUESTS, STEPS
+from brain.operations.request_body_policy import SOURCE as ASKED_SOURCE
 
 UNKNOWN_TOOL: Final = "unknown_tool"
 DEFAULT_LIMIT: Final = 100
@@ -61,6 +69,7 @@ _FACTS: Final[Mapping[str, str]] = {
     GET_OPERATOR: routes.OPERATOR,
     CHECK_DATABASE_ROLES: routes.DATABASE_ROLES,
     LIST_STALLS: routes.STALLS,
+    LIST_REQUESTS: REQUESTS,
 }
 """The tools whose arguments are the query of a route, by the same names (``docs/work/M13-20.md``
 decision 2)."""
@@ -78,7 +87,8 @@ class AppCall:
     """``path`` is ASCII and holds nothing that would need decoding. ``shown`` makes the tool's
     text of the route's body when that is a 200. ``query`` is checked text, which is encoded where
     the request is made (``brain.core.asgi_call``), and ``body`` JSON. ``source`` is the id of the
-    one source that the call names, in the form that the API gives out, for its record."""
+    one source that the call names, in the form that the API gives out, and ``number`` that of a
+    request, both for its record."""
 
     path: str
     shown: Callable[[str], str]
@@ -86,6 +96,7 @@ class AppCall:
     method: str = "GET"
     body: bytes = b""
     source: str = ""
+    number: int | None = None
 
     def __repr__(self) -> str:
         return "<AppCall>"
@@ -170,6 +181,26 @@ def _write(name: str, given: Mapping[str, Any]) -> AppCall:
     return AppCall(f"{path}/{_ON_ONE[name]}", _whole, method="POST", body=b"{}", source=source)
 
 
+def _test(given: Mapping[str, Any]) -> AppCall:
+    """The ask for a connection test. What was left out has its default from the route."""
+    source = _source(given)
+    step = {"action": "test"} | {
+        key: given[key] for key in ("sample", "timeout_seconds") if key in given
+    }
+    values = {ASKED_SOURCE: source, DIGEST: given[DIGEST], STEPS: [step]}
+    body = json.dumps(values).encode("ascii")
+    return AppCall(REQUESTS, _whole, method="POST", body=body, source=source)
+
+
+def _request(name: str, given: Mapping[str, Any]) -> AppCall:
+    """The request about one that was asked for."""
+    number: int = given["number"]
+    path = f"{REQUESTS}/{number}"
+    if name == GET_REQUEST:
+        return AppCall(path, _whole, number=number)
+    return AppCall(f"{path}/withdraw", _whole, method="POST", body=b"{}", number=number)
+
+
 def app_call(name: str, arguments: Mapping[str, Any] | None) -> AppCall:
     """The request for the call ``name(arguments)``. :class:`Refused` when nothing may be asked."""
     if name not in SCHEMAS:
@@ -189,6 +220,10 @@ def app_call(name: str, arguments: Mapping[str, Any] | None) -> AppCall:
         return AppCall(_FACTS[name], _whole, query)
     if name == EDIT_SOURCE or name in _NEW or name in _ON_ONE:
         return _write(name, given)
+    if name == TEST_SOURCE:
+        return _test(given)
+    if name in (GET_REQUEST, WITHDRAW_REQUEST):
+        return _request(name, given)
     if name == GET_METRICS:
         names = given.get("names")
         return AppCall("/metrics", _whole if names is None else lambda body: families(body, names))

@@ -36,7 +36,12 @@ from brain.operations.operator_read import STOPS, Operator
 from brain.operations.operator_tools_policy import DIRECT, KINDS, served_tools
 
 ID = "00000000-0000-4000-8000-00000000000a"
-WRITES = [name for name, kind in KINDS.items() if kind == DIRECT and name in served_tools()]
+ON_REQUESTS = ("test_source", "withdraw_request")  # tests/operations/test_mcp_request_calc.py
+WRITES = [
+    name
+    for name, kind in KINDS.items()
+    if kind == DIRECT and name in served_tools() and name not in ON_REQUESTS
+]
 
 
 # --- the limits -----------------------------------------------------------------------------------
@@ -474,7 +479,8 @@ def test_each_tool_that_writes_says_its_kind_and_to_look_before_a_repeat() -> No
         assert limited is (name != "disable_source")
     assert "It changes nothing." in texts["check_source"]
     assert "does not see whether the connector accepts the settings" in texts["check_source"]
-    assert "only the connection test" in texts["check_source"]
+    assert "only a connection test shows that" in texts["check_source"]
+    assert "`test_source` once a person has confirmed the settings" in texts["check_source"]
     assert "a person has confirmed, only a person changes" in texts["edit_source"]
     for said in ("`unconfirmed`", "`review`", "no person has confirmed", "from where", "who will"):
         assert said in texts["get_source"]
