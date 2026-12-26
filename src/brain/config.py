@@ -7,6 +7,7 @@ secret, and no secret value is ever stored on :class:`Settings`.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 from pathlib import Path
@@ -284,11 +285,11 @@ def read_secret(name: str, settings: Settings | None = None) -> SecretStr:
     _validate_secret_name(name)
     secrets_dir = (settings or Settings()).secrets_dir
     path = secrets_dir / name
-    try:
+    raw = None
+    with contextlib.suppress(OSError, UnicodeDecodeError):
         raw = path.read_bytes().decode("utf-8")
-    except (OSError, UnicodeDecodeError):
-        # `from None`: decode errors would otherwise carry the offending bytes.
-        raise MissingSecret(f"secret file missing or unreadable: {path}") from None
+    if raw is None:  # after the block: the error has the file's bytes, and would be the context
+        raise MissingSecret(f"secret file missing or unreadable: {path}")
     value = raw.removesuffix("\n")
     if not value:
         raise MissingSecret(f"secret file is empty: {path}")

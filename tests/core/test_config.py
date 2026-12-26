@@ -101,8 +101,23 @@ def test_directory_empty_and_non_utf8_secrets_are_missing(tmp_path: Path) -> Non
         with pytest.raises(MissingSecret) as info:
             read_secret(name, settings)
         assert SENTINEL not in str(info.value)
-        assert info.value.__cause__ is None
-        assert info.value.__context__ is None or info.value.__suppress_context__
+
+
+def test_an_unreadable_secret_leaves_nothing_of_the_file_in_the_error(tmp_path: Path) -> None:
+    """Also not as the context, which ``from None`` hides from a traceback and nothing else."""
+    (tmp_path / "binary").write_bytes(SENTINEL.encode() + b"\xff\xfe")
+    for name in ("binary", "absent"):
+        with pytest.raises(MissingSecret) as info:
+            read_secret(name, Settings(secrets_dir=tmp_path))
+        chain: list[BaseException] = []
+        left: list[BaseException | None] = [info.value]
+        while left:
+            error = left.pop()
+            if error is not None:
+                chain.append(error)
+                left += [error.__cause__, error.__context__]
+        assert SENTINEL not in repr(chain)
+        assert chain == [info.value]
 
 
 @pytest.mark.parametrize(
