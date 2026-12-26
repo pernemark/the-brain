@@ -1120,6 +1120,8 @@ met the loss before:
   Two answers of the source take the item away, though its old text was still served, as in every other fetch: with other bytes under
   the same revision the item is hidden and its coverage says `failed` until its revision changes; and when the source says that the
   item is gone, it is deleted.
+- **Many lost items that the source does not give, and a limit on its requests:** each reconcile asks for all of them again, as for
+  `denied` items, and may then never succeed (`error_class` `RateLimited`). What it has read is written all the same.
 - **While the store takes no writes** (a full disk, say) nothing heals, but permissions and deletions still go through: the run fetches
   one such item, keeps it and the others as above, and logs one warning, `the content store refused a write`, with their number. When
   the store takes writes again, the next reconcile heals them; the one that was tried may take one more, with an `extract` job between.
@@ -2364,8 +2366,9 @@ uv run python -m brain.core.content_check [--json]
   41 3 * * 0 cd /srv/the-brain && BRAIN_UID=1000 docker compose run --rm --no-deps -T request-runner python -m brain.core.content_check
   ```
 
-  It uses the service `request-runner` for its database user: with "Database roles" the check needs that of `brain_purge`, since the
-  worker may delete no row, and the check would end with 1 at the first one that has to go.
+  The line uses the service `request-runner` for its database user. Compose as it comes has one user for all, the owner of the tables.
+  With "Database roles" the check needs a member of `brain_purge` (`brain_purge_user`), the only one of the six roles that may delete
+  rows of `content_objects`; as the worker's user it ends with 1 as soon as a row has to go.
 
   Every exit but 0 needs a look: cron mails what was printed, not the code, so watch for a line `refused:` or `content_check:`. Take the
   line out while a database or a bucket is being restored.

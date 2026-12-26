@@ -2,8 +2,8 @@
 have lost their content. Real PostgreSQL, synthetic data.
 
 Mutations, each red: one half of the rule left out; a stall with any reason taken; a stall older
-than the last ``put`` taken, or one of the same time not; the item's state, its revision's or its
-source not asked.
+than the last ``put`` taken, or one of the same time not; one of another revision taken; the item's
+state, its revision's or its source not asked.
 """
 
 from __future__ import annotations
@@ -64,6 +64,21 @@ async def test_the_lost_items_of_a_source(aconn: AConn, source_id: UUID) -> None
     for reason in OTHERS:
         await item(aconn, source_id, here, reason)
     assert await lost_content.of_source(aconn, source_id) == set(lost.values())
+
+
+async def test_a_stall_of_an_older_revision_is_no_loss(aconn: AConn, source_id: UUID) -> None:
+    older, newer = f"older {uuid4()}", f"newer {uuid4()}"
+    for content in (older, newer):
+        await kept(aconn, content)
+    asset = await item(aconn, source_id, older, "blob_missing")
+    await aconn.execute(
+        "WITH made AS (INSERT INTO asset_revisions "
+        "(asset_id, source_revision, content_hash, crawl_status) "
+        "VALUES (%s, 'r2', %s, 'fetched') RETURNING id) "
+        "UPDATE assets SET current_revision_id = made.id FROM made WHERE assets.id = %s",
+        (asset, sha(newer), asset),
+    )
+    assert await lost_content.of_source(aconn, source_id) == set()
 
 
 async def test_a_stall_counts_until_the_content_is_put_again(aconn: AConn, source_id: UUID) -> None:

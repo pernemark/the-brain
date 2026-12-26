@@ -281,8 +281,9 @@ async def test_a_rate_limit_leaves_the_item_untouched(
     before = await hold.contents([B1])
     limit = SourceLimit(hold)
     limit.reset((method, B1))
-    await limited_reconcile(hold, "r1")
+    counts = await limited_reconcile(hold, "r1")
     assert limit.late == []
+    assert counts.get("content_lost", 0) == (method == "permissions")  # after the fetch
     assert await hold.contents([B1]) == before
     assert await hold.seen_by(B1) == ALL
 
