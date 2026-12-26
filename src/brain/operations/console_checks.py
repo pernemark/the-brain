@@ -18,6 +18,7 @@ from typing import Any
 
 from brain.core.catalog import sources
 from brain.core.connector_source import referenced_secrets
+from brain.core.operator_request_stop import Ended
 from brain.operations import credential_uses, draft_bounds, onboard, onboard_stop
 from brain.operations.console_actions import OK, Actions, Answer, Ask, Done, wanted_by
 from brain.operations.console_answer_calc import shown_time
@@ -27,6 +28,7 @@ from brain.operations.draft_name_policy import check_new_name
 from brain.operations.onboard import Shown
 from brain.operations.onboard_definition import check_shape
 from brain.operations.onboard_source import Refused
+from brain.operations.operator_access import unavailable
 from brain.operations.read_snapshot import Connection
 
 
@@ -96,12 +98,19 @@ class ConsoleCheck(Actions):
     async def unapprove(self, ask: Ask) -> Answer:
         """Take the approval of the source's credentials away; no error when there is none. It only
         takes away, so neither a digest nor a credential that is being stored holds it back, and it
-        commits first: an answer that cannot be read undoes nothing, as for ``disable``."""
+        commits first: an answer that cannot be read undoes nothing, as for ``disable``. It ends the
+        requests that would approve again, and says so when it could not."""
+        ended: list[Ended] = []
 
         async def action(conn: Connection) -> Done:
-            ask.audited = await onboard_stop.unbind(conn, ask.id)
+            found = await onboard_stop.unbind(conn, ask.id, ask.budget.left)
+            ask.audited = found.changed
+            ended.append(found.requests)
             return Done(ask.audited, self.clock())
 
         await self.write(ask, action)
+        ended[0].record()
+        if ended[0].error is not None:
+            raise unavailable(ended[0].error)
         ask.budget = self.reads.budget()
         return await self.detail(*await self.facts(ask))

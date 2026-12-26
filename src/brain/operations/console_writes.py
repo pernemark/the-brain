@@ -30,6 +30,7 @@ from brain.core.catalog.source_overview import REMOVED as IS_REMOVED
 from brain.core.catalog.source_overview import SourceState, states
 from brain.core.catalog.sources import Source
 from brain.core.connector_source import referenced_secrets
+from brain.core.operator_request_stop import Ended
 from brain.core.secret_binding_policy import binding_state, config_digest, effective_names
 from brain.core.source_secret_names_policy import field_of
 from brain.operations import draft_bounds, onboard, onboard_stop
@@ -51,6 +52,7 @@ from brain.operations.console_settings_policy import stored_name, stored_setting
 from brain.operations.draft_name_policy import check_new_name
 from brain.operations.onboard_definition import Definition, check_shape
 from brain.operations.onboard_source import NOT_FOUND, NOT_READY, REMOVED, Refused, locked
+from brain.operations.operator_access import unavailable
 from brain.operations.operator_read import OperatorReads
 from brain.operations.read_snapshot import Connection
 
@@ -220,16 +222,23 @@ class ConsoleWrites(Actions):
 
     async def disable(self, ask: Ask) -> Answer:
         """Switch the source off. A client is told so and no more: what it could make the console
-        work out for the whole answer, again and again, would hold back a person's own stop."""
+        work out for the whole answer, again and again, would hold back a person's own stop. It ends
+        the requests that would switch it on, and says so when it could not."""
         stopped: list[SourceState] = []
+        ended: list[Ended] = []
 
         async def action(conn: Connection) -> Done:
-            ask.audited = await onboard_stop.disable(conn, ask.id)
+            found = await onboard_stop.disable(conn, ask.id, ask.budget.left)
+            ask.audited = found.changed
+            ended.append(found.requests)
             if not ask.person:
                 stopped.extend(await states(conn, source_id=ask.id))
             return Done(ask.audited, self.clock())
 
         done = await self.write(ask, action)
+        ended[0].record()
+        if ended[0].error is not None:
+            raise unavailable(ended[0].error)
         if not ask.person:
             return OK, stopped_answer(done.now, stopped[0])
         ask.budget = self.reads.budget()

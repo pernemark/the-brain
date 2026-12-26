@@ -55,6 +55,8 @@ _NO_SECRET: Final = (
 )
 _NO_ANSWER: Final = "After `unavailable`, or a call without an answer, nobody knows whether it was"
 _LOOK_FIRST: Final = f"{_NO_ANSWER} done: look with `get_source` before you repeat it."
+_ENDS: Final = "This also ends every request in the queue or under way that would"
+_CALL_AGAIN: Final = f"{_NO_ANSWER} done, or those requests ended: call this again."
 _WHOLE: Final = "Answers the source as `get_source` does, with its new `settings_digest`."
 _LIMIT: Final = "At most 10 calls a minute that write, for all clients together."
 _NOT_THERE: Final = "`not_found` (no such source), `removed`"
@@ -123,9 +125,9 @@ database writes them)."""
 _DISABLE_SOURCE: Final = f"""\
 Switch a source off, whoever has confirmed it: nobody finds its content any more, and it is not \
 read. {_AT_ONCE} Nothing is deleted. Only a person switches it on again, in the operator console. \
-A source that is off stays off, and that is no error.
+A source that is off stays off, and that is no error. {_ENDS} switch it on.
 
-{_LOOK_FIRST} None of the limits of the other tools holds it back.
+{_CALL_AGAIN} None of the limits of the other tools holds it back.
 
 Answers `now` and `source` with `id`, `name` and `state` alone, also for a source whose settings \
 cannot be read: `get_source` has the rest.
@@ -147,9 +149,10 @@ no error. The worker runs it: `get_source` shows it among the runs.
 _UNAPPROVE_SOURCE: Final = f"""\
 Take away the approval of a source's credentials: from the next job on its connector gets none of \
 them. {_AT_ONCE} The stored values stay. Only a person approves again, in the operator console. It \
-does not make the settings changeable. A source without an approval stays so, and that is no error.
+does not make the settings changeable. A source without an approval stays so, and that is no \
+error. {_ENDS} approve its credentials.
 
-{_LOOK_FIRST}
+{_CALL_AGAIN}
 
 {_WHOLE} {_LIMIT}
 

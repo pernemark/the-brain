@@ -422,7 +422,7 @@ async def test_the_functions_take_an_id_and_join_the_callers_transaction(desk: D
             await onboard.update(conn, source_id, changed, settings, types, person=True)
         ).plan.state == "outdated"
         assert (await onboard.show(conn, source_id, settings)).row.enabled
-        assert await onboard_stop.unbind(conn, source_id)
+        assert (await onboard_stop.unbind(conn, source_id)).changed
         with pytest.raises(Refused) as bad:
             await onboard.update(
                 conn,

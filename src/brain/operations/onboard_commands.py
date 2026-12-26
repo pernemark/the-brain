@@ -13,6 +13,7 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
+from uuid import UUID
 
 from brain.config import Settings
 from brain.core.catalog import sources
@@ -23,7 +24,7 @@ from brain.core.source_secret_names_policy import field_of
 from brain.operations import dry_run as dry
 from brain.operations import onboard, onboard_confirm, onboard_definition, onboard_stop
 from brain.operations.onboard_calc import CURRENT, Reference
-from brain.operations.onboard_source import NOT_FOUND, Refused
+from brain.operations.onboard_source import NOT_FOUND, Conn, Refused
 
 Fields = dict[str, Any]
 
@@ -53,10 +54,12 @@ class Context:
 
 @dataclass(frozen=True, repr=False)
 class Result:
-    """The fields to print. ``passed`` is false for a dry run with a failure."""
+    """The fields to print. ``passed`` is false for a dry run with a failure. ``requests_ended`` is
+    false when the requests that would undo what the fields say, and is committed, go on."""
 
     fields: Fields
     passed: bool = field(default=True)
+    requests_ended: bool = field(default=True)
 
     def __repr__(self) -> str:
         return "<Result>"
@@ -153,9 +156,24 @@ async def bind(
     return Result({"name": name, "bound": sorted(names), "count": count})
 
 
+def _stopped(fields: Fields, stopped: onboard_stop.Stopped) -> Result:
+    """After the commit."""
+    stopped.requests.record()
+    return Result(fields, requests_ended=stopped.requests.error is None)
+
+
+async def _id_of(conn: Conn, name: str) -> UUID:
+    """The name gives the id and nothing else: what stops a source reads no settings."""
+    source_id = await sources.id_by_name(conn, name)
+    if source_id is None:
+        raise Refused(NOT_FOUND, "unknown source")
+    return source_id
+
+
 async def unbind(context: Context, name: str) -> Result:
     async with context.connect() as conn:
-        return Result({"name": name, "existed": await onboard_stop.unbind(conn, name)})
+        stopped = await onboard_stop.unbind(conn, await _id_of(conn, name))
+    return _stopped({"name": name, "existed": stopped.changed}, stopped)
 
 
 async def dry_run(
@@ -190,12 +208,9 @@ async def enable(context: Context, name: str, digest: str | None) -> Result:
 
 
 async def disable(context: Context, name: str) -> Result:
-    """The emergency stop (``docs/work/M13-35.md``): the name gives the id and nothing else, so
-    nothing here reads the settings. ``changed``: the source was on."""
+    """The emergency stop (``docs/work/M13-35.md``). ``changed``: the source was on."""
     async with context.connect() as conn:
-        source_id = await sources.id_by_name(conn, name)
-        if source_id is None:
-            raise Refused(NOT_FOUND, "unknown source")
-        changed = await onboard_stop.disable(conn, source_id)
-    fields = {"source_id": str(source_id), "name": name, "enabled": False, "changed": changed}
-    return Result(fields)
+        source_id = await _id_of(conn, name)
+        stopped = await onboard_stop.disable(conn, source_id)
+    named = {"source_id": str(source_id), "name": name}
+    return _stopped({**named, "enabled": False, "changed": stopped.changed}, stopped)
