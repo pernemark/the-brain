@@ -141,15 +141,20 @@ def stored_settings(settings: Mapping[str, Any], source_id: UUID) -> dict[str, A
 
 
 def references(
-    names: Iterable[str], source_id: UUID, stored: frozenset[str]
+    names: Iterable[str], source_id: UUID, stored: Mapping[str, str]
 ) -> list[dict[str, Any]]:
     """The distinct shown forms of the referenced ``names``, sorted. ``stored`` (the source's
-    stored fields) is asked for the source's own names only; for every other name it is null."""
-    found: dict[str, bool | None] = {}
+    stored fields, each with the time that is shown) is asked for the source's own names only; for
+    every other name both keys are null."""
+    found: dict[str, tuple[bool | None, str | None]] = {}
     for name in names:
         field = field_of(name, source_id)
-        found[shown_name(name, source_id)] = None if field is None else field in stored
-    return [{"name": name, "stored": found[name]} for name in sorted(found)]
+        known = (None, None) if field is None else (field in stored, stored.get(field))
+        found[shown_name(name, source_id)] = known
+    return [
+        {"name": name, "stored": found[name][0], "stored_at": found[name][1]}
+        for name in sorted(found)
+    ]
 
 
 def settings_digest(
@@ -177,13 +182,21 @@ def settings_digest(
     return hashlib.sha256(canonical.encode("ascii")).hexdigest()
 
 
-def source_state(source_id: UUID, updated_at: datetime, approved_at: datetime | None) -> str:
-    """``source_state`` (``docs/work/M13-40.md`` decision 1), SHA-256 (hex): the state in which a
-    person was shown a source. The digest of the settings is the same again when somebody has
-    changed them and changed them back; this is not, nor when the approval was given or taken away
-    since. ``approved_at`` is that of ``secret_bindings.approved_at``. No secret: a hash, so that
-    nobody reads a meaning into it."""
-    parts = [str(source_id), *(_moment(each) for each in (updated_at, approved_at))]
+def source_state(
+    source_id: UUID,
+    updated_at: datetime,
+    approved_at: datetime | None,
+    stored: Mapping[str, int] | None,
+) -> str:
+    """``source_state`` (``docs/work/M13-40.md`` decision 1, ``docs/work/M13-41.md`` decision 1),
+    SHA-256 (hex): the state in which a person was shown a source. The digest of the settings is the
+    same again when somebody has changed them and changed them back; this is not, nor when the
+    approval was given or taken away since, or a credential was stored. ``approved_at`` is that of
+    ``secret_bindings.approved_at``. ``stored`` has the time of the file, in nanoseconds, of every
+    field that is stored, whether the settings name it or not; None when nobody could look, which is
+    another state than nothing stored. No secret: a hash, so that nobody reads a meaning into it."""
+    files = None if stored is None else sorted(stored.items())
+    parts = [str(source_id), *(_moment(each) for each in (updated_at, approved_at)), files]
     return hashlib.sha256(json.dumps(parts).encode("ascii")).hexdigest()
 
 

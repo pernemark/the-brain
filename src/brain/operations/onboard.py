@@ -43,6 +43,7 @@ from brain.core.catalog import secret_bindings, sources
 from brain.core.catalog.sources import Source, SourceState
 from brain.core.secret_binding_policy import Binding
 from brain.operations import onboard_calc
+from brain.operations.console_answer_calc import Directory
 from brain.operations.credential_name_policy import credential_refusal
 from brain.operations.onboard_calc import CURRENT, Plan, Reference
 from brain.operations.onboard_checks import validate
@@ -61,7 +62,7 @@ from brain.operations.onboard_source import (
     locked,
     snapshot,
 )
-from brain.operations.source_state import compared, state_of
+from brain.operations.source_state import Look, compared, state_of
 
 logger = logging.getLogger("brain.operations.onboard")
 
@@ -86,13 +87,15 @@ class Checked:
 @dataclass(frozen=True, repr=False)
 class Shown:
     """A source row and its plan, read in one transaction. ``look``: what a person has to look at
-    (:func:`show`, while nobody has confirmed the settings); ``source_state``: from :func:`show`."""
+    (:func:`show`, while nobody has confirmed the settings); ``source_state``, and ``stored``, what
+    is stored for the source: from :func:`show`."""
 
     row: Source
     plan: Plan
     warnings: tuple[str, ...] = field(default=())
     look: Mapping[str, Any] | None = None
     source_state: str | None = None
+    stored: Directory | None = None
 
     def __repr__(self) -> str:
         return f"<Shown {self.row.id}>"
@@ -213,13 +216,15 @@ async def update(
     return shown
 
 
-async def show(conn: Conn, ref: Ref, settings: Settings) -> Shown:
-    """The source, a removed one too, and its plan, from one snapshot of its own."""
+async def show(conn: Conn, ref: Ref, settings: Settings, look: Look) -> Shown:
+    """The source, a removed one too, and its plan, from one snapshot of its own; and what is stored
+    for it."""
     async with snapshot(conn, ref) as loaded:
-        look = await to_look_at(conn, loaded.row)
-        state = await state_of(conn, loaded.row)
+        shows = await to_look_at(conn, loaded.row)
+        stored = await look(loaded.row.id)
+        state = await state_of(conn, loaded.row, stored)
     plan = _plan(loaded.row, loaded.binding, settings)
-    return Shown(loaded.row, plan, look=look, source_state=state)
+    return Shown(loaded.row, plan, look=shows, source_state=state, stored=stored)
 
 
 async def bind(
@@ -229,13 +234,15 @@ async def bind(
     *,
     expected_digest: str,
     expected_state: str | None,
+    look: Look,
     settings: Settings,
     person: bool,
 ) -> int:
     """Bind exactly ``names`` for the configuration with the digest the operator reviewed; the
     number of names. Refused here for a platform secret, with its own text; the catalog refuses it
     too, and everything else (``secret_bindings.bind``). ``expected_state`` is ``source_state`` as
-    the operator was shown it (``source_state.compared``)."""
+    the operator was shown it, compared with what ``look`` lists under the lock
+    (``source_state.compared``)."""
     row = live(await find(conn, ref))
     named = settings.embeddings_credential_ref
     for name in names:
@@ -244,7 +251,7 @@ async def bind(
             raise Refused(INVALID, text, source_id=row.id)
     with catalog_refusals(row.id):
         async with conn.transaction():  # what was shown is compared under the row lock
-            await compared(conn, row, names, expected_state, person=person)
+            await compared(conn, row, names, expected_state, look, person=person)
             bound = await secret_bindings.bind(
                 conn, row.id, names, expected_config_digest=expected_digest, settings_named=named
             )

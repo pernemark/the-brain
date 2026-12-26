@@ -187,6 +187,8 @@ export function decisionPart(number, view, { read, leave }) {
      *  when it fills the view anew whatever it says, `own` when it does so for a difference in
      *  what is stored alone. */
     awaited: () => after ?? {},
+    /** Whether only this view has changed the source of `next` since it was shown. */
+    left: credentials.left,
     /** `next` is about to be drawn: nothing can be used until `take`. Gives `mine` of the
      *  credentials for its settings. */
     prepare(next) {

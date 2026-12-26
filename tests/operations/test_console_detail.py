@@ -45,7 +45,9 @@ async def test_the_whole_answer(db_url: str, aconn: AConn, tmp_path: Path) -> No
     cursor = await aconn.execute(
         "SELECT updated_at, bound_at FROM sources JOIN source_secret_bindings ON source_id = id"
     )
-    [times] = await cursor.fetchall()
+    [(updated, bound)] = await cursor.fetchall()
+    file = 1_780_300_800 * 10**9 + 123_456_789
+    os.utime(changes["source_secrets_dir"] / own(source_id), ns=(file, file))
     shown = {
         "kind": "backfill",
         "status": "succeeded",
@@ -73,9 +75,15 @@ async def test_the_whole_answer(db_url: str, aconn: AConn, tmp_path: Path) -> No
             "last_reconcile_success_at": None,
             "settings": {**config, "token_ref": "console:token"},
             "settings_digest": settings_digest("web", config, "0 * * * *", None),
-            "source_state": source_state(source_id, *times),
+            "source_state": source_state(source_id, updated, bound, {"token": file}),
             "unconfirmed": False,
-            "references": [{"name": "console:token", "stored": True}],
+            "references": [
+                {
+                    "name": "console:token",
+                    "stored": True,
+                    "stored_at": "2026-06-01T08:00:00.123456Z",
+                }
+            ],
             "review": {
                 "addresses": [
                     {
@@ -132,10 +140,10 @@ async def test_no_stored_name_other_id_or_pasted_value_is_shown(db_url: str, aco
         "note": "console:free text",
     }
     assert source["references"] == [
-        {"name": "a_file", "stored": None},
-        {"name": "console:(not usable)", "stored": None},
-        {"name": "console:key", "stored": False},
-        {"name": "console:token", "stored": False},
+        {"name": "a_file", "stored": None, "stored_at": None},
+        {"name": "console:(not usable)", "stored": None, "stored_at": None},
+        {"name": "console:key", "stored": False, "stored_at": None},
+        {"name": "console:token", "stored": False, "stored_at": None},
     ]
     assert source["credential_state"] == "missing"
     assert other.hex not in response.text

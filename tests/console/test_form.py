@@ -20,6 +20,7 @@ CHANGED = (
     "settings to see what is saved and approved. A stored credential may have been entered for "
     "other settings: when you are not sure, enter it again."
 )
+CHECK = "POST api/sources/check"
 CREATE = "POST api/sources"
 UPDATE = f"PUT {ONE}"
 APPROVE = f"POST {ONE}/approve"
@@ -84,7 +85,9 @@ def test_a_new_source_with_one_credential(
     assert page.js("location.hash") == f"#/sources/{row.id}/edit"
     assert page.text("#band h1") == "Edit new-one"
     assert page.js("[...document.querySelectorAll('input')].slice(0, 2).every(e => e.readOnly)")
-    assert "Stored. Enter a value to replace it." in page.visible_text()
+    assert (
+        "Stored on 22 December 2026, 14:38 UTC. Enter a value to replace it." in page.visible_text()
+    )
     assert operator.main_button() == "Test connection"
     press(operator)
     page.wait_text("Test passed: 12 collections found")
@@ -163,8 +166,8 @@ def test_editing_only_what_changed(
     page.fill("Settings", json.dumps({**row.settings, "organisations": []}))
     page.fill("Sync schedule", "")
     press(operator)
-    assert operator.write_lines() == [UPDATE, APPROVE]
-    assert bodies(operator)[0]["schedule"] is None
+    assert operator.write_lines() == [CHECK, UPDATE, APPROVE]
+    assert bodies(operator)[1]["schedule"] is None
     assert row.settings["organisations"] == []
     stub.forget()
     # Changed and changed back: nothing to send.
@@ -415,6 +418,7 @@ def test_an_approval_that_answers_another_digest(
 ) -> None:
     row = fake.row("eng-wiki")
     operator.edit(row)
+    page.fill("Access token", "s3cret")
     other = fake.row("platform-repos").detail()
     stub.once(
         "POST",

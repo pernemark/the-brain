@@ -11,7 +11,7 @@ import pytest
 from tests.console.decide_page.decider import CLEARED, WAITS, Decider, steps, two
 from tests.console.decide_page.test_answers import LOST, WORDS, after_all
 from tests.console.decide_page.test_offer import ready
-from tests.console.decide_page.test_screen import ALL, CHANGED_CONFIRM, GONE, OFF, ONE
+from tests.console.decide_page.test_screen import ALL, CHANGED_CONFIRM, GONE, OFF, ONE, show_now
 from tests.console.fake import Row
 from tests.console.fake_requests import RequestConsole
 from tests.console.page import Page
@@ -323,6 +323,8 @@ def test_the_session_ends_at_the_reading_after_an_act(
                 sign_in_again(person, over=False)
         sign_in_again(person)
         person.says(afterwards)
+        if case == "stored, no answer":  # it may be anybody's value
+            show_now(person)
         assert page.text(NOTICE) == "", case
         person.pass_()
         assert person.offered() == (GONE if case == "confirmed" else ALL), case

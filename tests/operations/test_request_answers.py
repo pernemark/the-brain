@@ -35,8 +35,6 @@ UNKNOWN: dict[str, tuple[list[Json], list[str]]] = {
     "a number for one": ([{"action": 7}], ["7"]),
     "a good one before it": ([TEST, {**TEST, "depth": 9}, PAINT], ["test", "test", "paint"]),
 }
-NOT_STORED_AT = "credentials[0].stored_at does not fit stored"
-"""The one thing that the contract asks for and this version does not give: M13-18 does."""
 
 
 async def a_row(bench: Bench, state: str, steps: list[Json], **columns: Any) -> int:
@@ -124,13 +122,14 @@ async def test_what_a_person_reads_before_confirming(bench: Bench) -> None:
             **{"name": "mounted", "field": None, "stored": None, "stored_at": None},
             **{"settings_since": "unknown", "asked": False},
         }
-        # Stored and approved: the check misses the time, which M13-18 gives, and nothing else.
         source = await bench.approve(await bench.store(source))
-        found = await rig.get(number, NOT_STORED_AT)
+        found = await rig.get(number)
         assert found["credentials"][0]["stored"] is True
+        (told,) = [each for each in source["references"] if each["name"] == "console:token"]
+        assert found["credentials"][0]["stored_at"] == told["stored_at"] is not None
         assert [each["settings_since"] for each in found["credentials"]] == ["same", "same"]
         await bench.edited(source, {**ENTERED, "embed_token_ref": "mounted", "page": "2"})
-        found = await rig.get(number, NOT_STORED_AT)
+        found = await rig.get(number)
         assert [each["settings_since"] for each in found["credentials"]] == ["changed", "changed"]
         assert (found["confirmable"], found["why_not"]) == (False, "changed")
 

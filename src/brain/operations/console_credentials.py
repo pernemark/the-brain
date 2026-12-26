@@ -9,7 +9,9 @@ operator, locks the source's row, compares the digest and tests that the setting
    would fit again and the next job would send B's credential to A.
 2. The directory is listed, bounded and with no connection held. When that does not work, nothing
    is stored.
-3. Under the row lock again: the facts of the answer, the file, the commit.
+3. Under the row lock again: the facts of the answer, the file, the commit. The state that was
+   shown is compared both times, with what is stored listed under the lock
+   (``docs/work/M13-41.md`` decision 3). The answer has the time of the file that was written.
 
 **No file is written after the lock is gone.** Nothing can stop a thread in a file operation, and
 one that ends late could put a file back after a removal. So step 3 runs in a task that this object
@@ -36,6 +38,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Callable, Collection
+from dataclasses import replace
 from datetime import datetime
 from typing import Final
 from uuid import UUID
@@ -55,8 +58,9 @@ from brain.operations.console_reads import CredentialDirectory
 from brain.operations.onboard_source import INVALID, Refused
 from brain.operations.operator_read import Budget, OperatorReads
 from brain.operations.read_snapshot import Connection
+from brain.operations.source_state import UNREADABLE as UNREADABLE
+from brain.operations.source_state import looked_at
 
-UNREADABLE: Final = "The directory of the entered credentials cannot be used now. Try again later."
 NOT_KNOWN: Final = "The credential may not have been stored. Store it again."
 UNREFERENCED: Final = "The settings name no such credential."
 # The transaction waits for a file operation, however long that takes.
@@ -104,7 +108,7 @@ class ConsoleCredentials(Actions):
         if not (await self.directory.read([ask.id])).readable:
             raise Refused(ENTRY_OFF, UNREADABLE)
         done = await self._store(ask, value)
-        return await self.detail(done.now, done.facts)
+        return self.told(done)
 
     async def _named(self, conn: Connection, ask: Ask) -> tuple[Source, str]:
         """The locked row, whose settings are those the operator saw and name the field; and the
@@ -178,11 +182,15 @@ class ConsoleCredentials(Actions):
         row, field = await self._named(conn, ask)
         if await self._approved_for_others(conn, row):
             raise Refused(CHANGED, CHANGED)
-        done = await self.done(conn, row.id)
+        done = await self.done(conn, ask)
+        directory = await self.listed(ask)
+        looked_at(directory, row.id)
         await conn.execute(_KEEP_OPEN)
         refused = None
         try:
-            await self._put(conn, await self.directory.write(row.id, field, value, begun))
+            written = await self.directory.write(row.id, field, value, begun)
+            stored = directory.with_stored(row.id, field, await self._put(conn, written))
+            done = replace(done, directory=stored)
         except InvalidInput as error:  # fixed text about the value
             refused = Refused(INVALID, str(error), field=VALUE)
         except Exception:
@@ -191,14 +199,16 @@ class ConsoleCredentials(Actions):
             raise refused
         return done
 
-    async def _put(self, conn: Connection, written: Written) -> None:
-        """Put the file in place while ``conn`` still holds the lock, or remove it and raise."""
+    async def _put(self, conn: Connection, written: Written) -> int:
+        """Put the file in place while ``conn`` still holds the lock, and give its time; or remove
+        it and raise."""
         try:
             for _ in range(ANSWERS):
                 still = _fresh()  # before it is sent: nobody knows when the server answered
                 await conn.execute(_STILL_LOCKED)
-                if await self.directory.put_in_place(written, still):
-                    return
+                time_of_it = await self.directory.put_in_place(written, still)
+                if time_of_it is not None:
+                    return time_of_it
             raise AnswersTooOld("each answer was too old when the file could be renamed")
         except Exception:
             await self.directory.drop(written)

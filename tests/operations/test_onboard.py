@@ -5,6 +5,7 @@ Synthetic names and configurations only."""
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -15,6 +16,7 @@ from brain.core import secret_binding_policy
 from brain.core.catalog import secret_bindings
 from brain.core.source_secret_names_policy import source_secret_name
 from brain.operations import onboard, onboard_calc, onboard_checks, onboard_stop
+from brain.operations.console_reads import CredentialDirectory
 from brain.operations.onboard_definition import Definition
 from brain.operations.onboard_source import INVALID, NAME_TAKEN, NOT_READY, Refused
 from tests.operations.onboard_support import EMBED, Desk, bound
@@ -214,7 +216,11 @@ async def test_an_update_of_a_disabled_source_leaves_it_disabled(desk: Desk) -> 
     assert not (await desk.source()).enabled
 
 
-async def test_a_source_may_reference_its_own_entered_credential(desk: Desk) -> None:
+async def test_a_source_may_reference_its_own_entered_credential(
+    desk: Desk, tmp_path: Path
+) -> None:
+    (tmp_path / "entered").mkdir()
+    desk.setting("source_secrets_dir", str(tmp_path / "entered"))
     added = await desk.ok("add", desk.file("wiki"))
     own = source_secret_name((await desk.source()).id, "token")
     config = {"credential_ref": own}
@@ -328,7 +334,9 @@ async def test_show_and_bind(desk: Desk) -> None:
         assert await desk.refused(*argv) == "unknown source"
 
 
-async def test_bind_refuses(desk: Desk) -> None:
+async def test_bind_refuses(desk: Desk, tmp_path: Path) -> None:
+    (tmp_path / "entered").mkdir()
+    desk.setting("source_secrets_dir", str(tmp_path / "entered"))
     digest = (await desk.ok("add", desk.file("wiki", TWO)))["digest"]
     await desk.ok("bind", "wiki", "--digest", digest, "--secret", "site_key")
 
@@ -411,6 +419,7 @@ async def test_the_functions_take_an_id_and_join_the_callers_transaction(desk: D
                 ["wiki_token"],
                 expected_digest=digest,
                 expected_state=None,
+                look=CredentialDirectory(settings).look,
                 settings=settings,
                 person=True,
             )
@@ -421,7 +430,8 @@ async def test_the_functions_take_an_id_and_join_the_callers_transaction(desk: D
         assert (
             await onboard.update(conn, source_id, changed, settings, types, person=True)
         ).plan.state == "outdated"
-        assert (await onboard.show(conn, source_id, settings)).row.enabled
+        look = CredentialDirectory(settings).look
+        assert (await onboard.show(conn, source_id, settings, look)).row.enabled
         assert (await onboard_stop.unbind(conn, source_id)).changed
         with pytest.raises(Refused) as bad:
             await onboard.update(

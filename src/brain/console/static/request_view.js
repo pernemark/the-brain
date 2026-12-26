@@ -111,7 +111,9 @@ export function openRequest(shell, number) {
     }
     if (all) { fill(reading_); return; }
     // After "Store" also when nothing differs: whose value is stored is said anew.
-    if (own && shownBesides(next) === shownBesides(shown)) { fill(reading_, "", true); return; }
+    // The state that its own values have left is that of the screen, too.
+    const before = decide.left(next) ? { ...shown, source_state: next.source_state } : shown;
+    if (own && shownBesides(next) === shownBesides(before)) { fill(reading_, "", true); return; }
     newest = order;
     if (!outdated && shownOf(next) !== shownOf(shown)) {
       outdated = true;

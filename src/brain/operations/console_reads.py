@@ -15,6 +15,7 @@ dead mount can block an operation for ever, so:
   removal of files always runs after an earlier store has ended;
 - a request waits at most :data:`directory_timeout_seconds` in all for a listing or a removal of
   files, then goes on without the result. One that gave up while waiting leaves nothing behind.
+  Under a row lock it is :data:`locked_timeout_seconds` (``docs/work/M13-41.md`` decision 3).
   A store has no bound here: its caller, which holds a row lock, waits until the thread has ended.
   It takes two threads, one after the other, and other work can come in between
   (``docs/work/M12-62.md`` decision 1);
@@ -45,6 +46,7 @@ THREAD_NAME = "operator-credential-directory"
 
 # Read at call time, so a test can shorten it.
 directory_timeout_seconds: float = 5.0
+locked_timeout_seconds: float = 1.0
 
 _log = logging.getLogger("brain.operations.console")
 
@@ -104,11 +106,20 @@ class CredentialDirectory:
     async def read(self, source_ids: Sequence[UUID]) -> Directory:
         """What the directory holds for ``source_ids``, from one listing. Never raises for a
         directory that is unset, unusable or too slow; the last two are logged by class name."""
+        return await self._listed(source_ids, directory_timeout_seconds)
+
+    async def look(self, source_id: UUID) -> Directory:
+        """The same for a source whose row the caller holds locked: no store of it can be under way,
+        so this is what is stored until that transaction ends. A volume that hangs holds the row for
+        a second at the most, and then nobody can tell what is stored."""
+        return await self._listed([source_id], locked_timeout_seconds)
+
+    async def _listed(self, source_ids: Sequence[UUID], seconds: float) -> Directory:
         if not self.configured:
             return Directory(configured=False, held=None)
         held: _Found | None = None
         try:
-            async with asyncio.timeout(directory_timeout_seconds):
+            async with asyncio.timeout(seconds):
                 held = await self._thread.run(
                     lambda: source_secrets.held(self._settings(), source_ids)
                 )
@@ -143,9 +154,9 @@ class CredentialDirectory:
             lambda: source_secrets.store(self._settings(), source_id, field, value, False), begun
         )
 
-    async def put_in_place(self, written: Written, still: Callable[[], bool]) -> bool:
-        """The second step; False, and nothing done, when ``still`` says no in the thread, directly
-        before the rename."""
+    async def put_in_place(self, written: Written, still: Callable[[], bool]) -> int | None:
+        """The second step, which gives the time of the file; None, and nothing done, when
+        ``still`` says no in the thread, directly before the rename."""
         return await self._thread.run(
             lambda: source_secrets.put_in_place(self._settings(), written, still)
         )

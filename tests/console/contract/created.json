@@ -34,7 +34,8 @@
       "references": [
         {
           "name": "console:token",
-          "stored": false
+          "stored": false,
+          "stored_at": null
         }
       ],
       "review": {

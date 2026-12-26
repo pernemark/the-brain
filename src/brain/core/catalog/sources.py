@@ -23,6 +23,10 @@ _COLUMNS = (
     "id, connector_type, name, config, schedule, reconcile_schedule, "
     "enabled, created_at, updated_at, removed_at, unconfirmed"
 )
+# Each change has a later time than the one before, also two in one transaction, two that began in
+# the other order, and one after the clock was put back: ``source_state``, which a person was shown,
+# tells two changes apart by it (``docs/work/M13-41.md`` decision 8).
+LATER = "greatest(now(), sources.updated_at + interval '1 microsecond')"
 
 
 @dataclass(frozen=True)
@@ -111,7 +115,7 @@ async def upsert(
             f"enabled, unconfirmed) VALUES (%s, %s, %s, %s, %s, %s, %s) "
             f"ON CONFLICT (name) DO UPDATE SET config = EXCLUDED.config, "
             f"schedule = EXCLUDED.schedule, reconcile_schedule = EXCLUDED.reconcile_schedule, "
-            f"enabled = EXCLUDED.enabled, updated_at = now() "
+            f"enabled = EXCLUDED.enabled, updated_at = {LATER} "
             f"WHERE sources.connector_type = EXCLUDED.connector_type "
             f"AND sources.removed_at IS NULL "
             f"AND (sources.unconfirmed OR NOT EXCLUDED.unconfirmed) RETURNING {_COLUMNS}",
@@ -199,7 +203,7 @@ async def disable(conn: psycopg.AsyncConnection[Any], source_id: UUID) -> bool:
     checked, so a source whose row the writer would refuse can be switched off too. False, writing
     nothing, for a source that is off or removed and for an unknown id."""
     cursor = await conn.execute(
-        "UPDATE sources SET enabled = false, updated_at = now() "
+        f"UPDATE sources SET enabled = false, updated_at = {LATER} "
         "WHERE id = %s AND enabled AND removed_at IS NULL",
         (source_id,),
     )
@@ -219,7 +223,7 @@ async def disable_every(conn: psycopg.AsyncConnection[Any]) -> list[tuple[str, S
         "FOR NO KEY UPDATE"
     )
     held = [(row[0], SourceState(*row[1:])) for row in await cursor.fetchall()]
-    await conn.execute("UPDATE sources SET enabled = false, updated_at = now()")
+    await conn.execute(f"UPDATE sources SET enabled = false, updated_at = {LATER}")
     return [(name, state) for name, state in held if state.enabled]
 
 

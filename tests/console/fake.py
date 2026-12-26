@@ -21,6 +21,7 @@ from brain.operations.settings_review_policy import access, addresses
 from tests.console.stub import Answer, Request, refusal
 
 NOW = "2026-12-22T14:39:00Z"
+STORED = "2026-12-22T14:35:00.250000Z"  # what a test puts there
 TYPES = ["confluence", "files", "github", "jira", "web"]
 PASSED = {
     "passed": True,
@@ -99,12 +100,14 @@ class Row:
     reconcile_schedule: str | None = "0 2 * * *"
     removed_at: str | None = None
     stored: set[str] = field(default_factory=set)
+    times: dict[str, str] = field(default_factory=dict)  # of those that a request stored
     approved: tuple[str, frozenset[str]] | None = None
     runs: list[dict[str, Any]] = field(default_factory=list)
     credentials_left: bool = False
     unconfirmed: bool = False
     shown: dict[str, Any] = field(default_factory=dict)  # replaces keys of every answer
     version: int = 0  # as `updated_at`: another one after each change
+    stores: int = 0  # another time after each value that is stored
     approvals: int = 0  # as `bound_at`: another one after each approval
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
 
@@ -118,13 +121,26 @@ class Row:
 
     @property
     def source_state(self) -> str:
-        """Another text after each change, also one that was undone, and for another approval of
-        the settings as they are. What a test changes in the row counts as a change too."""
+        """Another text after each change, also one that was undone, for another approval of the
+        settings as they are, and for another value of a credential. What a test changes in the row
+        counts as a change too."""
         approval = None
         if self.approved is not None and self.approved[0] == self.digest:
             approval = [self.approvals, *sorted(self.approved[1])]
-        text = json.dumps([self.id, self.version, self.digest, self.state, approval])
+        stored = [[name, self.stored_at(name)] for name in sorted(self.stored)]
+        text = json.dumps([self.id, self.version, self.digest, self.state, approval, stored])
         return hashlib.sha256(text.encode()).hexdigest()
+
+    def stored_at(self, name: str) -> str | None:
+        """Since when the credential is stored; null for one that is not, and for a file."""
+        entered = name.startswith("console:") and name in self.stored
+        return self.times.get(name, STORED) if entered else None
+
+    def store(self, name: str) -> None:
+        """Another value for the credential, whoever stores it."""
+        self.stores += 1
+        self.stored.add(name)
+        self.times[name] = f"2026-12-22T14:38:{self.stores:02}.000001Z"
 
     def away_and_back(self, stored: bool = True) -> None:
         """Somebody changes the settings, stores the credential for them, and puts them back."""
@@ -208,6 +224,7 @@ class Row:
                 {
                     "name": name,
                     "stored": name in self.stored if name.startswith("console:") else None,
+                    "stored_at": self.stored_at(name),
                 }
                 for name in references(self.settings)
             ],
@@ -381,7 +398,7 @@ class FakeConsole:
             row.approved = (row.digest, frozenset(body["references"]))
             row.approvals += 1
         elif action.startswith("credentials/"):
-            row.stored.add(f"console:{action.removeprefix('credentials/')}")
+            row.store(f"console:{action.removeprefix('credentials/')}")
         else:
             row.version += 1
             row.settings = body["settings"]

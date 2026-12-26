@@ -22,6 +22,7 @@ from brain.core import source_secrets
 from brain.core.catalog import secret_bindings
 from brain.core.catalog.source_removal import remove
 from brain.operations import console_reads, onboard_source
+from brain.operations.console_answer_calc import Directory
 from tests.operations.console_support import (
     LIST,
     ActiveConnections,
@@ -44,6 +45,7 @@ from tests.operations.onboard_support import Desk
 from tests.operations.support import AConn, operator
 
 pytestmark = pytest.mark.anyio
+CHANGED = (409, "changed", None)
 REPOSITORY = Path(__file__).resolve().parents[2]
 A = {**ENTERED, "url": "https://a.invalid"}
 B = {**ENTERED, "url": "https://b.invalid"}
@@ -65,7 +67,8 @@ def path(source: dict[str, Any], field: str = "token") -> str:
 async def test_the_bytes_on_disk_are_those_sent(bench: Bench, value: str) -> None:
     source = await bench.store(await bench.add("wiki", A), value)
     assert bench.file(source).read_bytes() == value.encode()
-    assert source["references"] == [{"name": "console:token", "stored": True}]
+    (told,) = source["references"]
+    assert (told["name"], told["stored"]) == ("console:token", True)
     assert bench.files() == [bench.file(source).name]
 
 
@@ -127,7 +130,7 @@ async def test_without_a_usable_directory_nothing_is_stored(
 
 async def test_a_new_value_needs_no_new_approval(bench: Bench) -> None:
     source = await bench.add("wiki", A)
-    await bench.store(source)
+    source = await bench.store(source)
     assert await bench.job_reads(source) is None  # stored, and not approved
     source = await bench.approve(source)
     assert await bench.job_reads(source) == VALUE
@@ -144,7 +147,7 @@ async def test_an_old_approval_does_not_come_back(bench: Bench, desk: Desk, back
     stored = await bench.store(edited, "for-b-only")
     assert stored["credential_state"] == "unapproved"
     if back == "console":
-        await bench.edited(edited, A)
+        await bench.edited(stored, A)
     else:
         config = {"token_ref": own(UUID(source["id"])), "url": A["url"]}
         await desk.ok("update", "wiki", desk.file("wiki", config, connector_type=bench.type))
@@ -176,7 +179,10 @@ async def test_an_old_approval_does_not_come_back_when_the_store_does_not_end_we
         response = await bench.send("PUT", path(source), body(edited, "for-b-only"))
         assert response.json()["error"]["code"] == "credential_entry_off"
         monkeypatch.setattr(source_secrets, "put_in_place", real)
-        source = await bench.edited(edited, A)
+        # The file may be there although nobody was told so: then what is stored is another one.
+        now = await bench.detail(edited)
+        assert (now["source_state"] == edited["source_state"]) is (fault is fails)
+        source = await bench.edited(now, A)
         assert source["credential_state"] == "unapproved"
         assert await bench.job_reads(source) is None
 
@@ -212,11 +218,17 @@ async def test_an_approval_gone_stale_between_the_steps_stops_the_store(bench: B
     assert bench.files() == []
 
 
+async def nothing_stored(_: Any, source_id: UUID) -> Directory:
+    return Directory(True, {source_id: source_secrets.Held({}, False)})
+
+
 async def test_a_directory_that_hangs_is_found_before_the_store(
     bench: Bench, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Step 2 holds no connection and `store` is never called."""
+    """Step 2 holds no connection and `store` is never called. The volume worked when the row was
+    looked at before it."""
     source = await bench.add("wiki", A)
+    monkeypatch.setattr(console_reads.CredentialDirectory, "look", nothing_stored)
     monkeypatch.setattr(console_reads, "directory_timeout_seconds", 1.0)
     monkeypatch.setattr(source_secrets, "store", lambda *_: pytest.fail("a store was started"))
     blocked = BlockedListing(monkeypatch)
@@ -242,6 +254,7 @@ async def test_a_hung_store_keeps_its_source_locked_and_no_other(
 ) -> None:
     source, other = await bench.ready("wiki", A), await bench.ready("other", A)
     monkeypatch.setattr(console_reads, "directory_timeout_seconds", 0.3)
+    monkeypatch.setattr(console_reads, "locked_timeout_seconds", 0.2)
     short = bench.rebuilt(operator_timeout_seconds=1)
     blocked = BlockedCall(monkeypatch, "rename")
     second = await bench.connection()
@@ -257,8 +270,9 @@ async def test_a_hung_store_keeps_its_source_locked_and_no_other(
         await second.execute("SET lock_timeout = '300ms'")
         with pytest.raises(Exception, match="lock timeout"):
             await remove(second, UUID(source["id"]))
-        # Every other source works.
-        edited = await short.edited(other, B)
+        # Every other source works, once a person was told that nobody can see what is stored.
+        assert await short.refused("PUT", f"/{other['id']}", short.edit(other, B)) == CHANGED
+        edited = await short.edited(await short.detail(other), B)
         await short.post(edited, "disable")
         gone = (await short.ok("DELETE", f"/{other['id']}"))["source"]
         assert gone["credentials_left"] is True  # the one thread is busy
@@ -374,6 +388,7 @@ async def test_a_store_that_has_not_begun_ends_with_its_request(
     try:
         assert (await short.send("PUT", path(first), body(first))).status_code == 503
         monkeypatch.setattr(console_reads.CredentialDirectory, "read", readable)
+        monkeypatch.setattr(console_reads.CredentialDirectory, "look", nothing_stored)
         assert (await short.send("PUT", path(second), body(second))).status_code == 503
         await until(lambda: short.console.connections.active == 1)
         await short.edited(second, B)  # not locked

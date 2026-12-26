@@ -217,6 +217,13 @@ def review_problems(value: Any, names: list[str]) -> list[str]:
     return found
 
 
+REFERENCE: dict[str, Check] = {
+    "name": filled,
+    "stored": _or_null(flag),
+    "stored_at": _or_null(time),
+}
+
+
 def _detail(value: Any, where: str) -> list[str]:
     found = _source(value, DETAIL, where)
     if found:
@@ -225,12 +232,14 @@ def _detail(value: Any, where: str) -> list[str]:
         found += _keys(run, RUN, f"{where}.runs[{place}]")
     names = []
     for place, each in enumerate(value["references"]):
-        wrong = _keys(each, {"name": filled, "stored": _or_null(flag)}, f"references[{place}]")
+        wrong = _keys(each, REFERENCE, f"references[{place}]")
         if wrong:
             return found + wrong
         names.append(each["name"])
         if (CONSOLE.fullmatch(each["name"]) is None) != (each["stored"] is None):
             found.append(f"references[{place}].stored does not fit the name")
+        if (each["stored_at"] is not None) != (each["stored"] is True):
+            found.append(f"references[{place}].stored_at does not fit stored")
     if names != sorted(_names(value["settings"])):
         found.append(f"{where}.references are not the sorted names of the settings")
     if any(name.startswith("ui.") for name in names):
