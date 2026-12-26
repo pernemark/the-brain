@@ -807,7 +807,7 @@ def annotation_nodes(tree: ast.AST) -> set[int]:
 
 def gives_the_class(node: ast.expr, values: Values, bound: dict[str, str]) -> bool:
     """Whether the options ``node`` have the class of ``http_reads``, and nothing after it another
-    one."""
+    one: what is spread behind it can bring one, so it has to have the class too."""
     if isinstance(node, ast.Call):
         name = bound_dotted(node.func, bound)
         return name in {f"{module}.{LISTENER_FUNCTION}" for module in LISTENER_MODULES}
@@ -822,7 +822,7 @@ def gives_the_class(node: ast.expr, values: Values, bound: dict[str, str]) -> bo
     gives = False
     for key, value in zip(node.keys, node.values, strict=True):
         if key is None:
-            gives = gives or gives_the_class(value, values, bound)
+            gives = gives_the_class(value, values, bound)
         elif isinstance(key, ast.Constant) and key.value == "http":
             gives = bound_dotted(value, bound) == LISTENER_CLASS
     return gives
@@ -4973,6 +4973,8 @@ LISTENERS_BAD = {
     "a name that is given others too": f"{OPTIONS_LINE}def f(s):\n    o = server_options(s)\n"
     "    o = {}\n    uvicorn.run(a, **o)\n",
     "taken away again": OPTIONS_LINE + "uvicorn.run(a, **{**server_options(s), 'http': 'auto'})\n",
+    "others behind the class": READS_LINE + "uvicorn.run(a, **{'http': ReadsOnDemand, **o})\n",
+    "others behind the options": f"{READS_LINE}uvicorn.run(a, **{{**LISTENER, **o}})\n",
     "handed on": "import functools\nfunctools.partial(uvicorn.run, app)\n",
     "under another name": "start = uvicorn.run\nstart(app)\n",
     "from": "from uvicorn import run\nrun(app)\n",
@@ -5004,6 +5006,7 @@ def test_listeners_rule_fails(tmp_path: Path, source: str) -> None:
         ("{'http': ReadsOnDemand}", True),
         ("{'port': 1}", False),
         ("{**LISTENER, 'http': 'auto'}", False),
+        ("{**LISTENER, **s.more}", False),
     ],
 )
 def test_listeners_rule_looks_at_the_options(

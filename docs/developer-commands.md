@@ -1274,7 +1274,8 @@ process answers nobody else while a piece is parsed, and that is before any toke
   with bytes unread, so some clients report a reset connection in place of the `400`: curl shows both, `httpx` a `ReadError`.
 - **A body that is sent in chunks ends its connection:** the answer has `Connection: close`, and what comes behind the request is not
   answered. Only a small body that comes together with its head keeps the connection. Send a length if you can. A client that sends a large
-  body in chunks, or one of very many lines, with a wrong token can see a reset connection in place of the `401`.
+  body in chunks, or one of very many lines, with a wrong token can see a reset connection in place of the `401`,
+  and behind a proxy that passes a request on before it has all of it, a `502`.
 - **At most 2 KiB are read at once,** and some 10 KiB of a body before the server asks for it; of a body in many small chunks 2 to 4 KiB.
 - **What that leaves.** It bounds what one connection costs, not how many there are: whoever opens connections without end stops a listener,
   the health routes included. Bound the connections of each client and of all in front of it. The log is not bounded either: a client
@@ -1889,7 +1890,9 @@ These two ask for something that is done a moment later, and take it back ("Test
   asks for it, which it does only for the right token. A call with 300 KB takes a tenth of a second longer for it.
 - **Whoever reaches the console's port, 8081, can stop the page by opening connections without end,** without a token. The server cannot tell a person from anybody else there, so it has no bound. A person's request can then wait for a minute and more and end with an error, `401`
   with a good token too. The page comes back by itself within about half a minute once they stop. Who may reach that port is for the network
-  or a proxy that bounds the connections of each client (deploy/README.md, "A proxy in front of the console and the operator MCP server"). The command below switched a source off meanwhile.
+  or a proxy that bounds the connections of each client and takes the whole request before it passes it on: fewer than 20 that send a request
+  which the server refuses half-way, a broken chunk say, and come again at once are enough for that `401`, until M12-103 is in
+  (deploy/README.md, "A proxy in front of the console and the operator MCP server"). The command below switched a source off meanwhile.
 - **A command switches a source off without the console,** also when the page does not answer: `python -m brain.worker.onboard disable NAME`
   ("Source onboarding", with the line for the Compose stack).
 - **A client that does not read its answers** holds its places, of the 16, without a limit of time. That blocks `/mcp` for every client, not the

@@ -547,6 +547,23 @@ def test_nothing_behind_the_last_request_cuts_off_its_answer(
 
 
 @pytest.mark.parametrize("last", LAST.values(), ids=LAST.keys())
+def test_little_is_read_behind_the_last_request_before_the_app_asks(last: list[bytes]) -> None:
+    port, halves = Again(), Halves()
+
+    async def test() -> None:
+        async with serving(port, halves), client(port) as (_, writer):
+            for part in last:
+                await tell(port, writer, part)
+            writer.write(GET * 10_000)
+            await quiet(port)
+            assert port.taken <= sum(map(len, last)) + UNASKED + READ
+            halves.head.set()
+            halves.end.set()
+
+    run(test)
+
+
+@pytest.mark.parametrize("last", LAST.values(), ids=LAST.keys())
 def test_a_client_that_leaves_is_noticed_behind_all_that_it_sent(last: list[bytes]) -> None:
     """However much it is. h11 sees one read of it at most, so the log has at most one record."""
     port, told = Again(), []

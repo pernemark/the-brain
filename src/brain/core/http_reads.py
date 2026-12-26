@@ -19,6 +19,7 @@ for each request of a connection anew:
 
 **An answer that is under way is not cut off** by what comes behind its request, when the connection
 ends with it: such bytes are read and dropped, so the server still hears that the client has left.
+Once the app has taken the body, only the end of the answer bounds how many: they cost no memory.
 
 It leans on these parts of uvicorn's protocol: ``cycle`` with ``more_body``, ``keep_alive``,
 ``response_started``, ``response_complete`` and ``message_event``, which is set while there is
