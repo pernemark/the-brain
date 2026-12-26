@@ -171,6 +171,22 @@ async def is_error(conn: psycopg.AsyncConnection[Any], evidence_id: UUID) -> boo
     return row is not None and row[0] is True
 
 
+async def hidden_since_retirement(conn: psycopg.AsyncConnection[Any], asset_id: UUID) -> bool:
+    """Whether the current evidence of the asset is ``error`` and was recorded after its collection
+    was retired (``docs/work/M12-96.md``). Whatever is not certain is a no: no evidence, no
+    collection or none that is there and retired, the same time. The caller has locked the row of
+    the collection and the asset, so the answer holds until it commits."""
+    cursor = await conn.execute(
+        "SELECT e.status = 'error' AND e.recorded_at > c.retired_at FROM assets a "
+        "JOIN permission_evidence e ON e.id = a.current_evidence_id AND e.asset_id = a.id "
+        "JOIN collections c ON c.id = a.collection_id AND c.source_id = a.source_id "
+        "WHERE a.id = %s",
+        (asset_id,),
+    )
+    row = await cursor.fetchone()
+    return row is not None and row[0] is True
+
+
 async def record(
     conn: psycopg.AsyncConnection[Any],
     asset_id: UUID,

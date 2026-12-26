@@ -37,7 +37,7 @@ _LIST = (
     'ORDER BY c.external_id COLLATE "C" LIMIT %s'
 )
 _RETIRE = (
-    "UPDATE collections SET retired_at = coalesce(retired_at, now()) "
+    "UPDATE collections SET retired_at = coalesce(retired_at, clock_timestamp()) "
     "WHERE id = %s RETURNING retired_at"
 )
 _LOCK = "SELECT retired_at FROM collections WHERE id = %s FOR UPDATE"
@@ -96,9 +96,14 @@ async def list_for_source(
 
 async def retire(conn: Conn, collection_id: UUID) -> datetime | None:
     """Retire the collection: its items become invisible to every decision. Returns the time now
-    stored (the first retire's transaction time, ``now()``), ``None`` for an unknown id."""
+    stored (that of the first retire), ``None`` for an unknown id.
+
+    The row is locked first, and the clock is read after that: whoever held the row has committed
+    by then, so what it wrote for an item is dated before the retirement (``docs/work/M12-96.md``
+    decision 1). One ``UPDATE`` would work out its values before it waits."""
     _require(type(collection_id) is UUID)
     async with conn.transaction():
+        await conn.execute(_LOCK.encode(), (collection_id,))
         cursor = await conn.execute(_RETIRE.encode(), (collection_id,))
         row = await cursor.fetchone()
     return None if row is None else _utc(row[0])

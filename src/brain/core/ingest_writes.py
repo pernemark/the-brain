@@ -1,7 +1,8 @@
 """What a sync writes for one entry of a batch without its content: a deletion,
 what a retired collection holds back, and an item hidden until the retry of a batch that left out an
-entry of it; and what the read of its permissions takes away from an item whose new content was not
-stored (``brain.core.ingest_item`` decides which entry gets what).
+entry of it; and, for an item whose new content was not stored, what the read of its permissions
+takes away and the collection it is in now (``brain.core.ingest_item`` decides which entry gets
+what).
 
 Every function runs in the batch transaction, under the source's checkpoint lock.
 ``Context.identified`` names the item whose write is running: if it raises, the batch rolls back
@@ -18,13 +19,13 @@ from uuid import UUID
 
 import psycopg
 
-from brain.core.catalog import assets, evidence, known, retired_reads, snapshot
+from brain.core.catalog import asset_place, assets, evidence, known, retired_reads, snapshot
 from brain.core.catalog.errors import CatalogError
 from brain.core.connector_api import Change, CheckedConnector, RateLimited, Source
 from brain.core.content_store import ContentStore
 from brain.core.engine_counts import Counts
 from brain.core.item_reads import FetchMeter, ItemCalls, read_permissions
-from brain.core.item_writes import record_outcome, record_withdrawal
+from brain.core.item_writes import collection_of, record_outcome, record_withdrawal
 from brain.core.job_types import Clock, read_clock
 from brain.core.store_refusals import NOT_STORED, Refusals
 
@@ -41,6 +42,7 @@ class Context:
     limit: RateLimited | None = None  # what ended the reads of this batch
     refusals: Refusals = field(default_factory=Refusals)  # the first ends the run with its batch
     left_out: set[str] = field(default_factory=set)  # items with an entry left out for either
+    not_stored: set[str] = field(default_factory=set)  # those of them whose content was not stored
     applied: set[str] = field(default_factory=set)  # items with an entry applied in this batch
     meter: FetchMeter = field(default_factory=FetchMeter)  # of the attempt, over its batches
 
@@ -62,18 +64,21 @@ class Context:
 async def retired(
     ctx: Context, conn: psycopg.AsyncConnection[Any], external_id: str, named: str | None
 ) -> bool:
-    """Whether the item is left alone because a collection is retired: held, or hidden with
-    ``error`` evidence (M12-13 decisions 1 and 2). The collection rows stay locked until the batch
-    commits."""
+    """Whether the item is left alone because a collection is retired: held or hidden (M12-13
+    decisions 1 and 2). A live item gets ``error`` evidence either way: an event can say that a
+    right was withdrawn, and a held item would show again when its collection is reinstated
+    (``docs/work/M12-96.md`` decision 1). For a held one an ``error`` recorded since the retirement
+    is enough. The collection rows stay locked until the batch commits."""
     hold = await retired_reads.hold_of(conn, ctx.source_id, external_id, named, lock=True)
     if hold is None:
         return False
-    if hold == retired_reads.HIDDEN:
-        ctx.identified = external_id
-        state = await snapshot.lock_asset(conn, ctx.source_id, external_id)
-        assert state is not None  # live under the checkpoint lock
-        await evidence.record_unreadable(conn, state.id, "error", read_clock(ctx.clock))
-        ctx.identified = None
+    held = hold == retired_reads.HELD
+    ctx.identified = external_id
+    state = await snapshot.lock_asset(conn, ctx.source_id, external_id)
+    if state is not None and state.live:
+        if not (held and await evidence.hidden_since_retirement(conn, state.id)):
+            await evidence.record_unreadable(conn, state.id, "error", read_clock(ctx.clock))
+    ctx.identified = None
     ctx.counts.add("retired")
     return True
 
@@ -94,11 +99,34 @@ async def _hide_live(ctx: Context, conn: psycopg.AsyncConnection[Any], external_
     ctx.identified = None
 
 
+async def place(
+    ctx: Context, conn: psycopg.AsyncConnection[Any], external_id: str, named: str | None
+) -> None:
+    """The collection an entry names for an item whose content was not stored in this batch,
+    written alone, so that retiring it hides the item at once (``docs/work/M12-96.md``, amendment
+    2). Without a name the item stays where it is, as in ``assets.apply_change``."""
+    if named is None:
+        return
+    ctx.identified = external_id
+    state = await snapshot.lock_asset(conn, ctx.source_id, external_id)
+    if state is not None and state.live and state.collection != named:
+        try:
+            async with conn.transaction():
+                collection_id = await collection_of(conn, ctx.source_id, named)
+                assert collection_id is not None
+                await asset_place.set_collection(conn, state.id, collection_id)
+        except CatalogError:  # where it is now is not known: nobody sees it
+            async with conn.transaction():
+                await evidence.record_unreadable(conn, state.id, "error", read_clock(ctx.clock))
+    ctx.identified = None
+
+
 async def not_stored(
     ctx: Context, conn: psycopg.AsyncConnection[Any], change: Change, connector: ItemCalls
 ) -> None:
     """The content of the entry was not stored (``docs/work/M12-95.md`` decisions 2, 3 and 6):
-    nothing of it is written, and what the item's permissions take away now is. They are read only
+    of it only the collection is written (``place``), and what the item's permissions take away now
+    is. The collection comes first: the read can meet the source's limit. They are read only
     while its evidence is ``known``: else there is nothing to take away. The read is younger than
     every entry of the batch, so the item's later entries need none.
 
@@ -107,6 +135,8 @@ async def not_stored(
     or an older text under rights that were there already."""
     ctx.counts.add(NOT_STORED)
     ctx.left_out.add(change.external_id)
+    ctx.not_stored.add(change.external_id)
+    await place(ctx, conn, change.external_id, change.collection_id)
     if change.external_id in ctx.applied:
         await _hide_live(ctx, conn, change.external_id)
         return

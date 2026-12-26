@@ -10,14 +10,14 @@ from typing import Any
 
 import psycopg
 
-from brain.core.catalog import evidence
+from brain.core.catalog import evidence, retired_reads
 from brain.core.catalog.errors import CatalogError, UnknownAsset
 from brain.core.catalog.snapshot import AssetState
 from brain.core.engine_counts import Counts
 from brain.core.item_reads import Read
 from brain.core.item_writes import record_read, record_withdrawal
 from brain.core.job_types import read_clock
-from brain.core.reconcile_unit import Writer
+from brain.core.reconcile_unit import Unit, Writer
 
 
 async def hidden_since(
@@ -33,13 +33,29 @@ async def hidden_since(
 
 
 async def retired(
-    w: Writer, conn: psycopg.AsyncConnection[Any], current: AssetState | None, *, hide: bool
+    w: Writer,
+    conn: psycopg.AsyncConnection[Any],
+    unit: Unit,
+    current: AssetState | None,
+    hold: retired_reads.Hold | None,
 ) -> None:
-    if hide and current is not None and current.live:
-        w.identified = current.external_id
-        await evidence.record_unreadable(conn, current.id, "error", read_clock(w.env.clock))
-        w.identified = None
+    """An item that a retired collection holds or hides, or held when ``held`` asked (``hold`` is
+    None: a reinstate came since). Of a held one, what a read made before the retirement takes
+    away is written; one that was not read gets nothing, but ``error`` evidence if the guard
+    refused it, once in a retirement (``docs/work/M12-96.md`` decision 2)."""
     w.counts.add("retired")
+    if current is None or not current.live:
+        return
+    if hold == retired_reads.HELD:
+        if unit.refused is None:
+            if unit.read is not None:
+                await evidence_only(w, conn, unit.read, current, only_takes_away=True)
+            return
+        if await evidence.hidden_since_retirement(conn, current.id):
+            return
+    w.identified = current.external_id
+    await evidence.record_unreadable(conn, current.id, "error", read_clock(w.env.clock))
+    w.identified = None
 
 
 async def evidence_only(
@@ -51,7 +67,7 @@ async def evidence_only(
     only_takes_away: bool,
 ) -> None:
     """Record the read, or only what it takes away (``evidence_withdrawal.record_withdrawal``):
-    for an item whose new content was not stored."""
+    for an item whose new content was not stored, or that a retired collection holds."""
     item = Counts()
     record = record_withdrawal if only_takes_away else record_read
     try:

@@ -7,7 +7,8 @@ unchanged, and its locked state takes the place of the missing one. Each item is
 once per attempt, in its own savepoint, so reconcile never compares an item against its own
 earlier write.
 
-* Changed since the snapshot: no change, revision, content reference or coverage row; counted
+* Changed since the snapshot (its collection too, which a sync can write alone, without a change
+  row: M12-96): no change, revision, content reference or coverage row; counted
   ``skipped_concurrent``. If the asset is live and reconcile read its permissions, that read is
   still recorded (a revocation is never withheld). A ``CatalogError`` other than ``UnknownAsset``
   from that write rolls it back and ``error`` evidence is written instead; no failure record.
@@ -36,7 +37,8 @@ earlier write.
   left: ``error`` evidence takes the place of the read.
 * An item whose new content was not stored, because the content store refused it or is asked no more
   (``Unit.not_stored``, ``docs/work/M12-95.md`` decisions 2 and 3), keeps what it has: no change,
-  revision, coverage, path or collection. Of the read of its permissions only what it takes away is
+  revision, coverage or path. The collection it is listed in is written alone, so that retiring that
+  one hides the item (``docs/work/M12-96.md``, amendment 2). Of the read of its permissions only what it takes away is
   written (``evidence_withdrawal``), since the older text stands here, on a changed item too.
   One that was fetched only for ``Unit.recheck`` is counted ``unconfirmed``, and the rule above for
   a logged key holds for it.
@@ -51,9 +53,10 @@ earlier write.
 * A missing-item ``deleted`` replayed on an asset a sync restored in between leaves it live: it
   gets ``error`` evidence and is counted ``replayed_live``.
 * A listed item of a retired collection (``retired_reads``, asked under the lock; M12-13) is
-  counted ``retired``. Held: nothing is written. Hidden, or held only when ``held`` asked (so it
-  was not read; a reinstate committed since): ``error`` evidence if live and nothing else. A
-  deletion the source reported is applied all the same (D13).
+  counted ``retired``. Held: of a read made before the retirement what it takes away, ``error``
+  evidence for one that the guard refused, else nothing (``reconcile_evidence.retired``). Hidden,
+  or held only when ``held`` asked (so it was not read; a reinstate committed since): ``error``
+  evidence if live and nothing else. A deletion the source reported is applied all the same (D13).
 * Coverage (M02-6): the events of a write go to ``brain.core.coverage`` in the item's savepoint,
   under the lock this transaction already holds, and only when the catalog change was applied (a
   replayed key causes none, so a sync's state is never overwritten by a retry). An item counted
@@ -67,7 +70,7 @@ from typing import Any
 
 import psycopg
 
-from brain.core.catalog import assets, evidence, replays, retired_reads, snapshot
+from brain.core.catalog import asset_place, assets, evidence, replays, retired_reads, snapshot
 from brain.core.catalog.errors import CatalogError, UnknownAsset
 from brain.core.catalog.snapshot import AssetState
 from brain.core.connector_refusals import RefusedItem
@@ -100,7 +103,7 @@ async def write_unit(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit) 
         unit.old = current
     stale = snapshot.changed(unit.old, current)
     if (hold is not None or unit.held) and (stale or not unit.delete):
-        await retired(w, conn, current, hide=hold != retired_reads.HELD)
+        await retired(w, conn, unit, current, hold)
     elif stale:
         w.counts.add("skipped_concurrent")
         if unit.read is not None and current is not None and current.live:
@@ -169,6 +172,11 @@ async def _refused(
 async def _not_stored(
     w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit, current: AssetState
 ) -> None:
+    assert unit.item is not None
+    named = unit.item.collection_id
+    collection = w.collections.get(named or "")
+    if collection is not None and current.live and named != current.collection:
+        await asset_place.set_collection(conn, current.id, collection)
     if unit.recheck:
         w.counts.add("unconfirmed")
     if await hidden_since(conn, unit.old, current):
