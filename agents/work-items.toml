@@ -2913,6 +2913,16 @@ depends = ["M13-34"]
 security_critical = true
 title = "fix(mcp): a client that floods does not shut out the larger calls of others"
 
+# Rule (c): the check of the operators' tokens. Its files are in `core`, authorised by name: it has none in common with
+# M12-102 and M12-98 and is built beside them (docs/work/M12-103.md, "Lane and shared files").
+[[item]]
+key = "M12-103"
+issue = 789
+lane = "worker"
+depends = []
+security_critical = true
+title = "fix(core): requests that nobody waits for do not keep a person from the console"
+
 # Rule (c): the outermost edge of every endpoint, before any token. It widens the protocol class of M13-36. Next in the
 # lane after M12-102, which changes the same files, and before M12-96.
 [[item]]
