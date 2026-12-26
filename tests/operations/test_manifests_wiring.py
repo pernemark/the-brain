@@ -31,7 +31,11 @@ SERVICES = {name: name for name in ("api", "mcp", "console", "metrics", "tika", 
 ADDRESSES = {"BRAIN_ZOEKT_URL": "zoekt", "BRAIN_TIKA_ENDPOINT": "tika"}
 
 
-def test_each_service_selects_its_pods_on_a_port_they_open() -> None:
+PORTS = {name: [8000 if name in ("api", "mcp") else 8081] for name in ("api", "mcp", "metrics")}
+PORTS |= {"console": [8081, 8082], "tika": [9998], "zoekt": [6070]}
+
+
+def test_each_service_selects_its_pods_on_the_ports_they_open() -> None:
     objects = installed("kubernetes")
     services = {o["metadata"]["name"]: o["spec"] for o in objects if o["kind"] == "Service"}
     assert set(services) == set(SERVICES)
@@ -43,20 +47,21 @@ def test_each_service_selects_its_pods_on_a_port_they_open() -> None:
             if spec["selector"].items() <= pod_labels(obj).items()
         ]
         assert selected == [SERVICES[name]], name
-        (port,) = spec["ports"]
+        assert [port["port"] for port in spec["ports"]] == PORTS[name], name
         opened = [
             each
             for container in containers(pod_spec(every[selected[0]]))
             for each in container.get("ports", [])
         ]
-        (target,) = [e for e in opened if port["targetPort"] in (e["name"], e["containerPort"])]
-        assert target["containerPort"] == port["port"], name
+        for port in spec["ports"]:
+            (target,) = [e for e in opened if port["targetPort"] in (e["name"], e["containerPort"])]
+            assert target["containerPort"] == port["port"], name
 
 
 def test_an_address_inside_the_namespace_is_that_of_its_service() -> None:
     objects = installed("kubernetes")
     ports = {
-        o["metadata"]["name"]: o["spec"]["ports"][0]["port"]
+        o["metadata"]["name"]: [each["port"] for each in o["spec"]["ports"]]
         for o in objects
         if o["kind"] == "Service"
     }
@@ -66,7 +71,7 @@ def test_an_address_inside_the_namespace_is_that_of_its_service() -> None:
             if key in ADDRESSES:
                 url = urlsplit(value)
                 service = ADDRESSES[key]
-                assert (url.hostname, url.port) == (service, ports[service]), key
+                assert (url.hostname, [url.port]) == (service, ports[service]), key
                 found.add(key)
     assert found == set(ADDRESSES)
 

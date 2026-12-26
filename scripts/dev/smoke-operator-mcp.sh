@@ -3,7 +3,7 @@
 # smoke-console.sh runs it, and it runs alone too): it is off, a person switches it on, uses it and switches
 # it off again. The commands for that are the guide's own (docs/developer-commands.md, "Operator MCP server");
 # tests/operations/test_manifests_operator_mcp.py holds the two texts together. It asks over
-# http://127.0.0.1:8081/mcp, and with the MCP library's own client from a container of the stack.
+# http://127.0.0.1:8082/mcp, and with the MCP library's own client from a container of the stack.
 #   scripts/dev/smoke-operator-mcp.sh
 #   scripts/dev/smoke-operator-mcp.sh --may-start    # only whether it would: exit 0, or 1 with the reason
 # It needs curl, jq and openssl, and BRAIN_UID, if it is set, must be your own user ID, as in the guide.
@@ -30,6 +30,7 @@ refuse() {
 }
 
 url=http://127.0.0.1:8081
+mcp_url=http://127.0.0.1:8082/mcp
 token_file=secrets/operator_mcp_token
 console_token=secrets/operator_token
 principal=github:synthetic-smoke-mcp
@@ -154,7 +155,7 @@ mcp() {
     call) more=(-H 'Mcp-Method: tools/call' -H 'Mcp-Name: list_sources') ;;
   esac
   got="$(send -X POST -H "@$work/$2.header" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
-    -H "MCP-Protocol-Version: $version" "${more[@]}" --data-binary "@$work/$3.json" "$url/mcp")"
+    -H "MCP-Protocol-Version: $version" "${more[@]}" --data-binary "@$work/$3.json" "$mcp_url")"
   [ "$got" = "$1" ] || die "/mcp, $3, with the token '$2' answers $got, not $1"
   [ "$got" = 200 ] || ! grep -qF "$canary" "$work/body" "$work/headers" || die "a refusal names the source"
 }
@@ -181,6 +182,15 @@ console_works() {
   [ "$(send "$url/")" = 200 ] || die "the page is away"
   for path in /api/sources /metrics; do
     [ "$(send -H "@$work/console.header" "$url$path")" = 200 ] || die "$path does not answer the operator"
+  done
+}
+# ports_apart <token>: each port has its own paths and no others.
+ports_apart() {
+  local path
+  [ "$(send -X POST -H "@$work/$1.header" -H 'Content-Type: application/json' --data-binary "@$work/call.json" "$url/mcp")" = 404 ] ||
+    die "the console's port knows /mcp"
+  for path in / /api/sources /metrics /healthz; do
+    [ "$(send -H "@$work/console.header" "${mcp_url%/mcp}$path")" = 404 ] || die "the port of the MCP server knows $path"
   done
 }
 container() { docker compose ps -aq "$1"; }
@@ -242,9 +252,10 @@ token_on
 cp "$token_file" "$work/second.token"
 header "$token_file" second
 serves second
+ports_apart second
 refused first console
 [ "$(started console)" = "$running" ] || die "the console was started again"
-pass "with both, and without a restart, initialize, tools/list and list_sources answer, and the source is in the list"
+pass "with both, and without a restart, initialize, tools/list and list_sources answer, and the source is in the list; each port has its own paths"
 not_now "$token_file has content"
 
 quietly scripts/dev/make-dev-secrets.sh || die "make-dev-secrets.sh fails while there is a token"
@@ -290,7 +301,7 @@ asks() { # asks <line>: one more call of the client gives this
   echo >&"${CLIENT[1]}"
   answered "$1"
 }
-coproc CLIENT { docker compose run --rm --no-deps -T operator-mcp-identity python -c "$client" http://console:8081/mcp "$canary" 2>/dev/null; }
+coproc CLIENT { docker compose run --rm --no-deps -T operator-mcp-identity python -c "$client" http://console:8082/mcp "$canary" 2>/dev/null; }
 cat "$work/second.token" >&"${CLIENT[1]}"
 answered "connected list_sources"
 asks "200 the source"

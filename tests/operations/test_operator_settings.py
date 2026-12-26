@@ -52,10 +52,26 @@ def test_the_operator_port_must_differ_from_the_http_port() -> None:
     assert Settings(http_port=8081, operator_http_port=8082).operator_http_port == 8082
 
 
+def test_the_port_of_the_mcp_server_is_unset_or_a_third_one() -> None:
+    """M13-36."""
+    assert Settings().operator_mcp_http_port is None
+    for port in (1, 65535):
+        assert Settings(operator_mcp_http_port=port).operator_mcp_http_port == port
+    for bad in (0, 65536, True, False, "", "x"):
+        with pytest.raises(ValidationError):
+            Settings.model_validate({"operator_mcp_http_port": bad})
+    for own in ("http_port", "operator_http_port"):
+        with pytest.raises(ValidationError):
+            Settings(operator_mcp_http_port=getattr(Settings(), own))
+        with pytest.raises(ValidationError):
+            Settings.model_validate({"operator_mcp_http_port": 9000, own: 9000})
+
+
 def test_settings_come_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     env: dict[str, Any] = {
         "BRAIN_OPERATOR_HTTP_HOST": "127.0.0.3",
         "BRAIN_OPERATOR_HTTP_PORT": "9100",
+        "BRAIN_OPERATOR_MCP_HTTP_PORT": "9200",
         "BRAIN_OPERATOR_IDENTITIES": '["ops-a", "ops-b"]',
         "BRAIN_OPERATOR_TIMEOUT_SECONDS": "5",
         "BRAIN_OPERATOR_RUN_WINDOW_SECONDS": "7200",
@@ -65,6 +81,7 @@ def test_settings_come_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> 
         monkeypatch.setenv(key, value)
     s = Settings()
     assert (s.operator_http_host, s.operator_http_port) == ("127.0.0.3", 9100)
+    assert s.operator_mcp_http_port == 9200
     assert s.operator_identities == ["ops-a", "ops-b"]
     assert (s.operator_timeout_seconds, s.operator_run_window_seconds) == (5, 7200)
     assert s.operator_metrics_cache_seconds == 0

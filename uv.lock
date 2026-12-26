@@ -210,7 +210,7 @@ requires-dist = [
     { name = "pyyaml", specifier = ">=6.0.2" },
     { name = "smbprotocol", specifier = "==1.17.0" },
     { name = "sqlglot", specifier = ">=30" },
-    { name = "uvicorn", specifier = ">=0.30" },
+    { name = "uvicorn", specifier = ">=0.56" },
 ]
 
 [package.metadata.requires-dev]
