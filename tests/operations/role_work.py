@@ -41,6 +41,7 @@ from tests.search.support import ALICE
 from tests.worker.support import database_fields, store_secrets
 
 Work = Callable[[], Awaitable[None]]
+OLDER = "the revision before"
 
 
 @dataclass(frozen=True)
@@ -176,6 +177,12 @@ async def api_work(place: Place) -> AsyncIterator[Work]:
                 for asset, (status, content) in texts.items():
                     read = (await reads.get(f"/read/{asset}", token)).json()
                     assert (read["status"], read["results"][0]["content"]) == (status, content)
+                older = [
+                    (await reads.get(f"/read/{asset}", token, params={"revision": OLDER})).json()
+                    for asset in texts
+                ]
+                given = [r["content"] for read in older for r in read["results"]]
+                assert given == ["as it was\n"]
             nobody = await reads.get("/search", params={"query": "needle"})
             assert nobody.status_code == 401
             unknown = await world.search(token=reads.token("service", f"no-{robot}"))
@@ -201,6 +208,7 @@ async def readable(
     items = ItemWorld(extraction, Recorder(store), reads, CountingFactory(connections_to("")))
     items.source = await items.new_source()
     mine = (ALICE,)
+    await items.item("text", b"as it was\n", revision=OLDER, groups=mine)
     text = await items.item("text", b"as it is\n", groups=mine)
     document = await items.item(
         "document", fake("layout paged", "at page=1", "text a paragraph"), FAKE, groups=mine

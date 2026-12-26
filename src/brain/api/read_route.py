@@ -121,7 +121,8 @@ def mount(
 
         One 404 for an item that does not exist, that the run may not see, or that cannot be
         cited. For an item it may see, ``status`` says whether the text is given. A revision that
-        cannot be read is ``revision_unavailable``, never another revision and never the reason.
+        cannot be read is ``revision_unavailable``, never another revision and never the reason:
+        without ``revision`` the current text is given, if the caller may see it.
 
         ``lines=`` gives the exact lines of the source: for an HTML page with all that its extracted
         text leaves out (tags and attribute values, comments, scripts, styles, the head). Every
