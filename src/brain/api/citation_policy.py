@@ -31,9 +31,10 @@ MAX_REVISION_CHARS: Final = 1024
 # are what stands before the commit id, the id and what follows it.
 _REPOSITORY: Final = r"https?://[^/?#]+/[^/?#]+/[^/?#]+"
 _COMMIT: Final = r"([0-9a-f]{40}|[0-9a-f]{64})"
+_COMMIT_PAGE: Final = "/commit/"
 _AT_COMMIT: Final = (
     re.compile(rf"({_REPOSITORY}/blob/){_COMMIT}(/[^?#]+)"),
-    re.compile(rf"({_REPOSITORY}/commit/){_COMMIT}()"),
+    re.compile(rf"({_REPOSITORY}{_COMMIT_PAGE}){_COMMIT}()"),
 )
 _ANCHORS: Final = (PageAnchor, SlideAnchor, SectionAnchor, LineAnchor, SheetAnchor)
 
