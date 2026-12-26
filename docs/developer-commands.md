@@ -1270,6 +1270,28 @@ one `reason` is `result_unreadable`, with the meaning, the check and the remedy 
 Without an embedder no result is read, so nothing is set aside. A content store, an embedder or a database that cannot be used
 still fails the job.
 
+## What a listener reads before the token
+
+The read API, the readers' MCP server, `/metrics`, the console and the port of the operator MCP server read a request in small pieces, because the
+process answers nobody else while a piece is parsed, and that is before any token is looked at (`brain.core.http_reads`,
+`docs/work/M12-98.md`). For a client this means:
+
+- **A head has at most 32 KiB and 100 lines** (16 KiB at the port of the operator MCP server), and so have trailers. More is `400`. The connection is closed
+  with bytes unread, so some clients report a reset connection in place of the `400`: curl shows both, `httpx` a `ReadError`.
+- **A body that is sent in chunks ends its connection:** the answer has `Connection: close`, and what comes behind the request is not
+  answered. Only a small body that comes together with its head keeps the connection. Send a length if you can. A client that sends a large
+  body in chunks, or one of very many lines, with a wrong token can see a reset connection in place of the `401`,
+  and behind a proxy that passes a request on before it has all of it, a `502`.
+- **At most 2 KiB are read at once,** and some 10 KiB of a body before the server asks for it; of a body in many small chunks 2 to 4 KiB.
+- **What that leaves.** It bounds what one connection costs, not how many there are: whoever opens connections without end stops a listener,
+  the health routes included, also with 16 at a time that leave at once and come again. Bound the connections of each client and of all in front of it. The log is not bounded either: a client
+  without a token causes a record for each request, hundreds to some thousands a second, at every listener. Let what keeps the logs rotate
+  them (Kubernetes does; Docker's default `json-file` does not unless it is told). A process that has no file descriptor left writes thousands of
+  records in a few seconds, until files are free again.
+
+`tests/test_architecture.py` is red for a listener without these bounds (the rule `listeners`). Tests: `uv run pytest
+tests/core/test_http_reads.py tests/core/test_http_reads_again.py -q` needs no service, and `tests/worker/test_listeners.py` a database.
+
 ## API limits and the run hold bound
 
 The caller-facing API (`brain.api`) limits each client before the authenticator is called, and bounds how long a run may hold
@@ -1474,14 +1496,13 @@ well-formed token, because the list is a constant.
     request. Over that it is `413` too. An ordinary client sends a few hundred bytes there.
   - **A body of more than 2 KiB waits for its turn:** four at a time are parsed, in the order in which they came, so that small calls and
     the health routes go on beside a client that floods. The turn is over before the read API is asked, so nobody waits for another's search.
-    Who leaves while he waits is out of the line: at once, or, when he has sent a byte behind his body, as soon as the server asks again
+    Who leaves while he waits is out of the line: at once, or, when he has sent a few bytes behind his body, as soon as the server asks again
     (after 0.25 seconds, then each time after twice as long). A body whose turn has not come within 10 seconds gets `503`, and nothing was
     asked.
   - **What is left:** the token is not verified before the parse. So whoever opens connections faster and in greater number than the server
     can take them can keep out the calls over 2 KiB of everybody else, and slow down or stop this server altogether, the health routes
-    included, until the ingress bounds the connections **and takes the whole body before it passes it on.** Both are needed: a body in many
-    small chunks costs the server up to a third of a second before the token is looked at, and 20 connections that send such bodies hold the
-    health routes for ten seconds. The nginx example in [deploy/README.md](../deploy/README.md) does both.
+    included, until the ingress bounds the connections. What one connection costs is bounded ("What a listener reads before the token"), so
+    the 20 that the nginx example in [deploy/README.md](../deploy/README.md) leaves to one client can be felt and hold nobody up for long.
   - The process lets the system hold 64 new connections (its `backlog`); of more that come at the same moment some wait a second, until
     their systems try again.
 - **A client that goes away** does not end its call: it runs to its end, at most `BRAIN_API_RUN_TIMEOUT_SECONDS` after it got its place, and keeps its connection and its place among the searches or reads until then. A search or a read may wait for that place first, up to a quarter of that time. A client with a shorter time limit of its own that asks again at once can so hold both places of `read`, those of `search`, and with `related` the connections of the whole MCP process, for up to that limit.
@@ -1877,10 +1898,10 @@ These two ask for something that is done a moment later, and take it back ("Test
 - **The port of `/mcp` reads little before the token is looked at** (`brain.core.http_reads`), since the page waits while a request is parsed:
   2 KiB at a time, a head of at most about 16 KiB and 100 lines (more is `400`), and some 10 KiB of a body. The rest is read as the server
   asks for it, which it does only for the right token. A call with 300 KB takes a tenth of a second longer for it.
-- **Whoever reaches the console's port, 8081, can stop the page by opening connections without end, or with a few that send a request in
-  very many small pieces,** without a token. The server cannot tell a person from anybody else there, so it has no bound. A person's request can then wait for a minute and more and end with an error, `503`
+- **Whoever reaches the console's port, 8081, can stop the page by opening connections without end,** without a token. The server cannot tell a person from anybody else there, so it has no bound. A person's request can then wait for a minute and more and end with an error, `503`
   with a good token too. The page comes back by itself within about half a minute once they stop. Who may reach that port is for the network
-  or a proxy that takes the whole request before it passes it on (deploy/README.md, "A proxy in front of the console and the operator MCP server"). The command below switched a source off meanwhile.
+  or a proxy that bounds the connections of each client and takes the whole request before it passes it on
+  (deploy/README.md, "A proxy in front of the console and the operator MCP server"). The command below switched a source off meanwhile.
 - **A command switches a source off without the console,** also when the page does not answer: `python -m brain.worker.onboard disable NAME`
   ("Source onboarding", with the line for the Compose stack).
 - **A client that does not read its answers** holds its places, of the 16, without a limit of time. That blocks `/mcp` for every client, not the

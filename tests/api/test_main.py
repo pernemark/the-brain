@@ -10,6 +10,7 @@ import pytest
 import uvicorn
 
 from brain.api import __main__ as entry
+from brain.core.http_reads import ReadsOnDemand
 
 
 def test_main_serves_configured_host_and_port(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -29,6 +30,10 @@ def test_main_serves_configured_host_and_port(monkeypatch: pytest.MonkeyPatch) -
     # uvicorn's proxy headers stay off: BRAIN_API_TRUSTED_PROXIES is the only trusted-proxy setting.
     assert captured["proxy_headers"] is False
     assert captured["forwarded_allow_ips"] == ""
+    # What a connection costs before its token is looked at (M12-98).
+    assert captured["http"] is ReadsOnDemand
+    assert captured["ws"] == "none"
+    assert captured["h11_max_incomplete_event_size"] == 32 * 1024
 
 
 def _free_port() -> int:

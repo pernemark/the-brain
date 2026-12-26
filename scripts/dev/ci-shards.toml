@@ -27,7 +27,8 @@
 # `core` 480; another with services at most 515; a plain one at most 530, and each plain job 11
 # minutes. No shard is over 530. Little room is left. The new test files of M13-38, merged after
 # those runs, run where they land (`core`, `oper`, `github`): with them `oper` holds at most 505 s
-# and `github` 520. The sums below are without them.
+# and `github` 520. The sums below are without them, and without the two files of M12-98: about 9 s
+# more in `extr`, 12 in `rest`.
 #
 # Seconds of test time per shard under this map, the sum over the shard's files of each file's median
 # in 11 runs of `ci` of `main` from 51892362502 to 51917115057, for the files that use the Zoekt
@@ -146,6 +147,7 @@ ignore = [
   "tests/worker/test_request_process.py",
   "tests/worker/test_request_steps.py",
   "tests/worker/test_h11_patterns_listeners.py",  # `conn` runs it (M12-102)
+  "tests/worker/test_listeners.py",  # `rest` runs it (M12-98)
   "tests/connectors/github/test_access_cycles.py",
   "tests/connectors/github/test_change_cycles.py",
   "tests/connectors/github/test_gone_cycles.py",
@@ -310,6 +312,8 @@ paths = [
   "tests/search/test_rebuild.py",
   "tests/worker/test_console_mcp_bound.py",
   "tests/worker/test_console_ports.py",
+  # `core`, where it would land, had no room (M12-98); about 9 s.
+  "tests/core/test_http_reads_again.py",
 ]
 ignore = [
   # `exfree` runs the Docling files (M12-83), `office` the one test of the extractor's file that
@@ -378,6 +382,7 @@ ignore = [
   "tests/core/test_refused_trigger.py",
   "tests/core/test_real_store_refuses.py",
   "tests/core/test_h11_patterns.py",  # `pgfree` runs it (M12-102)
+  "tests/core/test_http_reads_again.py",  # `extr` runs it (M12-98)
   # Run by `conn`, `extr`, `ghmore`, `ghwork`, `misc`, `rest` (M12-101).
   "tests/core/test_reconcile_hidden.py",
   "tests/core/test_db_ended.py",
@@ -556,6 +561,8 @@ paths = [
   "tests/operations/test_request_quiet.py",
   # From `core` (M12-101).
   "tests/core/test_reconcile_denied.py",
+  # The listeners as real processes (M12-98), about 12 s: `github`, where they would land, had no room.
+  "tests/worker/test_listeners.py",
 ]
 ignore = [
   "tests/api/leak",

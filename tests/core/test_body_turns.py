@@ -478,3 +478,85 @@ async def test_a_look_that_is_cancelled_ends_the_request(receive: Receive) -> No
     assert (task.cancelled(), asked) == (True, [])
     async with line.turn():  # and the turn is over
         pass
+
+
+# --- two questions that are open at once ----------------------------------------------------------
+
+
+class Asked:
+    """A client that answers each question when the test lets it."""
+
+    def __init__(self) -> None:
+        self.answers: list[asyncio.Future[Message]] = []
+
+    async def receive(self) -> Message:
+        self.answers.append(asyncio.get_running_loop().create_future())
+        return await self.answers[-1]
+
+    async def both(self) -> None:
+        async with asyncio.timeout(20):
+            while len(self.answers) < 2:
+                await asyncio.sleep(0)
+
+
+async def test_a_second_word_that_he_has_left_finds_the_wait_over(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """In another round than the first, while the line still ends its wait: asyncio would raise for
+    a limit of time that has run out and is set again."""
+    monkeypatch.setattr("brain.core.body_turns.AGAIN", 0)
+    errors: list[dict[str, Any]] = []
+    asyncio.get_running_loop().set_exception_handler(lambda _, error: errors.append(error))
+    client, ending, let_go = Asked(), asyncio.Event(), asyncio.Event()
+
+    @asynccontextmanager
+    async def turn() -> AsyncIterator[Any]:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            ending.set()
+            await let_go.wait()
+        yield None
+
+    async def wait() -> None:
+        async with in_turn(turn(), client.receive, 0):
+            raise AssertionError
+
+    task = asyncio.create_task(wait())
+    await client.both()
+    client.answers[0].set_result(GONE)
+    async with asyncio.timeout(20):
+        await ending.wait()
+    client.answers[1].set_result(GONE)
+    await settled()
+    let_go.set()
+    with pytest.raises(Gone):
+        await task
+    assert errors == []
+
+
+async def test_an_answer_comes_before_the_error_of_a_later_question(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("brain.core.body_turns.AGAIN", 0)
+    made, client, told = Requests(), Asked(), []
+    await made.come("a")
+
+    async def app(scope: Scope, receive: Receive, send: Send) -> None:
+        told.append(await receive())
+        with pytest.raises(ValueError, match="synthetic"):
+            await receive()
+        told.append(MORE)
+
+    async def send(_: Message) -> None: ...
+
+    task = asyncio.create_task(
+        serve_in_turn(made.line.turn(), app, {}, client.receive, send, look=0)
+    )
+    await client.both()
+    client.answers[1].set_exception(ValueError("synthetic"))
+    client.answers[0].set_result(BODY)
+    await settled()
+    await made.end("a")
+    await task
+    assert told == [BODY, MORE]
