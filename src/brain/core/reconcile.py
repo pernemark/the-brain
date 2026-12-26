@@ -38,6 +38,10 @@ last. A limit at one of them does not fail the run: every other item has been re
 again keep what they have and are counted ``kept``, and the run ends as one that met no limit. How a
 limit beside the answers of ``permissions_of`` counts is ``brain.core.reconcile_read``'s.
 
+The content store's refusal of a ``put`` ends the attempt, except for an item fetched for its lost
+content alone (``docs/work/M12-93.md``, amendment 2): it is kept, its permissions are written, and
+no other item is fetched for that. It is logged once, with the count and the error's class.
+
 Everything reconcile writes comes from the snapshot's comparison under the lock: an item a sync
 changed since is left to that sync, counted ``skipped_concurrent`` and logged once per run with
 the source id and the count only. A write that raises rolls its transaction back and the run fails
@@ -184,6 +188,17 @@ async def _run(
         units = await reader.read(order.items[start : start + size], start)
         if units:
             await _write(env, w, totals, units)
+    if reader.refusal is not None:
+        logger.warning(
+            "the content store refused a write: reconcile left items whose content is lost",
+            extra={
+                "fields": {
+                    "source_id": str(w.source_id),
+                    "count": reader.not_healed,
+                    "error": reader.refusal,
+                }
+            },
+        )
     refused = [entry for entry in checked.refused_items if entry.external_id is not None]
     if len(checked.refused_items) > len(refused):  # no id: nothing written, counted refused
         totals.add("refused", len(checked.refused_items) - len(refused))

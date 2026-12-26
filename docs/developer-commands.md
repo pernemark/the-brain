@@ -1117,10 +1117,17 @@ met the loss before:
 
 - The counts of the run (`sync_runs.counts`) have `content_lost`: how many items it fetched only for this. While the source does not
   give an item, it keeps its revision and its evidence is read as always, it is counted `unconfirmed` too, and every reconcile asks again.
+  Two answers of the source take the item away, though its old text was still served, as in every other fetch: with other bytes under
+  the same revision the item is hidden and its coverage says `failed` until its revision changes; and when the source says that the
+  item is gone, it is deleted.
+- **While the store takes no writes** (a full disk, say) nothing heals, but permissions and deletions still go through: the run fetches
+  one such item, keeps it and the others as above, and logs one warning, `the content store refused a write`, with their number. When
+  the store takes writes again, the next reconcile heals them; the one that was tried may take one more, with an `extract` job between.
+  An item that is new, changed or `stale` still ends the attempt, and the job is tried again.
 - **A result and its source blob both gone:** when the index job meets the lost result, the extraction leaves the stall `blob_missing`,
   and the next reconcile heals the item without the bucket check.
 - **A wrong bucket in the settings** gives stalls too, and the reconcile fetches those items into that bucket. A `reindex` meanwhile marks
-  every item of the source, so the next reconcile then fetches all of them. Nothing is deleted, and it ends when the setting is right.
+  every item of the source, so the next reconcile then fetches all of them. The platform deletes nothing for it, and it ends when the setting is right.
 - **What is left to you:** a backup is the only way for an item that its source no longer gives and for an older revision, which no source
   gives again (a read of it says `not_ready`). A source without a `reconcile_schedule` needs one, since nothing else starts a reconcile.
   To put a blob back, store the object from the backup under its key, `sha256/<first two characters>/<content_hash>`; if its row is
@@ -2354,8 +2361,11 @@ uv run python -m brain.core.content_check [--json]
   directory of `compose.yaml`:
 
   ```
-  41 3 * * 0 cd /srv/the-brain && BRAIN_UID=1000 docker compose run --rm --no-deps -T worker python -m brain.core.content_check
+  41 3 * * 0 cd /srv/the-brain && BRAIN_UID=1000 docker compose run --rm --no-deps -T request-runner python -m brain.core.content_check
   ```
+
+  It uses the service `request-runner` for its database user: with "Database roles" the check needs that of `brain_purge`, since the
+  worker may delete no row, and the check would end with 1 at the first one that has to go.
 
   Every exit but 0 needs a look: cron mails what was printed, not the code, so watch for a line `refused:` or `content_check:`. Take the
   line out while a database or a bucket is being restored.

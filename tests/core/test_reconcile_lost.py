@@ -1,5 +1,5 @@
 """A reconcile fetches an item again whose stored content is lost (``docs/work/M12-93.md`` criteria
-4 to 6, and the amendment): what the fetch can end as, and which items are left alone.
+4 to 6, and the amendments): what the fetch can end as, and which items are left alone.
 
 Real PostgreSQL through the real ``sync``, ``reconcile`` and ``extract`` handlers, the fake
 connector and store. Synthetic data only. Visibility is asked of ``brain.permissions``. *Kept* is as
@@ -9,7 +9,9 @@ in ``test_reconcile_unconfirmed``. That the item heals is in ``test_reconcile_lo
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import AsyncIterator, Callable
+import logging
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from functools import partial
 from typing import Any
@@ -31,9 +33,25 @@ from brain.core.reconcile_calc import needs_fetch, needs_ingest, only_lost, unco
 from brain.testing.fake_connector import revision_of
 from tests.core.coverage_support import check, state_of
 from tests.core.engine_support import make_job, reconcile_between
-from tests.core.limit_support import ALL, ONLY_H, SourceLimit, limited_reconcile, log, run_reconcile
-from tests.core.lost_content_support import LOSSES, by_a_stall, extract, stalled, there
-from tests.core.retired_support import A1, B1, B2, LOOSE, HoldRig, hold_rig
+from tests.core.limit_support import (
+    ALL,
+    ONLY_H,
+    SourceLimit,
+    batch_size,
+    last_run,
+    limited_reconcile,
+    log,
+    run_reconcile,
+)
+from tests.core.lost_content_support import (
+    LOSSES,
+    by_a_stall,
+    by_the_ledger,
+    extract,
+    stalled,
+    there,
+)
+from tests.core.retired_support import A1, B1, B2, LOOSE, NEW, HoldRig, hold_rig
 from tests.core.test_reconcile_returning import counted
 from tests.core.test_reconcile_unconfirmed import (
     INDEXED,
@@ -98,6 +116,18 @@ STALE_ITEM, LOST_ITEM = "stale-LIVE-CANARY-8", "lost-LIVE-CANARY-9"
 
 def text(number: int, item: str) -> bytes:
     return f"r{number} of {item}".encode()
+
+
+@contextmanager
+def refusing(hold: HoldRig, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """The store takes no object."""
+
+    async def refused(*_: object) -> None:
+        raise ContentStoreUnavailable
+
+    with monkeypatch.context() as patch:
+        patch.setattr(hold.rig.store, "_write", refused)
+        yield
 
 
 async def two_items(hold: HoldRig, loss: str) -> None:
@@ -355,20 +385,15 @@ async def test_a_healed_item_stays_visible_when_the_source_fails_in_the_retry(
 async def test_a_put_that_fails_after_its_first_step_costs_one_round(
     hold: HoldRig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The row is young and the object is not there: the next attempt leaves the item alone, and
-    the extraction after it meets the loss again."""
+    """The row is young and the object is not there: the next run leaves the item alone, and the
+    extraction after it meets the loss again."""
     await by_a_stall(hold, B1)
     before = await kept_part(hold, B1)
 
-    async def broken(*_: object) -> None:
-        raise ContentStoreUnavailable
-
-    with monkeypatch.context() as patch:
-        patch.setattr(hold.rig.store, "_write", broken)
-        with pytest.raises(ContentStoreUnavailable):
-            await run_reconcile(hold, "r1")
+    with refusing(hold, monkeypatch):
+        await run_reconcile(hold, "r1")
     hold.forget_reads()
-    await run_reconcile(hold, "r1", 2)
+    await run_reconcile(hold, "r2")
     assert hold.connector.fetched == []
     assert await kept_part(hold, B1) == before
     assert await hold.seen_by(B1) == ALL
@@ -376,11 +401,118 @@ async def test_a_put_that_fails_after_its_first_step_costs_one_round(
     await extract(hold)
     assert await stalled(hold, B1) == "blob_missing"
 
-    await run_reconcile(hold, "r2")
+    await run_reconcile(hold, "r3")
     await extract(hold)
     assert hold.connector.fetched == [B1]
     assert await there(hold, B1)
     assert await stalled(hold, B1) is None
+
+
+# --- a store that refuses writes (amendment 2) ----------------------------------------------------
+
+
+@pytest.mark.parametrize("loss", LOSSES)
+async def test_a_refusing_store_holds_up_no_revocation_and_no_deletion(
+    hold: HoldRig, monkeypatch: pytest.MonkeyPatch, loss: str
+) -> None:
+    """The lost item is read first, in a slice of its own. Mutations: the error let through;
+    ``error`` evidence for the kept item."""
+    await LOSSES[loss](hold, B1)
+    before = await kept_part(hold, B1)
+    items = hold.rig.backend.items
+    for item, groups in ((A1, ["h"]), (B1, ["h"]), (B2, [])):
+        items[item].principals = tuple(hold.rig.principal(group) for group in groups)
+    hold.quietly(lambda: hold.rig.backend.delete(LOOSE))
+    batch_size(hold, 1)
+    hold.forget_reads()
+
+    with refusing(hold, monkeypatch):
+        await run_reconcile(hold, "r1")
+
+    assert hold.reads()[0] == B1
+    counts = await hold.counts()
+    assert (counts["content_lost"], counts["unconfirmed"], counts["deleted"]) == (1, 1, 1)
+    assert await hold.deleted(LOOSE)
+    assert await hold.seen_by(A1) == ONLY_H
+    assert await hold.seen_by(B2) == []
+    assert await hold.seen_by(B1) == ONLY_H
+    assert await kept_part(hold, B1) == before
+    assert not await there(hold, B1)
+
+
+@pytest.mark.parametrize("loss", LOSSES)
+async def test_after_a_refusal_no_other_lost_item_is_fetched(
+    hold: HoldRig,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    loss: str,
+) -> None:
+    """Their permissions are read all the same, and all heal when the store takes writes again.
+    Mutation: the stop left out."""
+    lost_items = [A1, B1, B2]
+    await LOSSES[loss](hold, *lost_items)
+    hold.forget_reads()
+    with refusing(hold, monkeypatch), caplog.at_level(logging.WARNING, "brain.core.reconcile"):
+        await run_reconcile(hold, "r1")
+    assert len(hold.connector.fetched) == 1
+    assert sorted(hold.connector.permission_reads) == sorted(hold.rig.backend.items)
+    counts = await hold.counts()
+    assert (counts["content_lost"], counts["unconfirmed"]) == (1, 3)
+    [record] = [r for r in caplog.records if r.name == "brain.core.reconcile"]
+    assert vars(record)["fields"] == {
+        "source_id": str(hold.rig.source_id),
+        "count": 3,
+        "error": "ContentStoreUnavailable",
+    }
+
+    await extract(hold)  # the refused ``put`` made the row of the one young: met again here
+    await run_reconcile(hold, "r2")
+    for item in lost_items:
+        assert await there(hold, item)
+        assert await hold.seen_by(item) == ALL
+
+
+async def test_a_refusal_after_an_earlier_attempt_wrote_the_item_hides_it_for_that_run(
+    hold: HoldRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The exception of M12-22 decision 4: the run's key is logged, and nothing confirms what it
+    left. The content was lost again between the attempts."""
+    await by_the_ledger(hold, B1)
+    await first_attempt(hold)
+    assert await there(hold, B1)
+    await by_the_ledger(hold, B1)
+    with refusing(hold, monkeypatch):
+        await retry(hold)
+        assert await hold.seen_by(B1) == []
+        await run_reconcile(hold, "r2")
+    assert (await hold.counts())["unconfirmed"] == 1
+    assert await hold.seen_by(B1) == ALL
+
+
+async def a_new_item(hold: HoldRig) -> None:
+    hold.quietly(lambda: hold.add(NEW, "B", "g"))
+
+
+async def a_stale_item(hold: HoldRig) -> None:
+    await make_stale(hold, B2)
+
+
+async def a_stale_item_whose_content_is_lost(hold: HoldRig) -> None:
+    await make_stale(hold, B2)
+    await by_the_ledger(hold, B2)
+
+
+@pytest.mark.parametrize("other", [a_new_item, a_stale_item, a_stale_item_whose_content_is_lost])
+async def test_the_refusal_for_any_other_item_ends_the_attempt(
+    hold: HoldRig, monkeypatch: pytest.MonkeyPatch, other: Callable[[HoldRig], Awaitable[None]]
+) -> None:
+    """As before this work item, also beside a lost one that was kept. Mutation: the rule taken for
+    a ``stale`` item."""
+    await by_the_ledger(hold, B1)
+    await other(hold)
+    with refusing(hold, monkeypatch), pytest.raises(ContentStoreUnavailable):
+        await run_reconcile(hold, "r1")
+    assert (await last_run(hold))[0] == "failed"
 
 
 # --- criteria 4 and 6: nothing else ---------------------------------------------------------------

@@ -12,6 +12,11 @@ not read, in the order of the reads. That is the first of a part without an answ
 were answered, the next item that would have been read (one a retired collection holds would not).
 If it is covered, what is not read is ``kept`` and the run succeeds; else it is ``left_out`` and the
 run fails after its writes. If nothing was left to be read, nothing was missed.
+
+**A store that refuses writes** (``docs/work/M12-93.md``, amendment 2) ends the attempt, except for
+an item that is fetched for nothing but its lost content: that one is kept, as one whose fetch
+confirms nothing, and its permissions are read. After the first refusal no item is fetched for lost
+content alone, since a store that hangs would hold up what the reads of the permissions take away.
 """
 
 from __future__ import annotations
@@ -25,11 +30,13 @@ from brain.core.connector_api import RateLimited, Source
 from brain.core.connector_evidence_group import MAX_EVIDENCE_GROUP
 from brain.core.connector_refusals import RefusedItem
 from brain.core.connector_values import DiscoveredItem
+from brain.core.content_store import ContentStoreError
 from brain.core.engine_counts import Counts
 from brain.core.engine_env import Env
 from brain.core.item_reads import (
     ERROR,
     GONE,
+    Fetch,
     Read,
     fetch_item,
     read_each,
@@ -60,6 +67,8 @@ class Reader:
     covered_from: int
     limit: RateLimited | None = None  # once it is met, nothing is read any more
     unread: str | None = None  # how the items not read are counted: the first of them decides
+    refusal: str | None = None  # the class of the store's error: no more fetches for lost content
+    not_healed: int = 0  # the lost items kept for it
 
     @property
     def failure(self) -> RateLimited | None:
@@ -108,16 +117,30 @@ class Reader:
         old = self.before.get(ext)
         ingest, recheck = needs_ingest(old, item), unconfirmed(old, item)
         fetch = None
-        if needs_fetch(old, item):
-            fetch = await fetch_item(
-                self.connector, self.source, item.ref, self.env.store, self.w.meter
-            )
-            if only_lost(old, item):
-                self.totals.add(CONTENT_LOST)
-            if fetch.status == GONE:  # treated like a missing item (no read, no evidence)
-                return Unit(ext, old, item, fetch, delete=True)
+        if only_lost(old, item):
+            fetch = await self._fetch_lost(item)
+        elif needs_fetch(old, item):
+            fetch = await self._fetch(item)
+        if fetch is not None and fetch.status == GONE:  # like a missing item: no read, no evidence
+            return Unit(ext, old, item, fetch, delete=True)
         read = await read_permissions(self.connector, self.source, item.ref, self.env.clock)
         return Unit(ext, old, item, fetch, read, ingest, recheck)
+
+    async def _fetch(self, item: DiscoveredItem) -> Fetch:
+        return await fetch_item(self.connector, self.source, item.ref, self.env.store, self.w.meter)
+
+    async def _fetch_lost(self, item: DiscoveredItem) -> Fetch | None:
+        """The fetch of an item for its lost content alone; None once the store refused one."""
+        fetch = None
+        if self.refusal is None:
+            try:
+                fetch = await self._fetch(item)
+            except ContentStoreError as error:
+                self.refusal = type(error).__name__
+            self.totals.add(CONTENT_LOST)
+        if fetch is None:
+            self.not_healed += 1
+        return fetch
 
     async def _together(self, part: Sequence[DiscoveredItem], start: int) -> list[Unit]:
         """The units of items that are not fetched. One without a read was not reached."""
