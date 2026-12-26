@@ -1680,7 +1680,8 @@ uv run python -m brain.worker.console                                          #
   address than before, or when nobody has approved it for the settings. The sentence under it says when it was stored and where it would
   go. Look at that time: is it the value that you mean? Hold the button to go on, or enter the credential again, which needs no hold.
   Another space or schedule does not bring it. A server that has moved does, and so does each other way to write an address: a port
-  that is the usual one, capital letters, a dot at the end.
+  that is the usual one, capital letters, a dot at the end. **The hold is a safeguard of the page alone:** a request to the API, or
+  `bind`, that has the current state goes through without a question. The server knows that the state was read, not that somebody looked.
 - **Requests** (M13-19, M13-30). What a client may not do by itself it asks for, and a person decides. "Requests (3)" at the top of each view says
   how many wait. The link has no number when the page could not read it. Deciding on a request needs the routes of M13-18, and until then no client can make one that waits. Nothing opens or sounds when a request comes in.
   - **The list** has two filters, "Waiting" and "All", newest first, 50 at a time. It is read again every 30 seconds without moving a
@@ -2127,6 +2128,9 @@ The console process ("Operator console", above) serves these routes: `create_ope
   most a second; when it cannot be read then, approving a credential that was entered in the console is 409 `credential_entry_off`, and
   other requests are `changed` once, until the source is read again. Switching off and removing look at no directory. An answer whose state is not the last one
   that you got means that somebody else was there: read the source again before you go on.
+- **"Switch off" was answered with 503 while a secrets volume hangs.** The second is for one request; requests for one source wait for
+  each other, so many at once can take the time that a request has (`BRAIN_OPERATOR_TIMEOUT_SECONDS`, 10). The source may be off all
+  the same. Look at it again, and switch it off once more: that does no harm, and it also ends the requests that would switch it on.
 - **Settings that no person has confirmed** (`unconfirmed`, M13-28) are those that a client wrote over MCP. The answers for one source have
   `review`: from where the platform will read, who will see it, and which other sources use the same credentials. An edit, a stored
   credential, an approval, a test and a switch-on by a person confirm the settings with the digest that was sent; switching off, a sync and
