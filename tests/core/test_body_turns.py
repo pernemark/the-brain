@@ -366,7 +366,7 @@ async def test_a_client_that_is_there_is_not_waited_for_and_nothing_is_lost() ->
         assert [await receive(), await receive()] == [MORE, GONE]
     came.put_nowait(MORE)  # one that says something else is still there
     came.put_nowait(GONE)
-    async with still_there(came.get) as receive:
+    async with asyncio.timeout(20), still_there(came.get) as receive:
         assert [await receive(), await receive()] == [MORE, GONE]
 
 
