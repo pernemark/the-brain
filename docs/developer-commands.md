@@ -1707,7 +1707,7 @@ uv run python -m brain.operations.operator_identity enable operator
   `enable` ends what is left of them before it switches on: nothing from before goes on once the name acts again. An identity that is on
   keeps its requests.
 - Exit codes: 0 success, 2 usage, 3 refused (`not_listed`, `unknown`, `disabled`, `not_empty`), 1 anything else. **1 with "its requests were not ended":** a
-  `disable` that is done, so the identity is off, and whose requests go on: run it again. After any other 1 of `enable` it is as it was. `--json` prints one
+  `disable` whose requests go on, and one of them can switch the identity on again: run it again until it ends with 0. After any other 1 look with `show`. `--json` prints one
   object. An unknown name is always refused, so a mistyped `disable` never looks like success.
 
 ## Operator MCP server (M13-15, M13-17, M13-29)
@@ -2092,7 +2092,7 @@ The console process ("Operator console", above) serves these routes: `create_ope
 | `POST /api/sources/{id}/unapprove` | Takes that approval away, whatever the settings are now; the stored values stay; repeating is no error. Ends the requests that would approve again; 503 when it could not, and the approval is gone: repeat it. The page has no button for it |
 | `POST /api/sources/{id}/test` | One dry run of the settings with the given `expected_digest`, else 409 `changed`; at most 135 seconds; one at a time in the process, another one is 503. A test that a client asked for gives way to it |
 | `POST /api/sources/{id}/enable` | Switches on the settings with the given `expected_digest`, else 409 `changed`; repeating with the `source_state` of the last answer is no error, the same body again is `changed` |
-| `POST /api/sources/{id}/disable` | Switches off, whatever the settings are now; repeating is no error. Ends the requests that would switch it on; 503 when it could not, and the source is off: repeat it |
+| `POST /api/sources/{id}/disable` | Switches off, whatever the settings are now; repeating is no error. Ends the requests that would switch it on; 503 when it could not, and the source is off: repeat it, a person with the command `onboard disable NAME` |
 | `POST /api/sources/{id}/sync` | Queues a sync unless one waits |
 | `DELETE /api/sources/{id}` | Removes the source for good, then its credential files |
 
@@ -2622,9 +2622,12 @@ it, do one of these:
 
 What was done by then stays done.
 
-**Exit code 1 with "its requests were not ended, run this again":** the source is off, its approval is gone, or the operator is disabled, and the
-requests go on. Somebody held one of them, or the role of the command lacks a right (`database_roles apply`). Run the same line again until it
-ends with 0; on the page and over MCP the same is `unavailable`.
+**Exit code 1 with "its requests were not ended, run this again":** the source is off, or its approval is gone, and the requests go on. An operator is disabled
+as well, but a request that is under way can have switched it on again at that moment. Somebody held a request or the whole table (a migration, an index that is
+built), or the role of the command lacks a
+right (`database_roles apply`). Run the same line again until it ends with 0: only then is it over. On the page and over MCP the same is
+`unavailable`. The page then shows the source as off, and its switch can only switch it on: repeat it with
+`python -m brain.worker.onboard disable NAME`.
 
 **The request runner's own.** A purge, or a repair of the bucket: stop the process `request-runner`. It ends within 30 seconds. A rebuild of the index: disable the operator that
 confirmed it; it ends within about two minutes, and the search goes on with the index that is in use.

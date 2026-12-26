@@ -592,9 +592,12 @@ it, do one of these:
 
 What was done by then stays done.
 
-**Exit code 1 with "its requests were not ended, run this again":** the source is off, its approval is gone, or the operator is disabled, and the
-requests go on. Somebody held one of them, or the role of the command lacks a right (`database_roles apply`). Run the same line again until it
-ends with 0; on the page and over MCP the same is `unavailable`.
+**Exit code 1 with "its requests were not ended, run this again":** the source is off, or its approval is gone, and the requests go on. An operator is disabled
+as well, but a request that is under way can have switched it on again at that moment. Somebody held a request or the whole table (a migration, an index that is
+built), or the role of the command lacks a
+right (`database_roles apply`). Run the same line again until it ends with 0: only then is it over. On the page and over MCP the same is
+`unavailable`. The page then shows the source as off, and its switch can only switch it on: repeat it with
+`python -m brain.worker.onboard disable NAME`.
 
 **The request runner's own.** A purge, or a repair of the bucket: stop the process `request-runner`. It ends within 30 seconds. A rebuild of the index: disable the operator that
 confirmed it; it ends within about two minutes, and the search goes on with the index that is in use.

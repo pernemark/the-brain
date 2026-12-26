@@ -152,7 +152,8 @@ them. {_AT_ONCE} The stored values stay. Only a person approves again, in the op
 does not make the settings changeable. A source without an approval stays so, and that is no \
 error. {_ENDS} approve its credentials.
 
-{_CALL_AGAIN}
+{_CALL_AGAIN} For a source whose settings cannot be read it is `unavailable` each time, also when \
+all is done: call this once more, and then ask a person.
 
 {_WHOLE} {_LIMIT}
 
