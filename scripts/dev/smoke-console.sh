@@ -95,6 +95,7 @@ jq -n --arg name "$name" '{name: $name, connector_type: "confluence", schedule: 
 ask 201 token POST /api/sources "$work/new.json"
 id="$(source_field id)"
 digest="$(source_field settings_digest)"
+state="$(source_field source_state)"
 for path in /api/sources /metrics; do
   for who in none wrong; do
     ask 401 "$who" GET "$path"
@@ -166,7 +167,8 @@ except PermissionError:
 stored="ui.${id//-/}." # the files of the source start with this
 file="/data/source-credentials/${stored}token"
 
-jq -n --arg digest "$digest" --rawfile value "$work/value" '{expected_digest: $digest, value: $value}' >"$work/credential.json"
+jq -n --arg digest "$digest" --arg state "$state" --rawfile value "$work/value" \
+  '{expected_digest: $digest, shown_state: $state, value: $value}' >"$work/credential.json"
 ask 200 token PUT "/api/sources/$id/credentials/token" "$work/credential.json"
 [ "$(source_field credential_state)" = unapproved ] || die "the stored credential is $(source_field credential_state)"
 found="$(docker compose exec -T console stat -c '%a %u %g %F' "$file")" || die "the credential is not in the volume"
@@ -176,7 +178,9 @@ found="$(docker compose exec -T console stat -c '%a %u %g %F' /data/source-crede
 pass "a credential entered over the API is a file of uid $uid, group 0 and mode 0640 in a 2770 directory"
 
 [ "$(in_worker)" = refused ] || die "the worker reads the credential before it is approved"
-jq -n --arg digest "$digest" '{expected_digest: $digest, references: ["console:token"]}' >"$work/approve.json"
+state="$(source_field source_state)" # as the last answer has it
+jq -n --arg digest "$digest" --arg state "$state" \
+  '{expected_digest: $digest, shown_state: $state, references: ["console:token"]}' >"$work/approve.json"
 ask 200 token POST "/api/sources/$id/approve" "$work/approve.json"
 [ "$(source_field credential_state)" = ready ] || die "the approved credential is $(source_field credential_state)"
 [ "$(in_worker)" = match ] || die "the worker does not read the approved credential"
