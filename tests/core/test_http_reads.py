@@ -136,15 +136,18 @@ def test_the_numbers_are_those_of_the_decision() -> None:
 
 
 @pytest.mark.parametrize(
-    "body", [TINY * 40_000, b"fffff\r\n" + b"x" * 0xFFFFF], ids=["tiny", "one"]
+    ("body", "unasked"),
+    [(TINY * 40_000, READ), (b"fffff\r\n" + b"x" * 0xFFFFF, UNASKED)],
+    ids=["tiny", "one"],
 )
-def test_an_app_that_does_not_ask_gets_little_read(body: bytes) -> None:
-    """And one that asks gets one read each time, however much the client has sent."""
+def test_an_app_that_does_not_ask_gets_little_read(body: bytes, unasked: int) -> None:
+    """And one that asks gets one read each time, however much the client has sent. Of many small
+    chunks one read is enough (``docs/work/M12-98.md`` decision 2)."""
     port, again = Port(), asyncio.Event()
 
     async def app(scope: Scope, receive: Receive, send: Send) -> None:
-        most = len(CHUNKED) + UNASKED + READ
-        assert UNASKED <= await quiet(port) <= most
+        most = len(CHUNKED) + unasked + READ
+        assert unasked <= await quiet(port) <= most
         for _ in range(5):
             assert (await receive())["body"]
             most += READ

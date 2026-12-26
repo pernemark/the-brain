@@ -137,12 +137,15 @@ def mcp_config(app: ASGIApp, port: int, options: dict[str, Any]) -> uvicorn.Conf
     """The settings of the MCP port: ``options`` are those of the console's."""
     return uvicorn.Config(
         only_mcp(app),
-        **{**options, "port": port},
-        backlog=BACKLOG,
-        lifespan="off",  # it is the server's, and the console's port has begun it
-        ws="none",  # an upgrade would leave the protocol, and the bound with it
-        h11_max_incomplete_event_size=HEAD_BYTES,
-        limit_connection_max_age=0,  # so each answer is the last of its connection, and says so
+        **{
+            **options,
+            "port": port,
+            "http": ReadsOnDemand,  # ``ConsoleServer`` makes it, as :class:`_McpProtocol`
+            "backlog": BACKLOG,
+            "lifespan": "off",  # it is the server's, and the console's port has begun it
+            "h11_max_incomplete_event_size": HEAD_BYTES,
+            "limit_connection_max_age": 0,  # each answer is the last of its connection and says so
+        },
     )
 
 

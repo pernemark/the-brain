@@ -116,8 +116,11 @@ def test_no_line_of_blanks_costs_a_listener_anything(site: Site, module: str) ->
         for line in (header, trailer, chunk):
             assert refused(port, line(b" ")) in BY_H11, line.__name__
         before = cpu_of(child)
-        for line in (header, trailer, chunk):
-            assert refused(port, line(BLANKS)) in BY_H11, line.__name__
+        assert refused(port, header(BLANKS)) in BY_H11
+        # Only the MCP server waits for a body: the others answer before h11 has the whole line.
+        late = BY_H11 if module == "brain.mcp" else (*BY_H11, "404")
+        for line in (trailer, chunk):
+            assert refused(port, line(BLANKS)) in late, line.__name__
         assert cpu_of(child) - before < CPU
         assert serves(port)
 

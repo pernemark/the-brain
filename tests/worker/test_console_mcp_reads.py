@@ -15,7 +15,7 @@ import pytest
 from tests.worker.console_process import LIMIT, ConsoleProcess, Site, started, until
 from tests.worker.mcp_port_support import connect, everything, request
 
-READ, UNASKED = 2048, 8192
+READ = 2048
 WRONG = "x" * 48
 
 
@@ -52,7 +52,8 @@ def rounds(process: ConsoleProcess) -> None:
 
 
 def test_a_wrong_token_gets_little_of_its_body_read(site: Site) -> None:
-    """While its token is looked at, nothing more than a small body is read of a long one."""
+    """While its token is looked at, one read is enough of a body in many small chunks
+    (``docs/work/M12-98.md`` decision 2)."""
     site.serve_mcp()
     head, body = chunked(WRONG, b"x" * 43_000, 1)
     with started(site, "routes", "hold-token") as process:
@@ -64,7 +65,7 @@ def test_a_wrong_token_gets_little_of_its_body_read(site: Site) -> None:
         until(lambda: "operator refused" in process.messages())
         found = process.send("GET", "/reads").json()
         assert len(found["taken"]) == 1
-        assert UNASKED <= found["taken"][0] <= len(head) + UNASKED + READ
+        assert READ <= found["taken"][0] <= len(head) + 2 * READ
         assert 0 < found["largest"] <= READ
 
 
