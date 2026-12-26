@@ -184,6 +184,18 @@ def _at_each_connection(note: Callable[[asyncio.Transport], None]) -> None:
     protocol.connection_made = made  # type: ignore[method-assign]
 
 
+def _at_each_read(note: Callable[[Any, int], None]) -> None:
+    """``note`` with the connection and the bytes, for each read of the MCP port."""
+    protocol = console_listeners._McpProtocol
+    real = protocol.data_received
+
+    def received(self: Any, data: bytes) -> None:
+        note(self, len(data))
+        real(self, data)
+
+    protocol.data_received = received  # type: ignore[method-assign]
+
+
 def _narrow(pipes: Pipes) -> None:
     """The kernel and the event loop keep next to nothing of an answer that nobody reads."""
 
@@ -208,7 +220,8 @@ def _more_routes(pipes: Pipes) -> None:
     """``/stuck`` ignores its cancellation; after ``/crash`` the server's loop raises, while a
     thread of the default pool hangs; ``/held`` answers once it is told to, and ``/loop`` holds the
     event loop until then; ``/fault`` raises. ``/files`` says how many files the process has open,
-    and had at most when the MCP port accepted a connection. ``/end`` closes a listener under the
+    and had at most when the MCP port accepted a connection; ``/reads`` the largest read of the MCP
+    port, and what each of its connections has read in all. ``/end`` closes a listener under the
     running server (0 the console's, 1 the MCP port's), and ``/break`` its socket alone."""
     real = create_operator_app
     crashed = threading.Event()
@@ -230,6 +243,14 @@ def _more_routes(pipes: Pipes) -> None:
     uvicorn.Server.startup = startup  # type: ignore[method-assign]
     files = [0]
     _at_each_connection(lambda transport: files.append(max(files.pop(), _open_files())))
+    largest = [0]
+    taken: dict[Any, int] = {}
+
+    def read(connection: Any, size: int) -> None:
+        largest.append(max(largest.pop(), size))
+        taken[connection] = taken.get(connection, 0) + size
+
+    _at_each_read(read)
 
     def create(*args: Any, **kwargs: Any) -> FastAPI:
         app = real(*args, **kwargs)
@@ -251,6 +272,10 @@ def _more_routes(pipes: Pipes) -> None:
         @app.get("/files")
         async def opened() -> dict[str, int]:
             return {"now": _open_files(), "most": files[0]}
+
+        @app.get("/reads")
+        async def reads() -> dict[str, Any]:
+            return {"largest": largest[0], "taken": list(taken.values())}
 
         @app.get("/end/{number}")
         async def end(number: int) -> None:

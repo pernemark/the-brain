@@ -497,8 +497,10 @@ bounds it ("A proxy in front of the console and the operator MCP server").
 **So can whoever reaches its port, without a token.** At most 64 connections are open there, and one more is closed at once, without an
 answer; the log says `operator mcp connections refused`, once a minute at most. Each connection serves one request, and one that has not sent the head of it within 10
 seconds is closed. So the 16 places need a good token, and the 64 need none: one silent connection every 0.16 seconds is enough to keep them
-all, and no client gets through. The console does not notice, and a person can switch every source off meanwhile. A bound for each client in
-the proxy keeps such a one away.
+all, and no client gets through. The page goes on, and a person can switch every source off meanwhile: before the token is looked at, a
+connection gets a head of about 16 KiB and 100 lines and some 10 KiB of its body read, 2 KiB at a time. A bound for each client in
+the proxy keeps such a one away. It also fills the log, with a record for each request, hundreds to some thousands a second, so let what keeps the logs rotate
+them (Kubernetes does; Docker's default `json-file` does not unless it is told).
 
 **It can slow the page down.** One call of a tool works at a time, with a pause after it, and `disable_source` is not among them, so the page
 goes on beside a client that calls in a loop. Large bodies take turns as well, before they are parsed, and a fifth at once is `503`. A client that
@@ -509,10 +511,12 @@ console. Taking the token away ("Off, at once" above: the Secret deleted and the
 looked at before a body is read. Disabling the identity refuses the client's calls, but its bodies are read and parsed all the same.
 `list_gaps` waits only for another `list_gaps`.
 
-**Whoever reaches the console's own port, 8081, can stop the page by opening connections without end,** without a token. There the server
+**Whoever reaches the console's own port, 8081, can stop the page by opening connections without end, or with a few that send a request in very
+many small pieces,** without a token. There the server
 cannot tell a person from anybody else, so it has no bound. A person's request can then wait for a minute and more and end with an error; the
 page comes back by itself within about half a minute once they stop. So let only people's browsers reach that port, through a proxy that
-bounds the connections of each ("A proxy in front of the console and the operator MCP server").
+bounds the connections of each ("A proxy in front of the console and the operator MCP server") and takes the whole body before it passes it on, as
+nginx does by itself.
 
 **A command switches a source off without the console:** `python -m brain.worker.onboard disable NAME`, in the operator pod ("Commands a
 person runs"). It needs the database alone and asks nothing back, so take it when the page does not answer. **The source is off when the

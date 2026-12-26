@@ -1790,12 +1790,16 @@ These five change something, at once and without a person. Each is the console's
 - **At most 64 connections are open at the port of `/mcp`.** One more is closed at once, without an answer, and the log says
   `operator mcp connections refused`, at most once a minute. A connection that has not sent the head of its request within 10 seconds is
   closed. **What that leaves:** the 16 places of requests need a good token, the 64 need none. One silent connection every 0.16 seconds is enough
-  to keep them all, and then no client gets through. The page does not notice, and a person switches sources off as always. A proxy can bound
-  the connections of each client.
-- **Whoever reaches the console's port, 8081, can stop the page by opening connections without end,** without a token. The server cannot tell a
-  person from anybody else there, so it has no bound. A person's request can then wait for a minute and more and end with an error, `401`
+  to keep them all, and then no client gets through. The page goes on, and a person switches sources off as always. A proxy can bound
+  the connections of each client. Such a client also fills the log, with a record for each request, hundreds to some thousands a second, so let what keeps the
+  logs rotate them (Kubernetes does; Docker's default `json-file` does not unless it is told).
+- **The port of `/mcp` reads little before the token is looked at** (`brain.core.http_reads`), since the page waits while a request is parsed:
+  2 KiB at a time, a head of at most about 16 KiB and 100 lines (more is `400`), and some 10 KiB of a body. The rest is read as the server
+  asks for it, which it does only for the right token. A call with 300 KB takes a tenth of a second longer for it.
+- **Whoever reaches the console's port, 8081, can stop the page by opening connections without end, or with a few that send a request in
+  very many small pieces,** without a token. The server cannot tell a person from anybody else there, so it has no bound. A person's request can then wait for a minute and more and end with an error, `401`
   with a good token too. The page comes back by itself within about half a minute once they stop. Who may reach that port is for the network
-  or a proxy (deploy/README.md, "A proxy in front of the console and the operator MCP server"). The command below switched a source off meanwhile.
+  or a proxy that takes the whole request before it passes it on (deploy/README.md, "A proxy in front of the console and the operator MCP server"). The command below switched a source off meanwhile.
 - **A command switches a source off without the console,** also when the page does not answer: `python -m brain.worker.onboard disable NAME`
   ("Source onboarding", with the line for the Compose stack).
 - **A client that does not read its answers** holds its places, of the 16, without a limit of time. That blocks `/mcp` for every client, not the

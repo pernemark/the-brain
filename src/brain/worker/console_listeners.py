@@ -14,7 +14,8 @@ the listener, never from what the request says.
 holds before anything is read (:class:`_McpProtocol`): :data:`CONNECTIONS` are open, one more is
 closed at once. :data:`BACKLOG` belongs to it: asyncio accepts up to that many connections in one
 round of the event loop, before anything else has its turn. A connection serves one request, and its
-head has to be there within :data:`HEAD_SECONDS`, so that silent ones give their places back.
+head has to be there within :data:`HEAD_SECONDS`, so that silent ones give their places back. What
+one connection may cost before its token is looked at is bounded by ``brain.core.http_reads``.
 
 The console's port has no bound: a person and a flood look the same there
 (``docs/work/M13-36.md`` decision 8).
@@ -30,7 +31,8 @@ from typing import Any, Final
 
 import uvicorn
 from starlette.types import ASGIApp, Receive, Scope, Send
-from uvicorn.protocols.http.h11_impl import H11Protocol
+
+from brain.core.http_reads import HEAD_BYTES, ReadsOnDemand
 
 MCP_PATH: Final = "/mcp"
 NOWHERE: Final = "/mcp/none"
@@ -101,7 +103,7 @@ class _Places:
         self._taken -= 1
 
 
-class _McpProtocol(H11Protocol):
+class _McpProtocol(ReadsOnDemand):
     """One connection to the MCP port. That it serves one request only is a setting
     (:func:`mcp_config`)."""
 
@@ -138,6 +140,7 @@ def mcp_config(app: ASGIApp, port: int, options: dict[str, Any]) -> uvicorn.Conf
         backlog=BACKLOG,
         lifespan="off",  # it is the server's, and the console's port has begun it
         ws="none",  # an upgrade would leave the protocol, and the bound with it
+        h11_max_incomplete_event_size=HEAD_BYTES,
         limit_connection_max_age=0,  # so each answer is the last of its connection, and says so
     )
 
