@@ -6,7 +6,6 @@ only."""
 from __future__ import annotations
 
 import json
-import secrets
 import threading
 from collections import Counter
 from collections.abc import Iterator
@@ -45,7 +44,7 @@ def flood(site: Site, token: str, mode: str) -> Iterator[Counter[int]]:
     def ask() -> None:
         with httpx.Client(timeout=60) as http:
             while not stop.is_set():
-                url = f"http://127.0.0.1:{site.port}/mcp"
+                url = f"http://127.0.0.1:{site.mcp_port}/mcp"
                 seen[http.post(url, content=body, headers=headers).status_code] += 1
 
     clients = [threading.Thread(target=ask) for _ in range(CONNECTIONS)]
@@ -64,11 +63,8 @@ def test_the_stop_goes_through_a_flood_of_large_bodies(
     own_database_url: str, tmp_path: Path, mode: str
 ) -> None:
     site = Site(own_database_url, tmp_path)
-    site.fields["operator_identities"] = '["operator", "operator-mcp"]'
     site.identity()
-    site.identity("operator-mcp")
-    token = "canary-mcp-token-" + secrets.token_hex(24)
-    site.write_token(token, "operator_mcp_token")
+    token = site.serve_mcp()
     with started(site) as process:
         source = process.add({})
 
@@ -86,9 +82,7 @@ def test_the_stop_goes_through_a_flood_of_large_bodies(
             call = {"name": "disable_source", "arguments": {"source": source["id"]}}
             headers = dict(protocol_headers("tools/call", "disable_source", mode))
             headers["Authorization"] = f"Bearer {token}"
-            answer = process.send(
-                "POST", "/mcp", message("tools/call", call, mode), headers=headers
-            )
+            answer = process.mcp("POST", "/mcp", message("tools/call", call, mode), headers=headers)
             assert answer.json()["result"]["isError"] is False
             assert not enabled()
             assert process.send("GET", API).status_code == 200

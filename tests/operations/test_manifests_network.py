@@ -60,6 +60,7 @@ INTO = {
     ("namespace:ingress", "api", 8000),
     ("namespace:ingress", "mcp", 8000),
     ("namespace:ingress", "console", 8081),
+    ("namespace:ingress", "console", 8082),
     ("namespace:monitoring", "metrics", 8081),
 }
 

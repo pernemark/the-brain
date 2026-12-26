@@ -15,6 +15,7 @@ import yaml
 from brain.operations import mcp_edge
 from brain.operations.operator_access import MCP_NAME
 from brain.operations.operator_identity import parser
+from brain.worker.console_listeners import FULL
 from tests.operations.manifest_support import (
     DEPLOY,
     OVERLAYS,
@@ -33,6 +34,7 @@ SMOKE = (REPO / "scripts/dev/smoke-operator-mcp.sh").read_text()
 SECRET, KEY = "brain-operator-mcp-token", "operator_mcp_token"
 BOTH = ["operator", MCP_NAME]
 NAMES = "BRAIN_OPERATOR_IDENTITIES"
+PORT = "BRAIN_OPERATOR_MCP_HTTP_PORT"
 ONE_SHOT = "operator-mcp-identity"
 LONGEST_CALL_SECONDS = 120  # docs/work/M13-20.md: `list_gaps`
 
@@ -150,17 +152,39 @@ def test_the_one_shot_is_that_of_the_operator_but_for_profile_and_command() -> N
 
 
 @pytest.mark.parametrize("name", OVERLAYS)
-def test_the_console_has_the_port_and_the_memory_it_had(name: str) -> None:
+def test_the_console_has_its_two_ports_and_the_memory_it_had(name: str) -> None:
     objects = installed(name)
     (service,) = [
         o for o in objects if o["kind"] == "Service" and o["metadata"]["name"] == "console"
     ]
-    assert [each["port"] for each in service["spec"]["ports"]] == [8081]
+    assert [each["port"] for each in service["spec"]["ports"]] == [8081, 8082]
     (only,) = [c for c in containers(pod_spec(pods(objects)["console"])) if c["name"] == "console"]
-    assert [each["containerPort"] for each in only["ports"]] == [8081]
+    assert [each["containerPort"] for each in only["ports"]] == [8081, 8082]
     assert only["resources"]["requests"]["memory"] == "256Mi"
     assert only["resources"]["limits"]["memory"] == "384Mi"
     assert COMPOSE["console"]["mem_limit"] == "384m"
+
+
+@pytest.mark.parametrize("name", OVERLAYS)
+def test_the_port_is_set_for_the_console_alone(name: str) -> None:
+    """M13-36. The Service and the network lead to the port that the setting names."""
+    maps = config_maps(installed(name))
+    assert {each: data[PORT] for each, data in maps.items() if PORT in data} == {
+        "brain-console": "8082"
+    }
+    assert maps["brain-console"]["BRAIN_OPERATOR_HTTP_HOST"] == "0.0.0.0"
+    # The probes ask the console's port: the other one has no /healthz.
+    (only,) = [
+        c for c in containers(pod_spec(pods(installed(name))["console"])) if c["name"] == "console"
+    ]
+    for probe in ("startupProbe", "livenessProbe", "readinessProbe"):
+        assert "127.0.0.1:8081/healthz" in only[probe]["exec"]["command"][-1]
+
+
+def test_compose_publishes_the_port_on_loopback() -> None:
+    assert COMPOSE["console"]["ports"] == ["127.0.0.1:8081:8081", "127.0.0.1:8082:8082"]
+    assert COMPOSE["console"]["environment"][PORT] == "8082"
+    assert [each for each, s in COMPOSE.items() if PORT in s.get("environment", {})] == ["console"]
 
 
 # --- the guides are what was run ------------------------------------------------------------------
@@ -233,6 +257,34 @@ def test_the_guide_for_a_cluster_fits_the_objects() -> None:
     ]
 
 
+def test_the_patch_that_leaves_the_server_out_fits_the_objects() -> None:
+    (patch,) = _blocks(_proxy(), "yaml")
+    (entry,) = yaml.safe_load(patch)
+    ((kind, name),) = [(entry["target"]["kind"], entry["target"]["name"])]
+    (operation,) = yaml.safe_load(entry["patch"])
+    (found,) = [
+        obj
+        for obj in installed("kubernetes")
+        if (obj["kind"], obj["metadata"]["name"]) == (kind, name)
+    ]
+    assert operation == {"op": "remove", "path": f"/data/{PORT}"}
+    assert name == "brain-console"
+    assert PORT in found["data"]
+
+
+def test_the_guides_name_the_address_and_what_the_bound_leaves() -> None:
+    operator = _section(COMMANDS, "## Operator MCP server (M13-15, M13-17, M13-29)")
+    for text in (operator, _cluster_guide()):
+        assert PORT in text
+        assert "At most 64 connections are open" in text
+        assert FULL in text
+        assert "ends without an answer" in text
+        assert "16 KiB and 100 lines" in text
+        assert "before M13-36" in text
+    assert "127.0.0.1:8081/mcp" not in README + COMMANDS + SMOKE
+    assert "http://127.0.0.1:8082/mcp" in _compose_guide()
+
+
 def test_what_the_guides_name_is_there() -> None:
     found = set()
     for text in (_compose_guide(), _cluster_guide(), _proxy()):
@@ -289,7 +341,13 @@ def test_the_example_of_the_proxy_holds_the_numbers_of_the_server() -> None:
     }
     assert passed == {"page": ["= /", "/static/", "/api/"], "mcp": ["= /mcp"]}
     # With a path of its own nginx does not pass on what the client wrote, such as /api/x/../../mcp.
-    assert "location = /mcp { proxy_pass http://brain_console/mcp; }" in mcp
+    assert "location = /mcp { proxy_pass http://brain_operator_mcp/mcp; }" in mcp
+    assert dict(re.findall(r"upstream (\S+)\s*\{ server (\S+);", config)) == {
+        "brain_console": "console.brain.svc:8081",
+        "brain_operator_mcp": "console.brain.svc:8082",
+    }
+    assert "brain_operator_mcp" not in page
+    assert "brain_console" not in mcp.replace("brain-console", "")
     for block in (page, mcp):
         assert re.search(r"location /\s+\{ return 404; \}", block)
     assert _value(mcp, "limit_conn one_client", "") < _value(mcp, "limit_conn all_clients", "")

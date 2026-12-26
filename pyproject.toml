@@ -21,7 +21,7 @@ dependencies = [
     "PyYAML>=6.0.2",
     "smbprotocol==1.17.0",
     "sqlglot>=30",
-    "uvicorn>=0.30",
+    "uvicorn>=0.56",
 ]
 
 [dependency-groups]
