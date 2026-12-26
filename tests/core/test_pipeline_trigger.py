@@ -3,7 +3,8 @@
 Real PostgreSQL; the fake connector and store; no worker (the runs are called directly), so every
 queued trigger stays ``queued``. Synthetic data only. An autouse fixture checks the invariant of
 criterion 7 after every test: every ``pipeline:`` job names a ``succeeded`` run, and every
-``succeeded`` run has exactly one job per registered kind.
+``succeeded`` run has exactly one job per registered kind. Its one exception, the last attempt that
+leaves content behind, is in ``test_refused_trigger``.
 """
 
 from __future__ import annotations
