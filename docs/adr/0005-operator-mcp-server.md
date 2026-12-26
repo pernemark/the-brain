@@ -28,6 +28,13 @@ An MCP client is a language model. It reads text from sources, which anybody who
 9. **Heavy work is a queued request.** The worker does what needs the index; a process with the purge's rights, the request runner, does the purge, the bucket check and the making of the bucket. The console's process gets the right to queue, not the rights of the work.
 10. **Tool annotations** (read-only, destructive) are set truthfully. They help a client ask its user. Nothing here relies on them.
 
+**Amendment 2026-12-26 (M13-36).** The endpoint has a port of its own, `BRAIN_OPERATOR_MCP_HTTP_PORT`, in the same process; without the setting there is no operator MCP server. Clients that open connections without end stopped the console while the two shared a port, and no bound can tell them from a person there. The port of the endpoint takes at most 64 connections, one request each, and has no other path; the console's port has no `/mcp`. So, where this record names the operator listener:
+
+- decision 1: the endpoint is on this second listener of the console's process, not on the operator listener;
+- "Where the endpoint may be reached": in the same places, loopback or an internal network, at its own port. A client needs no way to the console's;
+- the first consequence: this listener is not for the internet either;
+- "What this supersedes": the surface of those commands is on this listener.
+
 ## Reasons
 
 - **Why not a second step with a value from the server.** A tool that answers "repeat this with the code X to go on" protects against a slip and a race. The model reads the code and can send it, so it does not protect against a model that obeys hostile text. The digest that a caller must send back serves that smaller purpose and stays.

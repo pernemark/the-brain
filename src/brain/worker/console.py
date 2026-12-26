@@ -1,34 +1,40 @@
 """The operator console as a process: ``python -m brain.worker.console`` (``docs/work/M13-7.md``
 decisions 6 to 9; ``docs/developer-commands.md``, "Operator console").
 
-It serves the operator app with the console's page and API, the operator MCP server at ``/mcp``
-(``docs/work/M13-15.md``), and ``/metrics`` too: in a deployment with a console it takes the place
-of ``python -m brain.operations``, with the same listener and settings. It is here because only the
-composition root registers connector types and accepts an operator's tokens. It leases no job and
-runs no scheduler; a task of the app carries out the connection tests that a client asked for
-(``docs/work/M13-29.md``). A missing directory, database, token file or identity does not stop the
-start: each request answers for that.
+It serves the operator app with the console's page and API, and ``/metrics`` too: in a deployment
+with a console it takes the place of ``python -m brain.operations``, with the same listener and
+settings. The operator MCP server (``docs/work/M13-15.md``) is on a port of its own in the same
+process, when ``BRAIN_OPERATOR_MCP_HTTP_PORT`` names one (``brain.worker.console_listeners``).
+
+The process is here because only the composition root registers connector types and accepts an
+operator's tokens. It leases no job and runs no scheduler; a task of the app carries out the
+connection tests that a client asked for (``docs/work/M13-29.md``). A missing directory, database,
+token file or identity does not stop the start: each request answers for that.
 
 **The end.** A credential store on a hung volume keeps its thread, its transaction and the row lock
 of its source; the lock must outlive the thread, or a file could appear after a removal. Closing
 the event loop would cancel the store's task and then wait for ever for the default pool's threads.
 So the loop is never closed: once ``serve()`` was called, :func:`_serve` ends the process itself.
 
-1. The signals get uvicorn's own handler before ``serve()``, so one that comes before the port is
+1. The signals get uvicorn's own handler before ``serve()``, so one that comes before the ports are
    open is not lost, and the one uvicorn raises again at its end does nothing.
-2. A request has :data:`REQUEST_SECONDS` to finish. One that has not is cancelled, which cancels a
-   connection test and leaves a store that has begun alone. Then the lifespan ends, and with it
-   the test of a client that is under way: its end is written while the pool is still open.
+2. Both ports stop accepting. A request has :data:`REQUEST_SECONDS` to finish. One that has not is
+   cancelled, which cancels a connection test and leaves a store that has begun alone. Then the
+   lifespan ends, and with it the test of a client that is under way: its end is written while the
+   pool is still open.
 3. Tasks that still run get :data:`SETTLE_SECONDS`. Nothing is cancelled.
 4. :meth:`_End.now` logs ``console_stopped``, flushes and calls ``os._exit``.
+
+After an error, a listener that has ended by itself among them, step 2 is left out: no request gets
+its time, the lifespan does not end, and the other port accepts until the process is gone.
 
 :data:`STOP_SECONDS` after uvicorn began to stop, a timer thread ends the process, whatever still
 waits, but not when the reader of the log hangs: it logs first, and blocks on that output too. Only
 the supervisor's SIGKILL ends that one, so a deployment needs a stop time over ten seconds.
 
-Exit codes: 0 an orderly stop, with a hung store too; 1 an error, or the timer; 2 a refused start.
-Texts and records hold keys, codes and class names, never a value. uvicorn's own records hold the
-address and the port.
+Exit codes: 0 an orderly stop, with a hung store too; 1 an error, the timer, or a listener that has
+ended by itself; 2 a refused start. Texts and records hold keys, codes and class names, never a
+value; one record holds the ports.
 """
 
 from __future__ import annotations
@@ -37,7 +43,6 @@ import asyncio
 import logging
 import os
 import signal
-import socket
 import sys
 import threading
 from collections.abc import Mapping, Sequence
@@ -59,9 +64,10 @@ from brain.operations.__main__ import server_options
 from brain.operations.app import create_operator_app
 from brain.operations.console_page import PageFileUnavailable
 from brain.operations.operator_access import MCP_NAME, InvalidOperatorIdentities
-from brain.worker import composition
+from brain.worker import composition, console_listeners
 from brain.worker.command_output import say, settings_error
 from brain.worker.connectors import CONNECTORS
+from brain.worker.console_listeners import ConsoleServer, ListenerRefused
 
 logger = logging.getLogger(__name__)
 
@@ -73,13 +79,17 @@ STOP_SECONDS: Final = 9.0
 
 OPERATOR_IDENTITIES: Final = "operator_identities"
 PAGE_FILE: Final = "page_file"
-LISTENER: Final = "listener"
 _TEXTS: Final[Mapping[str, str]] = {
     composition.FETCH_CA_FILE: "BRAIN_FETCH_CA_FILE does not name a readable CA bundle",
     composition.CONNECTOR_REGISTRATION: "a connector registration was refused",
     OPERATOR_IDENTITIES: "BRAIN_OPERATOR_IDENTITIES holds an invalid service name",
     PAGE_FILE: "a file of the console page cannot be read",
-    LISTENER: "BRAIN_OPERATOR_HTTP_HOST and BRAIN_OPERATOR_HTTP_PORT cannot be listened on",
+    console_listeners.CONSOLE: (
+        "BRAIN_OPERATOR_HTTP_HOST and BRAIN_OPERATOR_HTTP_PORT cannot be listened on"
+    ),
+    console_listeners.MCP: (
+        "BRAIN_OPERATOR_HTTP_HOST and BRAIN_OPERATOR_MCP_HTTP_PORT cannot be listened on"
+    ),
 }
 USAGE: Final = (
     "usage: python -m brain.worker.console (takes no arguments; settings come from BRAIN_* "
@@ -129,17 +139,11 @@ class _End:
     def late(self) -> NoReturn:
         self.now(_crashed("StopTimeout"))
 
-
-class _Server(uvicorn.Server):
-    """uvicorn's server, whose stop has a limit."""
-
-    end: _End
-
-    async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
-        timer = threading.Timer(STOP_SECONDS, self.end.late)
+    def begun(self) -> None:
+        """The server begins to stop: from here the end has its limit."""
+        timer = threading.Timer(STOP_SECONDS, self.late)
         timer.daemon = True
         timer.start()
-        await super().shutdown(sockets)
 
 
 async def _settle(end: _End) -> None:
@@ -150,7 +154,7 @@ async def _settle(end: _End) -> None:
         await asyncio.wait(running, timeout=left)
 
 
-async def _outcome(server: _Server) -> int:
+async def _outcome(server: ConsoleServer) -> int:
     """Serve until a signal; the exit code."""
     try:
         for number in SIGNALS:
@@ -158,21 +162,21 @@ async def _outcome(server: _Server) -> int:
         await server.serve()
         # uvicorn returns as usual when the app's lifespan fails at its end, and only notes it here.
         return _crashed("LifespanFailed") if server.lifespan.should_exit else CLEAN
-    except SystemExit:  # uvicorn's answer when the app or the listener does not start
-        lifespan = getattr(server, "lifespan", None)
-        started = lifespan is not None and not lifespan.should_exit
-        return _refused(LISTENER) if started else _crashed("LifespanFailed")
+    except ListenerRefused as refused:
+        return _refused(refused.code)
+    except SystemExit:  # uvicorn's answer when the app does not start
+        return _crashed("LifespanFailed")
     except BaseException as error:
         return _crashed(type(error).__name__)
 
 
-async def _serve(server: _Server) -> NoReturn:
+async def _serve(console: uvicorn.Config, mcp: uvicorn.Config | None) -> NoReturn:
     """:func:`_outcome`, then the end of the process, whatever happened. It never returns, so
     ``asyncio.run`` never closes the loop."""
-    end = server.end = _End()
+    end = _End()
     code = FAILED
     try:
-        code = await _outcome(server)
+        code = await _outcome(ConsoleServer(console, mcp, end.begun))
         await _settle(end)
     finally:
         end.now(code)
@@ -181,17 +185,37 @@ async def _serve(server: _Server) -> NoReturn:
 def build(settings: Settings, connectors: composition.Entries) -> FastAPI:
     """The app. The types it shows are those of the registry that a connection test asks. It has
     one authenticator for the page and one for the operator MCP server, each with a token file and
-    a name of its own; each warns once per state of its file and not once per request."""
+    a name of its own; each warns once per state of its file and not once per request.
+
+    The MCP server is there only when a port is named for it: an installation from before that
+    setting has none after an upgrade, so one that lists its identity is told."""
     composition.connector_checks(settings, connectors)
     if OPERATOR_NAME not in settings.operator_identities:
         logger.warning("console has no operator")
+    mcp = None
+    if settings.operator_mcp_http_port is not None:
+        mcp = OperatorTokenAuthenticator(settings, secret=OPERATOR_MCP_TOKEN_SECRET, name=MCP_NAME)
+    elif MCP_NAME in settings.operator_identities:
+        logger.warning("no operator MCP server: BRAIN_OPERATOR_MCP_HTTP_PORT is not set")
     return create_operator_app(
         settings,
         authenticator=OperatorTokenAuthenticator(settings),
-        mcp_authenticator=OperatorTokenAuthenticator(
-            settings, secret=OPERATOR_MCP_TOKEN_SECRET, name=MCP_NAME
-        ),
+        mcp_authenticator=mcp,
         connector_types=registered_types(),
+    )
+
+
+def configs(app: FastAPI, settings: Settings) -> tuple[uvicorn.Config, uvicorn.Config | None]:
+    """What each port serves of the one ``app``, and how."""
+    options = server_options(settings)
+    port = settings.operator_mcp_http_port
+    return (
+        uvicorn.Config(
+            console_listeners.without_mcp(app),
+            **options,
+            timeout_graceful_shutdown=REQUEST_SECONDS,
+        ),
+        None if port is None else console_listeners.mcp_config(app, port, options),
     )
 
 
@@ -217,10 +241,7 @@ def main(argv: Sequence[str] | None = None, *, connectors: composition.Entries =
         return _refused(PAGE_FILE)
     except Exception as error:
         return _crashed(type(error).__name__)
-    config = uvicorn.Config(
-        app, **server_options(settings), timeout_graceful_shutdown=REQUEST_SECONDS
-    )
-    asyncio.run(_serve(_Server(config)))
+    asyncio.run(_serve(*configs(app, settings)))
 
 
 if __name__ == "__main__":

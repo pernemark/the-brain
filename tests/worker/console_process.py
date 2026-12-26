@@ -52,7 +52,7 @@ class Site:
         self.secrets = base / "canary-secrets"
         self.entered = base / "canary-entered"
         self.entered.mkdir(mode=0o750)
-        self.port = free_port()
+        self.port, self.mcp_port = free_port(), free_port()
         self.fields: dict[str, Any] = database_fields(user_url or url, self.secrets) | {
             "operator_http_port": self.port,
             "operator_identities": '["operator"]',
@@ -65,6 +65,15 @@ class Site:
         staged = self.secrets / "staged"
         staged.write_text(token + "\n")
         staged.replace(self.secrets / name)
+
+    def serve_mcp(self) -> str:
+        """The operator MCP server on its port, with its token file and its identity; the token."""
+        self.fields["operator_mcp_http_port"] = self.mcp_port
+        self.fields["operator_identities"] = '["operator", "operator-mcp"]'
+        self.identity("operator-mcp")
+        token = "canary-mcp-token-" + secrets.token_hex(24)
+        self.write_token(token, "operator_mcp_token")
+        return token
 
     def env(self) -> dict[str, str]:
         kept = {key: value for key, value in os.environ.items() if not key.startswith("BRAIN_")}
@@ -185,11 +194,15 @@ class ConsoleProcess:
     # --- driving it -----------------------------------------------------------------------------
 
     def listening(self) -> ConsoleProcess:
-        self.logged("Uvicorn running on")
+        self.logged("console_listening")
         return self
 
     def send(self, method: str, path: str, body: object = None, **more: Any) -> httpx.Response:
         return self.client.request(method, path, json=body, **more)
+
+    def mcp(self, method: str, path: str, body: object = None, **more: Any) -> httpx.Response:
+        """A request to the port of the operator MCP server."""
+        return self.send(method, f"http://127.0.0.1:{self.site.mcp_port}{path}", body, **more)
 
     def later(self, method: str, path: str, body: object = None, **more: Any) -> Future[Any]:
         """The request in a thread; its result is the answer, or the error of the connection."""

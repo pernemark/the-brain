@@ -72,7 +72,7 @@ async def test_the_sdks_client_tests_a_source(
         async with (
             httpx2.AsyncClient(headers={"Authorization": f"Bearer {token}"}) as wire,
             Client(
-                streamable_http_client(f"http://127.0.0.1:{site.port}/mcp", http_client=wire),
+                streamable_http_client(f"http://127.0.0.1:{site.mcp_port}/mcp", http_client=wire),
                 mode=client_mode,
             ) as mcp,
         ):

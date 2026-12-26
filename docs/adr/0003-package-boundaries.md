@@ -180,9 +180,13 @@ What `change-log-writers` sees more (`docs/work/M12-66.md`, amendment after M12-
 
 The rule refuses a statement that writes `assets` and **names** `deleted_at` anywhere, not only one that writes that column. It still does not see a name that is put together at run time, the table `assets` from a constant or an `sql.Identifier` beside `deleted_at`, and a change of the sequence of `asset_changes`; nor a private writer of the module `assets` when the module goes by the name `self` or `cls`, or comes from `sys.modules` with the private name in a `getattr`.
 
+### 2026-12-26 (M13-36)
+
+What `brain.config` imports (paragraph 8 of the M09-1 amendment). The operator app's settings are the mixin `brain.core.operator_config` (`OperatorFields`), so `brain.config` also imports it, and takes the type `Count` from it. It imports from `brain` only `brain.core.fetch_config` (`no_bool_number`). The rule is unchanged.
+
 ### 2026-12-26 (M13-29)
 
-Who reaches the requests over MCP, and who acts without a token (`docs/work/M13-29.md` decision 3 and its fourth amendment, point 5).
+Who reaches the requests over MCP, and who acts without a token (`docs/work/M13-29.md` decision 3 and its amendment "2026-12-25 (Architect, 3)", point 5).
 
 `mcp-requests`: a tool of the operator MCP server reaches a request through the routes only. The rule `operator-requests` lets the whole of `brain.operations` use the functions, the tools' modules are in that package, and the process has a connection to the catalog: one import would be enough to confirm a request without a person. So the modules `mcp_*` of `brain.operations` and `operator_tools_policy`, and every module of that package that they import, directly or not, reach none of `OPERATOR_REQUESTS_MODULES` and no module `request_*` of the package but `request_body_policy`, which holds names and bounds and imports nothing of the platform. It knows the forms that `source-overview` knows; the one string it allows is the name of the command `brain.operations.request_runner` in the table of the tools. And a text that names the table `operator_requests`, folded as `collection-states` does, a docstring too, stands only in `OPERATOR_REQUESTS_MODULES`, in `brain.operations.database_grants_*` and in `brain.testing`: a statement of its own would go round the functions.
 
