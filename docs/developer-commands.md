@@ -1319,7 +1319,7 @@ Any other or repeated parameter, or a value that is not exactly of its form, is 
 
 ```sh
 curl -G -H "Authorization: Bearer <token>" --data-urlencode "revision=<revision>" --data-urlencode "range=<anchor>" \
-  http://127.0.0.1:8080/read/<asset>
+  http://127.0.0.1:8000/read/<asset>
 ```
 
 An item that does not exist, that the caller may not see, or that cannot be cited is one `404`. For any other, `status` is:
