@@ -69,7 +69,7 @@ def reader(calls: Calls) -> Reader:
     env: Any = SimpleNamespace(clock=now)
     unused: Any = None
     connector: Any = calls
-    return NothingHeld(env, unused, Counts(), connector, make_source(), {}, covered_from=3)
+    return NothingHeld(env, unused, Counts(), connector, make_source(), {}, {}, covered_from=3)
 
 
 def listed() -> list[DiscoveredItem]:

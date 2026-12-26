@@ -13,32 +13,36 @@ were answered, the next item that would have been read (one a retired collection
 If it is covered, what is not read is ``kept`` and the run succeeds; else it is ``left_out`` and the
 run fails after its writes. If nothing was left to be read, nothing was missed.
 
-**A store that refuses writes** (``docs/work/M12-93.md``, amendment 2) ends the attempt, except for
-an item that is fetched for nothing but its lost content: that one is kept, as one whose fetch
-confirms nothing, and its permissions are read. After the first refusal no item is fetched for lost
-content alone, since a store that hangs would hold up what the reads of the permissions take away.
+**A store that refuses writes** (``docs/work/M12-95.md``) ends no reads. An item whose content it
+refused, or that is not fetched any more because of the refusals (``brain.core.store_refusals``),
+keeps what it has. If it is live with ``known`` evidence, its permissions are read, for what they
+take away. One that waits for new content is counted ``not_stored``, and the store's error is raised
+after the writes; one that was only to be confirmed or healed (``unconfirmed``) does not fail the
+run. Once an item waits, the covered ones are not read and are counted ``kept``: this job has read
+them, and up to five attempts must not read the whole source again. A limit that was met is raised
+in place of the store's error, since it says when a retry can work.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from uuid import UUID
 
 from brain.core.catalog import retired_reads
+from brain.core.catalog.evidence import CurrentEvidence
 from brain.core.catalog.snapshot import AssetState
 from brain.core.connector_api import RateLimited, Source
 from brain.core.connector_evidence_group import MAX_EVIDENCE_GROUP
 from brain.core.connector_refusals import RefusedItem
 from brain.core.connector_values import DiscoveredItem
-from brain.core.content_store import ContentStoreError
 from brain.core.engine_counts import Counts
 from brain.core.engine_env import Env
 from brain.core.item_reads import (
     ERROR,
     GONE,
-    Fetch,
+    KNOWN,
     Read,
-    fetch_item,
     read_each,
     read_group,
     read_permissions,
@@ -48,6 +52,7 @@ from brain.core.known_binding import BoundConnector
 from brain.core.reconcile_calc import needs_fetch, needs_ingest, only_lost, unconfirmed
 from brain.core.reconcile_order_calc import parts
 from brain.core.reconcile_unit import Unit, Writer
+from brain.core.store_refusals import NOT_STORED, Refusals
 
 LEFT_OUT = "left_out"
 KEPT = "kept"
@@ -64,16 +69,24 @@ class Reader:
     connector: BoundConnector
     source: Source
     before: Mapping[str, AssetState]
+    evidence: Mapping[UUID, CurrentEvidence]  # by asset id, from the same snapshot
     covered_from: int
     limit: RateLimited | None = None  # once it is met, nothing is read any more
     unread: str | None = None  # how the items not read are counted: the first of them decides
-    refusal: str | None = None  # the class of the store's error: no more fetches for lost content
-    not_healed: int = 0  # the lost items kept for it
+    refusals: Refusals = field(default_factory=Refusals)
 
     @property
-    def failure(self) -> RateLimited | None:
-        """The limit if it fails the run: an item that is not covered was not read."""
-        return self.limit if self.unread == LEFT_OUT else None
+    def _waiting(self) -> bool:
+        """Whether an item waits for content that was not stored."""
+        return self.totals.get(NOT_STORED) > 0
+
+    @property
+    def failure(self) -> Exception | None:
+        """What fails the run after its writes: a limit, if an item that is not covered was not read
+        or one waits for its content; else the store's error, if one waits."""
+        if self.limit is not None and (self.unread == LEFT_OUT or self._waiting):
+            return self.limit
+        return self.refusals.error if self._waiting else None
 
     async def read(self, items: Sequence[DiscoveredItem], start: int) -> list[Unit]:
         """The units of a slice, whose first item has the place ``start`` in the order."""
@@ -81,7 +94,7 @@ class Reader:
         most = MAX_EVIDENCE_GROUP if self.connector.answers_groups else 1
         at = start
         for part in parts(items, self.before, self.covered_from - start, most):
-            if self.limit is not None:
+            if self.limit is not None or (self._waiting and at >= self.covered_from):
                 units += await self._not_reached(items[at - start :], at)
                 break
             if len(part) == 1:
@@ -106,41 +119,45 @@ class Reader:
         if hold is not None:
             return [self._held(item)]
         try:
-            return [await self._read(item)]
+            unit = await self._read(item)
         except RateLimited as error:
             self.limit = error
-        self._missed(place)
-        return []
+            self._missed(place)
+            return []
+        return [] if unit is None else [unit]
 
-    async def _read(self, item: DiscoveredItem) -> Unit:
+    async def _read(self, item: DiscoveredItem) -> Unit | None:
         ext = item.ref.external_id
         old = self.before.get(ext)
         ingest, recheck = needs_ingest(old, item), unconfirmed(old, item)
         fetch = None
-        if only_lost(old, item):
-            fetch = await self._fetch_lost(item)
-        elif needs_fetch(old, item):
-            fetch = await self._fetch(item)
+        if needs_fetch(old, item):
+            lost = only_lost(old, item) and not self.refusals.stopped
+            fetch = await self.refusals.fetch(
+                self.connector, self.source, item.ref, self.env.store, self.w.meter
+            )
+            if lost:
+                self.totals.add(CONTENT_LOST)
+            if fetch is None:
+                return await self._not_stored(item, old, recheck)
         if fetch is not None and fetch.status == GONE:  # like a missing item: no read, no evidence
             return Unit(ext, old, item, fetch, delete=True)
         read = await read_permissions(self.connector, self.source, item.ref, self.env.clock)
         return Unit(ext, old, item, fetch, read, ingest, recheck)
 
-    async def _fetch(self, item: DiscoveredItem) -> Fetch:
-        return await fetch_item(self.connector, self.source, item.ref, self.env.store, self.w.meter)
-
-    async def _fetch_lost(self, item: DiscoveredItem) -> Fetch | None:
-        """The fetch of an item for its lost content alone; None once the store refused one."""
-        fetch = None
-        if self.refusal is None:
-            try:
-                fetch = await self._fetch(item)
-            except ContentStoreError as error:
-                self.refusal = type(error).__name__
-            self.totals.add(CONTENT_LOST)
-        if fetch is None:
-            self.not_healed += 1
-        return fetch
+    async def _not_stored(
+        self, item: DiscoveredItem, old: AssetState | None, recheck: bool
+    ) -> Unit | None:
+        """The unit of an item whose content the store did not take; None for one that is not live:
+        it is not made without content. Without ``known`` evidence there is nothing to take away."""
+        if not recheck:
+            self.totals.add(NOT_STORED)
+        if old is None:
+            return None
+        current, read = self.evidence.get(old.id), None
+        if current is not None and current.status == KNOWN:
+            read = await read_permissions(self.connector, self.source, item.ref, self.env.clock)
+        return Unit(old.external_id, old, item, read=read, recheck=recheck, not_stored=True)
 
     async def _together(self, part: Sequence[DiscoveredItem], start: int) -> list[Unit]:
         """The units of items that are not fetched. One without a read was not reached."""

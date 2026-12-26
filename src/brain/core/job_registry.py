@@ -7,7 +7,8 @@ from the core's own handlers (``sync``, ``reconcile``) and those registrations. 
 when its job is enqueued (``after``):
 
 - ``AFTER_RUN``: when a sync or reconcile run succeeds, in the transaction that marks it
-  ``succeeded`` (``brain.core.pipeline_trigger``);
+  ``succeeded`` (``brain.core.pipeline_trigger``); also when the last attempt of its job fails with
+  an item whose new content was not stored (``brain.core.engine_finish``);
 - the kind of another registered pipeline handler: when that kind's job completes for the same run,
   in the transaction that completes it;
 - ``None``: never by the core; its owner enqueues it (for example a reindex operation).
@@ -23,7 +24,7 @@ M09-9 and M12-4):
    unchanged principals and an unchanged revision is still taken up (M08-2 rule 6: it changes
    ``perm_fresh_until``, and a missed refresh drops the document out of candidates). A missed, late
    or repeated trigger is caught up by the next one, and a run's batches committed before it failed
-   are taken up by the next succeeded run.
+   are taken up by the next run that triggers.
 2. It holds at most two pool connections at once (the pool rule of ``engine.check_pool``).
 3. It never reads, locks or updates its own ``jobs`` row (amendment M02-11 1).
 4. It records failures by class name only, and its own errors carry fixed text.

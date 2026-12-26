@@ -28,6 +28,14 @@ with ``NoProgress``. The next attempt reads the same checkpoint and finds the lo
 attempts advance through the batch. In ``changes`` it fails the run as any error does: nothing is
 written.
 
+A **content store that refuses** a ``put`` (``docs/work/M12-95.md`` decision 5) ends the run in the
+same way, with the store's error, and unlike a limit it does not end the reads: the entries behind
+the refused one are fetched, until three in a row or ten in all were refused. Nothing of an entry
+whose content was not stored is written but what the item's permissions take away now; an item with
+an entry applied before it in the batch is hidden. A run stands at such a batch until the store
+takes the content; the reconcile brings what comes behind it. When a limit was met as well, the
+limit is raised.
+
 A partial batch (``ChangeBatch.partial``) is remembered with the checkpoint until the pass ends;
 the batch that completes the pass writes the source's pass note (``brain.core.coverage``) in the
 same transaction, so a pass resumed by a later attempt keeps the flag of the batches committed
@@ -41,7 +49,7 @@ After the rollback of a failing deletion or failure record for an identified ite
 evidence is written for that item (every attempt), then the original exception is raised again for
 the worker to retry (M02-4). Cancellation is never caught. A run that ends ``succeeded`` enqueues
 its pipeline triggers in the same transaction (``brain.core.engine_finish``); one that ends
-``failed`` enqueues none.
+``failed`` enqueues none, but for the last attempt that leaves an item without its new content.
 
 Heartbeat rule (M02-11 1): this handler never reads, locks or updates its own ``jobs`` row (no
 ``heartbeat``, ``complete``, ``fail`` or ``SELECT ... FOR UPDATE`` on ``jobs``), on its batch
@@ -100,12 +108,13 @@ async def sync(env: Env, job: Job, *, after_run: tuple[str, ...] = ()) -> None:
     try:
         standstills = 0  # consecutive batches of this run that stood still
         while True:
-            ctx.counts = Counts()
+            ctx.next_batch()
             more, stood_still = await _batch(env, ctx)
             totals.merge(ctx.counts)  # after the commit
             await _record(env, run_id, totals, job.attempts, ctx.meter)
-            if ctx.limit is not None:  # outside the batch transaction: what was read is kept
-                raise ctx.limit
+            ctx.refusals.log(source_id)
+            if (failure := ctx.failure) is not None:  # after the commit: what was read is kept
+                raise failure
             if not more:
                 break
             standstills = standstills + 1 if stood_still else 0
@@ -115,7 +124,13 @@ async def sync(env: Env, job: Job, *, after_run: tuple[str, ...] = ()) -> None:
         if ctx.identified is not None:
             await hide_item(env.connect, env.clock, source_id, ctx.identified)
         await engine_finish.fail(
-            env, run_id, totals.with_error(error), job_attempt=job.attempts, meter=ctx.meter
+            env,
+            source_id,
+            run_id,
+            totals.with_error(error),
+            engine_finish.kinds_after_failure(job, totals, after_run),
+            job_attempt=job.attempts,
+            meter=ctx.meter,
         )
         raise
     await engine_finish.succeed(
@@ -147,7 +162,7 @@ async def _batch(env: Env, ctx: Context) -> tuple[bool, bool]:
         following = batch.next_checkpoint.value
         if batch.refused:
             log_refused(ctx.source_id, len(batch.refused), batch.refused_fields())
-        if ctx.limit is not None:  # the batch is not done: its checkpoint and note stay unwritten
+        if ctx.failure is not None:  # the batch is not done: its checkpoint and note stay unwritten
             return True, False
         partial = batch.partial or await checkpoints.pass_partial(conn, ctx.source_id)
         now = read_clock(env.clock)

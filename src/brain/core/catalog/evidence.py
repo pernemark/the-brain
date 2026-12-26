@@ -24,8 +24,7 @@ Nothing in this module logs, and no error message carries a principal or a datab
 from __future__ import annotations
 
 from collections.abc import Collection
-from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -33,67 +32,15 @@ import psycopg
 
 from brain.core.catalog import pieces
 from brain.core.catalog.errors import CatalogError, InvalidInput, UnknownAsset
+from brain.core.catalog.evidence_values import STATUSES, checked_read_at
+from brain.core.catalog.evidence_values import CurrentEvidence as CurrentEvidence
+from brain.core.catalog.evidence_values import RecordedEvidence as RecordedEvidence
+from brain.core.catalog.evidence_values import lacks_a_principal as lacks_a_principal
+from brain.core.catalog.evidence_values import validated_principals as validated_principals
 from brain.core.connector_known import evidence_digest
-from brain.core.exact_types import is_exactly
-from brain.core.principals import RESERVED_NAMESPACES, InvalidPrincipal, parse_principal
-from brain.core.utc_times import to_utc
-
-STATUSES = ("known", "unknown", "error")
 
 # Whether an asset ``a`` of the surrounding query has evidence, current or not (the purge asks).
 HAS_EVIDENCE = "EXISTS (SELECT 1 FROM permission_evidence p WHERE p.asset_id = a.id)"
-
-
-@dataclass(frozen=True)
-class RecordedEvidence:
-    """``is_current`` is False when a newer read of the asset's evidence already applies."""
-
-    id: UUID
-    is_current: bool
-
-
-@dataclass(frozen=True)
-class CurrentEvidence:
-    """The status and the age of an asset's current evidence; never its principals."""
-
-    status: str
-    read_at: datetime
-
-
-def validated_principals(principals: Collection[str]) -> list[str]:
-    """The single hook for the principal rules (``brain.core.principals.parse_principal``).
-
-    Every principal must parse; one that does not raises :class:`InvalidInput` (fixed text, the
-    ``InvalidPrincipal`` dropped with ``from None``) and nothing is written. A principal in a
-    platform namespace (``service``, ``user``) is refused too: evidence comes from connectors,
-    which may never report one. Nothing is rewritten or interpreted: the strings are stored as
-    given, and a valid principal is already in its canonical form.
-    """
-    # Exactly a frozenset, set, tuple or list, by identity (never an ABC `isinstance`, never a
-    # subclass): the object is iterated here, so its own `__iter__` must not be code of a caller.
-    if not is_exactly(principals, frozenset, set, tuple, list):
-        raise InvalidInput("principals must be a collection of strings")
-    checked: list[str] = []
-    for value in principals:
-        try:
-            principal = parse_principal(value)
-        except InvalidPrincipal:
-            raise InvalidInput("a principal is invalid") from None
-        if principal.namespace in RESERVED_NAMESPACES and not principal.is_public:
-            raise InvalidInput("a principal is in a reserved namespace")
-        checked.append(principal.value)
-    return checked
-
-
-def _checked_read_at(read_at: datetime) -> datetime:
-    # A new stdlib UTC datetime (`to_utc`): never the caller's tzinfo, whose code could raise or
-    # shift the time after this check, and a `datetime` subclass could fake the comparison.
-    normalised = to_utc(read_at)
-    if normalised is None:
-        raise InvalidInput("read_at must be timezone-aware")
-    if normalised > datetime.now(UTC):
-        raise InvalidInput("read_at must not be in the future")
-    return normalised
 
 
 async def _write(
@@ -197,6 +144,21 @@ async def granting_digests(
     return {row[0]: evidence_digest(row[1]) for row in await cursor.fetchall() if row[1]}
 
 
+async def known_asset(
+    conn: psycopg.AsyncConnection[Any], source_id: UUID, external_id: str
+) -> UUID | None:
+    """The id of the live asset ``(source_id, external_id)`` if its current evidence is ``known``.
+    Read without a lock."""
+    cursor = await conn.execute(
+        "SELECT a.id FROM assets a JOIN permission_evidence e ON e.id = a.current_evidence_id "
+        "WHERE a.source_id = %s AND a.external_id = %s AND a.deleted_at IS NULL "
+        "AND e.status = 'known'",
+        (source_id, external_id),
+    )
+    row = await cursor.fetchone()
+    return None if row is None else row[0]
+
+
 async def is_error(conn: psycopg.AsyncConnection[Any], evidence_id: UUID) -> bool:
     """Whether the row ``evidence_id`` has the status ``error``. Rows never change, so the answer
     for an asset's current evidence holds as long as the caller's lock on the asset does."""
@@ -226,14 +188,8 @@ async def record(
     stored = validated_principals(principals)
     if status != "known" and stored:
         raise InvalidInput("principals are only stored with status known")
-    read_at = _checked_read_at(read_at)
+    read_at = checked_read_at(read_at)
     return await _write(conn, asset_id, status, stored, read_at, not_before_current=False)
-
-
-def lacks_a_principal(read: Collection[str], held: Collection[str]) -> bool:
-    """Whether ``held`` has a principal that ``read`` does not. Whole strings, no meaning: also
-    ``public`` is only a string here, and who sees what is not decided."""
-    return not set(held) <= set(read)
 
 
 async def record_known(
@@ -255,16 +211,58 @@ async def record_known(
     async with conn.transaction():
         recorded = await record(conn, asset_id, "known", principals, read_at)
         if not recorded.is_current:
-            cursor = await conn.execute(
-                "SELECT e.principals FROM assets a "
-                "JOIN permission_evidence e ON e.id = a.current_evidence_id "
-                "WHERE a.id = %s AND e.status = 'known'",
-                (asset_id,),
-            )
-            held = await cursor.fetchone()
-            if held is not None and lacks_a_principal(principals, held[0]):
+            held = await _known_principals(conn, asset_id)
+            if held is not None and lacks_a_principal(principals, held):
                 await record_unreadable(conn, asset_id, "unknown", now)
     return recorded
+
+
+async def _known_principals(conn: psycopg.AsyncConnection[Any], asset_id: UUID) -> list[str] | None:
+    """The principals of the current evidence if it is ``known``. The caller holds the asset row."""
+    cursor = await conn.execute(
+        "SELECT e.principals FROM assets a "
+        "JOIN permission_evidence e ON e.id = a.current_evidence_id "
+        "WHERE a.id = %s AND e.status = 'known'",
+        (asset_id,),
+    )
+    row = await cursor.fetchone()
+    return None if row is None else row[0]
+
+
+async def record_withdrawal(
+    conn: psycopg.AsyncConnection[Any],
+    asset_id: UUID,
+    status: str,
+    principals: Collection[str],
+    read_at: datetime | None,
+    now: datetime,
+) -> RecordedEvidence | None:
+    """Of one read, only what it takes away: for an item whose new content was not stored
+    (``docs/work/M12-95.md`` decision 3).
+
+    Compared under the asset row lock; nothing is written (None) unless the current evidence is
+    ``known``. A read that names nobody new is recorded as it is, and so is ``unknown`` or
+    ``error``. One that names somebody new gives ``error`` evidence if it lacks somebody, else
+    nothing: the evidence and its time stay. So nobody is ever added."""
+    stored = validated_principals(principals)
+    async with conn.transaction():
+        cursor = await conn.execute(
+            "SELECT 1 FROM assets WHERE id = %s FOR NO KEY UPDATE", (asset_id,)
+        )
+        if await cursor.fetchone() is None:
+            raise UnknownAsset("unknown asset")
+        held = await _known_principals(conn, asset_id)
+        if held is None:
+            return None
+        if status != "known":
+            return await record_unreadable(conn, asset_id, status, now)
+        if not lacks_a_principal(held, stored):  # nobody new
+            if read_at is None:
+                raise InvalidInput("a known read needs its time")
+            return await record_known(conn, asset_id, stored, read_at, now)
+        if lacks_a_principal(stored, held):
+            return await record_unreadable(conn, asset_id, "error", now)
+        return None
 
 
 async def record_unreadable(
@@ -283,7 +281,7 @@ async def record_unreadable(
     """
     if type(status) is not str or status not in ("unknown", "error"):
         raise InvalidInput("unreadable evidence is unknown or error")
-    return await _write(conn, asset_id, status, [], _checked_read_at(now), not_before_current=True)
+    return await _write(conn, asset_id, status, [], checked_read_at(now), not_before_current=True)
 
 
 async def forget(conn: psycopg.AsyncConnection[Any], asset_ids: Collection[UUID]) -> None:

@@ -31,6 +31,7 @@ class Unit:
     read: Read | None = None
     ingest: bool = False
     recheck: bool = False  # fetched only as unconfirmed, denied or lost (M12-22, -26, -93)
+    not_stored: bool = False  # the store refused its content, or is asked no more (M12-95)
     delete: bool = False
     refused: RefusedItem | None = None
     held: bool = False  # reconcile neither fetched nor read it: its collection was retired

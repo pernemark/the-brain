@@ -13,7 +13,9 @@ next run, goes on from there: no visible item waits for more than one round over
 asset is live, it needs no fetch (``needs_ingest`` and ``unconfirmed`` are both false) and its
 current evidence is ``known`` or ``unknown`` and not older than the job. ``error`` never covers: a
 sync may have hidden the item at a limit, which the reconcile is there to lift. Covered items are
-still read, last, while the source answers; a limit at one of them leaves nothing undone.
+still read, last, while the source answers; a limit at one of them leaves nothing undone. They are
+not read in an attempt that leaves an item without its new content (``docs/work/M12-95.md``
+decision 6): the job is tried again, and the next attempt would read the whole source once more.
 
 ``parts`` cuts a slice of them into what is read together (``docs/work/M12-72.md`` decision 7).
 It keeps the order. An item that is fetched is a part by itself, so its permissions are read after
