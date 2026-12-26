@@ -1284,7 +1284,7 @@ process answers nobody else while a piece is parsed, and that is before any toke
   and behind a proxy that passes a request on before it has all of it, a `502`.
 - **At most 2 KiB are read at once,** and some 10 KiB of a body before the server asks for it; of a body in many small chunks 2 to 4 KiB.
 - **What that leaves.** It bounds what one connection costs, not how many there are: whoever opens connections without end stops a listener,
-  the health routes included. Bound the connections of each client and of all in front of it. The log is not bounded either: a client
+  the health routes included, also with 16 at a time that leave at once and come again. Bound the connections of each client and of all in front of it. The log is not bounded either: a client
   without a token causes a record for each request, hundreds to some thousands a second, at every listener. Let what keeps the logs rotate
   them (Kubernetes does; Docker's default `json-file` does not unless it is told). A process that has no file descriptor left writes thousands of
   records in a few seconds, until files are free again.

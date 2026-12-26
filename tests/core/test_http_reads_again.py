@@ -108,7 +108,7 @@ async def serving(port: Again, app: ASGIApp) -> AsyncIterator[None]:
                 assert max(port.reads, default=0) <= READ
                 assert port.errors == []
             finally:
-                # All is checked: uvicorn's own stop would sleep a tenth of a second or two each time.
+                # All is checked. uvicorn's own stop would only sleep some tenths of a second.
                 for each in server.servers:
                     each.close()
                 task.cancel()
