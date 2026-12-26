@@ -15,7 +15,7 @@ from brain.core.log import JsonFormatter
 from brain.core.principals import Subject, parse_principal
 from brain.core.source_secret_names_policy import source_secret_name
 from brain.permissions import evaluator
-from tests.operations.console_write_support import ENTERED, NOW, VALUE, Bench
+from tests.operations.console_write_support import ENTERED, NOW, VALUE, Bench, seen, stated
 from tests.operations.support import UNAVAILABLE_BODY, run
 from tests.operations.test_console_sync_remove import fill, work_one
 from tests.permissions.support import scope
@@ -187,13 +187,13 @@ async def test_every_other_write_leaves_the_bad_one_as_it_was(bench: Bench, form
     await spoil(bench, source, form)
     before = await bench.everything()
     path = f"/{source['id']}"
-    pinned = {"expected_digest": source["settings_digest"]}
+    pinned = stated(source)
     answers = [
         await bench.send("PUT", path, bench.edit(source, {})),
         await bench.send("PUT", f"{path}/credentials/token", {**pinned, "value": "other"}),
         await bench.send("POST", f"{path}/approve", {**pinned, "references": ["console:token"]}),
         await bench.send("POST", f"{path}/enable", pinned),
-        await bench.send("POST", f"{path}/test", pinned),
+        await bench.send("POST", f"{path}/test", seen(source)),
     ]
     assert [each.status_code for each in answers] == [503] * 5
     assert await bench.everything() == before

@@ -48,7 +48,7 @@ async def test_the_answers_about_one_source_read_its_settings_alone(bench: Bench
     assert readings.seen == [(SMALL, await size_of(bench.conn, small))]  # once, to the byte
 
     readings.clear()
-    await console.ok("POST", f"{path}/disable", {})
+    source = (await console.ok("POST", f"{path}/disable", {}))["source"]
     assert set(readings.marks) == {SMALL}
     readings.clear()
     edited = await console.edited(source, {"mark": SMALL, "a": 1})

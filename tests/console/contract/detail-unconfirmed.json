@@ -33,6 +33,7 @@
         "password_ref": "smb_password"
       },
       "settings_digest": "fb3ac12d98fb56cd7477318b2e1462e9c3ba60843c2adb0074ad04f68b91513f",
+      "source_state": "ce4c96b530219b130672cc1d35f5cc9d0f17fa2f98a38f820fc74d8c7377e702",
       "unconfirmed": true,
       "references": [
         {

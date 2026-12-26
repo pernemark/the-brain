@@ -21,7 +21,7 @@ from brain.operations.app import create_operator_app
 from brain.operations.console_body_policy import MAX_BYTES, MAX_CREDENTIAL_BYTES
 from brain.operations.write_transaction import TransactionUnavailable, write_transaction
 from tests.operations.console_support import LIST, NOT_FOUND_BODY, UNKNOWN, ActiveConnections
-from tests.operations.console_write_support import ENTERED, Bench, seen
+from tests.operations.console_write_support import ENTERED, Bench, stated
 from tests.operations.support import (
     FORBIDDEN_BODY,
     OPERATOR,
@@ -209,7 +209,7 @@ async def test_every_other_path_is_the_fixed_404(bench: Bench) -> None:
             assert "location" not in dict(headers)
     assert await bench.everything() == before
     # The control: an encoded slash is a slash, so this path is one of the contract.
-    sent = json.dumps(seen(source)).encode()
+    sent = json.dumps(stated(source)).encode()
     good, _ = await call(app, "POST", f"{LIST}/{known}%2Fenable", bearer, [sent])
     assert good[0] == 200
 
@@ -295,7 +295,7 @@ class Failing:
 async def write_all(bench: Bench) -> list[tuple[str, str, Any]]:
     """Every write of an approved source, with a body that is accepted."""
     source = await bench.ready("wiki", {**ENTERED, "url": "a"})
-    digest = {"expected_digest": source["settings_digest"]}
+    digest = stated(source)
     path = f"/{source['id']}"
     return [
         ("PUT", path, bench.edit(source, {**ENTERED, "url": "b"})),
@@ -407,7 +407,7 @@ async def test_an_exception_of_the_framework_in_a_write_is_a_503(
         raise HTTPException(418, "canary")
 
     monkeypatch.setattr(onboard, "enable", broken)
-    response = await bench.send("POST", f"/{source['id']}/enable", seen(source))
+    response = await bench.send("POST", f"/{source['id']}/enable", stated(source))
     assert (response.status_code, response.content) == (503, UNAVAILABLE_BODY)
 
 
@@ -437,7 +437,7 @@ async def test_a_request_authenticates_once_and_every_transaction_confirms(
         async with ActiveConnections(bench.url)() as conn:
             yield conn
 
-    body = {"expected_digest": source["settings_digest"], "value": "new"}
+    body = {**stated(source), "value": "new"}
     path = f"/{source['id']}/credentials/token"
     response = await bench.rebuilt(connections=connections).send("PUT", path, body)
     assert (response.status_code, response.content) == (403, FORBIDDEN_BODY)

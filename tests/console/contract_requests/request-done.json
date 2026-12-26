@@ -30,6 +30,7 @@
         {"action": "enable"}
       ],
       "settings_digest": "c53e8b8fb38548e3fd084be06b917de20d41e31f5c284ac509dd23296770bb45",
+      "source_state": null,
       "confirmable": false,
       "why_not": "state",
       "asker_off": false,

@@ -366,7 +366,7 @@ async def test_over_128_kib_the_settings_are_not_walked(
             "check_source": lambda config: bench.definition("small", config),
             "edit_source": lambda config: {
                 "source": source["id"],
-                **both.bench.edit(source, config),
+                **both.bench.edit_by_a_client(source, config),
             },
         }
         for tool, arguments in calls.items():

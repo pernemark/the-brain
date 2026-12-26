@@ -125,7 +125,7 @@ async def test_what_a_person_reads_before_confirming(bench: Bench) -> None:
             **{"settings_since": "unknown", "asked": False},
         }
         # Stored and approved: the check misses the time, which M13-18 gives, and nothing else.
-        await bench.approve(await bench.store(source))
+        source = await bench.approve(await bench.store(source))
         found = await rig.get(number, NOT_STORED_AT)
         assert found["credentials"][0]["stored"] is True
         assert [each["settings_since"] for each in found["credentials"]] == ["same", "same"]

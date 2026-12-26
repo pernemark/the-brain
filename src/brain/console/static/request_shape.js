@@ -32,11 +32,11 @@ const RESULT = {
 };
 const DETAIL = {
   ...LINE,
-  steps: Array.isArray, settings_digest: orNull(isText), confirmable: isFlag,
+  steps: Array.isArray, settings_digest: orNull(isText), source_state: orNull(isText), confirmable: isFlag,
   why_not: orNull(isText), asker_off: isFlag, credentials: listOf(recordOf(CREDENTIAL)),
   source_detail: orNull(recordOf({
-    ...SOURCE, settings: isRecord, settings_digest: isText, unconfirmed: isFlag,
-    schedule: orNull(isText), reconcile_schedule: orNull(isText), review: isRecord,
+    ...SOURCE, settings: isRecord, settings_digest: isText, source_state: isText,
+    unconfirmed: isFlag, schedule: orNull(isText), reconcile_schedule: orNull(isText), review: isRecord,
   })),
   proposed: orNull(isRecord), result: orNull(recordOf(RESULT)),
 };
@@ -55,16 +55,17 @@ export const isList = recordOf({
 export const isDecided = (answer, number) =>
   recordOf({ now: isText, request: recordOf(LINE) })(answer) && answer.request.number === number;
 
-/** Whether this answers for the request `number`, and shows the settings of its own source. */
+/** Whether this answers for the request `number`, and shows the settings of its own source, in the
+ *  one state that the request gives for it. */
 export function isDetail(answer, number) {
   if (!recordOf({ now: isText, request: recordOf(DETAIL) })(answer)) return false;
-  const { number: given, source, source_detail: detail } = answer.request;
-  return given === number && (detail === null || (source !== null
+  const { number: given, source, source_detail: detail, source_state: state } = answer.request;
+  return given === number && (detail === null || (source !== null && detail.source_state === state
     && Object.keys(SOURCE).every((key) => detail[key] === source[key])));
 }
 
 const LINES = ["asked_at", "asked_by", "channel", "needs_person", "expires_at", "decided_by",
-  "started_at", "failed_code", "steps", "settings_digest", "confirmable", "why_not", "asker_off",
+  "started_at", "failed_code", "steps", "settings_digest", "source_state", "confirmable", "why_not", "asker_off",
   "credentials", "proposed", "result"];
 const DETAILS = ["state", "unconfirmed", "schedule", "reconcile_schedule", "settings", "review",
   "settings_digest"];

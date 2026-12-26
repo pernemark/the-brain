@@ -184,6 +184,8 @@ async def test_the_latest_runs_of_a_source(aconn: AConn, case: str) -> None:
         last_reconcile=reconcile,
         last_sync_success_at=sync_ok,
         last_reconcile_success_at=reconcile_ok,
+        updated_at=row.updated_at,
+        approved_at=None,
     )
 
 
@@ -271,6 +273,51 @@ async def test_list_all_gives_what_get_gives(aconn: AConn) -> None:
     for row in bound:
         assert found[row.id] == await secret_bindings.get(aconn, row.id)
     assert unbound.id not in found
+
+
+async def test_when_the_settings_as_they_are_were_approved(aconn: AConn) -> None:
+    """``docs/work/M13-40.md`` decision 1: an approval for other settings is none, but for settings
+    that cannot be read it counts as it is. ``updated_at`` is that of the row in each case."""
+    row = await add(aconn, f"bound-{uuid4()}", credential_ref="a_token")
+
+    async def times() -> tuple[datetime, datetime | None]:
+        found = await one_of(aconn, row.name)
+        (only,) = await overview(aconn, settings_named=None, source_id=row.id)
+        assert only == found
+        return found.updated_at, found.approved_at
+
+    async def held() -> tuple[Any, ...]:
+        cursor = await aconn.execute(
+            "SELECT s.updated_at, b.bound_at FROM sources AS s "
+            "LEFT JOIN source_secret_bindings AS b ON b.source_id = s.id WHERE s.id = %s",
+            (row.id,),
+        )
+        (one,) = await cursor.fetchall()
+        return tuple(one)
+
+    assert await times() == (row.updated_at, None) == await held()
+    await bind_it(aconn, row)
+    bound = await secret_bindings.get_bound(aconn, row.id)
+    assert bound is not None
+    assert await times() == (row.updated_at, bound.bound_at) == await held()
+    assert bound == (await secret_bindings.list_bound(aconn))[row.id]
+    assert bound.binding == await secret_bindings.get(aconn, row.id)
+    await aconn.execute(
+        "UPDATE sources SET config = config || '{\"n\": 1}', updated_at = now() WHERE id = %s",
+        (row.id,),
+    )
+    changed, approval = await held()
+    assert approval == bound.bound_at  # it is there, for the other settings
+    assert await times() == (changed, None)
+    assert changed > row.updated_at
+    await aconn.execute(
+        "UPDATE sources SET config = ('{\"n\": ' || repeat('7', 5000) || '}')::jsonb WHERE id = %s",
+        (row.id,),
+    )
+    assert await times() == (changed, bound.bound_at)
+    await secret_bindings.unbind(aconn, row.id)
+    assert await times() == (changed, None)
+    assert await secret_bindings.get_bound(aconn, row.id) is None
 
 
 async def test_recent_runs_newest_first_up_to_the_limit(aconn: AConn) -> None:
@@ -421,9 +468,9 @@ async def test_a_removal_between_two_queries_does_not_change_the_answer(
 
         async def remove_first(conn: AConn) -> Any:
             removed.append(await remove(remover, row.id))
-            return await secret_bindings.list_all(conn)
+            return await secret_bindings.list_bound(conn)
 
-        monkeypatch.setattr(source_overview, "list_all", remove_first)
+        monkeypatch.setattr(source_overview, "list_bound", remove_first)
         async with reader.transaction():
             await reader.execute(SNAPSHOT)
             assert await overview(reader, settings_named=None) == before

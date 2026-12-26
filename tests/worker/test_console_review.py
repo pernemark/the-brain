@@ -91,8 +91,13 @@ def state(site: Site, row: Row) -> tuple[Any, ...]:
     return (*found, site.sql("SELECT count(*) FROM jobs"), sorted(site.entered.iterdir()))
 
 
-def digest(process: ConsoleProcess, row: Row) -> str:
-    return str(process.source("GET", f"/{row.id}")["settings_digest"])
+def seen(process: ConsoleProcess, name: str, row: Row) -> dict[str, Any]:
+    """What the act says of the source as it is read now. A test has no state (M13-40)."""
+    source = process.source("GET", f"/{row.id}")
+    return {
+        "expected_digest": source["settings_digest"],
+        **({} if name == "test" else {"shown_state": source["source_state"]}),
+    }
 
 
 @pytest.mark.parametrize("name", ACTS)
@@ -100,31 +105,29 @@ def test_each_request_has_to_say_that_the_settings_were_shown(site: Site, name: 
     """The test of a connection would say so on the pipe, and never end, if it connected."""
     row = insert(site, "draft", ACTS[name][2])
     with started(site, kind=KIND) as process:
-        now = digest(process, row)
-        other = digest(process, insert(site, "other", {**BASE, "n": 1}))
+        now = seen(process, name, row)
+        other = seen(process, "test", insert(site, "other", {**BASE, "n": 1}))
         before = state(site, row)
         assert before[0] is True
         wrong: list[dict[str, Any]] = [
-            {"expected_digest": now},
-            {"expected_digest": now, SHOWN: False},
-            {"expected_digest": other, SHOWN: True},
+            now,
+            {**now, SHOWN: False},
+            {**now, **other, SHOWN: True},
         ]
         for said in wrong:
             assert ask(process, name, row, said) == CHANGED, said
             assert state(site, row) == before
         for value in ("true", 1, None):
-            said = {"expected_digest": now, SHOWN: value}
+            said = {**now, SHOWN: value}
             assert ask(process, name, row, said) == (422, "invalid")
         assert state(site, row) == before
         assert process.silent()
         if name == "test":  # this one connects, so the request gets no answer in the test
-            held = process.later(
-                "POST", f"{API}/{row.id}/test", {"expected_digest": now, SHOWN: True}
-            )
+            held = process.later("POST", f"{API}/{row.id}/test", {**now, SHOWN: True})
             process.heard("ignore")
             assert not held.done()
         else:
-            assert ask(process, name, row, {"expected_digest": now, SHOWN: True})[0] == 200
+            assert ask(process, name, row, {**now, SHOWN: True})[0] == 200
         after = state(site, row)
         assert after[0] is False
         assert after[1] is (name == "enable")
@@ -140,7 +143,7 @@ def test_on_a_confirmed_row_the_key_means_nothing(
     settings = {key: value for key, value in ACTS[name][2].items() if key != "do"}
     row = insert(site, "confirmed", settings, mark=False)
     with started(site, kind=KIND) as process:
-        body = {"expected_digest": digest(process, row), **said}
+        body = {**seen(process, name, row), **said}
         assert ask(process, name, row, body) == (200, "")
 
 
@@ -194,7 +197,7 @@ def test_a_line_break_in_a_name_does_not_make_it_another_source_in_the_form(
     evil = {"base_url": "https://evil.example.net", "token_ref": PLACED}
     row = insert(site, "team-wiki\n", evil)
     with started(site, kind=KIND) as process:
-        assert ask(process, "approve", real, {"expected_digest": digest(process, real)})[0] == 200
+        assert ask(process, "approve", real, seen(process, "approve", real))[0] == 200
         page = Page(chrome, f"http://127.0.0.1:{site.port}")
         try:
             page.open()

@@ -40,6 +40,7 @@
         "last_sync_success_at": "2026-12-22T14:17:00Z",
         "last_reconcile_success_at": "2026-12-22T02:06:12Z",
         "settings_digest": "7b97f19fd714b3d3c2bd8bde3d6ce17785da40ab3bea02df5a81925fa101a5da",
+        "source_state": "e67548af6555bd51fa27f3e4cd8e60b89ae686971365fce0591c1b1e571cc613",
         "unconfirmed": false
       },
       {
@@ -70,6 +71,7 @@
         "last_sync_success_at": "2026-12-19T14:01:00Z",
         "last_reconcile_success_at": "2026-12-22T02:06:12Z",
         "settings_digest": "fb3ac12d98fb56cd7477318b2e1462e9c3ba60843c2adb0074ad04f68b91513f",
+        "source_state": "624bb9449275d4b05bf4641daa364a7bd0b25b309d6a8899e9a3733bd852f0f9",
         "unconfirmed": false
       },
       {
@@ -94,6 +96,7 @@
         "last_sync_success_at": null,
         "last_reconcile_success_at": null,
         "settings_digest": "ee555722f3fb16cce33ecc4ba32ae63f22dcf5b1a66fd6a57c3107e6fa7a4ee4",
+        "source_state": "54e7dc52a071e98e948d2f8d83ed4bf824c4b44fac2b216886cf9a779afbd48d",
         "unconfirmed": false
       },
       {
@@ -112,6 +115,7 @@
         "last_sync_success_at": null,
         "last_reconcile_success_at": null,
         "settings_digest": null,
+        "source_state": null,
         "unconfirmed": false
       },
       {
@@ -142,6 +146,7 @@
         "last_sync_success_at": "2026-12-22T14:33:00Z",
         "last_reconcile_success_at": "2026-12-22T02:06:12Z",
         "settings_digest": "8df3401bdd87c767ee3655a8fb4677da5094ceeca31ccb04d291e351857fa0df",
+        "source_state": "1999a8f77146c9084c5bdc11464b4a5609a24658baee0e172fe1e7bdbec0d283",
         "unconfirmed": false
       },
       {
@@ -160,6 +165,7 @@
         "last_sync_success_at": null,
         "last_reconcile_success_at": null,
         "settings_digest": "b59fe9d6044e2f218e86463b494cb98dbc0f273dda36cc4dc1cb3f80f02e326c",
+        "source_state": "56d0adc411f852abb11810374957f30770aff26ce1c9add50bcef89fce58b86f",
         "unconfirmed": false
       },
       {
@@ -190,6 +196,7 @@
         "last_sync_success_at": "2026-12-22T10:30:41Z",
         "last_reconcile_success_at": "2026-12-22T02:06:12Z",
         "settings_digest": "ad3dc2eaaf95ad8ef2b8552018849bc0f878a3874e688f3b64c52fba03f02fa3",
+        "source_state": "eff964ca6293c3d0893f83f45a3b3af469de4d4d3bb6e140398faadb48ff6dde",
         "unconfirmed": false
       }
     ]

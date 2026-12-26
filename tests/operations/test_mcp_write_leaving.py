@@ -100,7 +100,7 @@ async def prepared(both: Doors, tool: str) -> tuple[dict[str, Any], tuple[Any, .
             ("more", "2", False),
         )
     if tool == "edit_source":
-        arguments = both.bench.edit(source, {"n": "2"})
+        arguments = both.bench.edit_by_a_client(source, {"n": "2"})
         return {"source": source["id"], **arguments}, (("draft", "2", True),)
     return {"source": source["id"]}, (("draft", "1", False),)
 
@@ -263,7 +263,10 @@ async def test_which_tools_have_the_limit_of_the_writes(
         source = await both.add("draft", {"a": 1})
         arguments = {
             "add_source": bench.definition("more"),
-            "edit_source": {"source": source["id"], **both.bench.edit(source, {"a": 2})},
+            "edit_source": {
+                "source": source["id"],
+                **both.bench.edit_by_a_client(source, {"a": 2}),
+            },
         }.get(tool, {"source": source["id"]})
         told = await both.call(tool, **arguments)
         assert told.text.startswith("rate_limited ") is (tool != "disable_source"), told.text

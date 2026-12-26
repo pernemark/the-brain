@@ -439,6 +439,10 @@ def _waiting(**change: Any) -> dict[str, Any]:
         _done(source_detail=example("waiting")["body"]["request"]["source_detail"]),
         _done(credentials=example("waiting")["body"]["request"]["credentials"]),
         _done(proposed={}),
+        _done(source_state="0" * 64),
+        _waiting(source_state="0" * 64),
+        _waiting(source_state=None),
+        _waiting(credentials=[], source_detail=None, source_state=None, confirmable=False),
         _done(failed_code="busy"),
         _waiting(why_not="changed"),
         _waiting(confirmable=False),
@@ -953,12 +957,14 @@ def test_the_other_keys_of_an_ask() -> None:
 
 
 def test_what_is_sent_with_a_decision() -> None:
-    good = {"shown_digest": DIGEST, "asked_at": AT}
+    good = {"shown_digest": DIGEST, "shown_state": "0" * 64, "asked_at": AT}
     assert contract.sent_problems(CONFIRM, good) == []
     assert contract.sent_problems(CONFIRM, {**good, "shown_digest": None}) == []
+    assert contract.sent_problems(CONFIRM, {**good, "shown_state": None}) == []
     for body in (
-        {"asked_at": AT},
-        {"shown_digest": DIGEST},
+        *({key: each for key, each in good.items() if key != left} for left in good),
+        {**good, "shown_state": ""},
+        {**good, "shown_state": "A" * 64},
         {**good, "asked_at": None},
         {**good, "asked_at": "yesterday"},
         {**good, "shown_digest": ""},
