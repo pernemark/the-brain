@@ -25,10 +25,10 @@ whatever the read entitlement of its service identity.
 
 Answers: 401 ``invalid_credentials`` (with ``WWW-Authenticate: Bearer``) for every authentication
 failure, 403 ``forbidden`` for an authenticated caller that is not an operator, 503
-``unavailable`` for any failure while reading or rendering. Each status has one body and one
-header set, all with ``Cache-Control: no-store``. Refusals are raised outside ``except`` blocks,
-``from None``, and logged with the door and a class name at most, never an exception's text or an
-identity.
+``unavailable`` for any failure while reading or rendering, and when nobody could judge the token
+(``AuthenticationUndecided``), whatever the token is. Each status has one body and one header set,
+all with ``Cache-Control: no-store``. Refusals are raised outside ``except`` blocks, ``from None``,
+and logged with the door and a class name at most, never an exception's text or an identity.
 """
 
 from __future__ import annotations
@@ -46,6 +46,7 @@ from brain.core import service_identities
 from brain.core.asgi_call import OPERATOR_DOOR
 from brain.core.identity import (
     AUTHENTICATION_TIMEOUT_SECONDS,
+    AuthenticationUndecided,
     Caller,
     CallerAuthenticator,
     authenticate,
@@ -94,7 +95,9 @@ def door_of(scope: Scope) -> str:
 
 
 def _refuse(status: int, door: str) -> HTTPException:
-    """The fixed ``status`` (401 or 403), logged with the door at which it was refused."""
+    """The fixed ``status`` of the check, logged with the door at which it was refused. The 503 for
+    a token that nobody judged has this record too, not the warning of :func:`unavailable`, which
+    would be one for each request of a flood."""
     _log.info("operator refused", extra={"fields": {"status": status, "door": door}})
     return refusal(status)
 
@@ -132,15 +135,18 @@ def _token(values: list[str]) -> str | None:
     return None if match is None else match.group(1)
 
 
-async def _caller(authenticator: CallerAuthenticator | None, token: str) -> Caller | None:
+async def _caller(authenticator: CallerAuthenticator | None, token: str) -> Caller | int:
+    """The caller, or the status of the refusal: 503 when nobody has judged the token."""
     if authenticator is None:
-        return None
+        return 401
     try:
         return await authenticate(
             authenticator, token, timeout_seconds=authentication_timeout_seconds
         )
+    except AuthenticationUndecided:
+        return 503
     except Exception:
-        return None
+        return 401
 
 
 async def authenticate_operator(
@@ -150,11 +156,11 @@ async def authenticate_operator(
     door: str,
 ) -> str:
     """Phase one: the name of a listed service caller that fits ``door``, whose ``authenticator``
-    is given, or the fixed 401 or 403. No connection."""
+    is given, or the fixed 401, 403 or 503. No connection."""
     token = _token(authorization)
-    caller = None if token is None else await _caller(authenticator, token)
-    if caller is None:
-        raise _refuse(401, door) from None
+    caller = 401 if token is None else await _caller(authenticator, token)
+    if isinstance(caller, int):
+        raise _refuse(caller, door) from None
     fits = door == _door_for(caller.identity)
     if caller.kind != SERVICE or caller.identity not in operators or not fits:
         raise _refuse(403, door) from None

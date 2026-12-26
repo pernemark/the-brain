@@ -177,7 +177,24 @@ def test_a_hung_token_read_is_not_waited_for(site: Site) -> None:
     with started(site, "hold-token") as process:
         answer = ask_and_stop(process, "token", "GET", API)
         orderly(process)
-        assert answer.result(20).status_code == 401
+        assert answer.result(20).status_code == 503
+
+
+def test_requests_that_share_a_hung_read_are_not_waited_for(site: Site) -> None:
+    """One read hangs, and twenty wait for the next one, which never begins (M12-103)."""
+    with started(site, "hold-token") as process:
+        first = process.later("GET", API)
+        process.heard("token")
+        group = [process.later("GET", API) for _ in range(20)]
+        assert process.send("GET", "/healthz").status_code == 200
+        process.stop(signal.SIGTERM)
+        orderly(process)
+        for answer in (first, *group):
+            found = answer.result(20)  # one that had not come before the port closed has no answer
+            assert not isinstance(found, httpx.Response) or found.status_code == 503
+        # The read that hangs and the one that waits for it, however many asked.
+        assert process.last()["tasks"] <= 2
+        assert not [each for each in process.records() if each["logger"] == "asyncio"]
 
 
 def test_a_hung_listing_is_not_waited_for(site: Site) -> None:

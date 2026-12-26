@@ -323,6 +323,24 @@ def test_no_answer_and_it_still_waits(
         assert "Stored just now" not in page.visible_text()
 
 
+def test_a_token_that_was_not_judged_in_time_ends_no_session_here(
+    person: Decider, page: Page, stub: Stub, fake: RequestConsole
+) -> None:
+    """The answer of the operator check (M12-103). The page cannot tell it from a 503 after the act
+    was done, so it says that it may have been; the reading after it then tells."""
+    asked = ready(fake)
+    person.shows(asked)
+    stub.once("POST", ".*", Answer(503, {"detail": "unavailable"}))
+    press(person, "confirm")
+    person.says(f"{ERROR} It still waits.")
+    assert not page.exists(".sign-in")
+    person.pass_()
+    press(person, "confirm")
+    page.wait_text("is confirmed.")
+    assert asked.state == "queued"
+    assert not page.exists(".sign-in")
+
+
 @pytest.mark.parametrize(("act", "state"), [("confirm", "queued"), ("reject", "rejected")])
 def test_no_answer_although_it_was_done(
     act: str, state: str, person: Decider, page: Page, stub: Stub, fake: RequestConsole

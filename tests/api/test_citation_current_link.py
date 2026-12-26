@@ -176,8 +176,8 @@ async def test_content_back_at_its_first_revision_is_cited_with_its_new_link(
     await synced.cited(NEW, first)
 
 
-async def test_a_pinned_older_revision_keeps_the_captured_link() -> None:
-    """3."""
+async def test_a_pinned_older_revision_links_to_where_the_item_is_now() -> None:
+    """3, as M10-18 decision 1 has it."""
     async with search_world() as world, world.world.connect() as conn:
         made = await new_world(conn)
         asset = await made.visible()
@@ -196,4 +196,4 @@ async def test_a_pinned_older_revision_keeps_the_captured_link() -> None:
             )
             (result,) = envelope.build(context, [cited_calc.item(facts)]).results
             links.append(result.citation.link)
-        assert links == [OLD, NEW]
+        assert links == [NEW, NEW]

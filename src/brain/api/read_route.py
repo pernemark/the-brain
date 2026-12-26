@@ -55,7 +55,7 @@ async def _facts(
     run: RunSnapshot, asset: UUID, revision: str | None
 ) -> RevisionFacts | Unavailable | None:
     """The revision to read, ``UNAVAILABLE``, or ``None``: the run may not see the asset, or no
-    answer can cite it."""
+    answer can cite it. An older revision that cannot be cited is one that does not exist."""
     if revision is None:
         found: RevisionFacts | Unavailable | None = await _current(run, asset)
     else:
@@ -68,11 +68,13 @@ async def _facts(
             freshness=run.freshness,
             cache=run.cache,
         )
-    if isinstance(found, Unavailable):
-        # An item that cannot be cited is the 404 for every revision asked for.
-        now = await _current(run, asset)
-        return UNAVAILABLE if now is None or citable(now) else None
-    return found if found is not None and citable(found) else None
+    if found is None or (isinstance(found, RevisionFacts) and citable(found)):
+        return found
+    if revision is None:
+        return None
+    # An item that cannot be cited is the 404 for every revision asked for.
+    now = await _current(run, asset)
+    return UNAVAILABLE if now is None or citable(now) else None
 
 
 async def _answer(

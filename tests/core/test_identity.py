@@ -8,6 +8,7 @@ Synthetic values only.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hmac
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -18,6 +19,7 @@ import pytest
 from brain.core.identity import (
     MAX_CREDENTIAL_LENGTH,
     AuthenticationFailed,
+    AuthenticationUndecided,
     Caller,
     DirectoryIdentity,
     MappingUnavailable,
@@ -430,6 +432,67 @@ async def test_a_late_caller_is_refused_even_if_the_cancellation_is_swallowed() 
     assert adapter.swallowed
     assert str(info.value) == "authentication failed"
     assert info.value.__suppress_context__
+
+
+@pytest.mark.parametrize(
+    "late",
+    [
+        VALID_CALLER,
+        AuthenticationFailed("authentication failed"),
+        AuthenticationUndecided("authentication failed"),
+        RuntimeError("sentinel-77"),
+        None,
+    ],
+    ids=["a caller", "a refusal", "undecided", "an error", "nothing"],
+)
+async def test_every_late_answer_is_the_same_undecided_refusal(late: object) -> None:
+    """The difference would tell whether the credentials are right (M12-103 decision 2)."""
+
+    class Late:
+        async def authenticate(self, credentials: str) -> Any:
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.Event().wait()
+            return await Returning(late).authenticate(credentials)
+
+    with pytest.raises(AuthenticationFailed) as info:
+        await authenticate(Late(), "token", timeout_seconds=0.01)
+    assert type(info.value) is AuthenticationUndecided
+    assert (str(info.value), chain(info.value)) == ("authentication failed", [info.value])
+
+
+class _Closer(AuthenticationUndecided):
+    """Not the exact class."""
+
+
+class _Pretends(Exception):
+    """Says that it is the class, and is not."""
+
+    @property  # type: ignore[misc]
+    def __class__(self) -> Any:
+        return AuthenticationUndecided
+
+
+@pytest.mark.parametrize(
+    ("raised", "expected"),
+    [
+        (AuthenticationUndecided("authentication failed"), AuthenticationUndecided),
+        (AuthenticationUndecided("sentinel-77"), AuthenticationUndecided),
+        (_Closer("sentinel-77"), AuthenticationFailed),
+        (_Pretends("sentinel-77"), AuthenticationFailed),
+        (AuthenticationFailed("sentinel-77"), AuthenticationFailed),
+        (TimeoutError("sentinel-77"), AuthenticationFailed),
+        (ExceptionGroup("sentinel-77", [AuthenticationUndecided("a")]), AuthenticationFailed),
+    ],
+    ids=["itself", "another text", "a subclass", "a liar", "a refusal", "a time-out", "a group"],
+)
+async def test_only_the_exact_undecided_class_is_let_through_and_made_anew(
+    raised: Exception, expected: type[Exception]
+) -> None:
+    with pytest.raises(AuthenticationFailed) as info:
+        await authenticate(Returning(raised), "token")
+    assert type(info.value) is expected
+    assert info.value is not raised
+    assert (str(info.value), chain(info.value)) == ("authentication failed", [info.value])
 
 
 class Prompt:

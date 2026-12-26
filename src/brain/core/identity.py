@@ -71,6 +71,13 @@ class AuthenticationFailed(IdentityError):
     """The credentials do not authenticate a caller. One message for every reason."""
 
 
+class AuthenticationUndecided(AuthenticationFailed):
+    """A refusal like the other, with the same message, but nobody has judged the credentials: what
+    they are compared with could not be read, or the guard's own time was up. An authenticator may
+    raise exactly this class (``docs/work/M12-103.md`` decision 2). Whoever does not tell it apart
+    refuses as he does with :class:`AuthenticationFailed`."""
+
+
 @dataclass(frozen=True)
 class DirectoryIdentity:
     """A user as the directory knows them. ``identity`` is a valid ``user:id/<identity>`` id."""
@@ -177,14 +184,20 @@ async def authenticate(
     with one fixed message. A late answer is refused even when the authenticator swallows the
     cancellation and returns it; one that swallows it and never returns is not bounded here, and
     no answer is used.
+
+    The failure is an :class:`AuthenticationUndecided` in two cases: the authenticator raised
+    exactly this class, or the time-out was over, **whatever** came after it. A late caller, a late
+    refusal and a late error must not differ: that would tell whether the credentials are right.
     """
     if type(credentials) is not str or len(credentials) > MAX_CREDENTIAL_LENGTH:
         raise AuthenticationFailed("authentication failed")
+    undecided = False
+    limit = asyncio.timeout(timeout_seconds)
     try:
-        async with asyncio.timeout(timeout_seconds) as cm:
+        async with limit:
             caller: object = await authenticator.authenticate(credentials)
         # Refused if the authenticator swallowed the cancellation and answered after the deadline.
-        if not cm.expired() and type(caller) is Caller:
+        if not limit.expired() and type(caller) is Caller:
             # Validated again before any use: the fields of a given Caller could have been
             # altered, and expires_at is compared only once it is a stdlib UTC datetime.
             checked = Caller(caller.kind, caller.identity, caller.expires_at)
@@ -194,4 +207,7 @@ async def authenticate(
         if guard_exceptions.propagates(error, guard_exceptions.cancelling()):
             raise
         # Otherwise raised below, outside this block: the adapter's error is not even the context.
+        undecided = type(error) is AuthenticationUndecided
+    if undecided or limit.expired():  # asked for every way out of the block above
+        raise AuthenticationUndecided("authentication failed") from None
     raise AuthenticationFailed("authentication failed") from None
