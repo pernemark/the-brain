@@ -30,7 +30,7 @@ class Unit:
     fetch: Fetch | None = None
     read: Read | None = None
     ingest: bool = False
-    recheck: bool = False  # fetched only as unconfirmed or denied (M12-22, M12-26)
+    recheck: bool = False  # fetched only as unconfirmed, denied or lost (M12-22, -26, -93)
     delete: bool = False
     refused: RefusedItem | None = None
     held: bool = False  # reconcile neither fetched nor read it: its collection was retired
