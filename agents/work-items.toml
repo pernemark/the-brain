@@ -2711,6 +2711,16 @@ depends = ["M13-17", "M13-21", "M13-32"]
 security_critical = true
 title = "feat(operations): requests over MCP are asked for, listed, withdrawn and carried out"
 
+# Rules (a) and (b). A fault on main (Security review of PR #775): a stored credential goes to an address for which
+# nobody entered it. First of the three before M13-39; M13-18 compares the same value. The page is authorised.
+[[item]]
+key = "M13-40"
+issue = 780
+lane = "operations"
+depends = ["M13-30", "M13-31"]
+security_critical = true
+title = "fix(operations): an approval holds only for the state of the source that was shown"
+
 # Rule (a). Split out of M13-18 on 2026-12-26: a way to stop a request is there before anybody can confirm one.
 [[item]]
 key = "M13-38"
@@ -2724,7 +2734,7 @@ title = "fix(operations): switching off ends the requests that would undo it"
 key = "M13-18"
 issue = 631
 lane = "operations"
-depends = ["M13-29", "M13-38"]
+depends = ["M13-29", "M13-40", "M13-38"]
 security_critical = true
 title = "feat(operations): a person confirms or rejects what a client asked for over MCP"
 

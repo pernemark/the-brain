@@ -444,8 +444,9 @@ In the order in which they give the owner something.
 | M13-36 | #752 | infra: a port of its own for the operator MCP server, with a bound on its connections, so that a client that opens them without end does not stop the page | yes | M13-34 |
 | M13-37 | #759 | mcp: a client that floods the readers' MCP server does not shut out the calls over 2 KiB of the others | yes | M13-34 |
 | M13-29 | #663 | operations: requests are asked for, listed, withdrawn and carried out; `test_source` for a confirmed source. What needs a person is refused until M13-18 | yes | M13-17, M13-21, M13-32 |
+| M13-40 | #780 | operations, with the page: an approval holds only for the state of the source that was shown, so that a credential entered for one address does not go to another; `confirm` uses the same value | yes | M13-30, M13-31 |
 | M13-38 | #773 | operations: switching off a source, taking an approval away and disabling an operator end the requests that would undo it; what the reviews of M13-29 left open | yes | M13-29, M13-34, M13-35 |
-| M13-18 | #631 | operations: a person confirms or rejects; the test of a source that nobody has confirmed; a client's test gives way to a confirmed request. Its work file holds the contract | yes | M13-29, M13-38 |
+| M13-18 | #631 | operations: a person confirms or rejects; the test of a source that nobody has confirmed; a client's test gives way to a confirmed request. Its work file holds the contract | yes | M13-29, M13-40, M13-38 |
 | M13-39 | #774 | operations: `set_up_source` with its steps `credentials`, `approve` and `enable`; when a credential was stored | yes | M13-18 |
 | M13-19 | #632 | console: the page lists the requests and shows what one asks for, built against the exact JSON in the work file of M13-18, as M13-9 was before its API. It sends no write | yes | M13-31, M13-32 |
 | M13-30 | #668 | console: a person enters the credentials of a request and confirms or rejects it | yes | M13-19 |
@@ -464,6 +465,7 @@ What the owner has after which item:
 | M13-26, M13-28, M13-31 | nothing new; the console and the commands are ready for a second writer |
 | M13-17 | checking and adding a source, changing a draft, switching off, syncing, taking an approval away |
 | M13-29 | testing the connection of a source that a person has confirmed |
+| M13-40 | nothing new; an approval in the console is refused when the source has changed since it was shown |
 | M13-38 | nothing new; switching off also ends what was asked for, and the guides say how to stop a request |
 | M13-18 and M13-30 | testing the connection of a source that a client added, once a person has confirmed it in the console |
 | M13-39 | a whole new source, credential included, with one confirmation in the console |
@@ -473,7 +475,7 @@ What the owner has after which item:
 
 M13-17 and M13-18 were split on 2026-12-24 after the first reviews of PR #660, each into two pull requests that can be read whole: M13-28 is the first part of M13-17 and M13-29 the first of M13-18. The page was split the same day with its work file: M13-19 shows and sends nothing but `GET`, M13-30 decides. **M13-18 was split again on 2026-12-26,** when M13-29 had merged with 4,800 changed lines and eleven amendments had been added to it since: M13-38 is what stops a request, before anybody can confirm one; M13-39 is setting up a source.
 
-- **The order** (changed 2026-12-25, so that more can be built side by side). One after the other in the lane `operations`: M13-28, M13-17, M13-34, M13-29, M13-38, M13-18, M13-39, M13-25, M13-33 (M12-97 before M13-38; *changed 2026-12-26*); M12-84 shares this lane and can go between any two of them after M13-34, and M12-97 likewise after M12-84; M12-85 goes after both and after M13-25. Beside them:
+- **The order** (changed 2026-12-25, so that more can be built side by side). One after the other in the lane `operations`: M13-28, M13-17, M13-34, M13-29, M13-40, M13-38, M13-18, M13-39, M13-25, M13-33 (M12-97 before M13-40; *changed 2026-12-26*); M12-84 shares this lane and can go between any two of them after M13-34, and M12-97 likewise after M12-84; M12-85 goes after both and after M13-25. Beside them:
   - lane `console`: M13-32 now, M13-31 after M13-28, M13-19 after both, M13-30;
   - lane `worker`: M13-21, and M13-35 before M13-18; lane `infra`: M13-22 after it, and after M12-83, which holds this lane first; then M13-36, after M13-34 and beside M13-29 and M13-18 (ready at the same time as M13-29, it merges first; `docs/work/M13-36.md`);
   - lane `mcp`: M13-37, soon after M13-34 and beside all of them.
