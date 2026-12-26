@@ -426,8 +426,10 @@ and no manifest does either. The commands of the identity run in the operator po
    kubectl exec -n brain operator -- python -m brain.operations.operator_identity disable operator-mcp
    ```
 
-   **No operator pod runs** (it ends itself after 8 hours), or it is off for good: delete the Secret, and restart the console with the
-   last line of step 1. Until that restart the old token can go on working:
+   This refuses the tool calls. It does not stop the reading of bodies: a client that floods goes on taking some of the page's time.
+
+   **No operator pod runs** (it ends itself after 8 hours), a client floods, or it is off for good: delete the Secret, and restart the console
+   with the last line of step 1. Then no body is read any more. Until that restart the old token can go on working:
 
    ```bash
    kubectl delete secret -n brain brain-operator-mcp-token
@@ -461,16 +463,22 @@ confirmed: `docs/developer-commands.md`, "Operator MCP server".
 
 **One client can block it.** At most 16 requests with the token are held at once, and one more is `503`. A client that does not read its
 answers holds its places without a limit of time. That blocks `/mcp` for every client, not the console. `disable` refuses the next call and
-frees no place that is held; the restart above does. A proxy in front
+frees no place that is held; the restart above does. Of the 16 at most four are for bodies of more than 8 KiB (those with settings), so four
+such answers that nobody reads keep out every large call of the others. A proxy in front
 bounds it ("A proxy in front of the console and the operator MCP server").
 
 **It can slow the page down.** One call of a tool works at a time, with a pause after it, and `disable_source` is not among them, so the page
-goes on beside a client that calls in a loop. But the body of every request is parsed before any limit sees it: a client that sends large ones
-on many connections without a pause can make a person wait several seconds, also for switching a source off. **If it takes long
-or ends with an error, look whether the source is off. If it is not, take the token away ("Off, at once" above: the Secret deleted and the
-console restarted) and switch it off again:** the token is looked at before a body is read. Disabling the identity refuses the client's calls,
-but does not free the page from large bodies.
+goes on beside a client that calls in a loop. Large bodies take turns as well, before they are parsed, and a fifth at once is `503`. A client that
+sends without a pause on many connections still takes some of the page's time: in the measurements a person's switching off took under a second
+in the middle, and up to a few on a machine that other work filled. **If it takes long
+or ends with an error, look whether the source is off. If it is not, switch it off with the command below,** which needs nothing of the
+console. Taking the token away ("Off, at once" above: the Secret deleted and the console restarted) ends the reading of bodies: the token is
+looked at before a body is read. Disabling the identity refuses the client's calls, but its bodies are read and parsed all the same.
 `list_gaps` waits only for another `list_gaps`.
+
+**Whoever reaches the port can stop the page by opening connections without end,** without a token. A person's request can then wait for a
+minute and more and end with an error. The page comes back by itself within about half a minute once they stop. Until M13-36 only a
+bound on the connections in front of the port helps ("A proxy in front of the console and the operator MCP server").
 
 **A command switches a source off without the console:** `python -m brain.worker.onboard disable NAME`, in the operator pod ("Commands a
 person runs"). It needs the database alone and asks nothing back, so take it when the page does not answer. **The source is off when the
@@ -551,7 +559,7 @@ The base publishes nothing: the Ingress or Route is yours. In front of the MCP s
 - pass the `Authorization` header (and `X-Brain-Sources`), and set `X-Forwarded-For` itself;
 - never log a request body, and not the `Authorization` header;
 - limit the connections of one client and of all together, and the time that the headers and the body may take. A request
-  with a well-formed but invalid token can hold up to 64 KiB for each connection until its body is there, and the server
+  with a well-formed but invalid token can hold up to 16 KiB for each connection until its body is there, and the server
   itself sets no time limit for it.
 
 An example for nginx, run inside the cluster, in the namespace that you labelled for the ingress. The figures and the outer
@@ -574,7 +582,7 @@ server {
     limit_conn all_clients 200;
     client_header_timeout 10s;    # for all of the headers
     client_body_timeout 10s;      # between two reads of the body, not for all of it
-    client_max_body_size 64k;
+    client_max_body_size 16k;     # the most that the server takes
 
     location = /mcp {             # /healthz and /readyz are not published
         proxy_request_buffering on;   # the pod gets a request only when nginx has all of its body

@@ -42,6 +42,7 @@ from starlette.types import ASGIApp, Scope
 
 from brain.core.asgi_call import RawHeaders, request
 from brain.core.asgi_edge import refuse_request
+from brain.core.body_turns import body_is_parsed
 from brain.operations import mcp_texts
 from brain.operations.mcp_answer_calc import Refused, id_of
 from brain.operations.mcp_args_policy import AppCall, app_call
@@ -62,6 +63,10 @@ _DONE: Final = frozenset({200, 201, 202})
 _ERRORS: Final = frozenset({404, 409, 413, 422})
 """The statuses of the operator app that are a tool error with the route's own body."""
 _SERVED: Final = served_tools()
+_SCHEMAS: Final = {tool.name: tool.input_schema for tool in mcp_texts.TOOLS if tool.name in _SERVED}
+"""Given to the SDK by name. Without it the SDK asks the handler of the list inside every call and
+validates what is around the arguments three times (``docs/work/M13-34.md`` decision 4). For a name
+that it does not know the SDK gets ``None``: an exception it would log with the name."""
 
 _log = logging.getLogger("brain.operations.mcp")
 
@@ -116,6 +121,7 @@ class _Tools:
         text, outcome, error = UNAVAILABLE, "cancelled", ""
         about: list[str] = []  # the id of the source, as soon as it is known
         try:
+            body_is_parsed(http.scope)
             text, outcome = await self._call(http.scope, params, about)
         except RateLimited as limited:
             text, outcome = f"rate_limited {limited.seconds}", "rate_limited"
@@ -197,6 +203,7 @@ class OperatorMcp:
             instructions=mcp_texts.INSTRUCTIONS,
             on_list_tools=tools.listed,
             on_call_tool=tools.call,
+            get_tool_input_schema=_SCHEMAS.get,
         )
         server.middleware.clear()  # the SDK's tracing: this process exports none
         self._transport = StreamableHTTPSessionManager(

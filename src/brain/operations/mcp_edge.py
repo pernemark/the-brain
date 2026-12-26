@@ -4,10 +4,19 @@
 The app's route has answered every other method (405). Then, in this order, and the first that does
 not hold answers: there is no ``Origin`` header (403: no browser is a client); phase one of the
 operator check for the door ``mcp`` (401, 403), whatever the request asks for; fewer than
-:data:`AT_ONCE` requests that came so far are under way (503, at once and with nothing read); and
+:data:`AT_ONCE` requests that came so far are under way (503, at once and with nothing read);
 the body is at most :data:`MAX_BODY_BYTES` and has come within ``BRAIN_OPERATOR_TIMEOUT_SECONDS``
-(413, 503). So nobody without the token makes the process hold a body or takes a place, and whoever
+(413, 503); and what it holds beside the arguments of a tool is at most :data:`MAX_ENVELOPE_BYTES`
+(413). So nobody without the token makes the process hold a body or takes a place, and whoever
 has it makes it hold a few megabytes of bodies at most. The console's routes have no part in this.
+
+**A large body takes a turn** (``docs/work/M13-34.md``): the SDK parses a body on the one event loop
+that also answers the page, before any limit of ``mcp_limits`` sees the call. So of the bodies of
+more than :data:`SMALL_BODY_BYTES` one is parsed at a time, with a pause after it (``mcp_turns``).
+Its turn ends when the handler of a tool begins, when the answer begins or when the request ends,
+whichever is first (``brain.core.body_turns``). At most :data:`LARGE_AT_ONCE` of them are held at
+once, so that the other places are left to small ones, the emergency stop among them. Whoever finds
+these taken, or waits too long for a turn, gets 503, and nothing was done.
 
 When a tool call is refused by the operator app (a disabled identity), it notes the status with
 ``brain.core.asgi_edge.refuse_request``, and the whole request is answered with that status.
@@ -20,6 +29,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from functools import partial
 from typing import Final
 
 from fastapi import HTTPException
@@ -30,12 +40,16 @@ from brain.core.asgi_call import values
 from brain.core.asgi_edge import (
     Gone,
     TooLarge,
+    check_envelope,
     no_store,
     read_already,
     read_body,
     unless_refused,
 )
+from brain.core.body_turns import serve_in_turn
 from brain.operations import operator_access
+from brain.operations.mcp_limits import RateLimited
+from brain.operations.mcp_turns import Turns
 from brain.operations.operator_read import OperatorReads
 
 MAX_BODY_BYTES: Final = 320 * 1024
@@ -43,6 +57,14 @@ MAX_BODY_BYTES: Final = 320 * 1024
 AT_ONCE: Final = 16
 """The requests with a good token that are held at once, from before the body to the end of the
 answer. It is more than the calls at once of ``mcp_limits``, so a client learns of those first."""
+MAX_ENVELOPE_BYTES: Final = 2 * 1024
+"""The name of the client, its capabilities and the id: an ordinary one has a few hundred bytes. The
+SDK walks these several times, and with nested lists they cost far more than the arguments."""
+SMALL_BODY_BYTES: Final = 8 * 1024
+"""The largest body that waits for no turn: every tool's but those with settings."""
+LARGE_AT_ONCE: Final = 4
+"""The large bodies that are held at once, from the end of their reading to the end of the answer.
+The places left are as many as ``disable_source`` can use (``mcp_limits``)."""
 
 _log = logging.getLogger("brain.operations.mcp")
 
@@ -70,6 +92,8 @@ class Edge:
         self._tools = tools
         self._reads = reads
         self._held = 0
+        self._large = 0
+        self._turns = Turns(reads.timeout)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         started = False
@@ -130,6 +154,31 @@ class Edge:
             refused = operator_access.refused(made.status_code)
         if refused is not None:
             await _answer(refused, send)
+        elif len(body) <= SMALL_BODY_BYTES:
+            await self._ask(body, scope, receive, send)
+        elif self._large >= LARGE_AT_ONCE:
+            await _answer(operator_access.refused(503), send)
+        else:
+            self._large += 1  # nothing is awaited between the look at it and this line
+            try:
+                await self._ask_in_turn(body, scope, receive, send)
+            finally:
+                self._large -= 1
+
+    async def _ask_in_turn(self, body: bytes, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            app = partial(self._ask, body)
+            await serve_in_turn(self._turns.short_turn(), app, scope, receive, send)
+            return
+        except RateLimited:
+            pass
+        await _answer(operator_access.refused(503), send)
+
+    async def _ask(self, body: bytes, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            check_envelope(body, MAX_ENVELOPE_BYTES)
+        except TooLarge:
+            await _answer(JSONResponse({"detail": "too_large"}, 413), send)
             return
         await self._tools(scope, read_already(body, receive), unless_refused(scope, send, _refuse))
 

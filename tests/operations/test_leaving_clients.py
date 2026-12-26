@@ -175,7 +175,7 @@ async def test_until_then_every_place_is_taken(
 
     cancels(held)
     monkeypatch.setattr(own_task, "LEFT", 1e6)  # the server's word ends the wait, not the time
-    async with serving(db_url, operator_timeout_seconds=10) as server, database.locked():
+    async with serving(db_url, operator_timeout_seconds=59) as server, database.locked():
         leaver = Leaver(server, LONG)
         await database.comes_to(1)
         leaver.leave()

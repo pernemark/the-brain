@@ -1350,8 +1350,15 @@ well-formed token, because the list is a constant.
 - **`sources`** narrows a run and never widens it. Without it the header holds; an empty list means no source, so nothing is found;
   a source that the header does not name is `sources_not_in_run`.
 - **At the edge.** Another path is `404`, another method `405`, any `Origin` header `403` (no browser is a client; there is no
-  setting for one), no single well-formed token `401`, a body over 64 KiB `413`. The body is read only after those checks. Put TLS
+  setting for one), no single well-formed token `401`, a body over 16 KiB `413`. The body is read only after those checks. Put TLS
   and a time limit for slow bodies in the ingress.
+  - **16 KiB is enough for every call that the routes accept,** with 100 `sources` too, when the client sends its text as UTF-8. A client
+    that writes `\uXXXX` for each letter needs up to six times the room for a text outside ASCII, and can get the `413`.
+  - Of these at most 4 KiB may be something else than the arguments of the tool: the client's name, its capabilities, the id of the
+    request. Over that it is `413` too. An ordinary client sends a few hundred bytes there.
+  - **A body of more than 2 KiB waits for its turn:** one at a time is parsed, in the order in which they came, so that small calls and the
+    health routes go on beside a client that floods. The turn is over before the read API is asked, so nobody waits for another's search.
+    A body whose turn has not come within 10 seconds gets `503`, and nothing was asked.
 - **A client that goes away** does not end its call: it runs to its end, at most `BRAIN_API_RUN_TIMEOUT_SECONDS` after it got its place, and keeps its connection and its place among the searches or reads until then. A search or a read may wait for that place first, up to a quarter of that time. A client with a shorter time limit of its own that asks again at once can so hold both places of `read`, those of `search`, and with `related` the connections of the whole MCP process, for up to that limit.
 - **Logs.** The process logs no query, argument, title or text. **A proxy before it must not log request or answer bodies**: they
   hold what people ask and what they may read. Logger `mcp` stays at `WARNING`, because at `DEBUG` the SDK logs bodies that it
@@ -1675,8 +1682,12 @@ These five change something, at once and without a person. Each is the console's
   alone, one that was replaced without a restart. **Under a flood of requests also the right token**, because the file could not be read within
   4 seconds (`reason` `slow` in the log): try again. `403`: `operator-mcp` is not in `BRAIN_OPERATOR_IDENTITIES`, or any `Origin` header
   is sent (no browser is a client); at a tool call also when the identity does not exist or is disabled. `404`: the process is
-  `python -m brain.operations`, which has no such endpoint, or a proxy before it that does not pass `/mcp` on. `405`: another method than `POST`. `413`: a body over 320 KiB. `503`: the body did
-  not come within `BRAIN_OPERATOR_TIMEOUT_SECONDS`, or 16 requests with the token are under way (from before the body to the end of the answer).
+  `python -m brain.operations`, which has no such endpoint, or a proxy before it that does not pass `/mcp` on. `405`: another method
+  than `POST`. `413`: a body over 320 KiB,
+  or more than 2 KiB of it are something else than the arguments of the tool (the client's name, its capabilities, the id of the request; an
+  ordinary client sends a few hundred bytes there). `503`: the body did
+  not come within `BRAIN_OPERATOR_TIMEOUT_SECONDS`, or 16 requests with the token are under way (from before the body to the end of the answer),
+  or it is a body of more than 8 KiB while four of those are under way, or its turn did not come within that time ("Large bodies take turns" below).
 - **Errors of a tool:** `unknown_tool`, `invalid` with the name of the argument, the console API's own `not_found`, `invalid`, `busy` and
   `old_server` (as JSON, "Console API"; a tool that changes something has those of "Console writes" and the three above),
   `rate_limited <seconds>` and `unavailable`. After `unavailable` from a tool that changes something nobody knows whether it was done.
@@ -1691,16 +1702,24 @@ These five change something, at once and without a person. Each is the console's
   `BRAIN_OPERATOR_TIMEOUT_SECONDS` gets `rate_limited 1`, and nothing was done. `disable_source`, the list of the tools and the page have no
   turn. `list_gaps` has one of its own beside that of the others, since it can read for up to 120 seconds: a second one waits for the first.
   A call that waits keeps its place among the 4 at once, so four `list_gaps` refuse the other tools but `disable_source` meanwhile.
-  **What this does not hold back:** the body of every request, up to 320 KiB, is parsed before any limit sees the call, one that is refused
-  too. A client that sends large bodies on many connections without a pause can make a person wait several seconds for the page, also for
-  switching a source off. **If it takes long or ends with an error, look whether the
-  source is off. If it is not, empty the token file ("Off, at once" below) and switch it off again:** the token is looked at before a body is
-  read, so the page is free after a second or two. Disabling the identity refuses the client's calls, but does not free the page from large
-  bodies.
+- **Large bodies take turns before they are parsed,** since a parse holds back the page too, and it comes before any limit sees the call. Of the
+  bodies of more than 8 KiB one is parsed at a time, in the order in which they came, with a pause as after a call. Its turn is over when its
+  tool begins, and then the call waits for its turn among the calls. At most four are held at once, from the end of their
+  reading to the end of their answers; a fifth is `503` at once, and nothing was done: send it again after a second. A body whose client has
+  left before its turn is not parsed. The tools without settings send less than 8 KiB and wait for none of this, `disable_source` among them.
+  **What this does not hold back:** a client that sends without a pause on many connections still takes some of the page's time. In the
+  measurements a person's switching off then took under a second in the middle, and up to a few seconds on a machine that other work filled.
+  **If it takes long or ends with an error, look whether the source is off. If it is not, switch it off with the command below,** which needs
+  nothing of the console. An empty token file ("Off, at once" below) ends the reading of bodies: the token is looked at before a body is read.
+- **Whoever reaches the port can stop the page by opening connections without end,** without a token and whatever the bodies are. A person's
+  request can then wait for a minute and more and end with an error, `401` with a good token too. The page comes back by itself within
+  about half a minute once they stop. Until M13-36 only a bound on the connections in front of the port helps (deploy/README.md, "A proxy in
+  front of the console and the operator MCP server"). The command below switched a source off meanwhile.
 - **A command switches a source off without the console,** also when the page does not answer: `python -m brain.worker.onboard disable NAME`
   ("Source onboarding", with the line for the Compose stack).
 - **A client that does not read its answers** holds its places, of the 16, without a limit of time. That blocks `/mcp` for every client, not the
-  console. Disabling the identity refuses the next call but frees no place that is held. A restart of the console does, and it ends the
+  console. Four such answers to large bodies are enough to keep out every large call of the others. Disabling the identity refuses the next
+  call but frees no place that is held. A restart of the console does, and it ends the
   page's connections and every call under way too, a connection test included. A proxy can bound it (deploy/README.md, "A proxy in front of the
   console and the operator MCP server").
 - **A client that leaves.** Its statement in PostgreSQL is cancelled, and its places (of the 16, of the 4 calls at once, the one of the
@@ -1771,7 +1790,10 @@ commands of the identity; on one that is not, they end with an error and change 
    BRAIN_UID=$(id -u) docker compose run --rm --no-deps operator-mcp-identity python -m brain.operations.operator_identity disable operator-mcp
    ```
 
-   For good: empty the file as well, in place. Everything is `401` then, `initialize` too:
+   This refuses the tool calls. It does not stop the reading of bodies: a client that floods goes on taking some of the page's time.
+
+   For good, and against a client that floods: empty the file as well, in place. Everything is `401` then, `initialize` too, and no body is read
+   any more, from the next request on:
 
    ```bash
    truncate -s 0 secrets/operator_mcp_token
