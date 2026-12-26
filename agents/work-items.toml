@@ -771,14 +771,14 @@ depends = ["M05-8", "M05-17"]
 security_critical = true
 title = "fix(connector/github): an issue is still there after its repository was renamed"
 
-# Rule (a), with M12-106: what a citation tells new readers. Before the first GitHub source with real content.
+# Rule (a), with M12-106 to M12-108: what a citation tells new readers. Before the first GitHub source with real content.
 [[item]]
 key = "M05-26"
 issue = 807
 lane = "connector/github"
-depends = ["M05-24", "M10-18", "M12-106"]
+depends = ["M05-24", "M10-18", "M12-106", "M12-107", "M12-108"]
 security_critical = true
-title = "fix(connector/github): after a rewritten history no citation names a commit that is gone"
+title = "fix(connector/github): a citation names a commit that the branch still has"
 
 # ---- M06 -------------------------------------------------------------------------------
 
@@ -2384,6 +2384,25 @@ lane = "core"
 depends = ["M12-100", "M12-104"]
 security_critical = true
 title = "feat(core): a reconcile keeps the link of an unchanged item up to date"
+
+# Rule (a). The history that a link belongs to: a change of the connector contract. After M12-106.
+[[item]]
+key = "M12-107"
+issue = 811
+lane = "core"
+depends = ["M10-18", "M12-106"]
+shared = ["migrations/"]
+security_critical = true
+title = "feat(core): a link captured in another history no longer gives its commit"
+
+# Rules (a) and (c). The Git half of M12-107, which it does not need; before M05-26.
+[[item]]
+key = "M12-108"
+issue = 812
+lane = "core"
+depends = ["M05-9"]
+security_critical = true
+title = "feat(core): the Git mirror says when its history was rewritten"
 
 # Low priority.
 [[item]]

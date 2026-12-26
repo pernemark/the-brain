@@ -251,9 +251,10 @@ Taken by the Architect. The sections above stand; this amendment adds to them.
 
 D4 pins code to a commit. It does not say what a citation does when the history of the branch is rewritten and that commit is taken out of it, often to remove something, while the cited text is still there. Tried with the stand-in of GitHub: the citation kept the commit that was gone, also for somebody who was let in later.
 
-- **D4, added: the link of a current text names a commit that the branch still has,** from the first reconcile after the rewrite on. An older revision is cited at the last commit that was seen while it was the current one. The exception is a file whose link is or was too long to be given: there the link can name the commit of now, and the revision and the time of capture say which text is cited.
-- **D13, added: a commit that a rewrite took out of the branch is a deleted item.**
+- **D4, added: the link of a current text names a commit that the branch still has,** once the reconcile that a rewrite asks for has reached the item. The exception is a file whose link is or was too long to be given: there the link can name the commit of now, and the revision and the time of capture say which text is cited.
+- **D4 and D5, added: an older revision gives its own commit id only while the platform knows that the history it was captured in is still the listed one.** Otherwise, and where that is not known, it is cited with the link of now, its own revision and its time of capture.
+- **D13, added: what a rewrite took out of the branch is a deleted item,** a commit as well as a file. A sync that finds a new history asks for a reconcile at once, at most one an hour for a source, since only the whole listing knows all that is gone.
 
-**Section 5, the connector interface:** a listed item may say its link of now. A connector that does not say it stays as it is. No component, external service, dependency or setting is added.
+**Section 5, the connector interface:** a listed item may say its link of now, and a source may name the history that a collection's links belong to. A connector that says neither stays as it is. The catalog gets three columns for it. No component, external service, dependency or setting is added.
 
-The design is in `docs/work/M12-106.md` and `docs/work/M05-26.md`.
+The design is in `docs/work/M12-106.md`, `docs/work/M12-107.md`, `docs/work/M12-108.md` and `docs/work/M05-26.md`.
