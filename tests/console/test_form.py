@@ -15,6 +15,11 @@ from tests.console.page import Page
 from tests.console.stub import Answer, Stub, refusal
 
 ONE = "api/sources/{id}"
+CHANGED = (
+    "This source has changed since this form was filled, or an answer was lost. Load the current "
+    "settings to see what is saved and approved. A stored credential may have been entered for "
+    "other settings: when you are not sure, enter it again."
+)
 CREATE = "POST api/sources"
 UPDATE = f"PUT {ONE}"
 APPROVE = f"POST {ONE}/approve"
@@ -49,7 +54,8 @@ def press(operator: Operator) -> None:
 
 
 def bodies(operator: Operator) -> list[Any]:
-    return [request.json for request in operator.writes()]
+    """What each write says, apart from the state of the source."""
+    return operator.said()
 
 
 def test_a_new_source_with_one_credential(
@@ -426,7 +432,7 @@ def test_an_approval_that_answers_another_digest(
         ),
     )
     press(operator)
-    page.wait_text("changed somewhere else")
+    page.wait_text(CHANGED)
     assert operator.main_button() == "Save and approve credential"
 
 
@@ -450,7 +456,7 @@ def test_no_other_answer_gives_the_form_a_digest(
     page.fill("Access token", "late")
     press(operator)
     assert {body["expected_digest"] for body in bodies(operator)} == {digest} != {row.digest}
-    page.wait_text("The settings were changed since they were read.")
+    page.wait_text(CHANGED)
 
 
 def test_without_credential_entry_there_is_no_field(

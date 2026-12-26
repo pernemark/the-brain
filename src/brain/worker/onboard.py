@@ -60,7 +60,7 @@ COMMANDS: dict[str, Callable[[Context, argparse.Namespace], Awaitable[Result]]] 
     "update": lambda context, args: onboard_commands.update(context, args.name, args.file),
     "show": lambda context, args: onboard_commands.show(context, args.name),
     "bind": lambda context, args: onboard_commands.bind(
-        context, args.name, args.digest, args.secret
+        context, args.name, args.digest, args.secret, args.source_state
     ),
     "unbind": lambda context, args: onboard_commands.unbind(context, args.name),
     "dry-run": lambda context, args: onboard_commands.dry_run(
@@ -122,6 +122,11 @@ def parser() -> argparse.ArgumentParser:
             command.add_argument("file", metavar="FILE", type=Path, help="definition (TOML)")
         if name == "bind":
             command.add_argument("--digest", metavar="D", required=True, help="from show")
+            command.add_argument(
+                "--source-state",
+                metavar="S",
+                help="from show; required for a credential that was entered in the console",
+            )
             command.add_argument(
                 "--secret", metavar="N", action="append", default=[], help="a name; repeat"
             )

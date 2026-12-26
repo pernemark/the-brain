@@ -9,7 +9,7 @@ from tests.console.fake import FakeConsole
 from tests.console.operator import Operator
 from tests.console.page import Page
 from tests.console.stub import Answer, Stub, refusal
-from tests.console.test_form import press
+from tests.console.test_form import CHANGED, press
 
 LABELS = {
     "name": "Name",
@@ -48,7 +48,8 @@ def test_the_servers_text_for_each_code(
     stub.once("PUT", ".*", refusal(status, code, f"Fixed text for {code}."))
     press(operator)
     page.wait("document.querySelector('.toast.is-failure[role=alert]')")
-    assert operator.toasts() == [f"Fixed text for {code}."]
+    told = CHANGED if code == "changed" else f"Fixed text for {code}."
+    assert operator.toasts() == [told]
     assert page.value("Sync schedule") == "3 3 * * *"
     assert page.exists("button", "Load the current settings") is (code == "changed")
     page.click("Dismiss")

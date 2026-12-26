@@ -61,6 +61,7 @@ from brain.operations.onboard_source import (
     locked,
     snapshot,
 )
+from brain.operations.source_state import compared, state_of
 
 logger = logging.getLogger("brain.operations.onboard")
 
@@ -85,12 +86,13 @@ class Checked:
 @dataclass(frozen=True, repr=False)
 class Shown:
     """A source row and its plan, read in one transaction. ``look``: what a person has to look at
-    (:func:`show`, while nobody has confirmed the settings)."""
+    (:func:`show`, while nobody has confirmed the settings); ``source_state``: from :func:`show`."""
 
     row: Source
     plan: Plan
     warnings: tuple[str, ...] = field(default=())
     look: Mapping[str, Any] | None = None
+    source_state: str | None = None
 
     def __repr__(self) -> str:
         return f"<Shown {self.row.id}>"
@@ -215,7 +217,9 @@ async def show(conn: Conn, ref: Ref, settings: Settings) -> Shown:
     """The source, a removed one too, and its plan, from one snapshot of its own."""
     async with snapshot(conn, ref) as loaded:
         look = await to_look_at(conn, loaded.row)
-    return Shown(loaded.row, _plan(loaded.row, loaded.binding, settings), look=look)
+        state = await state_of(conn, loaded.row)
+    plan = _plan(loaded.row, loaded.binding, settings)
+    return Shown(loaded.row, plan, look=look, source_state=state)
 
 
 async def bind(
@@ -224,12 +228,14 @@ async def bind(
     names: Sequence[str],
     *,
     expected_digest: str,
+    expected_state: str | None,
     settings: Settings,
     person: bool,
 ) -> int:
     """Bind exactly ``names`` for the configuration with the digest the operator reviewed; the
     number of names. Refused here for a platform secret, with its own text; the catalog refuses it
-    too, and everything else (``secret_bindings.bind``)."""
+    too, and everything else (``secret_bindings.bind``). ``expected_state`` is ``source_state`` as
+    the operator was shown it (``source_state.compared``)."""
     row = live(await find(conn, ref))
     named = settings.embeddings_credential_ref
     for name in names:
@@ -237,7 +243,8 @@ async def bind(
         if text is not None:
             raise Refused(INVALID, text, source_id=row.id)
     with catalog_refusals(row.id):
-        async with conn.transaction():  # it takes the row lock and compares the digest under it
+        async with conn.transaction():  # what was shown is compared under the row lock
+            await compared(conn, row, names, expected_state, person=person)
             bound = await secret_bindings.bind(
                 conn, row.id, names, expected_config_digest=expected_digest, settings_named=named
             )

@@ -44,7 +44,7 @@ from brain.operations.console_answer_calc import (
     credential_state,
     stopped_answer,
 )
-from brain.operations.console_body_policy import REFERENCES
+from brain.operations.console_body_policy import REFERENCES, SHOWN_STATE
 from brain.operations.console_edit_policy import settings_to_write
 from brain.operations.console_reads import CredentialDirectory
 from brain.operations.console_settings_policy import stored_name, stored_settings
@@ -93,7 +93,7 @@ class ConsoleWrites(Actions):
         row = await locked(conn, ask.id)
         if self.under_way(row.id):
             raise StoreUnderWay("a credential of the source is still being stored")
-        return self.same(row, ask)
+        return await self.same(conn, row, ask)
 
     async def add(self, ask: Ask) -> Answer:
         """Store a new source, switched off. One that no person adds is ``unconfirmed``, and has
@@ -112,7 +112,9 @@ class ConsoleWrites(Actions):
 
     async def edit(self, ask: Ask) -> Answer:
         """Replace the settings and both schedules; the switch stays as it is. Without a person
-        other settings only while nobody has confirmed those of the locked row."""
+        other settings only while nobody has confirmed those of the locked row, and an edit that
+        changes nothing writes nothing: else a client that repeats itself would make every page
+        that is open an old one (``docs/work/M13-40.md`` decision 3)."""
         body = ask.body
 
         async def action(conn: Connection) -> Done:
@@ -132,8 +134,14 @@ class ConsoleWrites(Actions):
                 unconfirmed=row.unconfirmed,
                 person=ask.person,
             )
-            if other is not None and not ask.person:
-                await draft_bounds.small_enough(conn, other)
+            if not ask.person:
+                if other is not None:
+                    await draft_bounds.small_enough(conn, other)
+                elif (given.schedule, given.reconcile_schedule) == (
+                    row.schedule,
+                    row.reconcile_schedule,
+                ):
+                    return await self.done(conn, row.id, changed=False)
             full = replace(given, config=row.config if other is None else other)
             await onboard.update(
                 conn, row.id, full, self.settings(), self.connector_types, person=ask.person
@@ -160,6 +168,7 @@ class ConsoleWrites(Actions):
                     row.id,
                     names,
                     expected_digest=pinned,
+                    expected_state=ask.body.get(SHOWN_STATE) if ask.person else None,
                     settings=self.settings(),
                     person=ask.person,
                 )

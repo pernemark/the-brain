@@ -17,7 +17,7 @@ from brain.core.catalog import source_removal
 from brain.core.connector_api import ConnectorError, Source
 from brain.core.log import JsonFormatter
 from tests.operations.console_support import ActiveConnections
-from tests.operations.console_write_support import ENTERED, Bench, make_bench, seen
+from tests.operations.console_write_support import ENTERED, Bench, make_bench, posted, seen, stated
 from tests.operations.support import AConn
 from tests.operations.test_leaks import Capture, canary, held_texts, leaked, response_text
 
@@ -68,7 +68,7 @@ async def test_no_canary_leaves_but_where_the_contract_shows_it(
     db_url: str, aconn: AConn, tmp_path: Path, capture: Records, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     shown = {"name": canary(), "setting": canary()}
-    keys = ("credential", "second", "key", "text", "digest", "directory", "error", "fault")
+    keys = ("credential", "second", "key", "text", "digest", "state", "directory", "error", "fault")
     hidden = {key: canary() for key in keys}
     base = tmp_path / hidden["directory"]
     base.mkdir()
@@ -95,23 +95,29 @@ async def test_no_canary_leaves_but_where_the_contract_shows_it(
 
     config = {**ENTERED, "url": shown["setting"]}
     source = (await done("POST", "", bench.definition(shown["name"], config)))["source"]
-    path, digest = f"/{source['id']}", {"expected_digest": source["settings_digest"]}
+    path = f"/{source['id']}"
     credential = f"{path}/credentials/token"
-    await done("PUT", credential, {**digest, "value": hidden["credential"]})
-    await done("POST", f"{path}/approve", {**digest, "references": ["console:token"]})
-    await done("POST", f"{path}/test", digest)
-    await done("POST", f"{path}/enable", digest)
+    await done("PUT", credential, {**stated(source), "value": hidden["credential"]})
+    body = {**stated(source), "references": ["console:token"]}
+    source = (await done("POST", f"{path}/approve", body))["source"]
+    await done("POST", f"{path}/test", seen(source))
+    source = (await done("POST", f"{path}/enable", stated(source)))["source"]
+    digest = stated(source)
     # Refusals: of every kind, with a canary wherever a request can carry one.
     odd = {hidden["key"]: hidden["text"]}
     for action in ("enable", "test"):
         await no(422, "POST", f"{path}/{action}", odd)
-        await no(422, "POST", f"{path}/{action}", {**digest, **odd})
-        await no(409, "POST", f"{path}/{action}", {"expected_digest": hidden["digest"]})
+        await no(422, "POST", f"{path}/{action}", {**posted(source, action), **odd})
+        wrong = {**posted(source, action), "expected_digest": hidden["digest"]}
+        await no(409, "POST", f"{path}/{action}", wrong)
+    await no(409, "POST", f"{path}/enable", {**digest, "shown_state": hidden["state"]})
+    await no(422, "POST", f"{path}/enable", {**digest, "shown_state": [hidden["state"]]})
+    await no(422, "POST", f"{path}/test", {**seen(source), "shown_state": hidden["state"]})
     await no(422, "PUT", credential, {**digest, "value": [hidden["credential"]]})
     await no(422, "PUT", credential, {**digest, "value": hidden["credential"] + "\0"})
     await no(422, "PUT", credential, {**digest, "value": hidden["credential"] * 3000})
     await no(413, "PUT", credential, {**digest, "value": hidden["credential"] * 30_000})
-    await no(409, "PUT", credential, {"expected_digest": hidden["digest"], "value": "x"})
+    await no(409, "PUT", credential, {**digest, "expected_digest": hidden["digest"], "value": "x"})
     await no(422, "PUT", f"{path}/credentials/other", {**digest, "value": hidden["credential"]})
     await no(422, "POST", f"{path}/approve", {**digest, "references": [hidden["text"]]})
     await no(422, "POST", f"{path}/approve", {**digest, "references": [f"ui.{hidden['text']}"]})
@@ -189,9 +195,9 @@ async def test_each_write_leaves_one_record_after_its_commit(
     assert capture.told() == [("source added", kind), ("source updated", kind), wrote("add")]
     await bench.store(source)
     assert capture.told() == [wrote("credential")]
-    await bench.approve(source)
+    source = await bench.approve(source)
     assert capture.told() == [("source bound", {**kind, "bound": 1}), wrote("approve")]
-    await bench.post(source, "enable")
+    source = (await bench.post(source, "enable"))["source"]
     await bench.post(source, "enable")
     assert capture.told() == [
         ("source enabled", kind),
@@ -204,7 +210,7 @@ async def test_each_write_leaves_one_record_after_its_commit(
     edited = await bench.edited(source, {**ENTERED, "a": 1})
     assert capture.told() == [("source updated", kind), wrote("edit")]
     # An old approval goes in a commit of its own, and says so also when the request is refused.
-    body = {"expected_digest": edited["settings_digest"], "value": " "}
+    body = {**stated(edited), "value": " "}
     await bench.send("PUT", f"/{source['id']}/credentials/token", body)
     assert capture.told() == [("outdated approval removed", about), no("credential", "invalid")]
     await bench.store(edited)
@@ -243,7 +249,7 @@ async def test_a_write_that_was_rolled_back_never_says_that_it_was_stored(
     for method, path, body, action, audited in (
         ("POST", "", bench.definition("other"), "add", True),
         ("PUT", f"/{source['id']}", bench.edit(source, {"a": 1}), "edit", True),
-        ("POST", f"/{source['id']}/enable", seen(source), "enable", True),
+        ("POST", f"/{source['id']}/enable", stated(source), "enable", True),
         ("DELETE", f"/{source['id']}", None, "remove", False),
     ):
         assert (await bench.send(method, path, body)).status_code == 503

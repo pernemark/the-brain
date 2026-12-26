@@ -99,6 +99,11 @@ def _drop(*path: str | int) -> Callable[[dict[str, Any]], None]:
         ("list", _drop("sources", 0, "settings_digest")),
         ("list", _set("sources", 0, "settings_digest", to="")),
         ("list", _set("sources", 0, "settings_digest", to=None)),
+        ("list", _drop("sources", 0, "source_state")),
+        ("list", _set("sources", 0, "source_state", to=None)),
+        ("list", _set("sources", 0, "source_state", to="A" * 64)),
+        ("list-unreadable", _set("sources", 0, "source_state", to="0" * 64)),
+        ("detail-on", _set("source", "source_state", to=None)),
         ("list-unreadable", _set("sources", 0, "credential_state", to="ready")),
         ("list", _set("sources", 0, "extra", to=1)),
         ("list", _set("sources", 0, "state", to="paused")),
@@ -213,6 +218,10 @@ def test_the_fake_console_keeps_to_the_contract() -> None:
     fake = FakeConsole()
     row = fake.row("platform-repos")
     same = {"expected_digest": row.digest}
+
+    def stated() -> dict[str, Any]:
+        return {**same, "shown_state": row.source_state}
+
     settings = {
         "schedule": row.schedule,
         "reconcile_schedule": row.reconcile_schedule,
@@ -220,23 +229,24 @@ def test_the_fake_console_keeps_to_the_contract() -> None:
     }
     new = {**settings, "name": "new", "connector_type": "github"}
     one = "api/sources/{id}"
-    for line, body in (
+    for line, sent, *states in (
         ("GET api/sources", None),
         (f"GET {one}", None),
         ("POST api/sources", new),
         ("POST api/sources/check", {**new, "name": "another"}),
         ("POST api/sources/check", {**new, "name": "platform-repos"}),
-        (f"PUT {one}", {**same, **settings}),
-        (f"PUT {one}/credentials/token", {**same, "value": "x"}),
-        (f"POST {one}/approve", {**same, "references": ["console:token"]}),
+        (f"PUT {one}", {**settings, **same}, True),
+        (f"PUT {one}/credentials/token", {**same, "value": "x"}, True),
+        (f"POST {one}/approve", {**same, "references": ["console:token"]}, True),
         (f"POST {one}/test", same),
-        (f"POST {one}/enable", same),
+        (f"POST {one}/enable", same, True),
         (f"POST {one}/disable", {}),
         (f"POST {one}/sync", {}),
         (f"DELETE {one}", None),
     ):
         method, path = line.split(" ")
-        data = b"" if body is None else json.dumps(body).encode()
+        body = {**(sent or {}), **(stated() if states else {})}
+        data = b"" if sent is None else json.dumps(body).encode()
         answer = fake(Request(method, path.replace("{id}", row.id), {}, data))
         named = line.replace("credentials/token", "credentials/{field}")
         assert contract.problems_of(named, answer.status, answer.data) == [], line

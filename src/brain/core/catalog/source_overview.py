@@ -31,12 +31,11 @@ from uuid import UUID
 import psycopg
 
 from brain.core.catalog.errors import InvalidInput
-from brain.core.catalog.secret_bindings import get, list_all
+from brain.core.catalog.secret_bindings import Bound, approved_at, get_bound, list_bound
 from brain.core.catalog.source_run_calc import Latest, Run, newest, run_of
 from brain.core.connector_source import referenced_secrets
 from brain.core.secret_binding_policy import (
     OUTDATED,
-    Binding,
     binding_state,
     config_digest,
     effective_names,
@@ -60,8 +59,9 @@ _WANTED = "(%(removed)s OR s.removed_at IS NULL) AND (%(id)s::uuid IS NULL OR s.
 # The settings of a removed source are not read for a list: null.
 _SOURCES = (
     "SELECT s.id, s.name, s.connector_type, s.schedule, s.reconcile_schedule, s.enabled, "
-    "s.removed_at, s.unconfirmed, CASE WHEN s.removed_at IS NULL OR %(id)s::uuid IS NOT NULL "
-    f"THEN s.config::text END FROM sources AS s WHERE {_WANTED} ORDER BY s.name"
+    "s.removed_at, s.unconfirmed, s.updated_at, CASE WHEN s.removed_at IS NULL "
+    "OR %(id)s::uuid IS NOT NULL THEN s.config::text END "
+    f"FROM sources AS s WHERE {_WANTED} ORDER BY s.name"
 )
 # One row per source and kind that has a run: the latest run, and the latest successful one. Each is
 # a backward read of `sync_runs_source_kind_idx` (source_id, kind, started_at): the first stops at
@@ -101,7 +101,9 @@ class SourceOverview:
     must not take that for a source that needs no secret. A removed source of a list, whose settings
     are not read, has the same two values and is not ``unreadable``. ``derived`` is what the
     caller's own function made of the settings; None when it was not called. ``unconfirmed``: no
-    person has confirmed the settings yet (``source_confirmation``)."""
+    person has confirmed the settings yet (``source_confirmation``). ``updated_at`` and
+    ``approved_at`` (``secret_bindings.approved_at``) are what ``source_state`` is made of
+    (``docs/work/M13-40.md`` decision 1)."""
 
     id: UUID
     name: str
@@ -116,6 +118,8 @@ class SourceOverview:
     last_reconcile: Run | None
     last_sync_success_at: datetime | None
     last_reconcile_success_at: datetime | None
+    updated_at: datetime
+    approved_at: datetime | None
     unconfirmed: bool = False
     unreadable: bool = False
     derived: Any = None
@@ -134,33 +138,40 @@ def state_of(enabled: bool, removed_at: datetime | None, has_run: bool) -> str:
 
 
 def _told(
-    row: tuple[Any, ...], binding: Binding | None, settings_named: str | None, derive: Derive | None
+    row: tuple[Any, ...], bound: Bound | None, settings_named: str | None, derive: Derive | None
 ) -> dict[str, Any]:
-    """The four fields of :class:`SourceOverview` that come from the settings, as PostgreSQL writes
+    """The fields of :class:`SourceOverview` that come from the settings, as PostgreSQL writes
     them. Any failure is that of this one row, and its text could hold a value: it ends here."""
+    unknown = {
+        "secret_names": (),
+        "binding_state": OUTDATED,
+        "approved_at": approved_at(bound, None),
+    }
     _, _, connector_type, schedule, reconcile, *_, stored = row
     if stored is None:  # not read
-        return {"secret_names": (), "binding_state": OUTDATED}
+        return unknown
     try:
         config = json.loads(stored)
         names = referenced_secrets(config)
         digest = config_digest(connector_type, config)
+        binding = None if bound is None else bound.binding
         effective = effective_names(names, binding, digest, settings_named)
         return {
             "secret_names": tuple(sorted(names)),
             "binding_state": binding_state(names, binding, digest, effective),
+            "approved_at": approved_at(bound, digest),
             "derived": derive and derive(connector_type, config, schedule, reconcile),
         }
     except Exception:
-        return {"secret_names": (), "binding_state": OUTDATED, "unreadable": True}
+        return {**unknown, "unreadable": True}
 
 
 async def _bindings(
     conn: psycopg.AsyncConnection[Any], source_id: UUID | None
-) -> Mapping[UUID, Binding]:
+) -> Mapping[UUID, Bound]:
     if source_id is None:
-        return await list_all(conn)
-    found = await get(conn, source_id)
+        return await list_bound(conn)
+    found = await get_bound(conn, source_id)
     return {} if found is None else {source_id: found}
 
 
@@ -198,7 +209,8 @@ async def overview(
     latest = await _latest_runs(conn, wanted)
     found: list[SourceOverview] = []
     for row in rows:
-        each, name, connector_type, schedule, reconcile, enabled, removed_at, unconfirmed, _ = row
+        each, name, connector_type, schedule, reconcile, enabled, removed_at, *marks, _ = row
+        unconfirmed, updated_at = marks
         sync, sync_success = newest(
             latest[each, kind] for kind in SYNC_KINDS if (each, kind) in latest
         )
@@ -218,6 +230,7 @@ async def overview(
                 last_reconcile=check,
                 last_sync_success_at=sync_success,
                 last_reconcile_success_at=check_success,
+                updated_at=updated_at,
                 unconfirmed=unconfirmed,
                 **_told(row, bindings.get(each), settings_named, derive),
             )

@@ -18,7 +18,12 @@ from brain.core.cron_calc import InvalidCron, next_after
 from brain.core.secret_binding_policy import OUTDATED
 from brain.core.source_secret_names_policy import field_of, is_foreign
 from brain.core.source_secrets import Held
-from brain.operations.console_settings_policy import references, settings_digest, shown_settings
+from brain.operations.console_settings_policy import (
+    references,
+    settings_digest,
+    shown_settings,
+    source_state,
+)
 
 RUNS_LIMIT: Final = 50
 NOT_NEEDED: Final = "not_needed"
@@ -122,12 +127,18 @@ def run_json(run: Run) -> dict[str, Any]:
     }
 
 
+def state_json(source: SourceOverview) -> str:
+    """``source_state`` of what the snapshot has of the source."""
+    return source_state(source.id, source.updated_at, source.approved_at)
+
+
 def source_json(
     source: SourceOverview, now: datetime, directory: Directory, digest: str | None
 ) -> dict[str, Any]:
     """One source of the list; the detail starts with the same keys. ``digest`` is the
     ``settings_digest`` of its stored configuration, None when that cannot be read, and in the list
-    for a removed source, whose settings are not read there."""
+    for a removed source, whose settings are not read there. ``source_state`` is null with it: only
+    settings that were shown can be approved."""
     stored = directory.fields(source.id)
     credentials = credential_state(source.secret_names, source.id, stored, source.binding_state)
     if digest is None:  # which secrets it names is not known: never `not_needed`
@@ -149,6 +160,7 @@ def source_json(
         "last_sync_success_at": _time(source.last_sync_success_at),
         "last_reconcile_success_at": _time(source.last_reconcile_success_at),
         "settings_digest": digest,
+        "source_state": None if digest is None else state_json(source),
         "unconfirmed": source.unconfirmed,
     }
 

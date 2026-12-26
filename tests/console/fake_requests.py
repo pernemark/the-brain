@@ -163,6 +163,7 @@ class Asked:
             **self.line(),
             "steps": self.steps,
             "settings_digest": self.digest,
+            "source_state": row.source_state if self.state == "waiting" and row else None,
             "confirmable": why_not is None,
             "why_not": why_not,
             "asker_off": self.asker_off,
@@ -269,10 +270,13 @@ class RequestConsole(FakeConsole):
         if asked.asker_off:
             return "asker_off"
         if row is None:
-            return None if body["shown_digest"] is None else "changed"
+            shown = body["shown_digest"], body["shown_state"]
+            return None if shown == (None, None) else "changed"
         if row.state == "removed":
             return "removed"
         if not body["shown_digest"] == asked.digest == row.digest:
+            return "changed"
+        if body["shown_state"] != row.source_state:
             return "changed"
         fields = [f for step in asked.steps for f in step.get("fields", [])]
         if fields and not self.entry:

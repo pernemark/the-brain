@@ -187,6 +187,7 @@ _COMMANDS: Final[Mapping[str, Line]] = {
     "brain.worker.onboard bind NAME": _planned("M13-18", "set_up_source", "source"),
     "brain.worker.onboard bind --digest": _planned("M13-18", "set_up_source", "expected_digest"),
     "brain.worker.onboard bind --secret": _STEP,
+    "brain.worker.onboard bind --source-state": _STEP,
     "brain.worker.onboard unbind": _by("unapprove_source"),
     "brain.worker.onboard unbind NAME": _by("unapprove_source", "source"),
     "brain.worker.onboard dry-run": Line(_TEST),

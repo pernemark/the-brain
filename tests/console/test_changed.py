@@ -9,6 +9,7 @@ from tests.console.fake import FAILED, FakeConsole, Row
 from tests.console.operator import Operator
 from tests.console.page import Page
 from tests.console.stub import Answer, Stub
+from tests.console.test_form import CHANGED as IN_FORM
 from tests.console.test_form import elsewhere, press
 
 ONE = "api/sources/{id}"
@@ -102,9 +103,9 @@ def test_after_a_refresh_the_switch_sends_the_new_digest(
     flip(operator, view, row)
     page.wait_text("eng-wiki is off.")
     assert operator.write_lines() == [ENABLE, DISABLE]
-    on, off = operator.writes()
-    assert on.json == {"expected_digest": row.digest, "unconfirmed_shown": False}
-    assert off.json == {}
+    on, off = operator.said()
+    assert on == {"expected_digest": row.digest, "unconfirmed_shown": False}
+    assert off == {}
 
 
 @SERVERS
@@ -140,7 +141,7 @@ def test_the_form_sends_its_own_digest(
         page.click("Switch on anyway")
     else:
         operator.press_main()
-    page.wait_text(TOLD if checks else "Test passed" if step == TEST else "eng-wiki is on.")
+    page.wait_text(IN_FORM if checks else "Test passed" if step == TEST else "eng-wiki is on.")
     page.quiet()
     assert operator.write_lines() == [TEST if step == TEST else ENABLE]
     assert digests(operator) == [first] != [row.digest]
@@ -203,7 +204,7 @@ def test_after_changed_the_form_offers_the_current_settings(
     elsewhere(row)
     operator.stub.forget()
     press(operator)
-    page.wait_text(TOLD)
+    page.wait_text(IN_FORM)
     page.quiet()
     assert lines(operator) == [step]  # nothing is read before the person asks for it
     assert row.state == "off"

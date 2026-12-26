@@ -95,14 +95,19 @@ export function askSettings(source, act) {
   });
 }
 
-/** What a request about the settings of `source` says of them, or null when it must not be sent:
- *  the digest, and whether the person was shown, for exactly this digest, that nobody has
- *  confirmed them. `read` gives the source with its settings, from one answer. */
+/** The digest, whether the person was shown that nobody has confirmed the settings, and for `enable`
+ *  the state of the source in the same answer: a test has no key for it, since its answer has none. */
+const said = (source, act, shown) => ({
+  expected_digest: source.settings_digest, unconfirmed_shown: shown,
+  ...(act === ACTS.enable ? { shown_state: source.source_state } : {}),
+});
+
+/** What a request about the settings of `source` says of them, or null when it must not be sent.
+ *  `read` gives the source with its settings, from one answer. */
 export async function confirmation(source, act, read) {
-  const usual = { expected_digest: source.settings_digest, unconfirmed_shown: false };
-  if (!source.unconfirmed) return usual;
+  if (!source.unconfirmed) return said(source, act, false);
   const whole = await read();
-  if (!whole.unconfirmed) return usual; // somebody confirmed it since; the mark never comes back
-  return await askSettings(whole, act)
-    ? { expected_digest: whole.settings_digest, unconfirmed_shown: true } : null;
+  // Somebody confirmed it since; the mark never comes back.
+  if (!whole.unconfirmed) return said(source, act, false);
+  return await askSettings(whole, act) ? said(whole, act, true) : null;
 }

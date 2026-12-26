@@ -16,7 +16,7 @@ from brain.core.secret_binding_policy import PLATFORM_SECRET_NAMES, config_diges
 from brain.core.source_secret_names_policy import source_secret_name
 from brain.operations import console_reads, onboard, onboard_source
 from tests.operations.console_support import ActiveConnections, Before, BlockedListing
-from tests.operations.console_write_support import ENTERED, VALUE, Bench, posted, seen
+from tests.operations.console_write_support import ENTERED, VALUE, Bench, posted, stated
 from tests.operations.onboard_support import Desk
 
 pytestmark = pytest.mark.anyio
@@ -124,7 +124,7 @@ async def test_a_platform_secret_is_refused(bench: Bench, name: str) -> None:
     source = await bench.add("wiki", ENTERED)
     body = bench.edit(source, {"token_ref": name})
     assert await bench.refused("PUT", f"/{source['id']}", body) == (422, "invalid", "settings")
-    body = {"expected_digest": source["settings_digest"], "references": [name]}
+    body = {**stated(source), "references": [name]}
     found = await bench.refused("POST", f"/{source['id']}/approve", body)
     assert found == (422, "invalid", "references")
 
@@ -255,7 +255,7 @@ async def test_exactly_the_given_names_are_approved(bench: Bench) -> None:
     held = (await bench.rows("SELECT config FROM sources"))[0][0]
     pinned = config_digest(bench.type, held)
     assert await bench.rows(names) == [([held["a_ref"]], pinned)]
-    whole = await bench.approve(source, "placed_b", "console:a")
+    whole = await bench.approve(part, "placed_b", "console:a")
     assert whole["credential_state"] == "ready"
     ((bound, digest),) = await bench.rows(names)
     assert (sorted(bound), digest) == (sorted([held["a_ref"], "placed_b"]), pinned)
@@ -282,9 +282,9 @@ async def test_a_refused_approval_binds_nothing(bench: Bench) -> None:
         "placed",
         None,
     ):
-        body = {"expected_digest": source["settings_digest"], "references": names}
+        body = {**stated(source), "references": names}
         assert await bench.refused("POST", path, body) == (422, "invalid", "references"), names
-    body = {"expected_digest": "x", "references": ["placed"]}
+    body = {**stated(source), "expected_digest": "x", "references": ["placed"]}
     assert await bench.refused("POST", path, body) == (409, "changed", None)
 
 
@@ -300,14 +300,20 @@ async def test_an_approval_waits_for_a_command_and_not_for_a_sync(bench: Bench) 
                 source_id,
                 ["placed"],
                 expected_digest=config_digest(bench.type, held),
+                expected_state=None,
                 settings=bench.settings,
                 person=True,
             )
-            waiting = asyncio.create_task(bench.approve(source))
+            body = {**stated(source), "references": ["placed"]}
+            path = f"/{source['id']}/approve"
+            waiting = asyncio.create_task(bench.send("POST", path, body))
             await waits_for_a_lock(bench)
-        assert (await waiting)["credential_state"] == "ready"
+        # It saw the source before that approval (docs/work/M13-40.md decision 1).
+        answer = await waiting
+        assert (answer.status_code, answer.json()["error"]["code"]) == (409, "changed")
         # Mutation: with FOR UPDATE in `bind` this waits for the batch and is a 503.
         short = bench.rebuilt(operator_timeout_seconds=1)
+        source = await bench.detail(source)
         async with other.transaction():
             await apply_change(other, Change(source_id, "one", "added", "k", path="a.md"))
             assert (await short.approve(source))["credential_state"] == "ready"
@@ -326,19 +332,19 @@ async def test_only_a_ready_source_is_switched_on_and_repeating_is_no_error(benc
     source = await bench.add("wiki", A)
     path = f"/{source['id']}/enable"
     refused = (409, "not_ready", None)
-    assert await bench.refused("POST", path, seen(source)) == refused  # missing
+    assert await bench.refused("POST", path, stated(source)) == refused  # missing
     await bench.store(source)
-    assert await bench.refused("POST", path, seen(source)) == refused  # unapproved
-    await bench.approve(source)
-    source = await bench.edited(source, B)
-    assert await bench.refused("POST", path, seen(source)) == refused  # outdated
+    assert await bench.refused("POST", path, stated(source)) == refused  # unapproved
+    source = await bench.edited(await bench.approve(source), B)
+    assert await bench.refused("POST", path, stated(source)) == refused  # outdated
     source = await bench.approve(source)
     bench.file(source).unlink()
     assert (
-        await bench.refused("POST", path, seen(source)) == refused
+        await bench.refused("POST", path, stated(source)) == refused
     )  # approved, and the file is gone
     await bench.store(source)
-    assert (await bench.post(source, "enable"))["source"]["state"] == "on"
+    source = (await bench.post(source, "enable"))["source"]
+    assert source["state"] == "on"
     before = await updated(bench)
     await bench.post(source, "enable")
     assert await updated(bench) == before
@@ -347,18 +353,18 @@ async def test_only_a_ready_source_is_switched_on_and_repeating_is_no_error(benc
     found = (await bench.post(changed, "enable"))["source"]  # on and outdated: still on
     assert (found["state"], found["credential_state"]) == ("on", "outdated")
     assert await updated(bench) == before
-    await bench.post(changed, "disable")
+    changed = (await bench.post(changed, "disable"))["source"]
     before = await updated(bench)
     assert (await bench.post(changed, "disable"))["source"]["state"] == "draft"
     assert await updated(bench) == before
-    assert await bench.refused("POST", path, seen(changed)) == refused
+    assert await bench.refused("POST", path, stated(changed)) == refused
 
 
 async def test_a_placed_name_needs_no_directory(bench: Bench) -> None:
     source = await bench.add("wiki", {"token_ref": "placed"})
     path = f"/{source['id']}/enable"
-    assert await bench.refused("POST", path, seen(source)) == (409, "not_ready", None)
-    await bench.approve(source)
+    assert await bench.refused("POST", path, stated(source)) == (409, "not_ready", None)
+    source = await bench.approve(source)
     unset = bench.rebuilt(source_secrets_dir=None)
     assert (await unset.post(source, "enable"))["source"]["state"] == "on"
 
@@ -377,7 +383,7 @@ async def test_a_hung_directory_never_stops_the_switch(
     try:
         assert (await short.post(plain, "enable"))["source"]["state"] == "on"
         path = f"/{source['id']}/enable"
-        response = await short.send("POST", path, seen(source))
+        response = await short.send("POST", path, stated(source))
         assert response.json()["error"]["code"] == "not_ready"
         assert (await short.post(other, "disable"))["source"]["state"] == "draft"
     finally:
@@ -428,14 +434,14 @@ async def test_a_switch_on_never_meets_settings_it_did_not_judge(bench: Bench) -
         bench.url, wrap=lambda conn: Before(conn, "FOR NO KEY UPDATE", change)
     )
     racing = bench.rebuilt(connections=connections)
-    response = await racing.send("POST", f"/{source['id']}/enable", seen(source))
+    response = await racing.send("POST", f"/{source['id']}/enable", stated(source))
     assert response.json()["error"]["code"] == "changed"
     assert (await stored(bench))[0][2] is False
-    await bench.approve(raced)
+    raced = await bench.approve(raced)
     other = await bench.connection()
     async with other, other.transaction():
         await onboard_source.locked(other, UUID(source["id"]))
-        waiting = asyncio.create_task(bench.send("POST", f"/{source['id']}/enable", seen(raced)))
+        waiting = asyncio.create_task(bench.send("POST", f"/{source['id']}/enable", stated(raced)))
         await waits_for_a_lock(bench)
         await other.execute("UPDATE sources SET config = config || '{\"n\": 1}'")
     assert (await waiting).json()["error"]["code"] == "changed"
@@ -445,7 +451,7 @@ async def test_a_switch_on_never_meets_settings_it_did_not_judge(bench: Bench) -
 async def test_nothing_of_a_removed_source_can_be_changed(bench: Bench) -> None:
     source = await bench.ready("wiki", A)
     await remove(bench.conn, UUID(source["id"]))
-    path, digest = f"/{source['id']}", {"expected_digest": source["settings_digest"]}
+    path, digest = f"/{source['id']}", stated(source)
     for method, rest, body in (
         ("PUT", "", bench.edit(source, B)),
         ("PUT", "/credentials/token", {**digest, "value": "other"}),

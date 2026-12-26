@@ -104,6 +104,8 @@ class Row:
     credentials_left: bool = False
     unconfirmed: bool = False
     shown: dict[str, Any] = field(default_factory=dict)  # replaces keys of every answer
+    version: int = 0  # as `updated_at`: another one after each change
+    approvals: int = 0  # as `bound_at`: another one after each approval
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
 
     @property
@@ -113,6 +115,21 @@ class Row:
             sort_keys=True,
         )
         return hashlib.sha256(text.encode()).hexdigest()
+
+    @property
+    def source_state(self) -> str:
+        """Another text after each change, also one that was undone, and for another approval of
+        the settings as they are. What a test changes in the row counts as a change too."""
+        approval = None
+        if self.approved is not None and self.approved[0] == self.digest:
+            approval = [self.approvals, *sorted(self.approved[1])]
+        text = json.dumps([self.id, self.version, self.digest, self.state, approval])
+        return hashlib.sha256(text.encode()).hexdigest()
+
+    def away_and_back(self, stored: bool = True) -> None:
+        """Somebody changes the settings, stores the credential for them, and puts them back."""
+        self.version += 1
+        self.approved = None if stored else self.approved
 
     def approve(self) -> Row:
         """Store every ``console:`` field and approve every reference, as set-up."""
@@ -162,6 +179,7 @@ class Row:
             "last_sync_success_at": success(syncs),
             "last_reconcile_success_at": success(reconciles),
             "settings_digest": self.digest,
+            "source_state": self.source_state,
             "unconfirmed": self.unconfirmed,
         }
         return value | {key: each for key, each in self.shown.items() if key in value}
@@ -251,6 +269,10 @@ def usual_rows() -> list[Row]:
     ]
 
 
+# The requests with ``shown_state``, and that for a credential (``docs/work/M13-40.md`` decision 3).
+STATED = ("", "approve", "enable")
+
+
 class FakeConsole:
     """Answers the contract's routes from ``rows``."""
 
@@ -260,6 +282,7 @@ class FakeConsole:
         self.now = NOW
         self.report: dict[str, Any] = PASSED
         self.checks_digest = True
+        self.states: list[str] = []  # of the source, before each request that has to say it
 
     def row(self, name: str) -> Row:
         return next(row for row in self.rows if row.name == name)
@@ -324,6 +347,12 @@ class FakeConsole:
             row.stored = set()
             return self._detail(row)
         shown = body.pop("unconfirmed_shown", False) if "expected_digest" in body else False
+        states = action in STATED or action.startswith("credentials/")
+        state = body.pop("shown_state", "") if states else ""
+        if states:
+            self.states.append(row.source_state)
+        if type(state) is not str:
+            return refusal(422, "invalid", "`shown_state` must be text")
         if type(shown) is not bool:
             return refusal(422, "invalid", "`unconfirmed_shown` must be true or false")
         keys = {"test": {"expected_digest"}, "enable": {"expected_digest"}}
@@ -332,9 +361,12 @@ class FakeConsole:
         if action == "sync":
             return Answer(202, {"now": self.now, "queued": True})
         if action == "disable":
+            row.version += row.state == "on"
             row.state = "off"
             return self._detail(row)
         if self.checks_digest and body["expected_digest"] != row.digest:
+            return refusal(409, "changed", "The settings were changed since they were read.")
+        if self.checks_digest and states and state != row.source_state:
             return refusal(409, "changed", "The settings were changed since they were read.")
         if row.unconfirmed and not shown:
             return refusal(409, "changed", "The settings were changed since they were read.")
@@ -342,13 +374,16 @@ class FakeConsole:
         if action == "test":
             return Answer(200, {"now": self.now, "report": self.report})
         if action == "enable":
+            row.version += row.state != "on"
             row.state = "on"
             return self._detail(row)
         if action == "approve":
             row.approved = (row.digest, frozenset(body["references"]))
+            row.approvals += 1
         elif action.startswith("credentials/"):
             row.stored.add(f"console:{action.removeprefix('credentials/')}")
         else:
+            row.version += 1
             row.settings = body["settings"]
             row.schedule, row.reconcile_schedule = body["schedule"], body["reconcile_schedule"]
         return self._detail(row)

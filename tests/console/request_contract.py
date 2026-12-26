@@ -85,6 +85,7 @@ FIELDS = (
     "expected_digest",
     "steps",
     "shown_digest",
+    "shown_state",
     "asked_at",
     "state",
     "before",
@@ -291,7 +292,11 @@ ASK: dict[str, Check] = {
     "expected_digest": _or_null(filled),
     "steps": console.array,
 }
-CONFIRM: dict[str, Check] = {"shown_digest": _or_null(filled), "asked_at": time}
+CONFIRM: dict[str, Check] = {
+    "shown_digest": _or_null(filled),
+    "shown_state": _or_null(console.state),
+    "asked_at": time,
+}
 
 
 def sent_problems(request: str, body: Any) -> list[str]:
@@ -364,6 +369,7 @@ LINE_SOURCE: dict[str, Check] = {
 DETAIL: dict[str, Check] = {
     "steps": console.array,
     "settings_digest": _or_null(filled),
+    "source_state": _or_null(console.state),
     "confirmable": flag,
     "why_not": _or_null(_one_of(WHY_NOT)),
     "asker_off": flag,
@@ -622,6 +628,10 @@ def _confirmable(detail: dict[str, Any]) -> list[str]:
 def _waiting_source(detail: dict[str, Any], now: str, unknown_shape: bool) -> list[str]:
     """``source_detail`` and ``credentials``: while the request waits, and about its source."""
     shown, source, found = detail["source_detail"], detail["source"], []
+    if (detail["source_state"] is not None) != (
+        detail["state"] == "waiting" and source is not None
+    ):
+        found.append("source_state is not that of a request about a source that waits")
     if detail["state"] != "waiting" or source is None:
         if shown is not None:
             found.append("source_detail is given for a request that has none to show")
@@ -635,9 +645,11 @@ def _waiting_source(detail: dict[str, Any], now: str, unknown_shape: bool) -> li
         if detail["confirmable"] and digest is not None:
             found.append("confirmable is true for a source that cannot be read")
         return found
-    found = _source_detail(shown, now)
+    found += _source_detail(shown, now)
     if found:
         return found
+    if shown["source_state"] != detail["source_state"]:
+        found.append("source_detail is of another state of the source")
     if any(shown[key] != source[key] for key in LINE_SOURCE):
         found.append("source_detail is not of the source of the request")
     if detail["confirmable"] and digest is not None and shown["settings_digest"] != digest:

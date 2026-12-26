@@ -79,17 +79,20 @@ export function doesSentence({ steps }) {
   return `This ${parts.length > 0 ? `${parts.join(", ")} and ` : ""}${last}.`;
 }
 
-/** What is sent with a confirmation: which request was on the screen, and for which settings. The
- *  digest is that of the settings that were shown, and never the one that the request itself has. */
+/** What is sent with a confirmation: which request was on the screen, for which settings, and in
+ *  which state its source was shown; both null only without a source. The digest is that of the
+ *  settings that were shown, and never the one that the request itself has. */
 export const confirmBody = (request) => ({
   shown_digest: request.source_detail?.settings_digest ?? null,
+  shown_state: request.source_state,
   asked_at: request.asked_at,
 });
 
-/** What is sent with a value that a person has typed: the settings that he was shown, and that he
- *  was told when nobody had confirmed them. */
+/** What is sent with a value that a person has typed: the settings that he was shown, in which state
+ *  of the source, and that he was told when nobody had confirmed them. */
 export const storeBody = (request, value) => ({
   expected_digest: request.source_detail.settings_digest,
+  shown_state: request.source_state,
   unconfirmed_shown: true,
   value,
 });

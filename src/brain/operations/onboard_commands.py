@@ -18,6 +18,8 @@ from brain.config import Settings
 from brain.core.catalog import sources
 from brain.core.content_ledger import ConnectionProvider
 from brain.core.secret_ahead import SecretThreads
+from brain.core.secret_binding_policy import NONE, OUTDATED
+from brain.core.source_secret_names_policy import field_of
 from brain.operations import dry_run as dry
 from brain.operations import onboard, onboard_confirm, onboard_definition, onboard_stop
 from brain.operations.onboard_calc import CURRENT, Reference
@@ -28,6 +30,10 @@ Fields = dict[str, Any]
 UNBOUND_NOTE: Final = (
     "the binding does not cover this configuration: from the next job on the connector cannot "
     "read the secrets it lacks; review and bind them"
+)
+UNAPPROVED_NOTE: Final = (
+    "The settings name a credential that is entered in the console, and it is not approved for "
+    "them. If one is stored and you do not know for which address it was entered, enter it again."
 )
 
 
@@ -113,16 +119,36 @@ async def update(context: Context, name: str, path: Path) -> Result:
         )
 
 
+def _unapproved(shown: onboard.Shown) -> bool:
+    """The settings name a credential of this source that is entered in the console, and no
+    approval of these settings has it. Nobody can bind a source that was removed."""
+    row, plan = shown.row, shown.plan
+    covered = () if plan.state in (NONE, OUTDATED) else plan.bound
+    names = {each.name for each in plan.references if field_of(each.name, row.id) is not None}
+    return row.removed_at is None and not names <= set(covered)
+
+
 async def show(context: Context, name: str) -> Result:
     async with context.connect() as conn:
         shown = await onboard.show(conn, name, context.settings)
-    return Result({**_shown(shown), **(shown.look or {})})
+    fields = {**_shown(shown), "source_state": shown.source_state}
+    if _unapproved(shown):
+        fields["note"] = UNAPPROVED_NOTE
+    return Result({**fields, **(shown.look or {})})
 
 
-async def bind(context: Context, name: str, digest: str, names: Sequence[str]) -> Result:
+async def bind(
+    context: Context, name: str, digest: str, names: Sequence[str], state: str | None = None
+) -> Result:
     async with context.connect() as conn:
         count = await onboard.bind(
-            conn, name, names, expected_digest=digest, settings=context.settings, person=True
+            conn,
+            name,
+            names,
+            expected_digest=digest,
+            expected_state=state,
+            settings=context.settings,
+            person=True,
         )
     return Result({"name": name, "bound": sorted(names), "count": count})
 
