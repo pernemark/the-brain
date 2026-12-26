@@ -26,7 +26,7 @@ from brain.search.opensearch_client import OpenSearchClient
 from brain.search.search_errors import IndexUnavailable
 from brain.testing import services
 from brain.testing.postgres import temporary_database
-from tests.search.locks_support import HANG, Conn, Observer, Steps, database
+from tests.search.locks_support import HANG, HELD, Conn, Observer, Steps, database
 
 pytestmark = pytest.mark.anyio
 
@@ -150,7 +150,7 @@ async def _every_step(
         closed += bool(gone)
         for pid in gone:
             await other.gone(pid)
-        assert other.one("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'") == 0, step
+        assert other.one(HELD) == 0, step
         if not client.cancelled:
             break
     # It went through once, and the cancellations met each part of it.

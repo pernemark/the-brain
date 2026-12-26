@@ -231,7 +231,10 @@ async def test_a_held_lock_is_index_busy_and_is_released_after(
             await world.run(source)
     await world.run(source)
     assert len(await world.entries()) == 1
-    held = await world.rows("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'")
+    held = await world.rows(
+        "SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database "
+        "WHERE l.locktype = 'advisory' AND d.datname = current_database()"
+    )
     assert held == [(0,)]
 
 

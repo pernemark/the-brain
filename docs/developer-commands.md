@@ -766,7 +766,8 @@ change the index, because whoever can write the index decides the text shown und
 | `indices:data/write/bulk*`, `indices:data/write/index`, `indices:data/write/update`, `indices:data/write/delete` | yes | - |
 
 Index patterns of both: `<alias>` and `<alias>-m*`. A missing permission ends a job or a search with `IndexRejected` (a refused item of a
-multi-get: `IndexUnavailable`); only OpenSearch's own log or answer names the permission.
+multi-get: `IndexUnavailable`); only OpenSearch's own log or answer names the permission. Writes that a full disk blocks end a job with
+`IndexBlocked`, a kind of `IndexRejected` ("A disk that is nearly full" below).
 
 To set them up, run this in a directory outside the repository that has a copy of `opensearch-roles.json`, the CA certificate, and in
 `admin_password` the password (without `"` or `\`) of a user that may change the node's security settings. The names and the address are
@@ -820,6 +821,30 @@ As any internal user, each can also change its own password through the security
 `tests/search/test_opensearch_roles.py` loads this file and shows that the roles are enough, that every permission is needed, and what
 they are refused, on the pinned version (3.10.1) only. Permission names can change with a version: run it again when the pin
 changes, and before you use the roles on another version.
+
+### A disk that is nearly full (M12-87)
+
+As the disk that holds OpenSearch's data fills, OpenSearch blocks work. The two marks are its own settings
+(`cluster.routing.allocation.disk.watermark.*`), here with their defaults:
+
+| Disk used | What OpenSearch refuses | What goes on |
+|---|---|---|
+| over 90 % (high watermark) | a new index: the first `index` job of an installation, `rebuild_index rebuild` | everything on the indexes that are there |
+| over 95 % (flood stage) | also writing, changing and removing documents, and changing an alias | searches, other reading, and deleting a whole unused index by its name |
+
+A job or command that meets such a block ends with `IndexBlocked` (`the search index takes no writes now, usually because its disk is
+nearly full`); the job's log line has `error_class=IndexBlocked`, and its row `last_error = 'IndexBlocked'`. "Usually": an administrator can
+set the same blocks by hand. Searches go on. A purge that has to remove documents ends in the same error and is run again when there is
+space; a document that is left in the index meanwhile is not shown, since the catalog decides that.
+
+**Free space, and nothing else.** The one exception: an index that the platform no longer uses may be deleted by hand, when it is what
+fills the disk. A purge or a rebuild cannot delete it over the flood stage; how to find it and delete it is in "An unused index on a full
+disk" below.
+
+OpenSearch takes both blocks off by itself once there is space again (by default it looks at the disk every 30 seconds). A job that failed
+is tried again after up to 30, 60, 120 and 240 seconds. After the fifth attempt it is `dead`, and the next successful sync of its source
+leads to a new index job that writes what is left, also when the sync brought nothing new. So nothing has to be queued by hand. Whoever
+does not want to wait runs `python -m brain.worker.reindex --source NAME` ("Reindexing one source" below).
 
 ### Rebuilding the document index (M08-9)
 
@@ -879,7 +904,7 @@ with an error of the database or with `IndexUnavailable`, run `rebuild` again.
 
 **An unused index on a full disk.** A purge or a rebuild deletes an unused index in a request that names the live one too. While
 OpenSearch blocks changes to the live index because its disk is nearly full (`cluster_block_exception`; from 95 % by default), it refuses
-that request: the command ends with `IndexRejected` and deletes nothing. If you can free space in another way, do that and run the command
+that request: the command ends with `IndexBlocked` and deletes nothing. If you can free space in another way, do that and run the command
 again. If not, delete the unused index by hand, when no `rebuild` or purge runs (suspend their schedule) and none ended in
 the last minutes with `IndexUnavailable` or an error of the database, or was killed: its switch can still arrive.
 As the user with the role `brain_index`, with the names of the example above:
@@ -2737,7 +2762,8 @@ docker compose down -v                           # stop and delete the stack's d
     This deletes only the index. The `index` job after each source's next sync writes that source again from the catalog and the content
     store; `docker compose exec worker python -m brain.worker.reindex --source NAME` does it at once. Never use
     `docker compose down -v` for this: it deletes every volume.
-  - An `index` job that fails with `IndexRejected` on a disk that is over 90 % full: OpenSearch then blocks new indexes. Free some space.
+  - An `index` job that fails with `IndexBlocked`: the disk is nearly full (over 90 %, OpenSearch refuses a new index). Free some space;
+    see "A disk that is nearly full" under "Search index".
 - The dev stack is for local work only. Its credentials are generated on your machine, and the CI service containers
   use different, fixed synthetic ones.
 - Troubleshooting (issue #30): if `up` failed with "address already in use" for a published port, free the port, then run

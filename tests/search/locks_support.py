@@ -120,6 +120,13 @@ class Observer:
 OWN_LOCKS = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()"
 
 
+HELD = (
+    "SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database "
+    "WHERE l.locktype = 'advisory' AND d.datname = current_database()"
+)
+"""The advisory locks of this database alone: those of another test are not its matter."""
+
+
 async def own_locks(conn: Conn) -> int:
     row = await (await conn.execute(OWN_LOCKS)).fetchone()
     assert row is not None
