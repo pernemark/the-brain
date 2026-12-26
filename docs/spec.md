@@ -190,9 +190,10 @@ Taken by the Architect. The sections above stand; this amendment adds to them.
 
 An item's content and its permissions come from different requests, so there is a moment between them. D5 says what unknown or old evidence means, and D13 what an observed deletion or withdrawal means. Neither says for which content evidence counts when the item changed in that moment.
 
-- **D5, added: a permission read counts for the content that an item has now only if the source still gave that content after the read.** Where the content and its permissions come from one and the same answer of the source, that answer is enough. Somebody whom a read names that was not confirmed this way is not known to have had access to the content that is held, so the read does not make it visible to them.
-- **Those whom both name,** such a read and the evidence that the held content had before, keep it: they had access to it and still have access to the item. Everybody else loses it at once, as with every withdrawal (D13).
-- **New content that was not confirmed** is read a second time right after. If it still is not, it is not shown: the item keeps the content it had, for those whom both name and marked `stale`, until it is read again. An item that had none is not there yet.
+- **D5, added: a permission read counts for the content that an item has now only if the source gave that content before the read and still after it.** Where the content and its permissions come from one and the same answer of the source, that answer is enough. Somebody whom a read names that was not confirmed this way is not known to have had access to the content that is held, so the read does not make it visible to them.
+- **Those whom both name,** such a read and the evidence that the held content had before, keep it (`public` names everybody, so with it on one side they are those of the other): they had access to it and still have access to the item. Everybody else loses it at once, as with every withdrawal (D13).
+- **New content that was not confirmed** is not shown. It may be read once more, and counts by the same rule. Until it is confirmed the item keeps the content it had, for those whom both name and marked `stale`. An item that had none is not there yet.
+- **A deletion or a denial** that a source states in any of these answers takes effect at once, as D13 has it.
 - **What the source gives** is meant as the source means it: where the readers of a repository may read its history, an older text that is part of the history still counts as given when the content is confirmed.
 
 **Section 5, the connector interface, one more optional call:**
