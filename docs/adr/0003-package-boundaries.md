@@ -196,6 +196,16 @@ What neither can see: `app.py` builds the server and the requests' parts side by
 
 Both rules read the text of the code: they catch mistakes, not a hostile author.
 
+### 2026-12-26 (M12-102)
+
+Whoever brings h11 into a process brings its two replaced patterns too (`docs/work/M12-102.md` decision 4). h11 parses what comes before any token at the listeners, and what a web site answers, and two of its patterns need the square of a line's blanks.
+
+`h11-patterns`: a module that imports `httpx`, `httpcore`, `httpx2`, `httpcore2`, `uvicorn` or `h11`, at any place in it, imports `brain.core.h11_patterns` as a statement of its own top level, not inside a function, a condition or a `try`. The modules of `brain.connectors` may import none of the six (`network`), so the rule asks nothing of them.
+
+`network`: `brain.core.h11_patterns` may import `h11._readers`, by that name, and nothing else of h11, of `httpcore` or of `ssl`. The fetch transport stays the one place for the rest. No other private name of a library is replaced on the strength of this.
+
+The rule reads the text of the code: it catches mistakes, not a hostile author, and does not see a library that brings h11 in without being named in it. `tests/core/test_h11_patterns.py` imports every command of the platform by itself for that.
+
 ### 2026-12-26 (M13-38)
 
 What ends the requests that would undo a switching off (`docs/work/M13-38.md` decisions 1 and 8).

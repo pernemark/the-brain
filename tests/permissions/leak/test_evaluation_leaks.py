@@ -13,6 +13,7 @@ import psycopg
 import pytest
 
 from brain.permissions import evaluator, views
+from brain.permissions.evaluator import FACTS_FROM
 from tests.permissions.leak.corpus import FRESHNESS, SUBJECTS, Corpus
 from tests.permissions.leak.harness import (
     EMPTY_ASSET,
@@ -122,7 +123,7 @@ class FailingFacts:
 
     async def execute(self, query: Any, params: Any = None) -> Any:
         text = query.decode() if isinstance(query, bytes) else str(query)
-        if "permission_evidence" in text:
+        if FACTS_FROM in text:
             self.failed += 1
             raise psycopg.OperationalError("facts unavailable")
         return await self.inner.execute(query, params)
@@ -136,7 +137,7 @@ class FailingViews:
 
     async def execute(self, query: Any, params: Any = None) -> Any:
         text = query.decode() if isinstance(query, bytes) else str(query)
-        if "permission_evidence" not in text:
+        if FACTS_FROM not in text:
             raise psycopg.OperationalError("views query failed")
         return await self.inner.execute(query, params)
 

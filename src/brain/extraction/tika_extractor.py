@@ -18,6 +18,7 @@ from dataclasses import dataclass
 
 import httpx
 
+import brain.core.h11_patterns  # noqa: F401
 from brain.core.library_logs import quiet_library_logs
 from brain.extraction import tika_policy as policy
 from brain.extraction.document import Document

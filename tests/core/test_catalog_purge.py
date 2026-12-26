@@ -189,3 +189,43 @@ async def test_a_removed_source_keeps_only_its_row_and_its_runs(world: HoldRig) 
     )
     assert left == [r for r in kept if r[0]["source_id"] == str(world.other.source_id)]
     assert left
+
+
+@pytest.mark.parametrize("way", ["deleted", "retired", "removed"])
+async def test_no_evidence_row_and_no_name_of_a_text_is_left(world: HoldRig, way: str) -> None:
+    """M10-17 criterion 5: the revisions go before the evidence that names them, and at the end of
+    the transaction, where the foreign key is asked, neither is left. The other item keeps both."""
+    named = (
+        "SELECT count(*), count(e.revision_id), count(DISTINCT e.revision_id) "
+        "FROM permission_evidence e JOIN assets a ON a.id = e.asset_id WHERE a.external_id = %s"
+    )
+    at = await cutoff(world)
+    for item in (A1, B1):
+        world.edit(item)
+    await world.rig.sync()
+    await world.rig.reconcile()
+    for item in (A1, B1):
+        assert await world.rig.one(named, item) == (3, 3, 2)
+    if way == "deleted":
+        world.rig.backend.delete(A1)
+        await world.rig.sync()
+        await moved(world, "assets", "deleted_at", "deleted_at IS NOT NULL", at)
+    elif way == "retired":
+        await world.retire("A")
+        await moved(world, "collections", "retired_at", "retired_at IS NOT NULL", at)
+    else:
+        await world.rig.rows(
+            "UPDATE sources SET enabled = false, removed_at = %s WHERE name = 'hold-src' "
+            "RETURNING 1",
+            at,
+        )
+    assert await run(world, at) > 0
+    assert await world.rig.one(named, A1) == (0, 0, 0)
+    assert await world.rig.one(named, B1) == ((0, 0, 0) if way == "removed" else (3, 3, 2))
+    assert (
+        await world.rig.one(
+            "SELECT count(*) FROM permission_evidence e LEFT JOIN asset_revisions r "
+            "ON r.id = e.revision_id WHERE e.revision_id IS NOT NULL AND r.id IS NULL"
+        )
+        == 0
+    )

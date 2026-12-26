@@ -148,7 +148,8 @@ async def digest(store: ContentStore, content: str) -> str:
 
 async def revisions(both: Both, asset: UUID, media_type: str, link_to: str, older: str) -> None:
     """Give the current revision its media type, and the asset an older fetched one, ``old``,
-    with the text ``older``, and one that was not fetched, ``skipped``."""
+    with the text ``older``, and one that was not fetched, ``skipped``. Everybody could read ``old``
+    in its time (M10-17), so nothing but what hides the item now hides it."""
     world = both.world
     await world.execute(
         "UPDATE asset_revisions SET media_type = %s WHERE asset_id = %s", media_type, asset
@@ -161,6 +162,12 @@ async def revisions(both: Both, asset: UUID, media_type: str, link_to: str, olde
         await digest(world.store, older),
         PLAIN,
         link_to,
+        asset,
+    )
+    await world.execute(
+        "INSERT INTO permission_evidence (asset_id, status, principals, read_at, revision_id) "
+        "SELECT asset_id, 'known', '{public}', now() - interval '400 days', id "
+        "FROM asset_revisions WHERE asset_id = %s AND source_revision = 'old'",
         asset,
     )
 

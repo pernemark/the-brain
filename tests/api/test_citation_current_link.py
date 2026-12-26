@@ -28,7 +28,8 @@ from brain.relationships.claims import Claim, RevisionRef
 from brain.testing.fake_identity import FakeMappingProvider
 from tests.api.search_support import EVE, SearchWorld, search_world
 from tests.core.engine_support import HookedConnector, Rig, make_rig
-from tests.permissions.revision_support import add_revision, new_world
+from tests.permissions.revision_support import TEAM, add_revision, new_world
+from tests.permissions.support import grant
 from tests.search import query_support as q
 from tests.search.support import ALICE
 
@@ -183,6 +184,7 @@ async def test_a_pinned_older_revision_keeps_the_captured_link() -> None:
         await conn.execute("UPDATE assets SET canonical_url = %s WHERE id = %s", (NEW, asset))
         for name, link in (("old", OLD), ("now", "https://example.test/captured")):
             await add_revision(conn, asset, name, link=link)
+            await grant(conn, asset, [TEAM])
         links = []
         for name in ("old", "now"):
             facts = await made.pinned(asset, name)

@@ -261,6 +261,12 @@ NETWORK_CALLS = tuple(
 )
 TRANSPORT_LIBRARIES = ("httpcore", "h11", "ssl")
 TRANSPORT_PATH = ("core", "fetch_transport.py")
+# M12-102 decision 4: the module that replaces two patterns of h11 may import `h11._readers`, by
+# that name and nothing below or beside it; and whoever brings h11 in imports that module.
+H11_PATTERNS_PATH = ("core", "h11_patterns.py")
+H11_PATTERNS_MODULE = "brain.core.h11_patterns"
+H11_READERS = "h11._readers"
+H11_BRINGERS = ("httpx", "httpcore", "httpx2", "httpcore2", "uvicorn", "h11")
 # M04-20 decisions 4 and 9: the one connector module that imports the SMB library and its
 # authentication package (never ``smbclient``); it connects only to ``Fetcher.pin``'s addresses.
 SMB_TRANSPORT_PATH = ("connectors", "files", "smb_transport.py")
@@ -711,7 +717,8 @@ def check_network(root: Path) -> list[Violation]:
     ``source.fetcher`` and other protocols through ``Fetcher.pin``'s addresses. Under
     ``src/brain``, ``httpcore``, ``h11`` and ``ssl`` are imported only by the fetch transport.
     One exemption (M04-20 decision 9): ``brain/connectors/files/smb_transport.py`` may import
-    ``smbprotocol`` and ``spnego`` (never ``smbclient``), and only those.
+    ``smbprotocol`` and ``spnego`` (never ``smbclient``), and only those. Another (M12-102 decision
+    4): ``brain/core/h11_patterns.py`` may import ``h11._readers``, and only that.
     The rule guards against mistakes, not against hostile in-process code (as the private-access
     rule says): code that builds a name at run time is out of its reach.
     """
@@ -721,6 +728,7 @@ def check_network(root: Path) -> list[Violation]:
         connector = len(parts) >= 3 and parts[1] == "connectors"
         transport = path.relative_to(root).parts == TRANSPORT_PATH
         smb = path.relative_to(root).parts == SMB_TRANSPORT_PATH
+        patterns = path.relative_to(root).parts == H11_PATTERNS_PATH
         for ref in imports_of(tree, package_of(root, path)):
             if ref.name is None:
                 if connector:
@@ -729,6 +737,8 @@ def check_network(root: Path) -> list[Violation]:
                 continue
             if smb and any(under(ref.name, lib) for lib in SMB_LIBRARIES):
                 continue
+            if patterns and ref.name == H11_READERS:
+                continue
             if (connector and any(under(ref.name, banned) for banned in NETWORK_MODULES)) or (
                 not transport and any(under(ref.name, lib) for lib in TRANSPORT_LIBRARIES)
             ):
@@ -736,6 +746,39 @@ def check_network(root: Path) -> list[Violation]:
         if connector:
             for line, name in network_calls(tree):
                 found.append(Violation(shown, line, "network", f"uses {name}"))
+    return found
+
+
+def h11_bringers(root: Path) -> Iterator[tuple[Path, str, ast.Module, Ref]]:
+    """Each module but the patterns' own that imports, at any place in it, a library that brings
+    h11 into the process, with the first such import."""
+    for path, shown, tree in modules(root):
+        if path.relative_to(root).parts == H11_PATTERNS_PATH:
+            continue
+        for ref in imports_of(tree, package_of(root, path)):
+            if ref.name is not None and any(under(ref.name, lib) for lib in H11_BRINGERS):
+                yield path, shown, tree, ref
+                break
+
+
+def h11_importers(root: Path) -> list[str]:
+    """The names of the modules that the rule ``h11-patterns`` is about."""
+    return [module_name(root, path) for path, *_ in h11_bringers(root)]
+
+
+def check_h11_patterns(root: Path) -> list[Violation]:
+    """Whoever brings h11 into a process brings the item's two patterns too (M12-102 decision 4): a
+    module that imports one of :data:`H11_BRINGERS` anywhere imports ``brain.core.h11_patterns`` as
+    a statement of its own top level, not inside a function, a condition or a ``try``. A library
+    that brings h11 in without being named here is out of its reach
+    (``tests/core/test_h11_patterns.py`` imports every command for that)."""
+    found: list[Violation] = []
+    for path, shown, tree, ref in h11_bringers(root):
+        plain = [node for node in tree.body if isinstance(node, ast.Import | ast.ImportFrom)]
+        own = imports_of(ast.Module(body=list(plain), type_ignores=[]), package_of(root, path))
+        if not any(each.name == H11_PATTERNS_MODULE for each in own):
+            detail = f"imports {ref.name} without {H11_PATTERNS_MODULE} at its top level"
+            found.append(Violation(shown, ref.line, "h11-patterns", detail))
     return found
 
 
@@ -3486,6 +3529,7 @@ RULES: dict[str, Callable[[Path], list[Violation]]] = {
     "line-cap": check_line_cap,
     "s3-client": check_s3_client,
     "network": check_network,
+    "h11-patterns": check_h11_patterns,
     "git": check_git_process,
     "mirror-construct": check_mirror_construct,
     "known-construct": check_known_construct,
@@ -4711,6 +4755,88 @@ def test_the_smb_names_are_written_out() -> None:
     for name in ("smbclient", "smbprotocol", "spnego", "smb", "nmb"):
         assert name in NETWORK_MODULES
     assert SMB_LIBRARIES == ("smbprotocol", "spnego")
+
+
+# --- M12-102 decision 4: whoever brings h11 in brings its two patterns -------------------------
+
+H11_LINE = "import brain.core.h11_patterns  # noqa: F401\n"
+H11_FORMS = {
+    "at the top": "import {0}\n",
+    "a module below it": "import {0}.sub\n",
+    "under an alias": "import {0} as web\n",
+    "from": "from {0} import x\n",
+    "from a module below it": "from {0}.sub import x as y\n",
+    "inside a function": "def f() -> None:\n    import {0}\n",
+    "inside a function, by from": "def f() -> None:\n    from {0} import x\n",
+    "TYPE_CHECKING": "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    import {0}\n",
+    "dynamic": 'import importlib\nimportlib.import_module("{0}")\n',
+}
+H11_NOT_AT_THE_TOP = {
+    "none": "",
+    "a comment": f"# {H11_LINE}",
+    "inside a function": f"def g() -> None:\n    {H11_LINE}",
+    "inside a condition": f"if True:\n    {H11_LINE}",
+    "inside a try": f"try:\n    {H11_LINE}except ImportError:\n    pass\n",
+    "inside a with": f"with x:\n    {H11_LINE}",
+    "inside a class": f"class C:\n    {H11_LINE}",
+    "another module": "import brain.core.h11_other\n",
+    "the package alone": "import brain.core\n",
+}
+
+
+def test_the_libraries_that_bring_h11_are_written_out() -> None:
+    assert H11_BRINGERS == ("httpx", "httpcore", "httpx2", "httpcore2", "uvicorn", "h11")
+
+
+@pytest.mark.parametrize("library", H11_BRINGERS)
+@pytest.mark.parametrize("form", H11_FORMS.values(), ids=H11_FORMS.keys())
+def test_h11_rule_fails_without_the_import(tmp_path: Path, form: str, library: str) -> None:
+    source = form.format(library)
+    root = build_tree(tmp_path, {"search/client.py": source, "search/good.py": H11_LINE + source})
+    assert [v.path for v in check_h11_patterns(root)] == ["brain/search/client.py"]
+    assert h11_importers(root) == ["brain.search.client", "brain.search.good"]
+
+
+@pytest.mark.parametrize("line", H11_NOT_AT_THE_TOP.values(), ids=H11_NOT_AT_THE_TOP.keys())
+def test_h11_rule_wants_the_import_at_the_top_level(tmp_path: Path, line: str) -> None:
+    root = build_tree(tmp_path, {"worker/console.py": f"import uvicorn\n{line}"})
+    assert [(v.path, v.line, v.rule) for v in check_h11_patterns(root)] == [
+        ("brain/worker/console.py", 1, "h11-patterns")
+    ]
+
+
+def test_h11_rule_allows_who_brings_no_h11(tmp_path: Path) -> None:
+    files = {
+        "core/h11_patterns.py": "from h11 import _readers\n",
+        "core/names.py": "import httpx_like\nimport h11x\nimport http.client\n",
+    }
+    root = build_tree(tmp_path, files)
+    assert check_h11_patterns(root) == []
+    assert h11_importers(root) == []
+
+
+@pytest.mark.parametrize("source", ["from h11 import _readers\n", "import h11._readers\n"])
+def test_network_rule_lets_the_patterns_have_the_readers(tmp_path: Path, source: str) -> None:
+    files = {"core/h11_patterns.py": source, "core/other.py": source, "api/h11_patterns.py": source}
+    shown = {v.path for v in check_network(build_tree(tmp_path, files))}
+    assert shown == {"brain/core/other.py", "brain/api/h11_patterns.py"}
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import h11\n",
+        "from h11 import _readers, _abnf\n",
+        "from h11 import _connection\n",
+        "from h11 import *\n",
+        "from h11._readers import maybe_read_from_IDLE_client\n",
+        "import httpcore\n",
+        "import ssl\n",
+    ],
+)
+def test_network_rule_gives_the_patterns_nothing_else(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"core/h11_patterns.py": source})
+    assert len(check_network(root)) == 1
 
 
 # --- M05-7 decision 1: one core module starts processes ---------------------------------------

@@ -54,6 +54,8 @@ async def _write(
 ) -> RecordedEvidence:
     """Insert the row and move the pointer, under the asset row lock (one transaction).
 
+    Only a row that becomes current names the text it was recorded for, the current revision, and
+    only if that is ``fetched`` and the item is not deleted (``docs/work/M10-17.md`` decision 3).
     With ``not_before_current`` the stored ``read_at`` is the later of ``read_at`` and the current
     evidence's, so the row is always the same-or-newer and always becomes current.
     """
@@ -78,24 +80,25 @@ async def _write(
                 current_read_at = None if current is None else current[0]
             if not_before_current and current_read_at is not None:
                 read_at = max(read_at, current_read_at)
+            is_current = current_read_at is None or read_at >= current_read_at
             cursor = await conn.execute(
-                "INSERT INTO permission_evidence (asset_id, status, principals, read_at) "
-                "VALUES (%s, %s, %s, %s) RETURNING id",
-                (asset_id, status, stored, read_at),
+                "INSERT INTO permission_evidence (asset_id, status, principals, read_at, "
+                "revision_id) VALUES (%s, %s, %s, %s, (SELECT r.id FROM assets a "
+                "JOIN asset_revisions r ON r.asset_id = a.id AND r.id = a.current_revision_id "
+                "AND r.crawl_status = 'fetched' WHERE a.id = %s AND a.deleted_at IS NULL AND %s)) "
+                "RETURNING id",
+                (asset_id, status, stored, read_at, asset_id, is_current),
             )
             row = await cursor.fetchone()
             assert row is not None
-            evidence_id = UUID(str(row[0]))
-            is_current = current_read_at is None or read_at >= current_read_at
             if is_current:
                 await conn.execute(
-                    "UPDATE assets SET current_evidence_id = %s WHERE id = %s",
-                    (evidence_id, asset_id),
+                    "UPDATE assets SET current_evidence_id = %s WHERE id = %s", (row[0], asset_id)
                 )
     except psycopg.errors.IntegrityError:
         # The driver's text echoes the failing row, principals included: say nothing of it.
         raise CatalogError("the database rejected the evidence") from None
-    return RecordedEvidence(evidence_id, is_current)
+    return RecordedEvidence(row[0], is_current)
 
 
 async def current_of_source(
@@ -147,8 +150,7 @@ async def granting_digests(
 async def known_asset(
     conn: psycopg.AsyncConnection[Any], source_id: UUID, external_id: str
 ) -> UUID | None:
-    """The id of the live asset ``(source_id, external_id)`` if its current evidence is ``known``.
-    Read without a lock."""
+    """The live asset of this name if its current evidence is ``known``; read without a lock."""
     cursor = await conn.execute(
         "SELECT a.id FROM assets a JOIN permission_evidence e ON e.id = a.current_evidence_id "
         "WHERE a.source_id = %s AND a.external_id = %s AND a.deleted_at IS NULL "
@@ -288,7 +290,7 @@ async def forget(conn: psycopg.AsyncConnection[Any], asset_ids: Collection[UUID]
     """In the caller's transaction: delete every evidence row of these purged assets and clear
     their pointer (``docs/work/M12-6.md`` decision 5). No evidence means no access.
 
-    The caller holds the asset rows, and no revision names one of the rows any more."""
+    The caller holds the asset rows and has deleted their revisions, so none names a row here."""
     ids = list(asset_ids)
     await conn.execute(
         "UPDATE assets SET current_evidence_id = NULL "
