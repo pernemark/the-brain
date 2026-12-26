@@ -13,6 +13,10 @@ has confirmed: :meth:`Actions.confirmed`, only after :meth:`Actions.same` has co
 and seen that they were shown as such, under that row lock and in that transaction. ``Ask.person``
 has no default, so whoever builds one has to say it.
 
+**What is stored** is listed under the row lock, once in a transaction (:meth:`Actions.listed`): the
+comparison and the answer have the same listing, so an answer never tells what somebody else has
+stored after it (``docs/work/M13-41.md`` decision 3). What stops a source lists nothing there.
+
 The door decides whether one acts: every request of the console is a person's, and none that a tool
 of the operator MCP server makes (``docs/work/M13-17.md`` decision 3).
 
@@ -35,17 +39,29 @@ from brain.config import Settings
 from brain.core.catalog import source_confirmation
 from brain.core.catalog.sources import Source
 from brain.operations import draft_bounds, onboard
-from brain.operations.console_answer_calc import SourceFacts, detail_answer
-from brain.operations.console_body_policy import CHANGED, SHOWN, SHOWN_STATE, STATED
+from brain.operations.console_answer_calc import Directory, SourceFacts, detail_answer
+from brain.operations.console_body_policy import (
+    APPROVE,
+    CHANGED,
+    CREDENTIAL,
+    REFERENCES,
+    SHOWN,
+    SHOWN_STATE,
+    STATED,
+)
 from brain.operations.console_reads import CredentialDirectory, read_source
-from brain.operations.console_settings_policy import source_digest, stored_settings
+from brain.operations.console_settings_policy import (
+    CONSOLE_PREFIX,
+    source_digest,
+    stored_settings,
+)
 from brain.operations.onboard import Shown
 from brain.operations.onboard_definition import Definition
 from brain.operations.onboard_source import NOT_FOUND, Refused, locked
 from brain.operations.operator_access import CONSOLE
 from brain.operations.operator_read import Budget, Operator, OperatorReads
 from brain.operations.read_snapshot import Connection
-from brain.operations.source_state import state_of
+from brain.operations.source_state import looked_at, state_of
 
 Answer = tuple[int, dict[str, Any]]
 OK: Final = 200
@@ -88,6 +104,7 @@ class Ask:
         self.budget = budget
         self.started = started  # the event loop's clock when the request passed phase one
         self.audited = False  # onboarding wrote its audit record in the open transaction
+        self.listing: Directory | None = None  # of the open transaction, under the row lock
 
     def __repr__(self) -> str:
         return f"<Ask {self.action}>"
@@ -122,6 +139,7 @@ class Done:
     changed: bool
     now: datetime
     facts: SourceFacts | None = None
+    directory: Directory | None = None  # as listed under the row lock
 
     def __repr__(self) -> str:
         return "<Done>"
@@ -154,26 +172,34 @@ class Actions:
         is computed from the locked row and compared before anything else."""
         return await self.same(conn, await locked(conn, ask.id), ask)
 
-    @staticmethod
-    async def same(conn: Connection, row: Source, ask: Ask) -> Source:
+    async def listed(self, ask: Ask) -> Directory:
+        """What is stored for the source, whose row this transaction holds locked."""
+        if ask.listing is None:
+            ask.listing = await self.directory.look(ask.id)
+        return ask.listing
+
+    async def same(self, conn: Connection, row: Source, ask: Ask) -> Source:
         """The locked row, when its settings are those the operator saw.
 
         For a person's request that approves, or whose answer renews what the page holds, the
         source is also in the state that the page showed: settings that were changed and changed
-        back have the same digest, and the credential that is stored may be for the others
-        (``docs/work/M13-40.md`` decision 3).
+        back have the same digest, and the credential that is stored may be for the others, or
+        another one than the person was told of (``docs/work/M13-40.md`` decision 3,
+        ``docs/work/M13-41.md`` decision 1). Nothing that was entered is approved unseen.
 
         For settings that nobody has confirmed a person's page has to say that it showed them as
         such: one that is older than its server has the right digest and shows nothing
         (``docs/work/M13-31.md`` decision 3)."""
+        ask.listing = None  # another transaction may have had one
         if ask.body["expected_digest"] != source_digest(row):
             raise Refused(CHANGED, CHANGED)
-        if (
-            ask.person
-            and ask.action in STATED
-            and ask.body.get(SHOWN_STATE) != await state_of(conn, row)
-        ):
-            raise Refused(CHANGED, CHANGED)
+        if ask.person and ask.action in STATED:
+            directory = await self.listed(ask)
+            entered = [n for n in ask.body.get(REFERENCES, ()) if n.startswith(CONSOLE_PREFIX)]
+            if ask.action == CREDENTIAL or (ask.action == APPROVE and entered):
+                looked_at(directory, row.id)  # else "changed", which no other look would end
+            if ask.body.get(SHOWN_STATE) != await state_of(conn, row, directory):
+                raise Refused(CHANGED, CHANGED)
         if ask.person and row.unconfirmed and ask.body.get(SHOWN) is not True:
             raise Refused(CHANGED, CHANGED)
         return row
@@ -211,12 +237,12 @@ class Actions:
             conn, known, full, settings, types, person=ask.person, recorded=recorded
         )
 
-    async def done(self, conn: Connection, source_id: UUID, *, changed: bool = True) -> Done:
-        """The facts of the answer, as this transaction leaves them."""
-        facts = await read_source(conn, source_id, settings_named=self.settings_named)
+    async def done(self, conn: Connection, ask: Ask, *, changed: bool = True) -> Done:
+        """The facts of the answer, and what is stored, as this transaction leaves them."""
+        facts = await read_source(conn, ask.id, settings_named=self.settings_named)
         if facts is None:
             raise LookupError("the source has no row")
-        return Done(changed, self.clock(), facts)
+        return Done(changed, self.clock(), facts, await self.listed(ask))
 
     async def write(
         self,
@@ -246,9 +272,15 @@ class Actions:
             raise Refused(NOT_FOUND, NOT_FOUND)
         return now, facts
 
-    async def detail(self, now: datetime, facts: SourceFacts | None, *, status: int = OK) -> Answer:
-        """``DetailAnswer``. The directory is read here: no transaction is open any more."""
-        if facts is None:
-            raise LookupError("the answer has no source")
+    async def detail(self, now: datetime, facts: SourceFacts) -> Answer:
+        """``DetailAnswer`` of what a snapshot has. The directory is read here: no transaction is
+        open any more."""
         directory = await self.directory.read([facts.overview.id])
-        return status, detail_answer(facts, now, directory)
+        return OK, detail_answer(facts, now, directory)
+
+    @staticmethod
+    def told(done: Done, *, status: int = OK) -> Answer:
+        """``DetailAnswer`` of a write: nothing in it is from after its transaction."""
+        if done.facts is None or done.directory is None:
+            raise LookupError("the answer has no source")
+        return status, detail_answer(done.facts, done.now, done.directory)

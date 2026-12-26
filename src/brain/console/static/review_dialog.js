@@ -28,9 +28,10 @@ function facts(source) {
   return list;
 }
 
-/** The buttons for settings that can be confirmed. `goOn` runs once, for the person's own act. */
-function decision(actions, cancel, act, held, goOn) {
-  if (!held) {
+/** The buttons for settings that can be confirmed. `goOn` runs once, for the person's own act.
+ *  `reasons` make the sentences for which a click is not enough, with their end; none: it is. */
+function decision(actions, cancel, act, reasons, goOn) {
+  if (reasons.length === 0) {
     // The second click of a double click on what opened the dialog is no answer to it.
     const go = button("primary", `Confirm and ${act}`,
       (event) => { if (event.detail < 2) goOn(); });
@@ -40,10 +41,12 @@ function decision(actions, cancel, act, held, goOn) {
   const control = make("button", "hold fx");
   control.type = "button";
   control.append(make("span", "", `Hold to confirm and ${act}`));
-  const text = make("p", "is-alarm", `${ELSEWHERE} Hold the button to go on.`);
-  within(actions, text, control, cancel);
+  const said = (end) => within(make("div", "is-alarm stack-small"),
+    ...reasons.map((words, at) => within(make("p"),
+      ...words(at === reasons.length - 1 ? end : () => ""))));
+  within(actions, said(() => "Hold the button to go on."), control, cancel);
   return holdToConfirm(control, goOn, () => {
-    const asked = make("p", "is-alarm", `${ELSEWHERE} Do you want to go on?`);
+    const asked = said(() => "Do you want to go on?");
     actions.replaceChildren(asked, cancel, button("danger", "Go on", goOn));
     cancel.setAttribute("aria-describedby", identify(asked));
     cancel.focus();
@@ -51,8 +54,9 @@ function decision(actions, cancel, act, held, goOn) {
 }
 
 /** Show `source`: its name, type, schedules, `settings`, and the `review` of exactly these. True
- *  when the person goes on, false for everything else that ends the dialog. */
-export function askSettings(source, act) {
+ *  when the person goes on, false for everything else that ends the dialog. `doubt` makes one more
+ *  sentence for which a click is not enough (form_doubt.js). */
+export function askSettings(source, act, doubt = null) {
   return new Promise((done) => {
     let agreed = false;
     let hold = null;
@@ -84,7 +88,9 @@ export function askSettings(source, act) {
       within(actions, reasons, cancel);
       cancel.setAttribute("aria-describedby", identify(reasons));
     } else {
-      hold = decision(actions, cancel, act, needsHold(review), () => {
+      const reasons = [needsHold(review) ? (end) => [`${ELSEWHERE} ${end()}`] : null, doubt]
+        .filter((words) => words !== null);
+      hold = decision(actions, cancel, act, reasons, () => {
         agreed = true;
         closeDialog();
       });

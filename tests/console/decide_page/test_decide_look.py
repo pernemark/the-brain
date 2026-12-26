@@ -82,7 +82,10 @@ def test_what_a_screen_reader_has(person: Decider, page: Page, fake: RequestCons
     for text in fields.values():
         assert CHOSEN in text
         assert ALOUD in text
-    assert "Stored. Enter a value to replace it." in fields["Credential 1 of 2"]
+    assert (
+        "Stored on 22 December 2026, 14:35 UTC. Enter a value to replace it."
+        in fields["Credential 1 of 2"]
+    )
     assert "Nothing is stored yet. Enter the value." in fields["Credential 2 of 2"]
     assert earlier in page.text(".request-fields")
     buttons = {n["name"]: n for n in tree if n["role"] == "button"}

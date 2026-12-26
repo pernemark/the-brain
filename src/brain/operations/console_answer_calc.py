@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 from uuid import UUID
 
@@ -30,6 +30,7 @@ NOT_NEEDED: Final = "not_needed"
 MISSING: Final = "missing"
 UNAPPROVED: Final = "unapproved"
 READY: Final = "ready"
+_EPOCH: Final = datetime(1970, 1, 1, tzinfo=UTC)
 
 
 @dataclass(frozen=True, repr=False)
@@ -53,6 +54,24 @@ class Directory:
         found = self.held.get(source_id) if self.held is not None else None
         return frozenset() if found is None else found.fields
 
+    def times(self, source_id: UUID) -> Mapping[str, int] | None:
+        """The time of each stored field, as ``source_state`` takes it in; None when nobody can
+        tell. Without a configured directory nothing is stored."""
+        if not self.configured:
+            return {}
+        found = self.held.get(source_id) if self.held is not None else None
+        return None if found is None else found.times
+
+    def stored_at(self, source_id: UUID) -> dict[str, str]:
+        """The source's stored fields, each with the time of its file as an answer shows it."""
+        times = self.times(source_id) or {}
+        return {field: shown_time(moment_of(time)) for field, time in times.items()}
+
+    def with_stored(self, source_id: UUID, field: str, time: int) -> Directory:
+        """The same after a store of the source, whose file has this ``time``."""
+        times = {**(self.times(source_id) or {}), field: time}
+        return Directory(self.configured, {**(self.held or {}), source_id: Held(times, True)})
+
     def left(self, source_id: UUID) -> bool:
         """``credentials_left`` of a removed source. Only a read that worked proves that nothing
         is left. Without a configured directory the platform has no such store: false, although
@@ -75,6 +94,15 @@ class SourceFacts:
 
     def __repr__(self) -> str:
         return f"<SourceFacts {self.overview.id}>"
+
+
+def moment_of(time: int) -> datetime:
+    """The time of a file, in nanoseconds; the first or the last that there is for one, put there by
+    hand, that no answer can say."""
+    try:
+        return _EPOCH + timedelta(microseconds=time // 1000)
+    except OverflowError:
+        return (datetime.min if time < 0 else datetime.max).replace(tzinfo=UTC)
 
 
 def shown_time(moment: datetime) -> str:
@@ -127,9 +155,10 @@ def run_json(run: Run) -> dict[str, Any]:
     }
 
 
-def state_json(source: SourceOverview) -> str:
-    """``source_state`` of what the snapshot has of the source."""
-    return source_state(source.id, source.updated_at, source.approved_at)
+def state_json(source: SourceOverview, directory: Directory) -> str:
+    """``source_state`` of what the snapshot, and the listing of this answer, have of the source."""
+    stored = directory.times(source.id)
+    return source_state(source.id, source.updated_at, source.approved_at, stored)
 
 
 def source_json(
@@ -160,7 +189,7 @@ def source_json(
         "last_sync_success_at": _time(source.last_sync_success_at),
         "last_reconcile_success_at": _time(source.last_reconcile_success_at),
         "settings_digest": digest,
-        "source_state": None if digest is None else state_json(source),
+        "source_state": None if digest is None else state_json(source, directory),
         "unconfirmed": source.unconfirmed,
     }
 
@@ -197,14 +226,13 @@ def detail_answer(facts: SourceFacts, now: datetime, directory: Directory) -> di
     """``DetailAnswer``: ``GET api/sources/{id}`` and most writes. ``not_needed`` and
     ``references`` both come from the overview's names, so they cannot disagree."""
     source = facts.overview
-    stored = directory.fields(source.id)
     digest = settings_digest(
         source.connector_type, facts.config, source.schedule, source.reconcile_schedule
     )
     detail = {
         **source_json(source, now, directory, digest),
         "settings": shown_settings(facts.config, source.id),
-        "references": references(source.secret_names, source.id, stored),
+        "references": references(source.secret_names, source.id, directory.stored_at(source.id)),
         "review": facts.review,
         "credentials_left": source.state == REMOVED and directory.left(source.id),
         "runs": [run_json(run) for run in facts.runs],

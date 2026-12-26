@@ -23,13 +23,16 @@ import psycopg
 
 from brain.core.catalog.errors import InvalidInput
 from brain.core.catalog.secret_bindings import unbind
+from brain.core.catalog.sources import LATER
 
 __all__ = ["remove"]
 
 # FOR NO KEY UPDATE: waits for `bind`, `upsert`, `lock_live` and another removal, and not for a
 # sync, whose inserts of this source's rows hold only the foreign keys' FOR KEY SHARE.
 _LOCK = "SELECT removed_at IS NOT NULL FROM sources WHERE id = %s FOR NO KEY UPDATE"
-_REMOVE = "UPDATE sources SET enabled = false, removed_at = now(), updated_at = now() WHERE id = %s"
+_REMOVE = (
+    f"UPDATE sources SET enabled = false, removed_at = now(), updated_at = {LATER} WHERE id = %s"
+)
 
 
 async def remove(conn: psycopg.AsyncConnection[Any], source_id: UUID) -> bool:

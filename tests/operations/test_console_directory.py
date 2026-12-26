@@ -99,7 +99,8 @@ async def test_without_a_usable_directory_the_rest_is_answered(
     assert warned == ([] if case == "unset" else [{"error": "SourceSecretsUnavailable"}])
     detail = await console.detail(entered)
     assert detail["credential_entry"] is False
-    assert detail["source"]["references"] == [{"name": "console:token", "stored": False}]
+    (reference,) = detail["source"]["references"]
+    assert reference == {"name": "console:token", "stored": False, "stored_at": None}
     assert detail["source"]["credentials_left"] is False
     left = (await console.detail(removed))["source"]["credentials_left"]
     assert left is (case != "unset")  # only a read that worked proves that nothing is left

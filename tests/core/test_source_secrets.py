@@ -32,6 +32,7 @@ from tests.core.source_secret_support import (
     SOURCE_B,
     entered,
     temporaries,
+    time_of,
     two_directories,
     value_of,
 )
@@ -404,7 +405,7 @@ def test_the_first_step_writes_and_syncs_and_puts_nothing_in_place(
         assert temporaries(settings) == [written.temporary]
         assert repr(written) == "<Written>"
         assert value_of(settings, SOURCE_A, "token") == OLD
-        assert put_in_place(settings, written) is True
+        assert put_in_place(settings, written) == time_of(settings, SOURCE_A, "token")
     assert [r.getMessage() for r in said_by_the_writer(caplog)] == ["source credential stored"]
     assert value_of(settings, SOURCE_A, "token") == NEW
     assert temporaries(settings) == []
@@ -436,14 +437,90 @@ def test_the_second_step_asks_directly_before_the_rename(
     monkeypatch.setattr(os, "open", opened)
     monkeypatch.setattr(os, "rename", renamed)
     with caplog.at_level(logging.DEBUG):
-        assert put_in_place(settings, written, still(False)) is False
+        assert put_in_place(settings, written, still(False)) is None
     assert calls[-1] == "asked"
     assert said_by_the_writer(caplog) == []
     assert temporaries(settings) == [written.temporary]
     assert value_of(settings, SOURCE_A, "token") == OLD
-    assert put_in_place(settings, written, still(True)) is True
+    assert put_in_place(settings, written, still(True)) is not None
     assert calls[calls.index("rename") - 1] == "asked"
     assert value_of(settings, SOURCE_A, "token") == NEW
+
+
+def put(settings: Settings, value: str) -> int:
+    time = put_in_place(settings, store(settings, SOURCE_A, "token", Secret(value), False))
+    assert time is not None
+    assert time == held(settings, [SOURCE_A])[SOURCE_A].times["token"]
+    return time
+
+
+def test_a_new_value_has_a_later_time_with_a_clock_that_was_put_back(settings: Settings) -> None:
+    """``docs/work/M13-41.md`` decision 2. Mutation: the time is not moved on."""
+    first = put(settings, OLD)
+    ahead = first + 3600 * 10**9  # so the clock of the next store is behind it
+    os.utime(entered(settings, SOURCE_A, "token"), ns=(ahead, ahead))
+    times = [ahead, put(settings, NEW), put(settings, NEW)]
+    assert times == sorted(set(times))
+    assert value_of(settings, SOURCE_A, "token") == NEW
+    # The control: a time that is later by itself stays the one that the file system gave.
+    os.utime(entered(settings, SOURCE_A, "token"), ns=(first, first))
+    assert put(settings, OLD) < ahead
+
+
+class FullSeconds:
+    """A volume that keeps full seconds, and whose clock stands still."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, *, keeps: bool = True) -> None:
+        self._utime, self._write = os.utime, os.fsync
+        self.now, self.keeps = 1_700_000_000, keeps
+        monkeypatch.setattr(os, "utime", self.utime)
+        monkeypatch.setattr(os, "fsync", self.fsync)
+        self._set: set[int] = set()
+
+    def utime(self, path: int, *, ns: tuple[int, int]) -> None:
+        self._set.add(os.fstat(path).st_ino)
+        second = ns[1] // 10**9 if self.keeps else self.now
+        self._utime(path, ns=(second * 10**9, second * 10**9))
+
+    def fsync(self, descriptor: int) -> None:
+        self._write(descriptor)
+        status = os.fstat(descriptor)
+        if stat.S_ISREG(status.st_mode) and status.st_ino not in self._set:
+            self._utime(descriptor, ns=(self.now * 10**9, self.now * 10**9))
+
+
+def test_two_values_in_one_second_of_a_coarse_volume_have_two_times(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    volume = FullSeconds(monkeypatch)
+    times = [put(settings, value) for value in (OLD, NEW, NEW)]
+    assert times[0] == volume.now * 10**9
+    assert times == sorted(set(times))
+    assert all(time % 10**9 == 0 for time in times)
+
+
+def test_a_volume_that_keeps_no_later_time_takes_no_second_value(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    FullSeconds(monkeypatch, keeps=False)
+    put(settings, OLD)
+    written = store(settings, SOURCE_A, "token", Secret(NEW), False)
+    with pytest.raises(SourceSecretsUnavailable):
+        put_in_place(settings, written)
+    drop(settings, written)
+    assert value_of(settings, SOURCE_A, "token") == OLD
+    assert temporaries(settings) == []
+
+
+def test_only_a_regular_file_has_a_time(settings: Settings) -> None:
+    put(settings, OLD)
+    base = entered(settings, SOURCE_A, "token").parent
+    (base / source_secret_name(SOURCE_A, "link")).symlink_to(source_secret_name(SOURCE_A, "token"))
+    (base / source_secret_name(SOURCE_A, "place")).mkdir()
+    store(settings, SOURCE_A, "under_way", Secret(NEW), False)
+    found = held(settings, [SOURCE_A, SOURCE_B])
+    assert set(found[SOURCE_A].times) == {"token"} == found[SOURCE_A].fields
+    assert (found[SOURCE_B].times, found[SOURCE_B].left) == ({}, False)
 
 
 def test_a_dropped_step_leaves_the_old_value_and_no_temporary_file(settings: Settings) -> None:

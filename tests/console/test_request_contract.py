@@ -504,7 +504,7 @@ def test_a_stored_credential_has_a_time_and_a_file_of_the_deployment_has_none() 
     credential.update(stored=True, stored_at=AT)
     assert found(value) == []
     detail["settings"]["ca_ref"] = "company-ca"
-    detail["references"].insert(0, {"name": "company-ca", "stored": None})
+    detail["references"].insert(0, {"name": "company-ca", "stored": None, "stored_at": None})
     looked_at = {"name": "company-ca", "use": "first", "used_by": [], "more": 0}
     detail["review"]["credentials"].insert(0, looked_at)
     file: dict[str, Any] = {"name": "company-ca", "field": None, "stored": None}
@@ -658,7 +658,9 @@ def test_credentials_are_at_most_64_by_name() -> None:
     credential = value["body"]["request"]["credentials"][0]
     fields = [f"f{n:02}" for n in range(65)]
     detail["settings"] = {f"{field}_ref": f"console:{field}" for field in fields}
-    detail["references"] = [{"name": f"console:{field}", "stored": False} for field in fields]
+    detail["references"] = [
+        {"name": f"console:{field}", "stored": False, "stored_at": None} for field in fields
+    ]
     looked_at = detail["review"]["credentials"][0]
     detail["review"]["credentials"] = [{**looked_at, "name": f"console:{f}"} for f in fields[:64]]
     detail["review"]["credentials_more"] = 1

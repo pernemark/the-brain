@@ -13,6 +13,7 @@ from uuid import UUID
 import pytest
 
 from brain.core import source_secrets
+from brain.core.secret_refs import Secret
 from brain.operations import onboard_source
 from brain.operations.console_actions import Actions, Ask
 from brain.operations.console_credentials import ConsoleCredentials
@@ -30,7 +31,7 @@ from tests.operations.request_tool_support import requests
 from tests.operations.shown_state_support import FOR_B, A, B, Json, away_and_back, held
 from tests.operations.test_console_unreadable import FORMS, spoil
 from tests.operations.test_console_write_leaks import Records, capture
-from tests.operations.test_request_answers import NOT_STORED_AT, a_row, waiting
+from tests.operations.test_request_answers import a_row, waiting
 from tests.operations.unconfirmed_support import Held, second_session, until_a_lock
 
 __all__ = ["capture"]
@@ -170,6 +171,22 @@ async def store_again(bench: Bench, source: Json) -> Json:
     return await bench.store(source, "synthetic-second")
 
 
+async def a_blank(bench: Bench, source: Json) -> Json:
+    assert (await bench.send(*storing(source, " "))).status_code == 422
+    return source
+
+
+async def a_temporary_file(bench: Bench, source: Json) -> Json:
+    source_secrets.store(bench.settings, UUID(source["id"]), "token", Secret(VALUE), False)
+    assert len(bench.files()) == 2
+    return source
+
+
+async def taken_away(bench: Bench, source: Json) -> Json:
+    assert source_secrets.delete_all(bench.settings, UUID(source["id"])) == 1
+    return await bench.detail(source)
+
+
 async def try_it(bench: Bench, source: Json) -> Json:
     await bench.post(source, "test")
     return source
@@ -195,8 +212,12 @@ async def withdrawn(bench: Bench, source: Json) -> Json:
 STEPS: dict[str, tuple[bool, bool, Callable[[Bench, Json], Awaitable[Json]]]] = {
     # name: (approved before, the value is the same, what happens)
     "nothing": (True, True, nothing),
-    "a second value for the same settings": (True, True, store_again),
-    "a value without an approval": (False, True, store_again),
+    "a second value for the same settings": (True, False, store_again),
+    "a value without an approval": (False, False, store_again),
+    "the same value once more": (True, False, lambda bench, source: bench.store(source)),
+    "a value that is refused": (True, True, a_blank),
+    "a store that began": (True, True, a_temporary_file),
+    "a file taken away by hand": (True, False, taken_away),
     "a test": (True, True, try_it),
     "switching off what is off": (True, True, stop_what_is_off),
     "other settings": (True, False, lambda bench, source: bench.edited(source, B)),
@@ -225,12 +246,14 @@ async def test_when_the_value_is_another_one(bench: Bench, step: str) -> None:
     assert (after["source_state"] == before) is same
 
 
-async def test_a_store_that_takes_an_old_approval_away_does_not_change_it(bench: Bench) -> None:
+async def test_a_refused_store_that_takes_an_old_approval_away_does_not_change_it(
+    bench: Bench,
+) -> None:
     source = await bench.edited(await opened(bench), B)
     assert source["credential_state"] == "outdated"
-    stored = await bench.store(source)
+    await a_blank(bench, source)
     assert await bench.rows("SELECT 1 FROM source_secret_bindings") == []
-    assert stored["source_state"] == source["source_state"]
+    assert await value(bench, source) == source["source_state"]
 
 
 @pytest.mark.parametrize(
@@ -249,33 +272,47 @@ async def test_the_last_digit_of_each_time_counts(bench: Bench, table: str, colu
     assert len(set(found)) == 2
 
 
-def test_the_value_is_made_of_the_id_and_the_two_times() -> None:
+def test_the_value_is_made_of_the_id_the_two_times_and_what_is_stored() -> None:
     source_id, other = UUID(int=1), UUID(int=2)
     at = datetime(2026, 12, 26, 9, 0, 0, 0, UTC)
     later = at + timedelta(microseconds=1)
+    second = 1_700_000_000 * 10**9
+    files: list[dict[str, int] | None] = [
+        None,  # nobody could look
+        {},
+        {"token": second},
+        {"token": second + 1},  # the last nanosecond
+        {"other": second},
+        {"token": second, "other": second},
+        {"token": second, "other": second + 1},
+        {"token": second + 1, "other": second},
+    ]
     values = [
-        source_state(each, updated, approved)
+        source_state(each, updated, approved, stored)
         for each in (source_id, other)
         for updated in (at, later)
         for approved in (None, at, later)
+        for stored in files
     ]
-    assert len(set(values)) == 12
+    assert len(set(values)) == 12 * len(files)
     assert all(len(each) == 64 and set(each) <= set("0123456789abcdef") for each in values)
     away = timezone(timedelta(hours=5, minutes=30))
-    assert values[1] == source_state(source_id, at.astimezone(away), at.astimezone(away))
+    moved = at.astimezone(away)
+    assert values[len(files) + 1] == source_state(source_id, moved, moved, {})
+    turned = {"other": second + 1, "token": second}
+    assert source_state(source_id, at, None, turned) == values[6]  # in whatever order they came
 
 
 async def test_a_request_that_waits_gives_the_state_of_its_source(bench: Bench) -> None:
     source = await opened(bench)
     number = await waiting(bench, source, [ENABLE])
     async with requests(bench, performs=False) as rig:
-        found = await rig.get(number, NOT_STORED_AT)
+        found = await rig.get(number)
         assert found["source_state"] == source["source_state"]
         assert found["source_detail"]["source_state"] == source["source_state"]
         for state in STORED:
             row = await a_row(bench, state, [ENABLE], source_id=UUID(source["id"]))
-            known = [NOT_STORED_AT] if state == "waiting" else []
-            given = (await rig.get(row, *known))["source_state"]
+            given = (await rig.get(row))["source_state"]
             assert given == (source["source_state"] if state == "waiting" else None), state
         nowhere = await waiting(bench, None, [{"action": "retire", "source_name": "x"}])
         assert (await rig.get(nowhere))["source_state"] is None
@@ -299,8 +336,10 @@ async def test_settings_that_cannot_be_read_have_a_state_in_a_request_alone(
             "SELECT updated_at, bound_at FROM sources "
             "LEFT JOIN source_secret_bindings ON source_id = id"
         )
+        times = source_secrets.held(bench.settings, [UUID(source["id"])])[UUID(source["id"])].times
+        assert set(times) == {"token"}
         before = await given()
-        assert before == source_state(UUID(source["id"]), updated, bound)
+        assert before == source_state(UUID(source["id"]), updated, bound, times)
         assert (bound is not None) is approved
         await bench.rows("UPDATE sources SET updated_at = now()")
         changed = await given()
@@ -350,7 +389,7 @@ async def test_a_store_that_ended_badly_is_sent_again_as_it_was(
             patched.setattr(source_secrets, "store", fails)
             assert (await bench.send(*storing(source))).status_code == 409
     assert await bench.rows("SELECT 1 FROM source_secret_bindings") == []
-    assert (await bench.send(*storing(source, FOR_B))).status_code == 200
+    source = await bench.store(source, FOR_B)
     assert (await bench.send(*approving(source))).status_code == 200
     assert await bench.job_reads(source) == FOR_B
 

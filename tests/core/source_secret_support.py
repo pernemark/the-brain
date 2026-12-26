@@ -35,6 +35,11 @@ def reader_of(settings: Settings, source_id: UUID, *names: str) -> SecretReader:
     return file_secret_reader(settings, source_id=source_id, bound=frozenset(names))
 
 
+def time_of(settings: Settings, source_id: UUID, field: str) -> int:
+    """The time of the file in nanoseconds, as the file system has it."""
+    return os.stat(entered(settings, source_id, field)).st_mtime_ns
+
+
 def value_of(settings: Settings, source_id: UUID, field: str) -> str:
     """What the engine's reader gives for a bound entered credential."""
     name = source_secret_name(source_id, field)

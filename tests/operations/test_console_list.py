@@ -11,7 +11,7 @@ from uuid import UUID
 import pytest
 
 from brain.core.secret_refs import Secret
-from brain.core.source_secrets import store
+from brain.core.source_secrets import held, store
 from brain.operations.console_settings_policy import settings_digest, source_state
 from tests.operations.console_support import (
     Console,
@@ -183,10 +183,11 @@ async def seed(conn: AConn, changes: dict[str, Any]) -> list[dict[str, Any]]:
         "ON source_id = id"
     )
     states: dict[str, str | None] = {}
+    there = held(on_disk, [UUID(each) for each in digests])
     for source_id, name, updated, bound_at in await cursor.fetchall():
         assert (bound_at is not None) is (name in covers), name
         at = bound_at if covers.get(name) else None
-        states[str(source_id)] = source_state(source_id, updated, at)
+        states[str(source_id)] = source_state(source_id, updated, at, there[source_id].times)
     digests[str(removed)] = states[str(removed)] = None
     return [
         {**each, "settings_digest": digests[each["id"]], "source_state": states[each["id"]]}

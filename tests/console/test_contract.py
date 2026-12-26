@@ -17,6 +17,7 @@ from tests.console.stub import Request
 
 EXAMPLES = Path(__file__).parent / "contract"
 FILES = sorted(EXAMPLES.glob("*.json"))
+AT = "2026-12-22T14:35:00.250000Z"
 
 
 MARKS = ("unconfirmed", "exists", "understood", "subdomains", "written_cut", "name_cut", "current")
@@ -119,6 +120,11 @@ def _drop(*path: str | int) -> Callable[[dict[str, Any]], None]:
         ("list", _set("credential_entry", to="yes")),
         ("detail-on", _set("source", "references", 0, "stored", to=True)),
         ("detail-on", _set("source", "references", to=[])),
+        ("detail-on", _drop("source", "references", 0, "stored_at")),
+        ("detail-on", _set("source", "references", 0, "stored_at", to=AT)),
+        ("detail-outdated", _set("source", "references", 0, "stored_at", to=None)),
+        ("detail-outdated", _set("source", "references", 0, "stored_at", to="now")),
+        ("detail-outdated", _set("source", "references", 0, "stored", to=False)),
         ("detail-on", _set("source", "runs_limit", to=1)),
         ("detail-on", lambda value: value["body"]["source"]["runs"].reverse()),
         ("detail-on", _set("source", "credentials_left", to=True)),

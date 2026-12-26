@@ -24,6 +24,7 @@ from tests.console.chrome import Browser, chrome_path
 from tests.console.fake import FakeConsole, Row
 from tests.console.operator import Operator
 from tests.console.page import Page
+from tests.console.review_support import FORM_HOLD
 from tests.console.stub import Stub
 from tests.worker.console_process import API, ENTERED, VALUE, ConsoleProcess, Site, started, stated
 
@@ -125,6 +126,24 @@ def prepared(process: ConsoleProcess, *, approved: bool) -> Row:
     return Row(NAME, "synthetic", id=source["id"])
 
 
+def press(someone: Operator) -> None:
+    """The main button; and where a stored credential could go to another address than the one it
+    was entered for, the button that has to be held then (``docs/work/M13-41.md`` decision 5)."""
+    page = someone.page
+    someone.press_main()
+    page.wait("Boolean(window.held) || !document.querySelector('#main [aria-busy=true]')")
+    if page.exists(FORM_HOLD):
+        hold(page)
+
+
+def hold(page: Page) -> None:
+    x, y = page.point(FORM_HOLD)
+    page.mouse("mouseMoved", x, y)
+    page.mouse("mousePressed", x, y)
+    page.wait("!document.querySelector($0)", FORM_HOLD)
+    page.mouse("mouseReleased", x, y)
+
+
 def stopped(someone: Operator, site: Site, row: Row) -> None:
     """The form says what to do, nothing is approved, and nothing goes on."""
     page = someone.page
@@ -165,7 +184,7 @@ def test_a_form_that_was_open_over_the_scene_approves_nothing(
             if settings is not None:
                 someone.page.fill("Settings", json.dumps(settings))
             away_and_back(process, row.id)
-            someone.press_main()
+            press(someone)
             stopped(someone, site, row)
             assert process.source("GET", f"/{row.id}")["settings"] == A
             goes_on(someone, site, row)
@@ -185,7 +204,7 @@ def test_the_scene_between_two_requests_of_the_form_stops_the_approval(
             page.fill("Settings", json.dumps(SPACE))
             if typed:
                 page.fill("Access token", "canary-of-the-form")
-            someone.press_main()
+            press(someone)
             page.wait("window.held !== null")
             now = process.source("GET", f"/{row.id}")
             assert now["settings"] == SPACE
@@ -203,10 +222,10 @@ def test_the_form_at_switch_on_gets_no_new_state(site: Site, chrome: Browser) ->
         with signed_in(site, chrome) as someone:
             page = someone.page
             someone.edit(row)
-            someone.press_main()
+            press(someone)
             page.wait_text(APPROVED)
             someone.idle()
-            someone.press_main()
+            press(someone)
             page.wait_text("Test passed: ")
             someone.idle()
             assert someone.main_button() == "Switch on"
@@ -214,7 +233,7 @@ def test_the_form_at_switch_on_gets_no_new_state(site: Site, chrome: Browser) ->
             now = process.source("GET", f"/{row.id}")
             process.source("POST", f"/{row.id}/enable", stated(now))
             away_and_back(process, row.id)
-            someone.press_main()
+            press(someone)
             stopped(someone, site, row)
             goes_on(someone, site, row)
 
@@ -228,12 +247,12 @@ def test_ordinary_work_in_one_form_is_not_refused(site: Site, chrome: Browser) -
             page = someone.page
             someone.edit(row)
             for told in (APPROVED, "Test passed: ", f"{NAME} is on."):
-                someone.press_main()
+                press(someone)
                 page.wait_text(told)
                 someone.idle()
             page.fill("Settings", json.dumps(B))
             page.fill("Access token", FOR_B)
-            someone.press_main()
+            press(someone)
             page.wait(
                 "[...document.querySelectorAll('#main .actions .primary')]"
                 ".some(e => e.textContent === 'Test connection')"
@@ -247,11 +266,11 @@ def test_ordinary_work_in_one_form_is_not_refused(site: Site, chrome: Browser) -
                 " return answer; window.fetch = send; throw new TypeError('synthetic'); }; })()"
             )
             page.fill("Settings", json.dumps(SPACE))
-            someone.press_main()
+            press(someone)
             page.wait_text("The connection was lost.")
             someone.idle()
             assert job_reads(site, row.id) == FOR_B
-            someone.press_main()
+            press(someone)
             page.wait_text(CHANGED)
             someone.idle()
             page.click("Load the current settings")

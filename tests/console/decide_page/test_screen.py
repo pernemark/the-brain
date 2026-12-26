@@ -70,6 +70,7 @@ def test_settings_that_change_and_change_back(
     assert person.offered() == ALL
     assert person.typed() == [""]
     person.type("again")
+    before = row.source_state
     person.store()
     person.says("The credential is stored.")
     person.pass_()
@@ -79,7 +80,7 @@ def test_settings_that_change_and_change_back(
     assert [body for _, body in person.sent()] == [
         {
             "expected_digest": row.digest,
-            "shown_state": state,
+            "shown_state": before,
             "unconfirmed_shown": True,
             "value": "again",
         },

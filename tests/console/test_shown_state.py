@@ -13,7 +13,7 @@ import pytest
 from tests.console.fake import FakeConsole, Row
 from tests.console.operator import Operator
 from tests.console.page import Page
-from tests.console.review_support import draft, go_on, opened
+from tests.console.review_support import catch_holds, draft, go_on, let_it_go, opened
 from tests.console.stub import Stub
 from tests.console.test_form import APPROVE, CHANGED, CREATE, KEY, ONE, TOKEN, UPDATE, fill, press
 
@@ -28,7 +28,7 @@ UNAPPROVED = (
     "Stored, not approved for these settings. If you do not know for which address it was entered, "
     "enter it again."
 )
-STORED = "Stored. Enter a value to replace it."
+STORED = "Enter a value to replace it."
 
 
 def sent(stub: Stub) -> list[str]:
@@ -58,7 +58,7 @@ def test_the_form_sends_the_state_of_its_last_answer(
     assert operator.write_lines() == lines
     assert sent(stub) == fake.states  # the fake refuses any other one too
     assert len(fake.states) == len(lines) - 2  # but the addition and the test
-    assert len(set(fake.states)) == 4  # added, approved, on, edited: a store changes nothing
+    assert len(set(fake.states)) == len(fake.states)  # each act leaves another one
 
 
 def test_what_somebody_else_did_is_found_and_the_form_loads_it(
@@ -69,7 +69,9 @@ def test_what_somebody_else_did_is_found_and_the_form_loads_it(
     digest = row.digest
     row.away_and_back()
     assert row.digest == digest
+    catch_holds(page)
     press(operator)
+    let_it_go(page)
     page.wait_text(CHANGED)
     assert operator.write_lines() == [APPROVE]
     assert operator.toasts() == [CHANGED]
@@ -121,7 +123,9 @@ def test_the_words_beside_a_stored_credential_follow_the_last_answer(
     operator.edit(row)
     assert UNAPPROVED in page.visible_text()
     assert STORED not in page.visible_text()
+    catch_holds(page)
     press(operator)
+    let_it_go(page)
     page.wait_text("approved.")
     assert STORED in page.visible_text()
     assert UNAPPROVED not in page.visible_text()

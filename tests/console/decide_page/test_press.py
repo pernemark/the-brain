@@ -98,12 +98,13 @@ def test_what_this_view_stored_itself(person: Decider, page: Page, fake: Request
         assert unknown not in page.text(part)
     assert ELSEWHERE not in person.decision()
     # Somebody else stores another one: it is not this one any more.
-    asked.stored_at = "2026-12-22T15:00:00Z"
+    mine = dict(row.times)
+    row.store("console:token")
     person.refresh()
     show_now(person)
     for part in parts:
         assert unknown in page.text(part)
-    asked.stored_at = "2026-12-22T13:00:00Z"
+    row.times = mine
     person.refresh()
     show_now(person)
     assert own in page.text(".content")
@@ -260,11 +261,11 @@ def test_a_key_that_is_held_down(
 ) -> None:
     """From "Store" until "Confirm" is offered, and pressed again."""
     asked = fake.ask(since={"console:token": "unknown" if held else "same"})
+    if held:  # somebody's value is stored: it has to be held
+        fake.row("issue-tracker").stored = {"console:token"}
     person.shows(asked)
     person.type("s3cret")
     gate = stub.hold("PUT", ".*", Answer(200, {}) if held else None)
-    if held:  # a value that was stored, without an answer that says so: it has to be held
-        fake.row("issue-tracker").stored = {"console:token"}
     page.focus(".request-fields .primary")
     page.key("Enter", up=False)
     gate.wait_arrived()

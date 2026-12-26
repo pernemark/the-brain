@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -69,6 +70,39 @@ async def test_upsert_updates_the_settings_and_moves_updated_at(aconn: AConn) ->
     assert (changed.config, changed.enabled, changed.schedule) == ({"a": 2}, False, "hourly")
     assert changed.updated_at > first.updated_at
     assert changed.created_at == first.created_at
+
+
+@pytest.mark.parametrize("ahead", ["0", "1 hour"], ids=["the same now()", "an earlier now()"])
+async def test_each_change_has_a_later_time_than_the_one_before(aconn: AConn, ahead: str) -> None:
+    """Two changes in one transaction have the same ``now()``, and one that began before the other
+    has an earlier one (``docs/work/M13-41.md`` decision 8)."""
+    name = f"s-{uuid4()}"
+    async with aconn.transaction():
+        source = await sources.upsert(aconn, name=name, connector_type="fake", config={})
+        await aconn.execute(
+            "UPDATE sources SET updated_at = now() + %s::interval WHERE id = %s", (ahead, source.id)
+        )
+
+        async def time() -> datetime:
+            found = await sources.get(aconn, source.id)
+            assert found is not None
+            return found.updated_at
+
+        async def edit(page: int) -> None:
+            await sources.upsert(aconn, name=name, connector_type="fake", config={"page": page})
+
+        times = [await time()]
+        for change in (
+            lambda: edit(1),
+            lambda: edit(2),
+            lambda: sources.disable(aconn, source.id),
+            lambda: edit(3),
+            lambda: sources.disable_every(aconn),
+            lambda: remove(aconn, source.id),
+        ):
+            await change()
+            times.append(await time())
+        assert times == sorted(set(times)), times
 
 
 async def test_a_different_connector_type_for_a_name_is_refused_and_changes_nothing(

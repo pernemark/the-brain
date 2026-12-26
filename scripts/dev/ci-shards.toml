@@ -28,7 +28,11 @@
 # minutes. No shard is over 530. Little room is left. The new test files of M13-38, merged after
 # those runs, run where they land (`core`, `oper`, `github`): with them `oper` holds at most 505 s
 # and `github` 520. The sums below are without them, and without the two files of M12-98: about 9 s
-# more in `extr`, 12 in `rest`.
+# more in `extr`, 12 in `rest`. With the files of M13-41, by one run on a developer's machine, `core`
+# is about 516 s, `rest` 524 (with M12-98, and without the file of 12 s that went to `search`, which
+# has about 504 with it) and `oper` 520: over the 500 of a shard that takes new files, and under the
+# 530 at which files have to move. The two files of M12-96 are about 20 s each on such a machine, one in
+# `extr` and one in `page`: about 512 s each with them.
 #
 # Seconds of test time per shard under this map, the sum over the shard's files of each file's median
 # in 11 runs of `ci` of `main` from 51892362502 to 51917115057, for the files that use the Zoekt
@@ -143,6 +147,7 @@ paths = [
 ignore = [
   "tests/worker/test_console_end.py",
   "tests/worker/test_console_requests.py",  # `ghwork` runs it (M13-29)
+  "tests/worker/test_console_shown_credential.py",  # `core` runs it (M13-41)
   # Two files that `page` runs (M13-21).
   "tests/worker/test_request_process.py",
   "tests/worker/test_request_steps.py",
@@ -234,7 +239,10 @@ ignore = [
 # A new file lands here.
 [[shard]]
 slug = "search"
-paths = ["tests/search"]
+paths = [
+  "tests/search",
+  "tests/core/test_reconcile_denied.py",  # from `core` (M12-101), then `rest`, which had no room (M13-41)
+]
 ignore = [
   "tests/search/test_combined_evidence.py",
   "tests/search/test_combined_search.py",
@@ -314,6 +322,7 @@ paths = [
   "tests/worker/test_console_ports.py",
   # `core`, where it would land, had no room (M12-98); about 9 s.
   "tests/core/test_http_reads_again.py",
+  "tests/core/test_retired_rights.py",  # from `core` (M12-96), about 20 s
 ]
 ignore = [
   # `exfree` runs the Docling files (M12-83), `office` the one test of the extractor's file that
@@ -333,6 +342,8 @@ paths = [
   "tests/core",
   # A file of the request runner (M13-22): `oper`, where it would land, had no room.
   "tests/operations/test_runner_bucket.py",
+  # Which credential is stored (M13-41), about 55 s: `github`, where it would land, had no room.
+  "tests/worker/test_console_shown_credential.py",
 ]
 ignore = [
   "tests/core/test_git_api.py",
@@ -382,7 +393,9 @@ ignore = [
   "tests/core/test_refused_trigger.py",
   "tests/core/test_real_store_refuses.py",
   "tests/core/test_h11_patterns.py",  # `pgfree` runs it (M12-102)
-  "tests/core/test_not_stored_place.py",  # `rest` runs it (M12-96)
+  # Two files of M12-96, which found no room here.
+  "tests/core/test_retired_rights.py",  # `extr` runs it
+  "tests/core/test_not_stored_place.py",  # `page` runs it
   "tests/core/test_http_reads_again.py",  # `extr` runs it (M12-98)
   # Run by `conn`, `extr`, `ghmore`, `ghwork`, `misc`, `rest` (M12-101).
   "tests/core/test_reconcile_hidden.py",
@@ -445,6 +458,7 @@ paths = [
   "tests/console/decide_page/test_decide_hostile.py",  # `exfree` runs the others (M13-30)
   # From `office` (M12-101).
   "tests/core/test_refused_trigger.py",
+  "tests/core/test_not_stored_place.py",  # from `core` (M12-96), about 20 s
 ]
 ignore = [
   "tests/relationships/test_infer_pipeline.py",  # `ghmore` runs it (M12-65)
@@ -560,11 +574,8 @@ paths = [
   "tests/operations/test_mcp_request_calc.py",
   "tests/operations/test_request_performer.py",
   "tests/operations/test_request_quiet.py",
-  # From `core` (M12-101).
-  "tests/core/test_reconcile_denied.py",
-  # Where an item is whose content was not stored (M12-96), about 18 s; `core` has room for its other
-  # new file alone.
-  "tests/core/test_not_stored_place.py",
+  # The form's hold (M13-41), about 45 s: `pgfree`, where it would land, had no room.
+  "tests/console/test_form_hold.py",
   # The listeners as real processes (M12-98), about 12 s: `github`, where they would land, had no room.
   "tests/worker/test_listeners.py",
 ]
@@ -669,6 +680,7 @@ paths = [
 ignore = [
   "tests/console/test_review_dialog.py",  # `conn` runs it (M13-19)
   "tests/console/test_review_words.py",  # `page` runs it (M13-19)
+  "tests/console/test_form_hold.py",  # `rest` runs it (M13-41)
   "tests/console/decide_page",  # `exfree` runs it but for one file (M13-30)
 ]
 

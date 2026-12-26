@@ -3,6 +3,9 @@
 // A key that is twice in one object keeps only its last value, and a number can lose digits, become
 // infinite or become zero. The form refuses these, so that what is sent is what the text says.
 
+export const LOSSY = "These settings hold a number or a key that this page would change. Change this "
+  + "source with the command-line tool.";
+
 const STRING = /"(?:[^"\\]+|\\.)*"/y;
 const NUMBER = /-?(\d+)(?:\.(\d+))?(?:[eE][+-]?\d+)?/y;
 const DIGITS = 15;

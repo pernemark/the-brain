@@ -20,11 +20,12 @@ OK, NEUTRAL, BAD = (
     ["rgb(143, 36, 29)", "rgb(253, 224, 222)"],
 )
 EMPTY = "Nothing is stored yet. Enter the value."
-STORED = "Stored. Enter a value to replace it."
+STORED = "Stored on {}. Enter a value to replace it."
 UNAPPROVED = (
     "Stored, not approved for these settings. If you do not know for which address it was entered, "
     "enter it again."
 )
+BEFORE_IT, NOW = "22 December 2026, 14:35 UTC", "22 December 2026, 14:38 UTC"  # of the fake
 ALOUD = "A screen reader may read this value aloud."
 
 
@@ -58,10 +59,11 @@ def test_both_hints_describe_every_credential_field(
     row = fake.row("platform-repos")  # its token is stored
     row.settings["private_key_ref"] = "console:private_key"
     operator.edit(row)
-    rest = {"Access token": f"{UNAPPROVED} {ALOUD}", "Private key": f"{EMPTY} {ALOUD}"}
+    earlier, own = (f"{UNAPPROVED} It was stored on {at}." for at in (BEFORE_IT, NOW))
+    rest = {"Access token": f"{earlier} {ALOUD}", "Private key": f"{EMPTY} {ALOUD}"}
     assert _described(page) == rest
     hints = "#main .field:has(.secret) .hint"
-    assert page.texts(hints) == [EMPTY, ALOUD, UNAPPROVED, ALOUD]
+    assert page.texts(hints) == [EMPTY, ALOUD, earlier, ALOUD]
     # An error of the page at the empty field.
     press(operator)
     assert _described(page) == rest | {"Private key": f"Enter a value. {EMPTY} {ALOUD}"}
@@ -72,13 +74,14 @@ def test_both_hints_describe_every_credential_field(
     stub.once("PUT", ".*/token", refusal(422, "invalid", "Not this value.", "value"))
     press(operator)
     assert _described(page) == {
-        "Access token": f"Not this value. {UNAPPROVED} {ALOUD}",
-        "Private key": f"{UNAPPROVED} {ALOUD}",
+        "Access token": f"Not this value. {earlier} {ALOUD}",
+        "Private key": f"{own} {ALOUD}",
     }
-    assert page.texts(hints) == [UNAPPROVED, ALOUD, UNAPPROVED, ALOUD]
+    assert page.texts(hints) == [own, ALOUD, earlier, ALOUD]
+    page.fill("Access token", "three")
     press(operator)  # the second value is taken now, and both are approved
     page.wait_text("approved.")
-    assert page.texts(hints) == [STORED, ALOUD, STORED, ALOUD]
+    assert page.texts(hints) == [STORED.format(NOW), ALOUD] * 2
     for dark in (False, True):
         page.media(dark=dark)
         assert low_contrast(page) == []

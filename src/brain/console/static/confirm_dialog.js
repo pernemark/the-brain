@@ -31,8 +31,8 @@ export function showDialog(dialog, first, closed = () => {}) {
 }
 
 /** Ask once more before an act of the person, for a click that cannot be held. `title` is a
- *  question, `lines` say what it means, `act` is the name of its button; `confirmed` runs only for
- *  that button. */
+ *  question, `lines` say what it means, each a text or a list of parts, `act` is the name of its
+ *  button; `confirmed` runs only for that button. */
 export function askFirst({ title, lines, act }, confirmed) {
   const dialog = make("dialog", "card dialog");
   const heading = make("h2", "", title);
@@ -42,7 +42,7 @@ export function askFirst({ title, lines, act }, confirmed) {
     closeDialog();
     confirmed();
   });
-  within(dialog, heading, ...lines.map((text) => make("p", "", text)),
+  within(dialog, heading, ...lines.map((line) => within(make("p"), ...[line].flat())),
     within(make("div", "actions"), go, cancel));
   showDialog(dialog, cancel);
 }

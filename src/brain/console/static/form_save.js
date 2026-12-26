@@ -11,10 +11,13 @@
 //
 // A form that was filled from settings that nobody has confirmed (`form.unconfirmed`) shows them in
 // a dialog before its first request that writes: as they are in the form, with what the server says
-// about exactly these. `form.shown` is what the person was shown and went on with.
+// about exactly these. `form.shown` is what the person was shown and went on with. And before it
+// sends a stored credential to another address than the one for which it knows it, it asks
+// (form_doubt.js).
 
 import { Failure, approve, checkSource, createSource, storeCredential, updateSource }
   from "./api.js";
+import { doubt, isOpen, learn, reviewOf } from "./form_doubt.js";
 import { nameOf } from "./references.js";
 import { askSettings } from "./review_dialog.js";
 import { READY } from "./source_text.js";
@@ -31,16 +34,18 @@ const changed = () => new Failure(CHANGED, { status: 409, code: "changed" });
 export const fingerprint = (values) =>
   JSON.stringify([values.schedule, values.reconcile_schedule, values.settings]);
 
-/** What the answer to a request of the form says about the source, apart from the digest. */
-export function take(form, answer) {
+/** What the answer to a request of the form says about the source, apart from the digest. `own` is
+ *  the name of the credential that the request stored. */
+export function take(form, answer, own = null) {
   form.now = answer.now;
   form.sourceState = answer.source.source_state;
   form.state = answer.source.state;
   form.credentialState = answer.source.credential_state;
   form.unconfirmed = Boolean(answer.source.unconfirmed);
   form.nextSync = answer.source.next_sync_at;
-  form.stored = new Set((answer.source.references ?? [])
-    .filter((entry) => entry.stored === true).map((entry) => entry.name));
+  form.stored = new Map((answer.source.references ?? [])
+    .filter((entry) => entry.stored === true).map((entry) => [entry.name, entry.stored_at]));
+  learn(form, answer.source, own);
 }
 
 /** Take over the answer that fills the form, or that of its own POST or PUT: digest included. */
@@ -63,19 +68,30 @@ export const pinned = (form) => ({ ...tested(form), shown_state: form.sourceStat
  *  another credential is missing, counts as no. */
 export const isApproved = (form) => READY.has(form.credentialState);
 
-/** True when `act` may go on with `values`: a person has confirmed them, or does so now. */
-export async function shownFirst(which, form, values, act) {
+/** `{on: true}` when `act` may go on with `values`: a person has confirmed them, or does so now, and
+ *  no stored credential of `fields` goes to another address. For one that does, `{words, print}`:
+ *  what to say, and the values of which it is true. Once a person has gone on with it, `print` is
+ *  `agreed`. */
+export async function mayGoOn(which, form, values, act, fields = [], agreed = null) {
   const print = fingerprint(values);
-  if (!form.unconfirmed || wasShown(form, print)) return true;
-  const { review } = await checkSource(which, values);
-  if (!(await askSettings({ ...values, review }, act))) return false;
+  const unseen = form.unconfirmed && !wasShown(form, print);
+  const open = agreed !== print && isOpen(form, values.settings, fields);
+  if (!unseen && !open) return { on: true };
+  const known = unseen ? null : reviewOf(form, values.settings);
+  const review = known ?? (await checkSource(which, values)).review;
+  const words = open ? doubt(form, values.settings, fields, review) : null;
+  if (!unseen) return words === null ? { on: true } : { on: false, words, print };
+  if (!(await askSettings({ ...values, review }, act, words))) return { on: false };
   form.shown = print;
-  return true;
+  return { on: true };
 }
 
 /** Each field says whether its credential is stored, and approved for the saved settings. */
 function tellStored(form, fields) {
-  for (const field of fields) field.setStored(form.stored.has(nameOf(field.field)), isApproved(form));
+  for (const field of fields) {
+    const name = nameOf(field.field);
+    field.setStored(form.stored.has(name), isApproved(form), form.stored.get(name) ?? null);
+  }
 }
 
 /** Whether saving `values` sends anything at all. */
@@ -109,7 +125,7 @@ export async function saveAndApprove(which, form, values, names, fields, { creat
     field.clear();
     const answer = await request;
     if (answer.source.settings_digest !== form.digest) throw changed();
-    take(form, answer);
+    take(form, answer, nameOf(field.field));
     tellStored(form, fields);
   }
   at(null);

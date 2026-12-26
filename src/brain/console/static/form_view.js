@@ -5,11 +5,12 @@ import { Dropped, Failure, listSources, readForForm, switchSource, task, testSou
 import { closeDialog } from "./confirm_dialog.js";
 import { isWaiting, make, setText, setWaiting } from "./dom.js";
 import { ENTRY_OFF, FormCredentials } from "./form_credentials.js";
-import { approveCard, credentialCard, sourceCard } from "./form_fields.js";
-import { CHANGED, adopt, fingerprint, isApproved, pinned, saveAndApprove, shownFirst, take, tested,
+import { approveCard, credentialCard, showFailure, sourceCard } from "./form_fields.js";
+import { holdInstead } from "./form_hold.js";
+import { CHANGED, adopt, fingerprint, isApproved, mayGoOn, pinned, saveAndApprove, take, tested,
   writes } from "./form_save.js";
 import { inSentence, settingsText, typeLabel } from "./format.js";
-import { lossy, readObject } from "./json_scan.js";
+import { LOSSY, lossy, readObject } from "./json_scan.js";
 import { load } from "./load.js";
 import { references } from "./references.js";
 import { ACTS } from "./review_dialog.js";
@@ -18,31 +19,28 @@ import { hint, template } from "./templates.js";
 import { say, warn } from "./toasts.js";
 
 const [SAVE, TEST, SWITCH, DONE] = [0, 1, 2, 3];
-const LOSSY = "These settings hold a number or a key that this page would change. Change this "
-  + "source with the command-line tool.";
 
 /** `id` is null for a new source. */
 export function openForm(shell, id) {
   const box = make("div", "handoff fx");
   const content = make("div", "content stack");
   const form = { id: null, name: "", digest: "", sourceState: "", saved: null, state: "draft", now: "",
-    credentialState: "", nextSync: null, stored: new Set(), type: "", unconfirmed: false, shown: null };
+    credentialState: "", nextSync: null, stored: new Map(), meant: new Map(), last: null, type: "",
+    unconfirmed: false, shown: null };
   const filled = {}; // each schedule as the server has it, and as its field shows it
   let proposed = "";
   let step = SAVE;
   let stale = false; // the settings changed elsewhere: only "Load the current settings" goes on
   let unsafe = false; // the stored settings do not survive JSON.parse
-  let first = null;
-  let second = null;
-  let third = null;
-  let credentials = null;
+  let [first, second, third, credentials] = [null, null, null, null];
+  let takeBack = () => {}; // the button that has to be held, when it is there
 
   const view = {
     closed: false,
     blocked: () => true,
     refresh: null,
-    expire() { closeDialog(); credentials?.clear(); },
-    close() { view.closed = true; credentials?.clear(); },
+    expire() { closeDialog(); takeBack(); credentials?.clear(); },
+    close() { view.closed = true; takeBack(); credentials?.clear(); },
   };
 
   const inputOf = (name) => first.fields[name].control;
@@ -64,6 +62,7 @@ export function openForm(shell, id) {
 
   /** A field changed: back to the first step. */
   function edited() {
+    takeBack();
     if (step !== SAVE) third.report.clear();
     setStep(SAVE);
   }
@@ -113,25 +112,30 @@ export function openForm(shell, id) {
     if (!(failure instanceof Failure)) throw failure;
     if (failure.code === "changed") { stale = true; setStep(SAVE); }
     warn(failure.code === "changed" ? CHANGED : failure.message);
-    let place = failure.field === "references" ? "settings" : failure.field;
-    if (failure.code === "name_taken") place = "name";
-    if (place === "value" || (place === null && credential !== null && failure.code !== "changed")) {
-      credential?.error.show(place === null ? "Enter the value again."
-        : failure.message);
-    } else if (place !== null) {
-      first.fields[place].error.show(failure.message);
-    }
+    showFailure(first.fields, failure, credential);
   }
 
-  async function save() {
+  /** The button is held, and says why; each change of the form takes it back. */
+  function hold({ words, print }) {
+    const stop = holdInstead(third.main, words, () => { takeBack = () => {}; save(print); });
+    takeBack = () => { takeBack = () => {}; stop(); };
+  }
+
+  /** `agreed`: the values of which a person has just said that a stored credential goes with them. */
+  async function save(agreed = null) {
+    takeBack();
     clearErrors();
     const ready = checked();
     if (ready === null) return;
+    let asked = null;
     await run(async (which, at) => {
       const act = ready.names.length === 0 ? ACTS.save : ACTS.approve;
-      if (writes(form, ready.values, credentials.fields())
-        && !(await shownFirst(which, form, ready.values, act))) return;
-      await saveAndApprove(which, form, ready.values, ready.names, credentials.fields(),
+      const fields = credentials.fields();
+      if (writes(form, ready.values, fields)) {
+        const may = await mayGoOn(which, form, ready.values, act, fields, agreed);
+        if (!may.on) { asked = may; return; }
+      }
+      await saveAndApprove(which, form, ready.values, ready.names, fields,
         { created: becomeEdit, at });
       if (!READY.has(form.credentialState)) {
         throw new Failure("The credential is not ready yet. Check that every one is stored.");
@@ -140,6 +144,7 @@ export function openForm(shell, id) {
         : `${inSentence(form.name)} is saved and its credential is approved.`);
       setStep(TEST);
     });
+    if (asked?.words && !view.closed) hold(asked);
   }
 
   /** Run `action` on the settings that the server has. Those that nobody has confirmed are the ones
@@ -150,7 +155,7 @@ export function openForm(shell, id) {
     const ready = checked();
     if (ready === null) return;
     await run(async (which) => {
-      if (await shownFirst(which, form, ready.values, act)) await action(which);
+      if ((await mayGoOn(which, form, ready.values, act)).on) await action(which);
     });
   }
 
@@ -215,6 +220,8 @@ export function openForm(shell, id) {
 
   function build(types, entry, unconfirmed) {
     credentials?.clear();
+    takeBack();
+    form.meant = new Map();
     first = sourceCard(types);
     second = credentialCard();
     third = approveCard({ next, anyway: switchOn, reload });

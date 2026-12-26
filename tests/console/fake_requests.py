@@ -20,7 +20,6 @@ from tests.console.stub import Answer, Request, refusal
 
 ASKED = "2026-12-22T14:00:00Z"
 UNTIL = "2026-12-23T14:00:00Z"
-STORED = "2026-12-22T13:00:00Z"
 DIGEST = "0" * 64
 CREDENTIALS: dict[str, Any] = {"action": "credentials", "fields": ["token"]}
 APPROVE: dict[str, Any] = {"action": "approve", "references": ["console:token"]}
@@ -69,7 +68,6 @@ class Asked:
     why_not: str | None = None  # besides what the source says
     digest: str | None = None  # that of the settings when it was asked for
     since: dict[str, str] = field(default_factory=dict)  # `settings_since` by name
-    stored_at: str = STORED  # of every credential of its source
     shown: dict[str, Any] = field(default_factory=dict)  # replaces keys of every answer
 
     def __post_init__(self) -> None:
@@ -149,7 +147,7 @@ class Asked:
                     "name": name,
                     "field": name.removeprefix("console:") if entered else None,
                     "stored": held if entered else None,
-                    "stored_at": self.stored_at if held else None,
+                    "stored_at": row.stored_at(name),
                     "settings_since": self.since.get(name, since),
                     "asked": entered and name.removeprefix("console:") in asked,
                 }

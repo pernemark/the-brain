@@ -154,6 +154,6 @@ def test_no_repr_of_the_parts_shows_a_value() -> None:
 
     mark = canary()
     found: Any = type("Overview", (), {"id": UNKNOWN})()
-    parts = [Held(frozenset({mark}), True), SourceFacts(found, {"a": mark}, {"b": mark})]
+    parts = [Held({mark: 1}, True), SourceFacts(found, {"a": mark}, {"b": mark})]
     parts += [Directory(True, {})]
     assert mark not in repr(parts) + "".join(map(str, parts))

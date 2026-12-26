@@ -15,6 +15,7 @@ from brain.core.catalog.source_removal import remove
 from brain.core.secret_binding_policy import PLATFORM_SECRET_NAMES, config_digest
 from brain.core.source_secret_names_policy import source_secret_name
 from brain.operations import console_reads, onboard, onboard_source
+from brain.operations.console_reads import CredentialDirectory
 from tests.operations.console_support import ActiveConnections, Before, BlockedListing
 from tests.operations.console_write_support import ENTERED, VALUE, Bench, posted, stated
 from tests.operations.onboard_support import Desk
@@ -36,7 +37,8 @@ async def test_the_pages_sequence_with_values_from_its_answers_only(bench: Bench
     source = await bench.add("wiki", A, schedule="0 * * * *")
     assert (source["state"], source["credential_state"]) == ("draft", "missing")
     source = await bench.store(source)
-    assert source["references"] == [{"name": "console:token", "stored": True}]
+    (reference,) = source["references"]
+    assert (reference["name"], reference["stored"]) == ("console:token", True)
     assert source["credential_state"] == "unapproved"
     source = await bench.approve(source, *[each["name"] for each in source["references"]])
     assert source["credential_state"] == "ready"
@@ -301,6 +303,7 @@ async def test_an_approval_waits_for_a_command_and_not_for_a_sync(bench: Bench) 
                 ["placed"],
                 expected_digest=config_digest(bench.type, held),
                 expected_state=None,
+                look=CredentialDirectory(bench.settings).look,
                 settings=bench.settings,
                 person=True,
             )
@@ -333,16 +336,17 @@ async def test_only_a_ready_source_is_switched_on_and_repeating_is_no_error(benc
     path = f"/{source['id']}/enable"
     refused = (409, "not_ready", None)
     assert await bench.refused("POST", path, stated(source)) == refused  # missing
-    await bench.store(source)
+    source = await bench.store(source)
     assert await bench.refused("POST", path, stated(source)) == refused  # unapproved
     source = await bench.edited(await bench.approve(source), B)
     assert await bench.refused("POST", path, stated(source)) == refused  # outdated
     source = await bench.approve(source)
     bench.file(source).unlink()
+    source = await bench.detail(source)
     assert (
         await bench.refused("POST", path, stated(source)) == refused
     )  # approved, and the file is gone
-    await bench.store(source)
+    source = await bench.store(source)
     source = (await bench.post(source, "enable"))["source"]
     assert source["state"] == "on"
     before = await updated(bench)
@@ -373,18 +377,22 @@ async def test_a_hung_directory_never_stops_the_switch(
     bench: Bench, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The directory's time is not that of the transactions: a short time-out and a long wait for
-    the directory give an answer, never a 503."""
+    the directory give an answer, never a 503. Who was shown what is stored is told that it has
+    changed; who was shown that nobody can tell goes on, where no credential is needed."""
     plain = await bench.add("plain", {"url": "https://a.invalid"})
     source = await bench.ready("wiki", A)
     other = await bench.ready("other", A, on=True)
     short = bench.rebuilt(operator_timeout_seconds=1)
     monkeypatch.setattr(console_reads, "directory_timeout_seconds", 1.5)
+    monkeypatch.setattr(console_reads, "locked_timeout_seconds", 0.1)
     blocked = BlockedListing(monkeypatch)
     try:
-        assert (await short.post(plain, "enable"))["source"]["state"] == "on"
         path = f"/{source['id']}/enable"
-        response = await short.send("POST", path, stated(source))
-        assert response.json()["error"]["code"] == "not_ready"
+        for shown, code in ((source, "changed"), (await short.detail(source), "not_ready")):
+            response = await short.send("POST", path, stated(shown))
+            assert response.json()["error"]["code"] == code
+        plain = await short.detail(plain)
+        assert (await short.post(plain, "enable"))["source"]["state"] == "on"
         assert (await short.post(other, "disable"))["source"]["state"] == "draft"
     finally:
         blocked.release()
