@@ -206,6 +206,14 @@ Whoever brings h11 into a process brings its two replaced patterns too (`docs/wo
 
 The rule reads the text of the code: it catches mistakes, not a hostile author, and does not see a library that brings h11 in without being named in it. `tests/core/test_h11_patterns.py` imports every command of the platform by itself for that.
 
+### 2026-12-26 (M12-98)
+
+No listener of the platform reads a request without the bounds of `brain.core.http_reads` (`docs/work/M12-98.md` decision 4). One without them works as well, so nobody would notice.
+
+`listeners`: each use of `uvicorn.run` and `uvicorn.Config` is a call that takes its options from `server_options` of `brain.api.__main__` or of `brain.operations.__main__`, or names the class `ReadsOnDemand` itself; what the two functions return has the class; and uvicorn's own command and its workers are not imported. With the class named, uvicorn chooses no other parser (`httptools`, for example) when a dependency brings one; the two patterns of `h11-patterns` would do nothing for that one.
+
+The rule reads the text of the code: it catches mistakes, not a hostile author, and does not see an option that is changed in a dictionary later. `tests/worker/test_listeners.py` looks at the running processes for that.
+
 ### 2026-12-26 (M13-38)
 
 What ends the requests that would undo a switching off (`docs/work/M13-38.md` decisions 1 and 8).

@@ -27,7 +27,7 @@ def main() -> None:
     settings = Settings()
     configure(settings)
     app = create_mcp_app(settings)
-    uvicorn.run(app, **server_options(settings), ws="none", backlog=BACKLOG)
+    uvicorn.run(app, **server_options(settings), backlog=BACKLOG)
 
 
 if __name__ == "__main__":

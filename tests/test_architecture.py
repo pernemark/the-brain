@@ -771,7 +771,8 @@ def check_h11_patterns(root: Path) -> list[Violation]:
     module that imports one of :data:`H11_BRINGERS` anywhere imports ``brain.core.h11_patterns`` as
     a statement of its own top level, not inside a function, a condition or a ``try``. A library
     that brings h11 in without being named here is out of its reach
-    (``tests/core/test_h11_patterns.py`` imports every command for that)."""
+    (``tests/core/test_h11_patterns.py`` imports every command for that). That uvicorn takes h11 and
+    no other parser that is installed is for the rule ``listeners``: its class is named."""
     found: list[Violation] = []
     for path, shown, tree, ref in h11_bringers(root):
         plain = [node for node in tree.body if isinstance(node, ast.Import | ast.ImportFrom)]
@@ -779,6 +780,105 @@ def check_h11_patterns(root: Path) -> list[Violation]:
         if not any(each.name == H11_PATTERNS_MODULE for each in own):
             detail = f"imports {ref.name} without {H11_PATTERNS_MODULE} at its top level"
             found.append(Violation(shown, ref.line, "h11-patterns", detail))
+    return found
+
+
+# M12-98 decision 4: a listener takes uvicorn's options from one of these, which have the class of
+# `brain.core.http_reads`, or names that class itself.
+LISTENER_MODULES = ("brain.api.__main__", "brain.operations.__main__")
+LISTENER_FUNCTION = "server_options"
+LISTENER_CLASS = "brain.core.http_reads.ReadsOnDemand"
+LISTENER_OPTIONS = "brain.core.http_reads.LISTENER"
+UVICORN_STARTS = ("uvicorn.run", "uvicorn.Config", "uvicorn.main.run", "uvicorn.config.Config")
+UVICORN_COMMANDS = ("uvicorn.main", "uvicorn.main.main", "uvicorn.__main__", "uvicorn.workers")
+"""What starts a listener with options of its own: nothing of the platform needs it."""
+
+
+def annotation_nodes(tree: ast.AST) -> set[int]:
+    """The ids of the nodes inside annotations, where a name is a type and nothing is called."""
+    found: set[int] = set()
+    for node in ast.walk(tree):
+        for field in ("annotation", "returns"):
+            inner = getattr(node, field, None)
+            if isinstance(inner, ast.expr):
+                found.update(id(each) for each in ast.walk(inner))
+    return found
+
+
+def gives_the_class(node: ast.expr, values: Values, bound: dict[str, str]) -> bool:
+    """Whether the options ``node`` have the class of ``http_reads``, and nothing after it another
+    one: what is spread behind it can bring one, so it has to have the class too."""
+    if isinstance(node, ast.Call):
+        name = bound_dotted(node.func, bound)
+        return name in {f"{module}.{LISTENER_FUNCTION}" for module in LISTENER_MODULES}
+    if bound_dotted(node, bound) == LISTENER_OPTIONS:
+        return True
+    if isinstance(node, ast.Name):
+        given = [each for each in values.get(node.id, []) if each is not node]
+        rest = {name: found for name, found in values.items() if name != node.id}
+        return bool(given) and all(gives_the_class(each, rest, bound) for each in given)
+    if not isinstance(node, ast.Dict):
+        return False
+    gives = False
+    for key, value in zip(node.keys, node.values, strict=True):
+        if key is None:
+            gives = gives_the_class(value, values, bound)
+        elif isinstance(key, ast.Constant) and key.value == "http":
+            gives = bound_dotted(value, bound) == LISTENER_CLASS
+    return gives
+
+
+def check_listeners(root: Path) -> list[Violation]:
+    """No listener without the bounds of ``brain.core.http_reads`` (M12-98 decision 4): each use of
+    ``uvicorn.run`` and ``uvicorn.Config`` is a call that takes its options from one of the two
+    ``server_options`` or names the class itself, and what the two return has the class. With the
+    class named uvicorn chooses no other parser when a dependency brings one (``httptools``, for
+    example), which the patterns of :func:`check_h11_patterns` would not cover. An option that is
+    changed later, in a dictionary, is out of its reach: ``tests/worker/test_listeners.py`` looks
+    at the running processes."""
+    found: list[Violation] = []
+
+    def add(node: ast.expr | ast.stmt, detail: str) -> None:
+        found.append(Violation(shown, node.lineno, "listeners", detail))
+
+    for path, shown, tree in modules(root):
+        own = module_name(root, path)
+        bound = name_bindings(tree, package_of(root, path))
+        if own in LISTENER_MODULES:
+            bound[LISTENER_FUNCTION] = f"{own}.{LISTENER_FUNCTION}"
+        types = annotation_nodes(tree)
+        good: set[int] = set()
+        for call, values in calls_with_values(tree):
+            if bound_dotted(call.func, bound) not in UVICORN_STARTS:
+                continue
+            good.add(id(call.func))
+            named = [each.value for each in call.keywords if each.arg == "http"]
+            spread = [each.value for each in call.keywords if each.arg is None]
+            if named:
+                gives = all(bound_dotted(each, bound) == LISTENER_CLASS for each in named)
+            else:
+                gives = any(gives_the_class(each, values, bound) for each in spread)
+            if not gives:
+                add(call, "a listener without the class of brain.core.http_reads")
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Name | ast.Attribute) or id(node) in good | types:
+                continue
+            name = bound_dotted(node, bound)
+            if name in UVICORN_STARTS:
+                add(node, f"{name} is handed on, and not called here")
+        for ref in imports_of(tree, package_of(root, path)):
+            if ref.name in UVICORN_COMMANDS or (ref.name or "").startswith("uvicorn.workers."):
+                found.append(Violation(shown, ref.line, "listeners", f"imports {ref.name}"))
+        if own in LISTENER_MODULES:
+            for node in tree.body:
+                if not isinstance(node, ast.FunctionDef) or node.name != LISTENER_FUNCTION:
+                    continue
+                values = assigned_values(ast.walk(node))
+                for each in ast.walk(node):
+                    if isinstance(each, ast.Return) and not (
+                        each.value is not None and gives_the_class(each.value, values, bound)
+                    ):
+                        add(each, "options without the class of brain.core.http_reads")
     return found
 
 
@@ -3539,6 +3639,7 @@ RULES: dict[str, Callable[[Path], list[Violation]]] = {
     "s3-client": check_s3_client,
     "network": check_network,
     "h11-patterns": check_h11_patterns,
+    "listeners": check_listeners,
     "git": check_git_process,
     "mirror-construct": check_mirror_construct,
     "known-construct": check_known_construct,
@@ -4125,6 +4226,7 @@ def test_every_rule_can_fail(tmp_path: Path) -> None:
         {
             "connectors/github/c.py": "from brain.core import db\n",
             "core/c.py": "import brain.api\n",
+            "operations/lt.py": "import uvicorn\nuvicorn.run(None)\n",
             "permissions/p.py": "import brain.search\n",
             "search/s.py": "x = 'permission_evidence'\n",
             "core/z_policy.py": "import os\n",
@@ -4846,6 +4948,95 @@ def test_network_rule_lets_the_patterns_have_the_readers(tmp_path: Path, source:
 def test_network_rule_gives_the_patterns_nothing_else(tmp_path: Path, source: str) -> None:
     root = build_tree(tmp_path, {"core/h11_patterns.py": source})
     assert len(check_network(root)) == 1
+
+
+# --- M12-98 decision 4: no listener without the bounds of brain.core.http_reads -----------------
+
+READS_LINE = "from brain.core.http_reads import LISTENER, ReadsOnDemand\n"
+OPTIONS_LINE = "from brain.api.__main__ import server_options\n"
+LISTENERS_GOOD = {
+    "the options in place": f"{OPTIONS_LINE}uvicorn.run(app, **server_options(s), backlog=1)\n",
+    "by a name": f"{OPTIONS_LINE}def f(s):\n    o = server_options(s)\n"
+    "    uvicorn.Config(a, **o)\n",
+    "of the operations": "from brain.operations import __main__ as entry\n"
+    "uvicorn.run(app, **entry.server_options(s))\n",
+    "the constant": f"{READS_LINE}uvicorn.run(app, **LISTENER)\n",
+    "the class": f"{READS_LINE}uvicorn.Config(app, http=ReadsOnDemand, **o)\n",
+    "the class in a dictionary": READS_LINE + "uvicorn.Config(a, **{**o, 'http': ReadsOnDemand})\n",
+    "a type": "def f(c: uvicorn.Config, d: list[uvicorn.Config] | None) -> uvicorn.Config: ...\n",
+    "another part of uvicorn": "class S(uvicorn.Server): ...\n",
+}
+LISTENERS_BAD = {
+    "no options": "uvicorn.run(app)\n",
+    "others": "uvicorn.Config(app, **o)\n",
+    "uvicorn's choice": "uvicorn.run(app, http='auto')\n",
+    "a word for the class": f"{READS_LINE}uvicorn.run(app, http='ReadsOnDemand')\n",
+    "another class": "from x import P\nuvicorn.run(app, http=P)\n",
+    "other options of that name": "def server_options(s): ...\n"
+    "uvicorn.run(a, **server_options(s))\n",
+    "a name that is given others too": f"{OPTIONS_LINE}def f(s):\n    o = server_options(s)\n"
+    "    o = {}\n    uvicorn.run(a, **o)\n",
+    "taken away again": OPTIONS_LINE + "uvicorn.run(a, **{**server_options(s), 'http': 'auto'})\n",
+    "others behind the class": READS_LINE + "uvicorn.run(a, **{'http': ReadsOnDemand, **o})\n",
+    "others behind the options": f"{READS_LINE}uvicorn.run(a, **{{**LISTENER, **o}})\n",
+    "handed on": "import functools\nfunctools.partial(uvicorn.run, app)\n",
+    "under another name": "start = uvicorn.run\nstart(app)\n",
+    "from": "from uvicorn import run\nrun(app)\n",
+    "from the module below": "from uvicorn.config import Config as C\nC(app)\n",
+    "an alias": "import uvicorn as web\nweb.run(app)\n",
+    "the command": "from uvicorn.main import main\nmain(['x:app'])\n",
+}
+
+
+@pytest.mark.parametrize("source", LISTENERS_GOOD.values(), ids=LISTENERS_GOOD.keys())
+def test_listeners_rule_allows(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"worker/console.py": f"import uvicorn\n{source}"})
+    assert check_listeners(root) == []
+
+
+@pytest.mark.parametrize("source", LISTENERS_BAD.values(), ids=LISTENERS_BAD.keys())
+def test_listeners_rule_fails(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"worker/console.py": f"import uvicorn\n{source}"})
+    assert {(v.path, v.rule) for v in check_listeners(root)} == {
+        ("brain/worker/console.py", "listeners")
+    }
+
+
+@pytest.mark.parametrize("package", ["api", "operations"])
+@pytest.mark.parametrize(
+    ("returned", "good"),
+    [
+        ("{'port': 1, **LISTENER}", True),
+        ("{'http': ReadsOnDemand}", True),
+        ("{'port': 1}", False),
+        ("{**LISTENER, 'http': 'auto'}", False),
+        ("{**LISTENER, **s.more}", False),
+    ],
+)
+def test_listeners_rule_looks_at_the_options(
+    tmp_path: Path, package: str, returned: str, good: bool
+) -> None:
+    source = f"{READS_LINE}def server_options(s):\n    return {returned}\n"
+    root = build_tree(tmp_path, {f"{package}/__main__.py": source})
+    assert (check_listeners(root) == []) is good
+
+
+def test_the_real_listeners_are_seen() -> None:
+    """The control: the rule finds each place that starts one."""
+    starts = {
+        shown
+        for path, shown, tree in modules(SRC_ROOT)
+        for call, _ in calls_with_values(tree)
+        if bound_dotted(call.func, name_bindings(tree, package_of(SRC_ROOT, path)))
+        in UVICORN_STARTS
+    }
+    assert starts == {
+        "brain/api/__main__.py",
+        "brain/mcp/__main__.py",
+        "brain/operations/__main__.py",
+        "brain/worker/console.py",
+        "brain/worker/console_listeners.py",
+    }
 
 
 # --- M05-7 decision 1: one core module starts processes ---------------------------------------

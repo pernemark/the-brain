@@ -10,6 +10,7 @@ import uvicorn
 from fastapi.routing import APIRoute
 
 from brain.api.app import create_app
+from brain.core.http_reads import ReadsOnDemand
 from brain.operations import __main__ as entry
 from brain.operations.app import create_operator_app
 from tests.operations.support import fetch, settings
@@ -88,4 +89,7 @@ def test_main_serves_the_operator_host_and_port(monkeypatch: pytest.MonkeyPatch)
     assert captured["log_config"] is None
     assert captured["access_log"] is False
     assert captured["proxy_headers"] is False
+    assert captured["http"] is ReadsOnDemand  # what a connection costs before the token (M12-98)
+    assert captured["ws"] == "none"
+    assert captured["h11_max_incomplete_event_size"] == 32 * 1024
     assert paths(captured["app"]) == {"/metrics", "/healthz"}
