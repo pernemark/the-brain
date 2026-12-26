@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import signal
 import socket
 import time
 from pathlib import Path
@@ -58,6 +59,7 @@ def test_the_bound_closes_the_next_one_and_leaves_the_page_alone(site: Site) -> 
             assert process.send("GET", "/healthz").status_code == 200
             assert process.source("POST", f"/{source['id']}/disable", {})["state"] == "draft"
             assert site.sql("SELECT enabled FROM sources") == [(False,)]
+            until(lambda: FULL in process.messages())
             assert [each["connections"] for each in process.records() if each["msg"] == FULL] == [
                 CONNECTIONS
             ]
@@ -192,6 +194,8 @@ def test_a_connection_serves_one_request(site: Site) -> None:
                 with contextlib.suppress(ConnectionError):
                     client.sendall(head + body)
                 assert everything(client) == b""
+        process.stop(signal.SIGTERM)
+        assert process.ended()[0] == 0  # and all of its records are read
         assert process.messages().count("tool call") == 2
 
 
