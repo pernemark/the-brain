@@ -195,3 +195,16 @@ Who reaches the requests over MCP, and who acts without a token (`docs/work/M13-
 What neither can see: `app.py` builds the server and the requests' parts side by side, and could hand a function of the one to the other. That is for whoever reviews a change of it.
 
 Both rules read the text of the code: they catch mistakes, not a hostile author.
+
+### 2026-12-26 (M13-38)
+
+What ends the requests that would undo a switching off (`docs/work/M13-38.md` decisions 1 and 8).
+
+`operator-requests` and `mcp-requests`: `brain.core.operator_request_stop` is one more of `OPERATOR_REQUESTS_MODULES`. The routes and the commands that switch off call it; a tool of the operator MCP server reaches it through the routes only.
+
+`stored-operator` also refuses, outside `operator_read`:
+
+- `Operator` that another module gives on (a re-export), imported or as its attribute;
+- in a module that imports from `operator_read`: a second name for the class; the class as an argument, for example of `partial` and `map`; `type(...)(...)` and `.__class__(...)`; and `replace` of `dataclasses` or `copy` with `name`, `door` or `**`. `console_write_routes.py` replaces `stops` alone: that makes nobody another operator, and stays allowed.
+
+What a rule over the text cannot see: `object.__setattr__`; `Operator.__new__`; a copy whose `__dict__` is written; `getattr` with a name that is put together; and a module that is given an operator and does not import from `operator_read`. That is for whoever reviews a change.
