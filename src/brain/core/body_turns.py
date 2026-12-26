@@ -83,8 +83,8 @@ async def still_there(receive: Receive) -> AsyncIterator[Receive]:
     the client: the look takes :data:`LOOK_ROUNDS` rounds of the event loop at most.
 
     The question of the look is not taken back, since its answer can be on its way through a
-    middleware: whoever asks first gets it, an error too, and only then the given one is asked
-    again."""
+    middleware: whoever asks first gets it, and only then the given one is asked again. When it was
+    an error, the given one is never asked again: every later question gets that same error."""
     asked = asyncio.ensure_future(receive())
     try:
         for _ in range(LOOK_ROUNDS):

@@ -244,6 +244,11 @@ that a person has confirmed, whatever the CronJob's state. The hold is in force 
 `SELECT name FROM sources WHERE unconfirmed AND removed_at IS NULL;`), and confirm or remove each: an older version does not know the mark
 and switches them on without a word.
 
+**From a version from before M13-36** the operator MCP server gets a new address: port 8082 of the Service `console`, no longer 8081, where
+`/mcp` is `404` now. Change your proxy ("A proxy in front of the console and the operator MCP server") and a NetworkPolicy of your own, and give
+each client the new address. An overlay that sets all of `brain-console` itself needs `BRAIN_OPERATOR_MCP_HTTP_PORT: "8082"` there: without it
+there is no operator MCP server, and the console's log says so once at the start.
+
 ## After a restore of the database
 
 It has more steps than an upgrade, because what people have decided since the backup is lost with it. They are in
@@ -381,7 +386,8 @@ Every entry point of the image:
 ## The operator MCP server
 
 The console's process serves a second MCP server at `/mcp`, for a client that helps an operator
-(`docs/developer-commands.md`, "Operator MCP server": its tools, its refusals and its errors). **It is off after an installation and after
+(`docs/developer-commands.md`, "Operator MCP server": its tools, its refusals and its errors). It has a port of its own, 8082
+(`BRAIN_OPERATOR_MCP_HTTP_PORT` in the ConfigMap `brain-console`), with nothing else on it. **It is off after an installation and after
 an upgrade,** until a person does two things: makes the Secret `brain-operator-mcp-token`, and makes the identity `operator-mcp`. No job
 and no manifest does either. The commands of the identity run in the operator pod ("Commands a person runs").
 
@@ -404,14 +410,19 @@ and no manifest does either. The commands of the identity run in the operator po
    ```
 
    This ends the page's connections and every call under way, a connection test included.
-2. **The client.** Its address is that of the console with `/mcp`, over TLS through your proxy (below), and its one header
+2. **The client.** Its address is `/mcp` at port 8082 of the Service `console`, over TLS through your proxy (below), and its one header
    `Authorization: Bearer <the content of the file>`. Keep the token in a file that only the client's user can read, or in the client's own
    store for secrets, not on a command line and not in a file that is shared or committed; then delete the file that you made here. The first
-   call is `list_sources`. A client on somebody else's servers cannot reach it, and it is not for the internet.
+   call is `list_sources`. A client on somebody else's servers cannot reach it, and it is not for the internet. **It needs no way to
+   the console's port, 8081:** give it none, in the proxy and in your NetworkPolicy.
 3. **When it is refused.** `401`: the token. There is no Secret, its value is empty or shorter than 32 characters, the volume is not renewed
    yet, or it is the console's token; under a flood of requests also the right one, when the file cannot be read within 4 seconds. `403`: the
-   identity (`show` above), or the client sends an `Origin` header. `404`: a proxy that does not pass `/mcp` on, or another process. `503`: too
-   many requests at once (below), or a body that did not come in time.
+   identity (`show` above), or the client sends an `Origin` header. `404`: the console's port, 8081, which was
+   the address before M13-36; a proxy that does not pass `/mcp` on; or another process. **No connection at all:**
+   `BRAIN_OPERATOR_MCP_HTTP_PORT` is not set, and the console's log has a warning that names it. `503`: too
+   many requests at once (below), or a body that did not come in time. **The connection ends without an answer:** the call was too large, or
+   refused before all of it was read (a wrong token among others), or the port had no place left (below). Try with a small call such as
+   `list_sources`, which gets its answer. **For a call that changes something look at the source before you call again.**
 4. **A new token.** The one before it works until the kubelet has renewed the volume; the restart above ends that at once:
 
    ```bash
@@ -467,6 +478,12 @@ frees no place that is held; the restart above does. Of the 16 at most four are 
 such answers that nobody reads keep out every large call of the others. A proxy in front
 bounds it ("A proxy in front of the console and the operator MCP server").
 
+**So can whoever reaches its port, without a token.** At most 64 connections are open there, and one more is closed at once, without an
+answer; the log says `operator mcp connections refused`, once a minute at most. Each connection serves one request, and one that has not sent the head of it within 10
+seconds is closed. So the 16 places need a good token, and the 64 need none: one silent connection every 0.16 seconds is enough to keep them
+all, and no client gets through. The console does not notice, and a person can switch every source off meanwhile. A bound for each client in
+the proxy keeps such a one away.
+
 **It can slow the page down.** One call of a tool works at a time, with a pause after it, and `disable_source` is not among them, so the page
 goes on beside a client that calls in a loop. Large bodies take turns as well, before they are parsed, and a fifth at once is `503`. A client that
 sends without a pause on many connections still takes some of the page's time: in the measurements a person's switching off took under a second
@@ -476,9 +493,10 @@ console. Taking the token away ("Off, at once" above: the Secret deleted and the
 looked at before a body is read. Disabling the identity refuses the client's calls, but its bodies are read and parsed all the same.
 `list_gaps` waits only for another `list_gaps`.
 
-**Whoever reaches the port can stop the page by opening connections without end,** without a token. A person's request can then wait for a
-minute and more and end with an error. The page comes back by itself within about half a minute once they stop. Until M13-36 only a
-bound on the connections in front of the port helps ("A proxy in front of the console and the operator MCP server").
+**Whoever reaches the console's own port, 8081, can stop the page by opening connections without end,** without a token. There the server
+cannot tell a person from anybody else, so it has no bound. A person's request can then wait for a minute and more and end with an error; the
+page comes back by itself within about half a minute once they stop. So let only people's browsers reach that port, through a proxy that
+bounds the connections of each ("A proxy in front of the console and the operator MCP server").
 
 **A command switches a source off without the console:** `python -m brain.worker.onboard disable NAME`, in the operator pod ("Commands a
 person runs"). It needs the database alone and asks nothing back, so take it when the page does not answer. **The source is off when the
@@ -602,7 +620,8 @@ connections"): do not publish it.
 ## A proxy in front of the console and the operator MCP server
 
 The base publishes neither. Who reaches them is your decision (ADR 0004): **an internal network only, never the internet.** Both are on the
-Service `console`, port 8081, which only the namespace of the ingress reaches. A proxy in front of them must:
+Service `console`, the page at port 8081 and the operator MCP server at port 8082, which only the namespace of the ingress reaches. A proxy in
+front of them must:
 
 - **never log, trace or store** any of these, also not in an error log, a tracing agent, a web filter or a temporary file:
   - a body of a request or an answer under `/mcp` or `/api`. It holds settings, names and reasons, and under `/api/.../credentials` a password;
@@ -616,11 +635,22 @@ Service `console`, port 8081, which only the namespace of the ingress reaches. A
   ("The operator MCP server"). A time limit for sending does less: it counts between two writes, so a client that reads very slowly passes it.
   Such a limit counts before the token is checked: whoever reaches the proxy can take all of these places with slow requests, without a
   token and from a few addresses, and so block `/mcp`, not the page;
+- lead a client of `/mcp` to port 8082 alone. What reaches port 8081 can stop the page ("The operator MCP server");
 - add no `Origin` header and answer no preflight request (`OPTIONS`) of a browser itself. No page of another address is a client.
 
-**Who does not want the operator MCP server leaves `/mcp` out of the proxy.** A proxy that passes on everything to publish the page publishes
-`/mcp` with it: refused there as long as it is off, and reachable. Give it a name of its own, as below. Then its rules and its limits are not
-those of the page, and the page's name does not lead to it.
+**Who does not want the operator MCP server leaves `BRAIN_OPERATOR_MCP_HTTP_PORT` out.** The base sets it, so your overlay takes it out of
+the ConfigMap; then restart the console. Nobody listens at port 8082 any more: that port of the Service and of the NetworkPolicy leads nowhere, and may stay. The
+console's log has a warning at each start, since `operator-mcp` is still listed.
+
+```yaml
+# in your overlay, under patches: no operator MCP server
+  - target: {kind: ConfigMap, name: brain-console}
+    patch: |-
+      - {op: remove, path: /data/BRAIN_OPERATOR_MCP_HTTP_PORT}
+```
+
+Who wants it gives it a name of its own, as below. Then its rules and its limits are not those of the page, and the page's name does not lead
+to it.
 
 An example for nginx, run inside the cluster, in the namespace that you labelled for the ingress. The figures and the outer names are
 examples. **It was run with nginx 1.28.3 against the console of the Compose stack,** with a certificate of its own,
@@ -635,7 +665,8 @@ http {
     access_log /var/log/nginx/console.log quiet;
     limit_conn_zone "$server_name $binary_remote_addr" zone=one_client:10m;
     limit_conn_zone $server_name                       zone=all_clients:1m;
-    upstream brain_console { server console.brain.svc:8081; }    # the Service `console` in your namespace, here `brain`
+    upstream brain_console      { server console.brain.svc:8081; }    # the Service `console` in your namespace, here `brain`
+    upstream brain_operator_mcp { server console.brain.svc:8082; }    # the same Service: a port of its own
 
     ssl_certificate     /etc/nginx/tls/fullchain.pem;    # yours, for both names
     ssl_certificate_key /etc/nginx/tls/key.pem;
@@ -665,7 +696,7 @@ http {
         location = /       { proxy_pass http://brain_console; }
         location /static/  { proxy_pass http://brain_console; }
         location /api/     { proxy_pass http://brain_console; }
-        location /         { return 404; }    # /mcp, /metrics and /healthz among them
+        location /         { return 404; }    # /metrics and /healthz among them
     }
 
     server {                           # the operator MCP server: leave this one out if you do not want it
@@ -673,7 +704,7 @@ http {
         server_name brain-operator-mcp.example.org;
         limit_conn one_client 5;
         limit_conn all_clients 12;     # fewer than the server's 16
-        location = /mcp { proxy_pass http://brain_console/mcp; }    # this path, not the client's spelling of it
+        location = /mcp { proxy_pass http://brain_operator_mcp/mcp; }    # this path, not the client's spelling of it
         location /      { return 404; }
     }
 }

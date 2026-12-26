@@ -5,8 +5,8 @@ modes. Synthetic data only."""
 from __future__ import annotations
 
 import json
-import secrets
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -35,19 +35,15 @@ TOOLS = [
 
 @pytest.fixture
 def site(own_database_url: str, tmp_path: Path) -> Site:
-    """The console with both token files and both identities."""
+    """The console, with its identity."""
     found = Site(own_database_url, tmp_path)
-    found.fields["operator_identities"] = '["operator", "operator-mcp"]'
     found.identity()
-    found.identity("operator-mcp")
     return found
 
 
 @pytest.fixture
 def token(site: Site) -> str:
-    made = "canary-mcp-token-" + secrets.token_hex(24)
-    site.write_token(made, "operator_mcp_token")
-    return made
+    return site.serve_mcp()
 
 
 def ask(
@@ -55,7 +51,7 @@ def ask(
 ) -> httpx.Response:
     headers = dict(protocol_headers(method, (params or {}).get("name"), mode))
     headers["Authorization"] = f"Bearer {token}"
-    return process.send("POST", "/mcp", message(method, params, mode), headers=headers)
+    return process.mcp("POST", "/mcp", message(method, params, mode), headers=headers)
 
 
 # --- criterion 1: the SDK's own client ------------------------------------------------------------
@@ -73,7 +69,7 @@ async def test_the_sdks_client_operates(
             process.add({"note": "canary-note", "n": number}, name=f"canary-{number}")
         listed = process.send("GET", API).json()["sources"]
         headers = {"Authorization": f"Bearer {token}"}
-        url = f"http://127.0.0.1:{site.port}/mcp"
+        url = f"http://127.0.0.1:{site.mcp_port}/mcp"
         async with (
             httpx2.AsyncClient(headers=headers) as wire,
             Client(streamable_http_client(url, http_client=wire), mode=client_mode) as mcp,
@@ -180,18 +176,20 @@ def test_each_file_opens_its_own_door_and_the_same_token_opens_one(site: Site, t
 # --- criterion 5: off by default ------------------------------------------------------------------
 
 
-def test_the_console_without_the_token_file_is_as_before(site: Site) -> None:
+def test_the_console_without_the_token_file_is_as_before(site: Site, token: str) -> None:
+    (site.secrets / "operator_mcp_token").unlink()
     with started(site) as process:
         assert process.send("GET", "/").status_code == 200
         source = process.add({})
         assert [each["id"] for each in process.send("GET", API).json()["sources"]] == [source["id"]]
         assert ask(process, "x" * 40, "tools/list").status_code == 401
-        assert ask(process, site.token, "tools/list").status_code == 401
+        for shown in (token, site.token):
+            assert ask(process, shown, "tools/list").status_code == 401
 
 
-def imported(site: Site, module: str) -> set[str]:
-    """What the process of ``module`` has imported once it has answered ``POST /mcp``."""
-    expected = 404 if module == "brain.operations" else 401
+def imported(site: Site, module: str, port: int, expected: int) -> set[str]:
+    """What the process of ``module`` has imported once ``POST /mcp`` at ``port`` has got its
+    answer, of the status ``expected``."""
     child = subprocess.Popen(
         [sys.executable, "-X", "importtime", "-m", module],
         cwd=REPO,
@@ -209,7 +207,7 @@ def imported(site: Site, module: str) -> set[str]:
 
     def answered() -> list[int]:
         try:
-            url = f"http://127.0.0.1:{site.port}/mcp"
+            url = f"http://127.0.0.1:{port}/mcp"
             return [httpx.post(url, json={}, trust_env=False).status_code]
         except httpx.TransportError:
             return []
@@ -225,12 +223,20 @@ def imported(site: Site, module: str) -> set[str]:
     return {line.rpartition("|")[2].strip() for line in lines if line.startswith("import time:")}
 
 
-def test_the_operator_listener_without_a_console_has_no_endpoint_and_no_sdk(site: Site) -> None:
-    without = imported(site, "brain.operations")
-    assert "brain.operations.app" in without
-    assert not [name for name in without if name.split(".")[0] in ("mcp", "mcp_types")]
-    assert "brain.operations.mcp_server" not in without
-    assert "mcp.server.lowlevel" in imported(site, "brain.worker.console")
+def test_without_a_console_or_without_a_port_there_is_no_endpoint_and_no_sdk(site: Site) -> None:
+    """``docs/work/M13-36.md`` criterion 2 too: the token and the identity alone open nothing."""
+    site.serve_mcp()
+    del site.fields["operator_mcp_http_port"]
+    for module in ("brain.operations", "brain.worker.console"):
+        without = imported(site, module, site.port, 404)
+        assert "brain.operations.app" in without
+        assert not [name for name in without if name.split(".")[0] in ("mcp", "mcp_types")]
+        assert "brain.operations.mcp_server" not in without
+        with pytest.raises(ConnectionRefusedError):
+            socket.create_connection(("127.0.0.1", site.mcp_port), 5)
+    site.fields["operator_mcp_http_port"] = site.mcp_port
+    found = imported(site, "brain.worker.console", site.mcp_port, 401)
+    assert "mcp.server.lowlevel" in found
 
 
 # --- criterion 9: the end with a call under way ---------------------------------------------------

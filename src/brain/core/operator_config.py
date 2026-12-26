@@ -20,6 +20,8 @@ class OperatorFields(BaseModel):
 
     operator_http_host: str = Field(default="127.0.0.1", min_length=1)
     operator_http_port: Count = Field(default=8081, ge=1, le=65535)
+    # The operator MCP server's own port, on the same host (M13-36). Unset: there is none.
+    operator_mcp_http_port: Count | None = Field(default=None, ge=1, le=65535)
     operator_identities: list[str] = Field(default_factory=list, max_length=32)
     operator_timeout_seconds: Count = Field(default=10, ge=1, le=120)
     operator_run_window_seconds: Count = Field(default=86_400, ge=3_600, le=2_592_000)

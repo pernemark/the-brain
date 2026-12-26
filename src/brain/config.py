@@ -74,7 +74,8 @@ class Settings(
     """Non-secret service settings. Reads the environment only, never a ``.env`` file.
 
     Each ``*Fields`` class declares the settings of one part and says which: the fetch layer, the
-    embeddings service, ``BRAIN_LOCAL_ROOTS``, the search index, the Git mirrors, the operator app."""
+    embeddings service, ``BRAIN_LOCAL_ROOTS``, the search index, the Git mirrors and the operator
+    app."""
 
     # `hide_input_in_errors`: a rejected value (an endpoint with a password in it, say) is never
     # repeated in the validation error text.
@@ -211,6 +212,8 @@ class Settings(
             raise ValueError("database_pool_min must not exceed database_pool_max")
         if self.operator_http_port == self.http_port:
             raise ValueError("operator_http_port must differ from http_port")
+        if self.operator_mcp_http_port in (self.http_port, self.operator_http_port):
+            raise ValueError("operator_mcp_http_port must differ from the two other ports")
         if (self.api_searches_max or 1) > max(1, self.database_pool_max - 1):
             raise ValueError("api_searches_max must leave one pool connection free")
         return self
