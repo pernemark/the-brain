@@ -14,7 +14,8 @@ import pytest
 
 from brain.core import source_secrets
 from brain.operations import onboard_source
-from brain.operations.console_actions import Actions
+from brain.operations.console_actions import Actions, Ask
+from brain.operations.console_credentials import ConsoleCredentials
 from brain.operations.console_settings_policy import source_state
 from tests.core.operator_request_support import ENABLE, STORED
 from tests.operations.console_write_support import (
@@ -389,6 +390,28 @@ async def test_the_scene_commits_while_the_request_waits_for_the_row(
     assert held(bench) == files
     assert await bench.rows("SELECT 1 FROM source_secret_bindings") == []
     assert await bench.job_reads(source) is None
+
+
+async def test_the_scene_between_the_two_transactions_of_a_store(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A store takes an approval for other settings away first, and locks the row anew to write.
+    Mutation: the state compared in the first of the two alone."""
+    two = {**A, "other_ref": "console:other"}
+    source = await bench.add("wiki", two)
+    for field in ("token", "other"):
+        source = await bench.store(source, field=field)
+    real = ConsoleCredentials._drop_other_approval
+
+    async def and_the_scene(self: ConsoleCredentials, ask: Ask) -> None:
+        monkeypatch.setattr(ConsoleCredentials, "_drop_other_approval", real)
+        await real(self, ask)
+        await away_and_back(bench, source)
+
+    monkeypatch.setattr(ConsoleCredentials, "_drop_other_approval", and_the_scene)
+    response = await bench.send(*storing(source))
+    assert (response.status_code, response.json()["error"]["code"]) == (409, "changed")
+    assert set(held(bench).values()) == {FOR_B}
 
 
 async def test_a_change_after_the_approval_voids_it(
