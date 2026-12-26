@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import hashlib
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
@@ -130,6 +131,13 @@ class Running:
         backend.add("a", "a.md", f"# One\n\n[b]({base}/b)\n".encode(), principals=[reader])
         backend.add("b", "b.md", b"# Two\n\ntext\n", principals=[reader], collection="A")
         backend.add("c", "c.md", b"# Three\n\ntext\n", principals=[reader])
+        # A row with a wrong size, as the bucket check leaves it for a cut object: the ``put`` of
+        # ``c`` corrects it (M12-94).
+        await self.rows(
+            "INSERT INTO content_objects (content_hash, size, media_type) VALUES (%s, 1, 'x/y') "
+            "ON CONFLICT (content_hash) DO UPDATE SET size = 1 RETURNING 1",
+            hashlib.sha256(b"# Three\n\ntext\n").hexdigest(),
+        )
         backend.add("big", "big.md", b"# Big\n\ntext\n", principals=[reader])
         shared = f"[one]({base}/c) and [two]({base}/a)\n".encode()
         for name in ("d", "e"):  # each is a candidate of the other, with a score
