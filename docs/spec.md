@@ -195,3 +195,27 @@ D4 has results cited by revision, and D5 decides who may see an item. Neither sa
 - The current revision is decided as before. A right that was withdrawn opens nothing, neither the item nor an older revision (D13).
 
 No component, external service, dependency or setting is added. The design is in `docs/work/M10-17.md`.
+
+### 2026-12-26: evidence counts for the content it was read with
+
+Taken by the Architect. The sections above stand; this amendment adds to them.
+
+An item's content and its permissions come from different requests, so there is a moment between them. D5 says what unknown or old evidence means, and D13 what an observed deletion or withdrawal means. Neither says for which content evidence counts when the item changed in that moment.
+
+- **D5, added: a permission read counts for the content that an item has now only if the source gave that content before the read and still after it.** Where the content and its permissions come from one and the same answer of the source, that answer is enough. Somebody whom a read names that was not confirmed this way is not known to have had access to the content that is held, so the read does not make it visible to them.
+- **Those whom both name,** such a read and the evidence that the held content had before, keep it (`public` names everybody, so with it on one side they are those of the other): they had access to it and still have access to the item. Everybody else loses it at once, as with every withdrawal (D13).
+- **New content that was not confirmed** is not shown. It may be read once more, and counts by the same rule. Until it is confirmed the item keeps the content it had, for those whom both name and marked `stale`. An item that had none is not there yet.
+- **A deletion or a denial** that a source states in any of these answers takes effect at once, as D13 has it.
+- **What the source gives** is meant as the source means it: where the readers of a repository may read its history, an older text that is part of the history still counts as given when the content is confirmed.
+
+**Section 5, the connector interface, one more optional call:**
+
+- `still_gives(source, item_refs)`: which of several items the source, asked now, still gives in the named revision to whoever may read the item, or gave in one answer with its permissions.
+
+What follows from it, and what stays:
+
+- **D2.** The four calls stay the interface that every source implements. A connector without this call is asked with `fetch`, which must then answer from the source and not from a copy.
+- **Who sees what** is still decided from the evidence alone. The call grants nothing: without an answer less is recorded, never more.
+- The contract test kit holds both ways. No component, external service, dependency or setting is added.
+
+The reason: an item that is cleaned of something confidential and then opened to more people could be shown to them here as it was before. The design is in `docs/work/M12-99.md` and `docs/work/M12-100.md`. Older revisions that are read by name have the amendment before this one.
