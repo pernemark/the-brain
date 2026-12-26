@@ -2136,9 +2136,14 @@ The console process ("Operator console", above) serves these routes: `create_ope
   the same, and `references` says in `stored_at` since when each is stored. So a value that somebody else has entered since you looked is
   neither approved nor sent to an address that you typed: 409 `changed`. The directory is listed for this while the source is locked, for at
   most a second; when it cannot be read then, approving a credential that was entered in the console is 409 `credential_entry_off`, and
-  other requests are `changed` once, until the source is read again. Switching off and removing look at no directory. An answer whose state is not the last one
+  other requests are `changed` once, until the source is read again. Switching off and removing are committed without a look. An answer whose state is not the last one
   that you got means that somebody else was there: read the source again before you go on.
-- **"Switch off" was answered with 503 while a secrets volume hangs.** The second is for one request; requests for one source wait for
+- **`changed` each time, also after you read the source again,** with nobody else at work: the secrets volume needs more than a second to
+  list the directory, and less than the five that reading a source has. Each edit, store and switch-on is refused then, for a source without a
+  credential too. The log of the console says `credential directory not readable` with `TimeoutError` for each. Reading it again does not
+  help; make the volume faster (its server, the network, a full disk), then send the request again. Switching off goes through meanwhile.
+- **"Switch off" while a secrets volume hangs.** The switch itself waits for no volume. The answer reads the directory after it is
+  committed, so it can take up to five seconds more. It can also be 503: the second is for one request; requests for one source wait for
   each other, so many at once can take the time that a request has (`BRAIN_OPERATOR_TIMEOUT_SECONDS`, 10). The source may be off all
   the same. Look at it again, and switch it off once more: that does no harm, and it also ends the requests that would switch it on.
 - **Settings that no person has confirmed** (`unconfirmed`, M13-28) are those that a client wrote over MCP. The answers for one source have
