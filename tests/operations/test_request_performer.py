@@ -13,6 +13,7 @@ from uuid import UUID
 import pytest
 
 from brain.core import secret_ahead
+from brain.core.connector_api import ConnectorError
 from brain.operations import dry_run as dry_run_module
 from brain.operations import request_steps
 from brain.operations.operator_access import MCP_NAME
@@ -360,6 +361,42 @@ async def test_a_test_gives_way_to_a_person(bench: Bench) -> None:
     assert second.cancelled == 0
     assert max(at_work) == 1
     assert at_work[-1] == 0
+
+
+async def _raises_its_own() -> None:
+    raise ConnectorError("canary")
+
+
+async def _breaks() -> None:
+    raise RuntimeError("canary")
+
+
+async def _goes_on() -> None:
+    """The connector takes no notice, so its report passes."""
+
+
+@pytest.mark.parametrize("makes", [_raises_its_own, _breaks, _goes_on])
+async def test_a_test_that_gave_way_says_so_whatever_its_connector_makes_of_it(
+    bench: Bench, makes: Callable[[], Awaitable[None]]
+) -> None:
+    source, gate = await bench.add("wiki", {}), Gate()
+    bench.backend.add("item", "docs/item.txt", b"text", principals=[f"{bench.type}:group/g"])
+
+    async def hook(used: Any) -> None:
+        try:
+            await gate(used)
+        except asyncio.CancelledError:
+            await makes()
+
+    bench.connector.hook = hook
+    async with requests(bench) as rig:
+        number = await rig.ask(source)
+        await gate.reached()
+        page = asyncio.create_task(rig.bench.post(await rig.bench.detail(source), "test"))
+        await until(lambda: gate.cancelled == 1)
+        gate.go.set()
+        assert (await page)["report"]["passed"] is True
+        assert await rig.outcome(number) == ("failed", "gave_way", [("failed", "gave_way")])
 
 
 async def test_a_request_does_not_wait_for_ever(bench: Bench) -> None:

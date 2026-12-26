@@ -40,8 +40,8 @@ class Busy(Exception):
 
 
 class GaveWay(Exception):
-    """A person wanted the place: the work of the request was cancelled and has ended. Fixed
-    text."""
+    """A person wanted the place: the work of the request was cancelled and has ended,
+    whatever it gives. Fixed text."""
 
 
 class Place:
@@ -122,8 +122,9 @@ class Place:
         if not task.done():
             if await self._over(task):
                 raise asyncio.CancelledError
-            if task.cancelled() or task.exception() is not None:  # whatever it made of that
-                raise GaveWay("a person tests a connection")
+            # Whatever it made of that, a report too: nobody can tell a true one from what a
+            # connector says when it is cancelled.
+            raise GaveWay("a person tests a connection")
         return task.result()
 
     async def _free(self) -> None:

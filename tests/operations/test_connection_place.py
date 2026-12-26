@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from brain.core.connector_api import ConnectorError
 from brain.operations.test_place import (
     AGAIN_SECONDS,
     WAIT_SECONDS,
@@ -145,17 +146,28 @@ async def test_a_request_gives_way_and_is_over_before_the_person_begins(case: Ca
     assert wanted.cancelled == 0
 
 
-async def test_work_that_was_done_before_it_gave_way_is_done(case: Case) -> None:
-    asked = case.work("request", stubborn=1, gives="report")
+PASSED, FAILED_REPORT = {"passed": True}, {"passed": False}
+
+
+@pytest.mark.parametrize(
+    "gives",
+    [PASSED, FAILED_REPORT, ConnectorError("canary"), RuntimeError("canary")],
+    ids=["a report that passed", "one that did not", "a connector's error", "another error"],
+)
+async def test_what_cancelled_work_makes_of_that_does_not_count(case: Case, gives: Any) -> None:
+    """The place cannot tell a true report from what a connector says when it is cancelled
+    (M13-38 decision 8). Mutation: what the work gives, taken as the result."""
+    asked = case.work("request", stubborn=1, gives=gives)
     request = case.request(asked)
     await case.logged("request begins")
-    wanted = case.work("person")
+    wanted = case.work("person", gives="report")
     person = case.person(wanted)
     await until(lambda: asked.cancelled == 1)
     asked.go.set()
-    assert await request == "report"
+    with pytest.raises(GaveWay):
+        await request
     wanted.go.set()
-    await person
+    assert await person == "report"
 
 
 async def test_a_person_who_waited_too_long_leaves_no_trace(case: Case) -> None:
