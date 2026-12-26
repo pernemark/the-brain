@@ -190,13 +190,13 @@ Taken by the Architect. The sections above stand; this amendment adds to them.
 
 An item's content and its permissions come from different requests, so there is a moment between them. D5 says what unknown or old evidence means, and D13 what an observed deletion or withdrawal means. Neither says for which content evidence counts when the item changed in that moment.
 
-- **D5, added: a permission read counts for a content only if the source still gave that content after the read.** Somebody whom a read names that was not confirmed this way is not known to have had access to the content that is held, so the read does not make that content visible to them. Nobody who had access to a held content loses it for that reason alone, and a withdrawal in such a read takes effect at once, as in every other (D13).
+- **D5, added: a permission read counts for a content only if the source still gave that content after the read.** Where the content and its permissions come from one and the same answer of the source, that answer is enough. Somebody whom a read names that was not confirmed this way is not known to have had access to the content that is held, so the read does not make that content visible to them. Nobody who had access to a held content loses it for that reason alone, and a withdrawal in such a read takes effect at once, as in every other (D13).
 - **An item whose content was new in that read and was not confirmed** is invisible until it is read again, unless a second read right after it settles the question.
 - **What the source gives** is meant as the source means it: where the readers of a repository may read its history, an older text that is part of the history is given.
 
 **Section 5, the connector interface, one more optional call:**
 
-- `still_gives(source, item_refs)`: which of several items the source, asked now, still gives in the named revision to whoever may read the item.
+- `still_gives(source, item_refs)`: which of several items the source, asked now, still gives in the named revision to whoever may read the item, or gave in one answer with its permissions.
 
 What follows from it, and what stays:
 
