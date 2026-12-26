@@ -190,9 +190,11 @@ Taken by the Architect. The sections above stand; this amendment adds to them.
 
 An item's content and its permissions come from different requests, so there is a moment between them. D5 says what unknown or old evidence means, and D13 what an observed deletion or withdrawal means. Neither says for which content evidence counts when the item changed in that moment.
 
-- **D5, added: a permission read counts for a content only if the source still gave that content after the read.** Where the content and its permissions come from one and the same answer of the source, that answer is enough. Somebody whom a read names that was not confirmed this way is not known to have had access to the content that is held, so the read does not make that content visible to them. Nobody who had access to a held content loses it for that reason alone, and a withdrawal in such a read takes effect at once, as in every other (D13).
+- **D5, added: a permission read counts for the content that an item has now only if the source still gave that content after the read.** Where the content and its permissions come from one and the same answer of the source, that answer is enough. Somebody whom a read names that was not confirmed this way is not known to have had access to the content that is held, so the read does not make it visible to them.
+- **Those whom both name,** such a read and the evidence that the held content had before, keep it: they had access to it and still have access to the item. Everybody else loses it at once, as with every withdrawal (D13).
 - **An item whose content was new in that read and was not confirmed** is invisible until it is read again, unless a second read right after it settles the question.
-- **What the source gives** is meant as the source means it: where the readers of a repository may read its history, an older text that is part of the history is given.
+- **An older revision** that the platform still holds is given only to somebody who may see the item now and was named by its evidence while that revision was the current one. For everybody else it is unavailable, in the words used for a revision that does not exist. This holds for every source, also for one that shows its readers a history.
+- **What the source gives** is meant as the source means it: where the readers of a repository may read its history, an older text that is part of the history still counts as given when the content is confirmed.
 
 **Section 5, the connector interface, one more optional call:**
 
@@ -204,4 +206,4 @@ What follows from it, and what stays:
 - **Who sees what** is still decided from the evidence alone. The call grants nothing: without an answer less is recorded, never more.
 - The contract test kit holds both ways. No component, external service, dependency or setting is added.
 
-The reason: an item that is cleaned of something confidential and then opened to more people could be shown to them here as it was before. The design is in `docs/work/M12-99.md` and `docs/work/M12-100.md`.
+The reason: an item that is cleaned of something confidential and then opened to more people could be shown to them here as it was before. And whoever may see an item today could ask for its older revisions by name. The design is in `docs/work/M12-99.md`, `docs/work/M12-100.md` and `docs/work/M10-17.md`.
