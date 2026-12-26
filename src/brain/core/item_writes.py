@@ -34,7 +34,7 @@ import psycopg
 
 from brain.core import coverage
 from brain.core import coverage_policy as policy
-from brain.core.catalog import evidence, failures, revisions, snapshot, sources
+from brain.core.catalog import evidence, evidence_withdrawal, failures, revisions, snapshot, sources
 from brain.core.catalog.revisions import RevisionInput
 from brain.core.content_ledger import ConnectionProvider
 from brain.core.engine_counts import Counts, class_name
@@ -128,8 +128,8 @@ async def record_withdrawal(
     conn: psycopg.AsyncConnection[Any], asset_id: UUID, read: Read, counts: Counts
 ) -> None:
     """``record_read`` for an item whose new content was not stored: the read can take access away
-    and gives none (``evidence.record_withdrawal``)."""
-    recorded = await evidence.record_withdrawal(
+    and gives none (``evidence_withdrawal.record_withdrawal``)."""
+    recorded = await evidence_withdrawal.record_withdrawal(
         conn, asset_id, read.status, read.principals, read.read_at, read.now
     )
     if recorded is None:

@@ -1,5 +1,5 @@
-"""``evidence.record_withdrawal``: of a read, only what it takes away (``docs/work/M12-95.md``
-decision 3). Real PostgreSQL, synthetic principals."""
+"""``evidence_withdrawal``: of a read, only what it takes away (``docs/work/M12-95.md`` decision 3).
+Real PostgreSQL, synthetic principals."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from brain.core.catalog import assets, evidence
+from brain.core.catalog import assets, evidence, evidence_withdrawal
 from brain.core.catalog.errors import InvalidInput, UnknownAsset
 from brain.core.catalog.revisions import RevisionInput
 from tests.core.catalog.helpers import past, sha
@@ -71,7 +71,7 @@ async def test_a_known_read_against_known_evidence(
     before, at, now = past(60), past(30), past(20)
     await evidence.record(aconn, asset_id, "known", held, before)
 
-    recorded = await evidence.record_withdrawal(aconn, asset_id, "known", read, at, now)
+    recorded = await evidence_withdrawal.record_withdrawal(aconn, asset_id, "known", read, at, now)
 
     wanted = {
         "recorded": ("known", sorted(read), at),
@@ -88,7 +88,7 @@ async def test_a_failed_read_hides_what_was_shown(
     aconn: AConn, asset_id: UUID, status: str
 ) -> None:
     await evidence.record(aconn, asset_id, "known", [G], past(60))
-    assert await evidence.record_withdrawal(aconn, asset_id, status, (), None, past(20))
+    assert await evidence_withdrawal.record_withdrawal(aconn, asset_id, status, (), None, past(20))
     assert (await current(aconn, asset_id))[:2] == (status, [])
 
 
@@ -105,7 +105,10 @@ async def test_nothing_is_written_where_nothing_is_shown(
     )
     read = [G] if status == "known" else []
     assert (
-        await evidence.record_withdrawal(aconn, asset_id, status, read, past(30), past(20)) is None
+        await evidence_withdrawal.record_withdrawal(
+            aconn, asset_id, status, read, past(30), past(20)
+        )
+        is None
     )
     assert await evidence_rows(aconn, asset_id) == before
     assert await assets.current_evidence_id(aconn, asset_id) == pointer
@@ -116,7 +119,9 @@ async def test_a_read_dated_before_the_evidence_still_takes_away(
 ) -> None:
     """As ``record_known``: a narrower read that does not become current hides the item."""
     await evidence.record(aconn, asset_id, "known", [G, H], past(30))
-    recorded = await evidence.record_withdrawal(aconn, asset_id, "known", [G], past(60), past(20))
+    recorded = await evidence_withdrawal.record_withdrawal(
+        aconn, asset_id, "known", [G], past(60), past(20)
+    )
     assert recorded is not None
     assert not recorded.is_current
     assert (await current(aconn, asset_id))[:2] == ("unknown", [])
@@ -127,7 +132,7 @@ async def test_an_older_read_that_adds_and_lacks_somebody_hides(
 ) -> None:
     held_at = past(30)
     await evidence.record(aconn, asset_id, "known", [G], held_at)
-    await evidence.record_withdrawal(aconn, asset_id, "known", [H], past(60), past(50))
+    await evidence_withdrawal.record_withdrawal(aconn, asset_id, "known", [H], past(60), past(50))
     assert await current(aconn, asset_id) == ("error", [], held_at)
 
 
@@ -135,14 +140,20 @@ async def test_bad_input_and_an_unknown_asset_are_refused(aconn: AConn, asset_id
     await evidence.record(aconn, asset_id, "known", [G], past(60))
     before = await evidence_rows(aconn, asset_id)
     with pytest.raises(InvalidInput):
-        await evidence.record_withdrawal(aconn, asset_id, "known", ["bad"], past(30), past(20))
+        await evidence_withdrawal.record_withdrawal(
+            aconn, asset_id, "known", ["bad"], past(30), past(20)
+        )
     with pytest.raises(InvalidInput):
-        await evidence.record_withdrawal(aconn, asset_id, "other", (), past(30), past(20))
+        await evidence_withdrawal.record_withdrawal(
+            aconn, asset_id, "other", (), past(30), past(20)
+        )
     with pytest.raises(InvalidInput):
-        await evidence.record_withdrawal(aconn, asset_id, "known", [G], None, past(20))
+        await evidence_withdrawal.record_withdrawal(aconn, asset_id, "known", [G], None, past(20))
     assert await evidence_rows(aconn, asset_id) == before
     with pytest.raises(UnknownAsset):
-        await evidence.record_withdrawal(aconn, uuid4(), "known", [G], past(30), past(20))
+        await evidence_withdrawal.record_withdrawal(
+            aconn, uuid4(), "known", [G], past(30), past(20)
+        )
 
 
 async def test_known_asset_names_only_a_live_one_that_is_shown(
@@ -177,7 +188,9 @@ async def test_a_right_that_another_writer_takes_away_meanwhile_stays_away(
         async with asyncio.TaskGroup() as group, holder.transaction():
             await evidence.record(holder, asset_id, "known", [G], past(40))
             late = group.create_task(
-                evidence.record_withdrawal(writer, asset_id, "known", [G, H], past(30), past(20))
+                evidence_withdrawal.record_withdrawal(
+                    writer, asset_id, "known", [G, H], past(30), past(20)
+                )
             )
             await until_blocked(aconn, writer, holder)
         assert late.result() is None

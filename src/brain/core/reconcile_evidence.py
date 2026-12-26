@@ -48,12 +48,12 @@ async def evidence_only(
     read: Read,
     current: AssetState,
     *,
-    take_away_only: bool,
+    only_takes_away: bool,
 ) -> None:
-    """Record the read, or only what it takes away (``evidence.record_withdrawal``): for an item
-    whose new content was not stored."""
+    """Record the read, or only what it takes away (``evidence_withdrawal.record_withdrawal``):
+    for an item whose new content was not stored."""
     item = Counts()
-    record = record_withdrawal if take_away_only else record_read
+    record = record_withdrawal if only_takes_away else record_read
     try:
         async with conn.transaction():
             await record(conn, current.id, read, item)

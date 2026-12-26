@@ -37,7 +37,7 @@ earlier write.
 * An item whose new content was not stored, because the content store refused it or is asked no more
   (``Unit.not_stored``, ``docs/work/M12-95.md`` decisions 2 and 3), keeps what it has: no change,
   revision, coverage, path or collection. Of the read of its permissions only what it takes away is
-  written (``evidence.record_withdrawal``), since the older text stands here, on a changed item too.
+  written (``evidence_withdrawal``), since the older text stands here, on a changed item too.
   One that was fetched only for ``Unit.recheck`` is counted ``unconfirmed``, and the rule above for
   a logged key holds for it.
 * ``UnknownAsset`` is caught before any other ``CatalogError``: the item is counted
@@ -107,7 +107,7 @@ async def write_unit(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit) 
             if await hidden_since(conn, unit.old, current):
                 w.counts.add("left_hidden")
             else:
-                await evidence_only(w, conn, unit.read, current, take_away_only=unit.not_stored)
+                await evidence_only(w, conn, unit.read, current, only_takes_away=unit.not_stored)
     elif unit.delete:
         await _delete(w, conn, unit)
     elif unit.refused is not None:
@@ -178,7 +178,7 @@ async def _not_stored(
         await evidence.record_unreadable(conn, current.id, "error", read_clock(w.env.clock))
         w.identified = None
     elif unit.read is not None:
-        await evidence_only(w, conn, unit.read, current, take_away_only=True)
+        await evidence_only(w, conn, unit.read, current, only_takes_away=True)
 
 
 async def _written_before(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit) -> bool:
