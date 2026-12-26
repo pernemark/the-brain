@@ -6087,6 +6087,8 @@ STORED_OPERATOR_BAD = {
     "given on, module": "from . import request_reads as r\nx = r.Operator('a', 'b')\n",
     "given on, not called": "from . import request_reads as r\nx = [r.Operator]\n",
     "another name": "from .operator_read import Operator\nO = Operator\n",
+    "another name, annotated": "from typing import Any\nfrom .operator_read import Operator\n"
+    "x: Any = Operator\n",
     **{
         f"copied, {how}": f"{line}\nfrom .operator_read import OperatorReads\n\n\n"
         f"def f(operator, more):\n    return {call}\n"
