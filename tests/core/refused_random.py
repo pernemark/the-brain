@@ -224,7 +224,9 @@ class Explorer:
             left_out = await self.not_applied()
         seen = await self.nobody_gains(left_out)
         for name in left_out & seen.keys():
-            assert seen[name] <= before[name], self.story(f"{name} was opened by a refusal")
+            assert seen[name] <= before.get(name, set()), self.story(
+                f"{name} was opened by a refusal"
+            )
         if between is None and ended != "RateLimited":
             read = {name for method, name in self.limit.answered if method == "permissions"}
             if kind == "sync":
