@@ -86,6 +86,11 @@ Rules:
   together in three orders, have the answers they have one by one; with ``rate_limit`` on, the
   answers given beside the limit are those too. Its scenario needs a step with two items of
   different principals and one without evidence (rule ``scenario``).
+- ``still-gives``, ``one-answer``, ``fetch-live``: whether the source still gives an item as it was
+  read (``brain.testing.connector_contract_still``): a connector with the optional ``still_gives``
+  gives every live item in its last revision and none that is deleted or of before; with
+  ``Scenario.one_answer`` it gives every ref and all evidence is ``public``; without the call, a
+  second ``fetch`` after a change never gives the old revision.
 - ``vacuous``: a run that reported changes fetched at least one item and checked at least one
   piece of evidence.
 """
@@ -110,6 +115,7 @@ from brain.testing.connector_contract_replay import (
     signature,
 )
 from brain.testing.connector_contract_scenario import ContractReport, Scenario, Step
+from brain.testing.connector_contract_still import StillRule
 
 __all__ = ["ContractFailure", "ContractReport", "LimitSwitch", "Scenario", "Step", "run_contract"]
 
@@ -168,6 +174,8 @@ async def run_contract(
         raise ContractFailure("scenario", "a scenario needs at least one step")
     if type(scenario.snapshot) is not bool:
         raise ContractFailure("scenario", "a scenario's snapshot flag must be a bool")
+    if type(scenario.one_answer) is not bool:
+        raise ContractFailure("scenario", "a scenario's one_answer flag must be a bool")
     if scenario.source.known.available:
         raise ContractFailure("scenario", "a scenario's source may not carry its own known items")
     view = KitView()
@@ -175,12 +183,15 @@ async def run_contract(
     namespaces = declared(make_connector())
     checks = Checks(source, namespaces, _named(scenario), view)
     group = GroupRule(checks, make_connector)
+    still = StillRule(checks, make_connector, scenario.one_answer)
     checkpoint: Checkpoint | None = None
     total = 0
     kinds: set[str] = set()
     history: list[tuple[Checkpoint | None, list[Change]]] = []
     for step in scenario.steps:
+        await still.before_step()
         await maybe_await(step.apply())
+        await still.after_apply()
         start = checkpoint
         changes, checkpoint = await _drain(make_connector, source, checkpoint, checks.named, view)
         history.append((start, changes))
@@ -196,6 +207,7 @@ async def run_contract(
         for external_id in sorted((set(step.principals) | step.unknown) - set(last)):
             await checks.stated(connector, step, external_id)
         await group.step(step)
+        await still.step(step)
     final = scenario.steps[-1]
     discovered = await discovery_rules.discovery(checks, make_connector(), final)
     replay = check_replay_present if scenario.snapshot else check_replay_earlier
@@ -210,6 +222,7 @@ async def run_contract(
             checks, make_connector, scenario.rate_limit, checkpoint
         )
     await group.end(scenario.rate_limit, final)
+    await still.end(scenario.rate_limit)
     return ContractReport(
         steps=len(scenario.steps),
         changes=total,
@@ -222,4 +235,7 @@ async def run_contract(
         too_large=checks.too_large,
         rate_limited=limited,
         together=group.answers,
+        given=still.given,
+        not_given=still.not_given,
+        fetched_again=still.fetched_again,
     )

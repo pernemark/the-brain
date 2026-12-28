@@ -43,16 +43,33 @@ class PermissionEvidence:
 
     principals: frozenset[Principal]
     read_at: datetime
+    # True: whoever the evidence names could read the item, by everything the source asks for, at
+    # one and the same moment of the reading ``read_at`` belongs to, not before its first request
+    # and not after its last; the moment may differ between names. A connector sets it only where
+    # that follows from how it read (one answer of the source, or what was read first confirmed
+    # after what was read last): two requests close together are not one moment. Not said, it is
+    # False, which is only slower (``docs/work/M12-99.md`` decision 9). No class default: a
+    # deleted field is refused, never False.
+    at_one_moment: bool
 
-    def __init__(self, principals: Iterable[str | Principal], read_at: datetime) -> None:
+    def __init__(
+        self,
+        principals: Iterable[str | Principal],
+        read_at: datetime,
+        *,
+        at_one_moment: bool = False,
+    ) -> None:
         if not is_exactly(principals, frozenset, set, tuple, list):  # never an ABC isinstance
             raise InvalidValue("principals must be a collection of principals, not a string")
         parsed = frozenset(_principal(value) for value in principals)
         read_at = aware(read_at, "read_at")  # a new stdlib UTC datetime, never the connector's
         if read_at > datetime.now(UTC):
             raise InvalidValue("read_at must not be in the future")
+        if type(at_one_moment) is not bool:
+            raise InvalidValue("at_one_moment must be a bool")
         object.__setattr__(self, "principals", parsed)
         object.__setattr__(self, "read_at", read_at)
+        object.__setattr__(self, "at_one_moment", at_one_moment)
 
     def principal_strings(self) -> list[str]:
         """The principals as sorted strings, as the catalog stores them."""

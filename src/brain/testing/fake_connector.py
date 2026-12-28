@@ -9,6 +9,10 @@ log, a change key is the event's sequence number, and a source revision is the S
 content, so one revision never names two contents. :func:`standard_scenario` exercises all of it
 and passes ``brain.testing.connector_contract``.
 
+It has the optional ``still_gives`` (``docs/work/M12-99.md``), answered from the backend by
+content and path; :class:`FakeConnectorWithoutStillGives` is the variant without it, asked with
+``fetch``.
+
 With ``partial`` (off by default) every discovery and batch says that the pass was partial.
 
 With ``use_known`` (off by default) the connector uses ``source.known`` (M04-15): ``changes``
@@ -54,6 +58,7 @@ __all__ = [
     "FAKE_TYPE",
     "FakeBackend",
     "FakeConnector",
+    "FakeConnectorWithoutStillGives",
     "FakeEvent",
     "FakeItem",
     "GroupedFakeConnector",
@@ -64,7 +69,7 @@ __all__ = [
 FAKE_NAMESPACE = "fake"
 
 
-class FakeConnector:
+class FakeConnectorWithoutStillGives:
     """Serves a :class:`FakeBackend`. Holds no state of its own besides its configuration."""
 
     def __init__(
@@ -202,7 +207,24 @@ class FakeConnector:
         item = self._readable(item_ref.external_id)
         if item_ref.external_id in self.backend.unknown:
             raise PermissionUnknown("the item's permissions cannot be read")
-        return PermissionEvidence(item.principals, self.clock())
+        return PermissionEvidence(
+            item.principals, self.clock(), at_one_moment=self.backend.at_one_moment
+        )
+
+
+class FakeConnector(FakeConnectorWithoutStillGives):
+    """The fake with ``still_gives``: a ref is given if the backend holds its id live, readable by
+    the platform, at its path and with the content of its revision."""
+
+    async def still_gives(self, source: Source, refs: tuple[ItemRef, ...]) -> frozenset[str]:
+        self._check(source)
+        return frozenset(ref.external_id for ref in refs if self._gives(ref))
+
+    def _gives(self, ref: ItemRef) -> bool:
+        item = self.backend.items.get(ref.external_id)
+        if item is None or item.deleted or ref.external_id in self.backend.denied:
+            return False
+        return item.path == ref.path and revision_of(item.content) == ref.source_revision
 
 
 class GroupedFakeConnector(FakeConnector):

@@ -71,4 +71,28 @@ class GroupEvidence(Protocol):
         ...
 
 
+class StillGives(Protocol):
+    """The optional call of a connector that can say, without a ``fetch``, whether the source still
+    gives items as they were read (``docs/work/M12-99.md``). A connector without it is asked with
+    ``fetch``, which then reads the source at the time of the call and never a copy of it.
+    """
+
+    async def still_gives(self, source: Source, refs: tuple[ItemRef, ...]) -> frozenset[str]:
+        """The external ids of those ``refs`` of which the connector can say: the source, asked
+        after this call began, lets whoever may read the item now read the content of the ref's
+        revision, at the ref's path; or the content of that revision and the permissions of the
+        item come from one and the same answer of the source. The second half is for a source like
+        the web, where one page read without signing in shows both, and for nothing else: two
+        requests that are close together are not one answer.
+
+        ``refs``: 1 to ``MAX_STILL_GIVES`` with different ids, each with a path and a source
+        revision. An id that is missing means "no", or "I do not know": both have the same effect,
+        and no reason is given. It is not "the current revision": where a reader sees the history,
+        as in a Git repository, an older text is still given while it is part of it. Any error is a
+        "no" for every ref, but for ``RateLimited``, raised as from the four calls (never a partial
+        answer), and a cancellation.
+        """
+        ...
+
+
 ConnectorFactory = Callable[[], Connector]

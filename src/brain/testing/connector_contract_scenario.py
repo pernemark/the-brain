@@ -52,6 +52,8 @@ class Scenario:
     steps: Sequence[Step]
     snapshot: bool = False  # a source that sees only its present state: ``replay-present``
     rate_limit: LimitSwitch | None = None  # a source with a limit of its own: ``rate-limited``
+    # ``still_gives`` answers from the answer that gave the permissions too: ``one-answer``
+    one_answer: bool = False
 
 
 @dataclass(frozen=True)
@@ -69,3 +71,6 @@ class ContractReport:
     too_large: int  # ``ItemTooLarge`` answers seen where the step lists the id in ``too_large``
     rate_limited: int = 0  # ``RateLimited`` answers: 4 with ``Scenario.rate_limit``, else 0
     together: int = 0  # answers of ``permissions_of`` compared with those of the single call
+    given: int = 0  # items ``still_gives`` was required to give
+    not_given: int = 0  # asks to be refused: deleted, or of before
+    fetched_again: int = 0  # ``fetch-live``: changed items it checked

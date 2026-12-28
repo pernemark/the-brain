@@ -20,7 +20,9 @@ raises.
 :class:`CheckedDiscovery` (``brain.core.connector_refusals``): the valid entries, and separately
 the entries whose text the one predicate refused, so one bad entry never refuses the whole result
 (``docs/work/M02-15.md`` criterion 4). The optional ``permissions_of`` returns the core's own
-:class:`CheckedEvidence`, one answer for each item (``docs/work/M12-72.md``). A
+:class:`CheckedEvidence`, one answer for each item (``docs/work/M12-72.md``). The optional
+``still_gives`` returns the core's own set of ids, and nobody for any error but ``RateLimited``
+and a cancellation (``docs/work/M12-99.md``). A
 :class:`CheckedConnector` is therefore not itself a ``Connector``: nothing hands it to code that
 expects one.
 
@@ -30,11 +32,17 @@ calls) is read inside the guard of ``brain.core.connector_probe``.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from typing import TypeVar, cast
 
-from brain.core import connector_evidence_check, connector_rebuild, guard_exceptions
+from brain.core import (
+    connector_evidence_check,
+    connector_rebuild,
+    connector_still_gives,
+    guard_exceptions,
+)
 from brain.core.connector_errors import (
     ConnectorError,
     ContractViolation,
@@ -60,9 +68,12 @@ from brain.core.principals import is_name
 
 T = TypeVar("T")
 GroupCall = Callable[[Source, tuple[ItemRef, ...]], Awaitable[EvidenceBatch]]
+GivesCall = Callable[[Source, tuple[ItemRef, ...]], Awaitable[frozenset[str]]]
+logger = logging.getLogger(__name__)
 TOO_LARGE = "the item is larger than the source's item size limit"
 FACTORY_FAILED = "the connector factory failed"
 NOT_CALLABLE = "the connector's permissions_of cannot be called"
+GIVES_NOT_CALLABLE = "the connector's still_gives cannot be called"
 
 
 def _too_large_outside() -> ConnectorError:
@@ -82,6 +93,8 @@ class CheckedConnector:
             raise RegistryError("the factory built a connector with other namespaces")
         self._inner = inner
         self._group = cast(GroupCall | None, optional_call(inner, "permissions_of", NOT_CALLABLE))
+        found = optional_call(inner, "still_gives", GIVES_NOT_CALLABLE)
+        self._gives = cast(GivesCall | None, found)
         self._type = connector_type
         self._namespaces = namespaces
 
@@ -97,6 +110,11 @@ class CheckedConnector:
     def answers_groups(self) -> bool:
         """Whether the connector has the optional call ``permissions_of``."""
         return self._group is not None
+
+    @property
+    def answers_still_gives(self) -> bool:
+        """Whether the connector has the optional call ``still_gives``."""
+        return self._gives is not None
 
     async def _guard(self, call: Callable[[], Awaitable[T]], too_large: ConnectorError) -> T:
         """``await call()``; ``ConnectorError`` passes, ``ItemTooLarge`` becomes ``too_large``, and
@@ -194,6 +212,26 @@ class CheckedConnector:
         if type(result) is not EvidenceBatch:
             raise ContractViolation("permissions_of returned something other than a batch")
         return await connector_evidence_check.checked(result, ids, self._namespaces, source_id)
+
+    async def still_gives(self, source: Source, refs: tuple[ItemRef, ...]) -> frozenset[str]:
+        """The ids of ``refs`` that the source still gives (``brain.core.connector_protocol``),
+        checked (``brain.core.connector_still_gives``). Every error of the connector, and an answer
+        that is not one, gives nobody; only ``RateLimited`` and a cancellation come out."""
+        self._check_source(source)
+        call = self._gives
+        if call is None:
+            raise ValueError(connector_still_gives.NOT_BY_RULES)
+        ids = connector_still_gives.asked_ids(refs)
+        given = tuple(replace(ref) for ref in refs)
+        try:
+            answer = await self._guard(lambda: call(source, given), _too_large_outside())
+            return connector_still_gives.checked(answer, ids)
+        except RateLimited:
+            raise
+        except ConnectorError:
+            fields = {"source_id": str(source.id), "count": len(ids)}  # never an id or a text
+        logger.warning("the call still_gives failed; nobody is given", extra={"fields": fields})
+        return frozenset()
 
 
 class Registry:
