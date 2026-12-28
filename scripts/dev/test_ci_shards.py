@@ -372,7 +372,9 @@ def test_the_stand_ins_are_removed_only_after_a_checkout() -> None:
         lines = [line.strip().removeprefix("- ") for line in step]
         return [line.split(": ", 1)[1] for line in lines if line.startswith(f"{key}: ")]
 
-    checkout = [s for s in steps if value(s, "uses") == ["actions/checkout@v4"]]
+    checkout = [
+        s for s in steps if any(v.startswith("actions/checkout@") for v in value(s, "uses"))
+    ]
     remove = [s for s in steps if value(s, "name") == ["Remove the stand-ins"]]
     assert len(checkout) == 1
     assert len(remove) == 1
