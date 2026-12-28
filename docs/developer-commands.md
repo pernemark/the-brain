@@ -1107,6 +1107,18 @@ The adapter is the last candidate for PDF, Word, PowerPoint, OpenDocument text a
 revision aside (see "Extraction stalls" below): no extraction record is written, the job goes on, and it is retried while the outage is
 young. The settings of `scripts/dev/tika/tika-config.json` and of the `tika` service are
 part of the adapter's record key: after changing one, follow the rule at `TIKA_SETTINGS_DIGEST` in `src/brain/extraction/tika_policy.py`.
+
+**Pages without text (M07-15).** A page of a PDF from which no text was read is the part failure `no_text` ("the page gave no
+text"): `read` lists it under `missing`, pages in a row as one entry (`page=2-5`), and the record counts the pages
+(`extractions.pages_without_text`; NULL: not counted). There is no OCR. **It does not say that the page is a scan:** Tika answers
+the same for a scanned page, a blank page, a white picture and a drawing, so all of them are counted. **A page that has a page
+number or a stamp beside a scan is not noticed.** A PDF without any text is `extracted`, with no text and one `no_text` over all
+its pages, and is found by its title and path.
+
+**Upgrading to this version.** The Tika adapter's version went to `2`, so each current revision that Tika reads (**every type, not
+only PDF**) is extracted once more with its source's next run, one at a time in the background, and then indexed and embedded again,
+although its text may be the same. Nothing is asked of the source, and until the new record is there the old one is served. A large
+installation can expect a busy job queue. The old records stay until the purge removes them, where a purge window is set.
 The tests against the server need `BRAIN_TEST_TIKA_URL` (see the stand-ins below).
 
 ## Extraction stalls (M07-10)
@@ -2861,6 +2873,7 @@ uv run python -m brain.operations.gaps [SOURCE] [--only-gaps] [--json] [--timeou
 | `extraction_failed` | The extraction failed; `code` says how |
 | `not_indexed` | The index holds nothing of the item, or another revision. It also counts items that nobody may see (without known permission evidence): the index leaves them out on purpose. Not shown for a retired collection, whose items leave the index on purpose |
 | `index_incomplete` | Vectors or chunks are missing; `code` says why |
+| `pages_without_text` | Documents (not pages) of which the extraction read no text from at least one page ("Pages without text" below). The item is indexed and in no other state for it; no page or document is named |
 | `code_not_indexed` | Only for a source of GitHub: files that code search does not have (M08-31). The document index can have them all the same. Not shown for a retired collection. `code` says why |
 | `permission_unknown` | The connector could not establish the permissions from what the source says, or a late read contradicts the current one. Nobody sees the item (M12-50) |
 | `permission_error` | The read of the permissions failed, or a change of the item could not be applied and the platform hid it. Nobody sees the item |

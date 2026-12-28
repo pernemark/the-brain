@@ -29,7 +29,8 @@ from brain.search.code_items_policy import CONNECTOR_TYPE
 FETCHED: Final = (
     "SELECT a.collection_id, l.outcome, x.reason, "
     "coalesce(e.revision_id = r.id, false) AS entry_is_current, "
-    "CASE WHEN e.revision_id = r.id THEN e.reason END AS incomplete, count(*) "
+    "CASE WHEN e.revision_id = r.id THEN e.reason END AS incomplete, count(*), "
+    "coalesce(x.pages_without_text > 0, false) AS textless "
     "FROM assets a "
     "JOIN asset_revisions r ON r.id = a.current_revision_id AND r.asset_id = a.id "
     "AND r.crawl_status = 'fetched' "
@@ -37,7 +38,7 @@ FETCHED: Final = (
     "LEFT JOIN extractions x ON x.id = l.extraction_id "
     "LEFT JOIN search_index_entries e ON e.asset_id = a.id "
     "WHERE a.source_id = %s AND a.deleted_at IS NULL "
-    "GROUP BY 1, 2, 3, 4, 5"
+    "GROUP BY 1, 2, 3, 4, 5, 7"
 )
 
 # Live files of repositories whose current revision was fetched, and what the newest manifest of

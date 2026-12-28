@@ -13,7 +13,8 @@ from typing import Any
 TIKA_VERSION = "4.3.0"
 TIMEOUT_SECONDS = 240
 HEAP_MIB = 512
-VERSION = f"1/tika-{TIKA_VERSION}/t{TIMEOUT_SECONDS}s/h{HEAP_MIB}m"
+NAME = "tika"
+VERSION = f"2/tika-{TIKA_VERSION}/t{TIMEOUT_SECONDS}s/h{HEAP_MIB}m"
 """The adapter version: its own (the leading number), Tika's, Tika's per-task time-out and the
 parsing JVM's heap, as ``scripts/dev/tika/tika-config.json`` sets them."""
 

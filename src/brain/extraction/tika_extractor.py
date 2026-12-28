@@ -72,7 +72,7 @@ def _unavailable(reason: str, status: int | None = None) -> ExtractorUnavailable
 class TikaExtractor:
     """An :class:`~brain.extraction.extractor.Extractor` over one Tika server."""
 
-    name = "tika"
+    name = policy.NAME
     version = policy.VERSION
     family = "generic"
     media_types = policy.MEDIA_TYPES

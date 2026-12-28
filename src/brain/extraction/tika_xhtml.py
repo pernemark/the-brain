@@ -11,7 +11,8 @@ them), ``slides`` for a presentation with a slide container (``div`` of class ``
 whatever its attachments hold, and an embedded document inside a PDF or a presentation gives no
 page or slide of its own. Tika 4.3.0 marks no notes of a ``.pptx`` and no slide of an ``.odp``.
 In the paged and slides layouts, text outside every page or slide is not extracted: each run of it
-is one ``unsupported`` part failure at the page or slide before it.
+is one ``unsupported`` part failure at the page or slide before it. A page of a PDF that has no
+element and no failure is ``no_text`` (``textless_pages_calc``).
 
 The blocks are collected first, since the layout is known only at the end. The bounds count every
 block, so before the first one that would pass them the reader stops and records the rest as one
@@ -36,6 +37,7 @@ from brain.extraction.document_policy import (
 )
 from brain.extraction.line_blocks_calc import SLICE_BYTES
 from brain.extraction.slices import breathe
+from brain.extraction.textless_pages_calc import with_textless_pages
 from brain.extraction.tika_blocks_calc import Block, Reader
 from brain.extraction.tika_policy import numbered_layout
 
@@ -50,6 +52,7 @@ class _Builder:
         self.elements: list[Element] = []
         self.failures: list[PartFailure] = []
         self.done = False
+        self.cut_page: int | None = None
         self._numbering = SectionNumbering()
         self._section: SectionAnchor | None = None
         self._outside: PageAnchor | SlideAnchor | None = None
@@ -96,6 +99,8 @@ class _Builder:
 
     def _stop(self, anchor: PageAnchor | SlideAnchor | SectionAnchor) -> None:
         self.done = True
+        if isinstance(anchor, PageAnchor):
+            self.cut_page = anchor.first
         self.failures.append(PartFailure(anchor, "too_large"))
 
 
@@ -135,4 +140,7 @@ async def read_xhtml(body: bytes, essence: str) -> Document:
             await breathe()
     if reader.cut is not None:
         builder.add(reader.cut, cut=True)
-    return Document(layout, tuple(builder.elements), tuple(builder.failures))
+    failures = tuple(builder.failures)
+    if layout == "paged":
+        failures = with_textless_pages(builder.elements, failures, reader.pages, builder.cut_page)
+    return Document(layout, tuple(builder.elements), failures)
