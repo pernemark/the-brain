@@ -257,4 +257,4 @@ D4 pins code to a commit. It does not say what a citation does when the history 
 
 **Section 5, the connector interface:** a listed item may say its link of now, and a source may name the history that a collection's links belong to. A connector that says neither stays as it is. The catalog gets three columns for it. No component, external service, dependency or setting is added.
 
-The design is in `docs/work/M12-106.md`, `docs/work/M12-107.md`, `docs/work/M12-108.md` and `docs/work/M05-26.md`.
+The design is in `docs/work/M12-106.md` (since 2026-12-28 with what was M12-107), `docs/work/M12-108.md` and `docs/work/M05-26.md`.
