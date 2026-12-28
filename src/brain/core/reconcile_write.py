@@ -7,11 +7,13 @@ unchanged, and its locked state takes the place of the missing one. Each item is
 once per attempt, in its own savepoint, so reconcile never compares an item against its own
 earlier write.
 
-* Changed since the snapshot (its collection too, which a sync can write alone, without a change
-  row: M12-96): no change, revision, content reference or coverage row; counted
+* Changed since the snapshot: no change, revision, content reference or coverage row; counted
   ``skipped_concurrent``. If the asset is live and reconcile read its permissions, that read is
   still recorded (a revocation is never withheld). A ``CatalogError`` other than ``UnknownAsset``
   from that write rolls it back and ``error`` evidence is written instead; no failure record.
+* Unchanged but **placed** (``snapshot.placed``: a sync wrote its collection alone, M12-96 amendment
+  3): written like any unchanged item, but in the collection it has now, not the listed one. If no
+  content came with it, only what its read takes away counts: the source may have a newer text.
 * **Hidden since the snapshot** (``docs/work/M05-21.md`` decision 1): the asset is live and its
   current evidence is ``error`` and another row than in the snapshot. Someone else found it not to
   be shown after reconcile's listing was read, so reconcile's own read is not recorded, on a changed
@@ -37,12 +39,11 @@ earlier write.
   left: ``error`` evidence takes the place of the read.
 * An item whose new content was not stored, because the content store refused it or is asked no more
   (``Unit.not_stored``, ``docs/work/M12-95.md`` decisions 2 and 3), keeps what it has: no change,
-  revision, coverage or path. The collection it is listed in is written alone, so that retiring that
-  one hides the item (``docs/work/M12-96.md``, amendment 2). Of the read of its permissions only
-  what it takes away is written (``evidence_withdrawal``), since the older text stands here, on a
-  changed item too.
-  One that was fetched only for ``Unit.recheck`` is counted ``unconfirmed``, and the rule above for
-  a logged key holds for it.
+  revision or path. The collection it is listed in is written alone, with coverage ``stale``
+  (``item_writes.set_collection``), so that retiring that one hides the item. Of its read only what
+  it takes away is written, on a changed item too, since the older text stands here. One that was
+  fetched only for ``Unit.recheck`` is counted ``unconfirmed``; the rule above for a logged key
+  holds for it.
 * ``UnknownAsset`` is caught before any other ``CatalogError``: the item is counted
   ``skipped_concurrent`` and never goes to the failure record, which would create the asset again.
 * A deletion that raises is not sent to a failure record: it propagates, the write transaction
@@ -83,12 +84,13 @@ from brain.core.item_writes import (
     record_failure,
     record_outcome,
     record_read,
+    record_withdrawal,
     set_collection,
 )
 from brain.core.job_types import read_clock
 from brain.core.reconcile_calc import CHANGED, DELETED, FAILED, run_key
 from brain.core.reconcile_evidence import evidence_only, hidden_since, retired
-from brain.core.reconcile_unit import Unit, Writer, change_of
+from brain.core.reconcile_unit import Unit, Writer, change_of, leave_place
 
 __all__ = ["Unit", "Writer", "write_unit"]
 
@@ -104,6 +106,9 @@ async def write_unit(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit) 
     if unit.old is None and await snapshot.deleted_before(conn, current, w.seen_to):
         unit.old = current
     stale = snapshot.changed(unit.old, current)
+    placed = not stale and snapshot.placed(unit.old, current)
+    if placed:
+        leave_place(unit)
     if (hold is not None or unit.held) and (stale or not unit.delete):
         await retired(w, conn, unit, current, hold)
     elif stale:
@@ -120,7 +125,8 @@ async def write_unit(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit) 
     elif unit.not_stored and current is not None:
         await _not_stored(w, conn, unit, current)
     else:
-        await _write(w, conn, unit, hidden=await hidden_since(conn, unit.old, current))
+        hidden = await hidden_since(conn, unit.old, current)
+        await _write(w, conn, unit, placed=placed, hidden=hidden)
 
 
 async def _delete(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit) -> None:
@@ -178,7 +184,7 @@ async def _not_stored(
     named = unit.item.collection_id
     collection = w.collections.get(named or "")
     if collection is not None and current.live and named != current.collection:
-        await set_collection(conn, current.id, collection)
+        await set_collection(conn, current.id, collection, read_clock(w.env.clock))
     if unit.recheck:
         w.counts.add("unconfirmed")
     if await hidden_since(conn, unit.old, current):
@@ -198,11 +204,13 @@ async def _written_before(w: Writer, conn: psycopg.AsyncConnection[Any], unit: U
 
 
 async def _write(
-    w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit, *, hidden: bool
+    w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit, *, placed: bool, hidden: bool
 ) -> None:
     assert unit.item is not None
     assert unit.read is not None
     item, read = Counts(), unit.read
+    has_content = unit.fetch is not None and unit.fetch.content is not None
+    record = record_withdrawal if placed and not has_content else record_read
     try:
         async with conn.transaction():
             if unit.recheck and not await _confirms(w, conn, unit):
@@ -215,7 +223,7 @@ async def _write(
             if hidden:
                 item.add("left_hidden")
             elif after is not None and after.live:
-                await record_read(conn, after.id, read, item)
+                await record(conn, after.id, read, item)
     except UnknownAsset:
         w.counts.add("skipped_concurrent")
         return

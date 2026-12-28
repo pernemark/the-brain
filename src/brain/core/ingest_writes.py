@@ -117,7 +117,7 @@ async def place(
             async with conn.transaction():
                 collection_id = await collection_of(conn, ctx.source_id, named)
                 assert collection_id is not None
-                await set_collection(conn, state.id, collection_id)
+                await set_collection(conn, state.id, collection_id, read_clock(ctx.clock))
         except CatalogError:  # where it is now is not known: nobody sees it
             async with conn.transaction():
                 await evidence.record_unreadable(conn, state.id, "error", read_clock(ctx.clock))

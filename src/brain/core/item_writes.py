@@ -12,8 +12,8 @@
   it lacks a principal that evidence grants, the item is hidden (``evidence.record_known``, M12-28).
 * ``record_withdrawal`` records of a read only what it takes away, for an item whose new content the
   content store did not take (``docs/work/M12-95.md`` decision 3).
-* ``set_collection`` writes the collection of such an item alone, with the coverage row's copy
-  (``docs/work/M12-96.md``, amendment 2).
+* ``set_collection`` writes the collection of such an item alone, and makes its coverage
+  ``stale``: the source has something that is not held here (``docs/work/M12-96.md``, amendment 3).
 * ``record_failure`` is the failure record of M01-9 8a followed by ``error`` evidence, in its own
   savepoint. On a deleted asset only the log row is written.
 * ``record_outcome`` and ``behind_source`` are the coverage side (M02-6): the events of what the
@@ -120,10 +120,10 @@ async def collection_of(
 
 
 async def set_collection(
-    conn: psycopg.AsyncConnection[Any], asset_id: UUID, collection_id: UUID
+    conn: psycopg.AsyncConnection[Any], asset_id: UUID, collection_id: UUID, now: datetime
 ) -> None:
     await asset_place.set_collection(conn, asset_id, collection_id)
-    await coverage.follow(conn, asset_id)
+    await coverage.record(conn, asset_id, (policy.Step(policy.NEWER_SEEN),), now)
 
 
 async def record_read(

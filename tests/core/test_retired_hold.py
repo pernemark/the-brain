@@ -476,8 +476,8 @@ async def test_reinstate_then_reconcile_moves(hold: HoldRig) -> None:
 
 
 async def test_reinstate_then_reconcile_repairs(hold: HoldRig) -> None:
-    await hold.retire()
     """What the source changed meanwhile stays hidden until it is read again (M12-96)."""
+    await hold.retire()
     at_retire = await hold.contents(A_ITEMS, CATALOG)
     revision = hold.edit(A1)
     hold.add(NEW, "A", "g")

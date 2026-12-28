@@ -117,13 +117,7 @@ def grant(hold: HoldRig, item: str, *groups: str) -> None:
 
 
 async def kept_but_place(hold: HoldRig, item: str) -> tuple[Any, ...]:
-    """What an item keeps whose new content was not stored: log, revisions, path, and the state of
-    its coverage; not the collection (``docs/work/M12-96.md``, amendment 2)."""
-    states = await hold.rig.rows(
-        "SELECT c.state, c.reason, c.updated_at FROM coverage_items c "
-        "JOIN assets a ON a.id = c.asset_id WHERE a.source_id = %s AND a.external_id = %s",
-        hold.rig.source_id,
-        item,
-    )
+    """What an item keeps whose new content was not stored: log, revisions and path; not the
+    collection, whose write makes the coverage stale (``docs/work/M12-96.md``, amendment 3)."""
     tables = await hold.contents([item], ("asset_changes", "asset_revisions"))
-    return tables, (await hold.rig.asset(item))[:4], states
+    return tables, (await hold.rig.asset(item))[:4]
