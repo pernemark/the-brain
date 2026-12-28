@@ -66,9 +66,10 @@ def test_held_and_concurrent_files_are_shared_and_disjoint():
     assert not set(config.concurrent) & set(config.shared)
 
 
-def test_security_critical_items_are_built_by_sonnet_and_checked_again_by_opus():
+def test_security_critical_items_are_built_by_sonnet_and_reviewed_by_opus():
     assert config.model_for("developer", True) == "sonnet"
-    assert config.verdict_models(True) == {"Agent": "sonnet", "Security": "opus", "Architect": "opus"}
+    assert config.verdict_models(True) == {"Agent": "opus"}
+    assert config.verdict_models(False) == {"Agent": "sonnet"}
 
 
 # The security-critical items of M04 to M13 (M02-13): each makes or enforces an access decision or
@@ -214,9 +215,8 @@ def test_security_critical_flags_of_m04_to_m13_are_pinned():
 
 def test_parallel_limits_are_the_owners():
     # Set by the owner (M02-13): 10 Developers in parallel.
-    limits = {"developer": 10, "reviewer": 8, "architect": 4, "security-reviewer": 3}
+    limits = {"developer": 10, "reviewer": 8, "architect": 4}
     assert {role: config.roles[role].parallel for role in limits} == limits
-    assert config.roles["security-reviewer"].pool == "reviewer"
 
 
 def test_worker_registries_are_held_until_merge():

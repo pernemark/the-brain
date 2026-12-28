@@ -4,7 +4,7 @@
 # request must reference an issue: `Closes #N` when it completes the item, `Part of #N` otherwise.
 # `depends` lists item keys ("M02-1") or whole milestones ("M01" = every M01 item).
 # `shared` lists the shared files (agents/lanes.toml) the item will change.
-# `security_critical` items get the stronger models and a Security review.
+# `security_critical` items get the stronger reviewer (Opus).
 # `owner_gate` names a decision only the owner can make; the item waits until it is lifted.
 # Only milestones in agents/models.toml [scope] are started.
 
@@ -268,7 +268,7 @@ key = "M02-19"
 issue = 825
 lane = "agents"
 depends = []
-title = "chore(agents): use Sonnet for security-critical development and review"
+title = "chore(agents): one review for each pull request"
 
 
 [[item]]

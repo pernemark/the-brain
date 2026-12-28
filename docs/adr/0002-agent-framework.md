@@ -23,4 +23,9 @@ The owner can read `docs/status.md` for the state of every milestone and what wa
 
 ## Amendments
 
-**Amendment 2026-12-28 (M02-19).** The owner asked to use less Opus. The Developer and the Reviewer use Sonnet for security-critical items too (`security_critical_model` in `agents/models.toml`). The Security Reviewer and the Architect stay on Opus, so the second, stronger review and the integration review are as before. The merge gate's rules are unchanged: it takes the model of each verdict from `main`'s `agents/models.toml`.
+**Amendment 2026-12-28 (M02-19): one review.** The owner: "do we need three reviews on everything. Normally one need a review and that is it. If it is security, then opus does the review. One review should be enough", and "I want you to tone down the usage of opus 5.6". This replaces the rules above on a second reviewer and on the Architect's review of every PR.
+
+- Every pull request gets one review, `Agent review (<model>): PASS|FAIL <SHA>`: Sonnet, or Opus when security-critical. The merge gate asks for no other verdict. The Security Reviewer role is removed; its threat checklist and the Architect's integration checks are the Reviewer's.
+- The Developer uses Sonnet on both tiers. The Architect (Opus) keeps work files, contracts, ADRs and amendments.
+- Unchanged: a FAIL at the head blocks, under any of the three titles; a PASS counts at the exact head only; a new head needs a new review; green CI and no self-review.
+- Given up: a second, independent pair of eyes on security-critical changes, and a separate, stronger integration review on every pull request.

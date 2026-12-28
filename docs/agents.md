@@ -11,8 +11,6 @@ schedule.py ──► prepare ───────────► Architect wri
      ▲      ├─► start ─────────────► Developer: branch <key>-<slug>, one PR ──┐
      │      ├─► fix ───────────────► Developer pushes a new commit ──────────┤
      │      ├─► review ────────────► Reviewer:  Agent review PASS|FAIL <sha>  │
-     │      ├─► security-review ───► Security Reviewer: Security review ...   │
-     │      ├─► integration-review ► Architect: Architect review PASS|FAIL    │
      │      └─► merge ─────────────► merge_gate.py --execute (squash, SHA-matched)
      └────────────────────────────── every report wakes the Orchestrator ◄────┘
 ```
@@ -23,7 +21,7 @@ A FAIL goes straight back to a Developer; nobody waits for the owner. A blocked 
 
 | File | Purpose |
 |---|---|
-| `.claude/agents/<role>.md` | Role instructions: architect, developer, reviewer, security-reviewer, explorer, verifier |
+| `.claude/agents/<role>.md` | Role instructions: architect, developer, reviewer, explorer, verifier |
 | `.claude/commands/orchestrate.md` | The Orchestrator's loop |
 | `agents/models.toml` | Model and parallel limit per role; milestones in scope |
 | `agents/work-items.toml` | One entry per pull request: key, issue, lane, dependencies, shared files, security tier, owner gate |
@@ -38,7 +36,7 @@ A FAIL goes straight back to a Developer; nobody waits for the owner. A blocked 
 
 ## Models
 
-`agents/models.toml` sets each role's model. Security-critical items use `security_critical_model` for the Developer and Reviewer. The flag marks the item that makes or enforces an access, credential or trust-boundary decision, or supplies the permission evidence that decision is made from, or a leak suite, not every item near one (the rule is in `AGENTS.md`, "Security-critical"); it buys an extra review by the Security Reviewer (Opus), so it is used strictly. Since 2026-12-28 `security_critical_model` is Sonnet for both roles (ADR 0002, amendment). Pass the models you can actually spawn:
+`agents/models.toml` sets each role's model. Every pull request gets one review. The Reviewer of a security-critical one uses `security_critical_model` (Opus); the Developer uses Sonnet on both tiers. The flag marks the item that makes or enforces an access, credential or trust-boundary decision, or supplies the permission evidence that decision is made from, or a leak suite, not every item near one (the rule is in `AGENTS.md`, "Security-critical"); it buys the stronger reviewer, so it is used strictly. Pass the models you can actually spawn:
 
 ```bash
 python3 scripts/agents/schedule.py --available opus,sonnet,haiku
@@ -52,11 +50,10 @@ Each verdict is one PR comment or review body whose first line is exactly one of
 
 ```
 Agent review (Sonnet): PASS 0123abcd…
-Security review (Opus): FAIL 0123abcd…
-Architect review (Opus): PASS 0123abcd…
+Agent review (Opus): FAIL 0123abcd…
 ```
 
-The SHA is the full 40-character head commit reviewed. `<Model>` is the model class `agents/models.toml` gives the role for the PR's tier. Findings follow, blocking first, with file and line.
+The SHA is the full 40-character head commit reviewed. `<Model>` is the model class `agents/models.toml` gives the role for the PR's tier. Findings follow, blocking first, with file and line. Only the `Agent review` PASS is asked for; a FAIL titled `Security review` or `Architect review` still blocks.
 
 - A PASS counts only in exactly this format, with the full head SHA, from the model its role has for the tier. A PASS from another model is treated as no review.
 - A FAIL fails closed. It is read after HTML entities are decoded and invisible or combining characters are removed, so obfuscated spellings still block. A FAIL naming the head from any login blocks. A verdict for an older head is ignored; a new head needs new reviews.
@@ -94,7 +91,7 @@ Every work item has a GitHub issue; its number is `issue` in `agents/work-items.
 
 ## Parallel work
 
-- `schedule.py` enforces the Developer cap (`parallel` in `agents/models.toml`) and the lane and shared-file rules below. The Orchestrator itself enforces the Reviewer pool (the Security Reviewer counts among them) and the Architect cap from `agents/models.toml`; the script does not.
+- `schedule.py` enforces the Developer cap (`parallel` in `agents/models.toml`) and the lane and shared-file rules below. The Orchestrator itself enforces the Reviewer and Architect caps from `agents/models.toml`; the script does not.
 - A Reviewer may be reused across pull requests, but never on one it wrote or fixed, and reads each diff afresh.
 - Two items run together only if their lanes' paths do not overlap and they declare no common shared file.
 - A lane with a FAIL or red CI starts nothing new until it is fixed.

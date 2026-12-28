@@ -46,7 +46,6 @@ class Role:
     model: str
     parallel: int = 1
     security_critical_model: str | None = None
-    pool: str | None = None
 
 
 @dataclass
@@ -64,12 +63,8 @@ class Config:
         return (r.security_critical_model or r.model) if security_critical else r.model
 
     def verdict_models(self, security_critical: bool) -> dict[str, str]:
-        """The model class each verdict kind must come from, for the PR's tier."""
-        return {
-            "Agent": self.model_for("reviewer", security_critical),
-            "Security": self.model_for("security-reviewer"),
-            "Architect": self.model_for("architect"),
-        }
+        """The model class each required verdict kind must come from, for the PR's tier."""
+        return {"Agent": self.model_for("reviewer", security_critical)}
 
     def dependencies(self, item: Item) -> set[str]:
         """Item keys the item depends on, with whole milestones ("M01") expanded."""
@@ -141,7 +136,6 @@ def load(root: Path = ROOT) -> Config:
             model=spec["model"],
             parallel=spec.get("parallel", 1),
             security_critical_model=spec.get("security_critical_model"),
-            pool=spec.get("pool"),
         )
         for name, spec in models["roles"].items()
     }

@@ -32,7 +32,6 @@ def config() -> Config:
     roles = {
         "developer": Role("sonnet", 3, "opus"),
         "reviewer": Role("sonnet", 2, "haiku"),  # a tier of its own, to see which one is asked
-        "security-reviewer": Role("opus"),
         "architect": Role("opus"),
     }
     lanes = {"core": ("src/brain/core/",), "operations": ("src/brain/operations/",)}
@@ -126,20 +125,18 @@ def gate(monkeypatch, capsys, files, **kw) -> tuple[int, str]:
     return code, capsys.readouterr().out
 
 
-def passes(model_of_agent, security=False):
-    found = [f"Agent review ({model_of_agent}): PASS {HEAD}", f"Architect review (opus): PASS {HEAD}"]
-    return found + ([f"Security review (opus): PASS {HEAD}"] if security else [])
+def passes(model):
+    return [f"Agent review ({model}): PASS {HEAD}"]
 
 
 # Criterion 1: two keys in the branch name, in both orders.
 @pytest.mark.parametrize("branch", ["m12-32-m12-36-work-files", "m12-36-m12-32-work-files"])
 def test_every_key_of_a_work_files_branch_counts(monkeypatch, capsys, branch):
     code, out = gate(monkeypatch, capsys, [], branch=branch, comments=passes("sonnet"))
-    assert code == 1 and "no `Security review (opus)" in out and "no `Agent review (haiku)" in out
+    assert code == 1 and "no `Agent review (haiku)" in out
     lines = schedule(monkeypatch, [], branch=branch)
-    assert any(line.startswith("security-review PR#7") and line.endswith("model=opus") for line in lines)
     assert any(line.startswith("review PR#7") and line.endswith("model=haiku") for line in lines)
-    assert gate(monkeypatch, capsys, [], branch=branch, comments=passes("haiku", True))[0] == 0
+    assert gate(monkeypatch, capsys, [], branch=branch, comments=passes("haiku"))[0] == 0
 
 
 # Criterion 2: a first key that only the head knows.
@@ -151,12 +148,11 @@ def test_a_first_key_that_only_the_head_knows(monkeypatch, capsys, flag):
     model = "haiku" if flag else "sonnet"
     lines = schedule(monkeypatch, files, **kw)
     assert any(line.startswith("review PR#7 M12-99") and line.endswith(f"model={model}") for line in lines)
-    assert any(line.startswith("security-review") for line in lines) is flag
-    code, out = gate(monkeypatch, capsys, files, comments=passes(model, flag), **kw)
+    code, out = gate(monkeypatch, capsys, files, comments=passes(model), **kw)
     assert code == 0, out
     assert "warning" not in out
     # its issue is the head's: closing another one blocks
-    assert gate(monkeypatch, capsys, files, comments=passes(model, flag), **{**kw, "body": "Closes #512"})[0] == 1
+    assert gate(monkeypatch, capsys, files, comments=passes(model), **{**kw, "body": "Closes #512"})[0] == 1
 
 
 # Amendment: an item is on `main` before its code. Every review is there, and it still does not merge.
@@ -178,8 +174,8 @@ NOT_DOCUMENTS = {
 def test_a_new_own_key_never_merges_with_anything_but_documents(monkeypatch, capsys, name, flag, branch, title):
     files, extra = NOT_DOCUMENTS[name]
     listed = [] if "broken" in extra else [change(WORK_ITEMS)]
-    kw = {"branch": branch, "title": title, "body": "Part of #600", "comments": passes("sonnet", True)
-          + passes("haiku", True), "head_toml": BEFORE + entry("M12-99", 600, flag), **extra}
+    kw = {"branch": branch, "title": title, "body": "Part of #600", "comments": passes("sonnet")
+          + passes("haiku"), "head_toml": BEFORE + entry("M12-99", 600, flag), **extra}
     if "count" in kw:
         kw["count"] = 9
     code, out = gate(monkeypatch, capsys, [*listed, *files], **kw)
@@ -298,7 +294,7 @@ def test_every_doubt_is_security_critical(monkeypatch, capsys, files, kw):
     _, result = judged(monkeypatch, files, **kw)
     assert result.security_critical and result.reasons
     code, out = gate(monkeypatch, capsys, files, comments=passes("sonnet"), **kw)
-    assert code == 1 and "security-critical: " in out and "no `Security review" in out
+    assert code == 1 and "security-critical: " in out and "no `Agent review (haiku)" in out
 
 
 @pytest.mark.parametrize("files", [
@@ -314,11 +310,11 @@ def test_an_ordinary_documentation_pull_request_is_not_security_critical(monkeyp
 def test_a_key_that_nobody_knows_blocks(monkeypatch, capsys):
     kw = {"branch": "m12-99-work-files", "body": "Part of #1"}
     for files in ([], [change(WORK_ITEMS)]):
-        code, out = gate(monkeypatch, capsys, files, comments=passes("haiku", True), **kw)
+        code, out = gate(monkeypatch, capsys, files, comments=passes("haiku"), **kw)
         assert code == 1 and "no such work item in agents/work-items.toml: M12-99" in out
         assert schedule(monkeypatch, files, **kw) == ["wait PR#7: branch `m12-99-work-files` matches no work item"]
     # a second key of the branch that nobody knows: reviews are asked for, but it never merges
-    kw = {"branch": "m12-32-m12-99-work-files", "comments": passes("sonnet", True)}
+    kw = {"branch": "m12-32-m12-99-work-files", "comments": passes("haiku")}
     assert gate(monkeypatch, capsys, [], **kw)[0] == 1
     lines = schedule(monkeypatch, [], **kw)
     assert not any(line.startswith("merge") for line in lines)
@@ -338,8 +334,8 @@ def test_an_implementation_pull_request_is_judged_by_its_own_item(monkeypatch, c
     kw = {"branch": f"{key.lower()}-impl", "title": "feat(core): x", "head_toml": changed, "body": f"Closes #{issue}"}
     _, result = judged(monkeypatch, files, **kw)
     assert (result.security_critical, result.issue, result.blockers) == (flag, issue, ())
-    assert gate(monkeypatch, capsys, files, comments=passes(model, flag), **kw)[0] == 0
-    lines = schedule(monkeypatch, files, comments=passes(model, flag), **kw)
+    assert gate(monkeypatch, capsys, files, comments=passes(model), **kw)[0] == 0
+    lines = schedule(monkeypatch, files, comments=passes(model), **kw)
     assert lines == [f"merge PR#7 {key} sha={HEAD}"]
 
 
@@ -360,7 +356,7 @@ def test_the_work_items_are_read_at_the_reviewed_commit_and_a_moved_head_blocks(
     fake = Fake([change(WORK_ITEMS)])
     load(monkeypatch, fake)
     assert sorted(p.split("ref=")[1] for p in fake.paths if "/contents/" in p) == sorted([HEAD, BASE])
-    kw = {"heads": (HEAD, OTHER_HEAD), "comments": passes("sonnet", True)}
+    kw = {"heads": (HEAD, OTHER_HEAD), "comments": passes("haiku")}
     code, out = gate(monkeypatch, capsys, [], **kw)
     assert code == 1 and "the head moved" in out
     assert schedule(monkeypatch, [], **kw) == [f"wait PR#7 M12-32 sha={HEAD} head moved while reading"]
