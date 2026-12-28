@@ -52,7 +52,7 @@ def main(argv: list[str] | None = None) -> int:
     config = load()
     judged = judge(config, pr)
     sc, issue = judged.security_critical, judged.issue
-    blockers = merge_blockers(pr, sc, config.verdict_models(sc), frozenset(load_merged(repo)), issue)
+    blockers = merge_blockers(pr, config.verdict_models(sc), frozenset(load_merged(repo)), issue)
     blockers.extend(judged.blockers)
     warnings = merge_warnings(pr, issue)
     if blockers:

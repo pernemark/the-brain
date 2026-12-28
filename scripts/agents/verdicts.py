@@ -1,7 +1,8 @@
 """Parsing of review verdicts from PR comments (ADR 0002). Pure.
 
 A PASS counts only as the first line of a comment, in exactly this form, with the full 40-character
-head SHA:  `Agent review (Sonnet): PASS <sha>`  (kinds: Agent, Security, Architect).
+head SHA:  `Agent review (Sonnet): PASS <sha>`  (kinds: Agent, Security, Architect; only an Agent PASS
+is asked for, a FAIL of any kind blocks).
 
 A FAIL fails closed: after HTML entities are decoded, combining marks and format characters are
 removed and case is folded, any comment that names a review kind, contains a word starting with
