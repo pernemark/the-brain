@@ -45,6 +45,7 @@ from tests.connectors.github.thread_support import (
     issue,
     pull,
     repo,
+    revision,
     thread_url,
 )
 
@@ -144,7 +145,7 @@ async def test_revision_equals_listing() -> None:
     record = issue(5, title="Same")
     built = run(fetch_exchanges("issue", 5, record))
     item = await fetch(built.connector, built.source, "issue", 5)
-    assert item.source_revision == threads.revision("issue", record)
+    assert item.source_revision == revision("issue", record)
 
 
 async def test_value_types_left_out() -> None:
