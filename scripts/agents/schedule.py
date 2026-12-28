@@ -4,7 +4,7 @@
     python3 scripts/agents/schedule.py --available opus,sonnet,haiku
     python3 scripts/agents/schedule.py --state state.json     # saved state, for reports and tests
 
-Each output line is one action: fix, review, security-review, integration-review, merge, prepare,
+Each output line is one action: fix, review, merge, prepare,
 start, or an informational `wait` / `waiting`. `nothing to start` means no action needs an agent.
 """
 
@@ -18,10 +18,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from agentlib import Config, Item, lanes_overlap, load, paths_overlap
 from ghstate import State, default_repo, load_state
-from reviews import PR, merge_blockers, merge_warnings, required_kinds
+from reviews import PR, merge_blockers, merge_warnings
 from touched import judge
 
-WORK = ("fix", "review", "security-review", "integration-review", "merge", "prepare", "start")
+WORK = ("fix", "review", "merge", "prepare", "start")
 
 
 def _held_shared(config: Config, item: Item, pr: PR | None) -> set[str]:
@@ -67,17 +67,11 @@ def plan(config: Config, state: State, available: set[str] | None = None) -> lis
         elif pr.checks_state() == "pending":
             lines.append(f"wait {tag} ci pending")
         else:
-            todo = [k for k in ("Agent", "Security") if k in required_kinds(sc) and not pr.passes(k, models[k])]
-            for kind in todo:
-                verb = "review" if kind == "Agent" else "security-review"
-                lines.append(gated(f"{verb} {tag} model={models[kind]}", models[kind], key))
-            if not todo and not pr.passes("Architect", models["Architect"]):
-                lines.append(
-                    gated(f"integration-review {tag} model={models['Architect']}", models["Architect"], key)
-                )
-            elif not todo and judged.blockers:
+            if not pr.passes("Agent", models["Agent"]):
+                lines.append(gated(f"review {tag} model={models['Agent']}", models["Agent"], key))
+            elif judged.blockers:
                 lines.append(f"wait {tag} {'; '.join(judged.blockers)}")
-            elif not todo and not merge_blockers(pr, sc, models, item_issue=judged.issue):
+            elif not merge_blockers(pr, models, item_issue=judged.issue):
                 warnings = merge_warnings(pr, judged.issue)
                 lines.append(f"merge {tag}" + "".join(f" warning={w!r}" for w in warnings))
 

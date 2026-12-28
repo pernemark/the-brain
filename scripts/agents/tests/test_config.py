@@ -66,8 +66,10 @@ def test_held_and_concurrent_files_are_shared_and_disjoint():
     assert not set(config.concurrent) & set(config.shared)
 
 
-def test_security_critical_items_use_the_stronger_developer_model():
-    assert config.model_for("developer", True) == "opus"
+def test_security_critical_items_are_built_by_sonnet_and_reviewed_by_opus():
+    assert config.model_for("developer", True) == "sonnet"
+    assert config.verdict_models(True) == {"Agent": "opus"}
+    assert config.verdict_models(False) == {"Agent": "sonnet"}
 
 
 # The security-critical items of M04 to M13 (M02-13): each makes or enforces an access decision or
@@ -182,7 +184,7 @@ def test_security_critical_items_use_the_stronger_developer_model():
 # M12-99, M05-24 and M12-100 (rule (a): for which content the evidence of an item counts) were added flagged on 2026-12-26.
 # M10-18 (rule (a): what an answer tells of a place) likewise.
 # M12-104 and M12-105 (rule (a): which names of a permission read count; rule (c): the directories above a file) likewise.
-# M05-25, M05-26 and M12-106 to M12-108 (rule (a): the revision that M05-24 compares, and what a citation tells of a commit) too.
+# M05-25, M05-26, M12-106 and M12-108 (rule (a): the revision that M05-24 compares, and what a citation tells of a commit) too.
 # M12-102 (rule (c): the parser of every request before the token, and of every answer that is fetched) likewise,
 # and M12-103 (rule (c): how requests wait for the operator's token file).
 # M12-109 (rule (c): the accept queue of every listener, before the token) likewise.
@@ -198,7 +200,7 @@ SECURITY_CRITICAL_FROM_M04 = {
     "M08-10", "M08-11", "M08-16", "M08-17", "M08-18", "M08-23", "M08-24", "M08-26", "M08-28", "M08-31", "M09-10", "M09-11", "M09-14", "M09-15", "M09-16", "M10-1", "M10-4",
     "M10-6", "M10-7", "M10-8", "M10-11", "M10-14", "M10-15", "M10-17", "M10-18", "M12-1", "M12-3", "M12-6", "M12-7", "M12-8", "M12-10", "M12-12", "M12-13",
     "M12-14", "M12-15", "M12-16", "M12-19", "M12-20", "M12-22", "M12-23", "M12-25", "M12-26", "M12-28", "M12-36", "M12-40", "M12-43",
-    "M12-47", "M12-48", "M12-49", "M12-50", "M12-53", "M12-54", "M12-55", "M12-57", "M12-59", "M12-62", "M12-63", "M12-66", "M12-68", "M12-69", "M12-71", "M12-72", "M12-73", "M12-75", "M12-76", "M12-77", "M12-81", "M12-84", "M12-85", "M12-90", "M12-91", "M12-93", "M12-95", "M12-96", "M12-97", "M12-98", "M12-99", "M12-100", "M12-102", "M12-103", "M12-104", "M12-105", "M12-106", "M12-107", "M12-108", "M12-109", "M13-2", "M13-3", "M13-4", "M13-5", "M13-6", "M13-7", "M13-8", "M13-9",
+    "M12-47", "M12-48", "M12-49", "M12-50", "M12-53", "M12-54", "M12-55", "M12-57", "M12-59", "M12-62", "M12-63", "M12-66", "M12-68", "M12-69", "M12-71", "M12-72", "M12-73", "M12-75", "M12-76", "M12-77", "M12-81", "M12-84", "M12-85", "M12-90", "M12-91", "M12-93", "M12-95", "M12-96", "M12-97", "M12-98", "M12-99", "M12-100", "M12-102", "M12-103", "M12-104", "M12-105", "M12-106", "M12-108", "M12-109", "M13-2", "M13-3", "M13-4", "M13-5", "M13-6", "M13-7", "M13-8", "M13-9",
     "M13-12", "M13-13",
     "M13-15", "M13-16", "M13-17", "M13-18", "M13-19", "M13-20", "M13-21", "M13-22",
     "M13-23", "M13-24", "M13-25", "M13-26", "M13-27", "M13-28", "M13-29", "M13-30",
@@ -214,9 +216,8 @@ def test_security_critical_flags_of_m04_to_m13_are_pinned():
 
 def test_parallel_limits_are_the_owners():
     # Set by the owner (M02-13): 10 Developers in parallel.
-    limits = {"developer": 10, "reviewer": 8, "architect": 4, "security-reviewer": 3}
+    limits = {"developer": 10, "reviewer": 8, "architect": 4}
     assert {role: config.roles[role].parallel for role in limits} == limits
-    assert config.roles["security-reviewer"].pool == "reviewer"
 
 
 def test_worker_registries_are_held_until_merge():
