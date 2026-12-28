@@ -70,12 +70,15 @@ def needs_ingest(state: AssetState | None, item: DiscoveredItem) -> bool:
 
 def unconfirmed(state: AssetState | None, item: DiscoveredItem) -> bool:
     """Whether to fetch an item only because its current revision was denied, its coverage says its
-    content is not confirmed, or its stored content is lost."""
+    content is not confirmed, or its stored content is lost. A skipped revision is one only while
+    its coverage is ``stale``: then the source has something newer (M12-96, amendment 3)."""
     if state is None or item.status != "available" or needs_ingest(state, item):
         return False
     # so it is live, and listed at its current revision
     if state.revision_status == "denied":
         return True
+    if state.revision_status == "skipped":
+        return state.coverage == STALE
     if state.revision_status != "fetched":
         return False
     return state.coverage in (STALE, COVERAGE_FAILED) or state.content_lost

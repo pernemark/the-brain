@@ -3,14 +3,16 @@
 An operator retires a collection; its items are then invisible to every decision, which
 ``brain.permissions.evaluator`` alone makes. This module decides nothing about who may see
 content: it tells a sync or a reconcile to withhold its writes, so that a retired item is not
-fetched, refreshed, restored or moved into a live collection, where it would show again.
+fetched, refreshed, restored or moved into a live collection, where it would show again. What is
+written for it can only hide it (``docs/work/M12-96.md``).
 
 ``hold_of`` classifies one item from the asset the catalog holds and the collection the source
 names for it:
 
 * ``HELD``: the stored asset (live, deleted or a tombstone) is in a retired collection, or in one
   whose row cannot be found (unknown means no access, D5); or the catalog holds no live asset and
-  the source names a retired collection. Nothing is written but an observed deletion (D13).
+  the source names a retired collection. Written are an observed deletion (D13) and, for a live
+  asset, evidence that takes access away: it counts once the collection is reinstated.
 * ``HIDDEN``: the catalog holds a live asset in a live collection or in none, and the source names
   a retired one. The writer records ``error`` evidence, so no older grant stays current.
 * ``None``: neither. A collection the source names that has no row yet is a new one, not retired.

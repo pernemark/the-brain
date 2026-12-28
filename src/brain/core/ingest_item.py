@@ -32,10 +32,10 @@ refused ``deleted`` is still applied and any other refused kind goes to the fail
 the change's key or the core's ``refused:`` replacement key, so no refused change leaves an older
 grant current; a refused ``external_id`` writes nothing.
 
-An item of a retired collection (``brain.core.catalog.retired_reads``, M12-13) is neither fetched,
-read nor written, refused or not, and is counted ``retired``; only its deletion is applied. A live
-item of another collection that the source now names under a retired one gets ``error`` evidence
-and nothing else, so no older grant stays current.
+An item of a retired collection (``brain.core.catalog.retired_reads``, M12-13) is neither fetched
+nor read, refused or not, and is counted ``retired``; its deletion is applied. A live one gets
+``error`` evidence and nothing else, once in a retirement (M12-96), and so does a live item of
+another collection that the source now names under a retired one: no older grant stays current.
 
 A rate limit in ``fetch`` or ``permissions()`` (``docs/work/M12-20.md`` decisions 3 and 4) is kept
 in ``ctx.limit``: the batch reads no more, and nothing is recorded for the item that met it. From
@@ -48,7 +48,8 @@ An entry whose content the store refused, or that is not fetched any more becaus
 (``brain.core.store_refusals``, ``docs/work/M12-95.md``), is left out too, but the item's
 permissions are read, for what they take away, or the item is hidden if an entry of it was applied
 before in the batch (``ingest_writes.not_stored``). The reads go on. The later entries of the same
-item are treated as behind any entry that was left out.
+item are treated as behind any entry that was left out, but the collection that the last of them
+names is written (``ingest_writes.place``).
 
 Reason codes are class names or fixed codes, never exception text.
 """
@@ -65,7 +66,7 @@ from brain.core.connector_api import Change, RateLimited
 from brain.core.connector_refusals import RefusedChange
 from brain.core.engine_counts import Counts
 from brain.core.engine_reasons import CONTRACT_VIOLATION, reason_of
-from brain.core.ingest_writes import Context, delete, gone_key, hide, not_stored, retired
+from brain.core.ingest_writes import Context, delete, gone_key, hide, not_stored, place, retired
 from brain.core.item_reads import GONE, Fetch, Read, read_permissions
 from brain.core.item_writes import (
     behind_source,
@@ -93,6 +94,8 @@ async def handle(ctx: Context, conn: psycopg.AsyncConnection[Any], change: Chang
     if await retired(ctx, conn, change.external_id, change.collection_id):
         return
     if ctx.limit is not None or change.external_id in ctx.left_out:
+        if change.external_id in ctx.not_stored:
+            await place(ctx, conn, change.external_id, change.collection_id)
         ctx.leave_out(change.external_id)
         return
     try:
@@ -153,6 +156,8 @@ async def handle_refused(
     if entry.kind != "deleted" and await retired(ctx, conn, external_id, entry.collection_id):
         return
     if left_out:
+        if entry.kind != "deleted" and external_id in ctx.not_stored:
+            await place(ctx, conn, external_id, entry.collection_id)
         await hide(ctx, conn, external_id)
         return
     path = entry.path

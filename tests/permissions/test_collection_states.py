@@ -205,7 +205,7 @@ async def test_retire_is_idempotent(retired: Corpus) -> None:
         first = await collection_states.retire(conn, collection)
         await conn.commit()
     assert first is not None
-    assert first == now
+    assert first > now  # the clock behind the lock, not the start of the transaction (M12-96)
     assert first.tzinfo is not None
     assert first.utcoffset() == timedelta(0)
     async with await _connect(retired.url, autocommit=False) as conn:

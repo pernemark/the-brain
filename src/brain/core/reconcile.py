@@ -54,8 +54,9 @@ failure record raised, ``error`` evidence is written after the rollback on every
 poison item is hidden at once.
 
 A listed item of a retired collection (``brain.core.catalog.retired_reads``, M12-13) counts as
-listed and is neither fetched, read nor written: the reader asks without a lock, only to save the
-calls, and ``write_unit`` decides under the lock. They are counted ``retired``, and logged once per
+listed and is neither fetched nor read: the reader asks without a lock, only to save the calls, and
+``write_unit`` decides under the lock. What a read made before the retirement takes away is written
+(M12-96). They are counted ``retired``, and logged once per
 run with the source id and the count only.
 
 The connector's known-items view reads, per read, on a connection of its own in a short read-only

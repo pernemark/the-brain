@@ -182,7 +182,9 @@ def test_an_item_that_is_written_or_has_no_fetched_content_is_not_checked_again(
     given = partial(state, coverage=coverage)
     assert not unconfirmed(None, listing())
     assert not needs_ingest(given(revision_status="skipped"), listing())
-    assert not unconfirmed(given(revision_status="skipped"), listing())
+    # a skipped one is, while the source has something newer (M12-96, amendment 3)
+    assert unconfirmed(given(revision_status="skipped"), listing()) is (coverage == "stale")
+    assert not unconfirmed(given(revision_status="skipped"), listing("skipped"))
     for taken in (
         given(deleted_at=datetime.now(UTC)),
         given(current_revision_id=None, revision_status=None, revision_source=None),

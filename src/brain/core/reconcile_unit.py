@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from uuid import UUID
 
 from brain.core.catalog import assets
@@ -51,6 +51,14 @@ class Writer:
     identified: str | None = None
     meter: FetchMeter = field(default_factory=FetchMeter)  # of the attempt
     seen_to: SeenTo | None = None
+
+
+def leave_place(unit: Unit) -> None:
+    """The write of the unit names no collection, so the asset stays where it is: a sync has written
+    its collection alone since the snapshot (``snapshot.placed``). A failure record moves no asset
+    that is there (``catalog.failures``), so an entry that the guard refused needs nothing."""
+    if unit.item is not None:
+        unit.item = replace(unit.item, collection_id=None)
 
 
 def change_of(w: Writer, unit: Unit) -> assets.Change:
