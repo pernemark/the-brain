@@ -29,6 +29,8 @@ FORMS = {
     "nested integer": f'{{"a": [{{"n": {INTEGER}}}]}}',
     "fraction": f'{{"n": {FRACTION}}}',
     "nested fraction": f'{{"a": [{{"n": {FRACTION}}}]}}',
+    # The settings themselves are not counted, and 32 levels may be written (M13-18).
+    "33 deep": '{"n": ' + "[" * 32 + "1" + "]" * 32 + "}",
 }
 FORM = pytest.mark.parametrize("form", FORMS.values(), ids=FORMS)
 WARNING = "source settings not readable"

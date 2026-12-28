@@ -13,6 +13,7 @@ import re
 from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
+from datetime import datetime
 from types import MappingProxyType
 from typing import Any, Final, NoReturn
 from uuid import UUID
@@ -34,6 +35,9 @@ STEPS: Final = "steps"
 STATE: Final = "state"
 BEFORE: Final = "before"
 LIMIT: Final = "limit"
+SHOWN_DIGEST: Final = "shown_digest"
+SHOWN_STATE: Final = "shown_state"
+ASKED_AT: Final = "asked_at"
 
 NOT_FOUND: Final = "not_found"
 CHANGED: Final = "changed"
@@ -43,6 +47,7 @@ TOO_MANY: Final = "too_many_requests"
 EXPIRED: Final = "expired"
 ALREADY_DECIDED: Final = "already_decided"
 NOT_YOURS: Final = "not_yours"
+ASKER_OFF: Final = "asker_off"
 TOO_LARGE: Final = "too_large"
 INVALID: Final = "invalid"
 
@@ -50,7 +55,7 @@ _STATUS: Final[Mapping[str, int]] = MappingProxyType(
     {
         NOT_FOUND: 404,
         **dict.fromkeys((CHANGED, REMOVED, ALREADY_WAITING, TOO_MANY), 409),
-        **dict.fromkeys((EXPIRED, ALREADY_DECIDED, NOT_YOURS), 409),
+        **dict.fromkeys((EXPIRED, ALREADY_DECIDED, NOT_YOURS, ASKER_OFF), 409),
         TOO_LARGE: 413,
         INVALID: 422,
     }
@@ -65,15 +70,15 @@ _TEXTS: Final[Mapping[str, str]] = MappingProxyType(
         EXPIRED: "This request is too old.",
         ALREADY_DECIDED: "This request does not wait any more.",
         NOT_YOURS: "Another caller asked for this request.",
+        ASKER_OFF: "Whoever asked for this request may not act now.",
         TOO_LARGE: "The request is too large.",
         INVALID: "The request is not one that is understood here.",
     }
 )
 _NO_SOURCE: Final = "There is no such source."
-_STEPS_TEXT: Final = (
-    "These steps are not right, need a person who confirms them, or cannot be asked for here."
-)
+_STEPS_TEXT: Final = "These steps are not right, or cannot be asked for here."
 _NUMBER: Final = re.compile(r"[1-9][0-9]{0,17}")
+_TIME: Final = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?Z")
 _LIMIT: Final = re.compile(r"[1-9][0-9]{0,2}")
 _UUID: Final = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
@@ -121,6 +126,19 @@ class Asked:
         return "<Asked>"
 
 
+@dataclass(frozen=True, repr=False)
+class Shown:
+    """The body of a confirmation: what the person was shown. ``digest`` and ``state`` are those of
+    the source, None when the answer had none; ``asked_at`` is the text that it had."""
+
+    digest: str | None
+    state: str | None
+    asked_at: str
+
+    def __repr__(self) -> str:
+        return "<Shown>"
+
+
 @dataclass(frozen=True)
 class Page:
     """The query of the list."""
@@ -163,6 +181,27 @@ def asked(raw: bytes) -> Asked:
     if type(steps) is not list:
         raise Refused(INVALID, STEPS)
     return Asked(None if source is None else UUID(source), digest, steps)
+
+
+def _is_time(text: str) -> bool:
+    try:
+        datetime.fromisoformat(text)
+    except ValueError:
+        return False
+    return _TIME.fullmatch(text) is not None
+
+
+def shown(raw: bytes) -> Shown:
+    """The body of a confirmation, or :class:`Refused`. A key that is left out is never null, which
+    says "there is none"."""
+    found = _keys(raw, SHOWN_DIGEST, SHOWN_STATE, ASKED_AT)
+    for name in (SHOWN_DIGEST, SHOWN_STATE):
+        if found[name] is not None and type(found[name]) is not str:
+            raise Refused(INVALID, name)
+    asked_at = found[ASKED_AT]
+    if type(asked_at) is not str or not _is_time(asked_at):
+        raise Refused(INVALID, ASKED_AT)
+    return Shown(found[SHOWN_DIGEST], found[SHOWN_STATE], asked_at)
 
 
 def nothing(raw: bytes) -> None:

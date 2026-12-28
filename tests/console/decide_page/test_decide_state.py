@@ -1,5 +1,5 @@
 """The state of the source on the page of a request (``docs/work/M13-40.md`` decision 5 and
-criterion 7), against the stub. No server takes a confirmation until M13-18."""
+criterion 7), against the stub. With the process: ``tests/worker/test_console_confirm.py``."""
 
 from __future__ import annotations
 

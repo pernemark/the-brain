@@ -190,8 +190,16 @@ async def test_a_request_that_was_taken_just_before(
         return found
 
     monkeypatch.setattr(request_steps, name, stopping)
-    number = await confirmed(bench, source, TEST, ENABLE)
+
+    async def never(*_: Any) -> Any:
+        raise AssertionError("nothing is switched on")
+
     async with requests(bench) as rig:
+        await rig.idle()
+        # That step comes with M13-39; until then nothing begins for a request that has one.
+        rig.performer._steps.actions = {**rig.performer._steps.actions, "enable": never}
+        number = await confirmed(bench, source, TEST, ENABLE)
+        rig.time.go_on(30)
         await gate.reached()
         off = asyncio.create_task(switched(rig, "disable", source, client=False))
         if when == "before its extend":
@@ -341,7 +349,7 @@ async def test_a_source_that_is_off_does_not_end_a_test(bench: Any) -> None:
             assert await switched(rig, way, source, client=True) == 200
         await bench.edited(await bench.detail(source), {"base_url": "https://new.example.org"})
         await bench.ok("DELETE", f"/{source['id']}")
-        await rig.time.asleep(60)
+        await rig.minute()
         rig.time.go_on(60)
         await until(lambda: rig.time.sleeping(60))
         assert gate.cancelled == 0

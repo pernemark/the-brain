@@ -457,10 +457,12 @@ and no manifest does either. The commands of the identity run in the operator po
    This refuses the tool calls. It does not stop the reading of bodies: a client that floods goes on taking some of the page's time.
 
    **What the client asked for before** (a connection test, `test_source`): one that is at work ends within about two minutes. One in the queue
-   is ended by the command itself: nobody carries it out, also when you enable the identity again. Taking the token away alone, as below, stops no request: disable the identity as well.
+   is ended by the command itself: nobody carries it out, also when you enable the identity again. One that waits for a person cannot be confirmed while the client is off. Taking the token away alone, as below, stops no request: disable the identity as well.
    A connection test that a client asked for goes on when its source is edited, removed or switched off, or its approval is taken away,
    with the credential and the address that it began with, until it ends, up to its `timeout_seconds`, 15 minutes at most. To end it: "Test
-   connection" of any source on the page, at once, or disable `operator-mcp`, within about two minutes.
+   connection" of any source on the page, at once, or disable `operator-mcp`, within about two minutes. A person who confirms another request ends
+   it too. **One that a person confirmed** gives way to nobody and goes on without `operator-mcp`: it ends within about two minutes when the
+   operator who confirmed it is disabled ("How to stop a confirmed request"), and not when the source is switched off.
 
    **No operator pod runs** (it ends itself after 8 hours), a client floods, or it is off for good: delete the Secret, and restart the console
    with the last line of step 1. Then no body is read any more. Until that restart the old token can go on working:
@@ -470,7 +472,9 @@ and no manifest does either. The commands of the identity run in the operator po
    ```
 
    The console and its token go on working. A disabled identity stays so; `add` refuses it with exit 3, and the way back is the line below. **If
-   the token leaked, make a new one first,** as under 4 and with the restart: `enable` lets in whoever has the present one. **And look through
+   the token leaked, make a new one first,** as under 4 and with the restart: `enable` lets in whoever has the present one. **Then, before `enable`, reject
+   every request that waits under Requests** in the console: the server cannot tell his requests from yours, and after `enable` they could be
+   confirmed again. **And look through
    what he can have changed,** in the console: the sources that nobody has confirmed, those that were switched off or lost their approval, and
    the schedules of all. The server cannot tell what he did from what your own client did. Look only `BRAIN_OPERATOR_TIMEOUT_SECONDS` (10 s by
    default) after the `disable`, or after the restart: a change that was let in before it and waits for a lock is still stored.
@@ -492,9 +496,10 @@ and no manifest does either. The commands of the identity run in the operator po
 
 **What a client may change.** What nobody has confirmed yet, a client may change; what a person has confirmed, only a person changes. So it can
 add sources, which stay off and are read by nobody until a person has confirmed their settings, and change those; it can switch every source off,
-sync one that is on, take an approval away, and change the schedules of every source whose settings are not over 128 KiB. It can ask for a connection test of a source whose
-settings a person has confirmed; the console carries it out, and it stops when a person tests a connection. It cannot enter or approve a
-credential, test a source that nobody has confirmed, switch a source on, or remove one. The limits, and what to do when a client meets the bound of 20 sources that nobody has
+sync one that is on, take an approval away, and change the schedules of every source whose settings are not over 128 KiB. It can ask for a connection test; the
+console carries it out, and it stops when a person tests a connection or confirms a request. For a source whose settings nobody has confirmed the
+request waits, for up to 24 hours, until a person confirms or rejects it under "Requests" in the console: only there, and only while the client is
+switched on. It cannot enter or approve a credential, confirm a request, switch a source on, or remove one. The limits, and what to do when a client meets the bound of 20 sources that nobody has
 confirmed: `docs/developer-commands.md`, "Operator MCP server".
 
 **One client can block it.** At most 16 requests with the token are held at once, and one more is `503`. A client that does not read its
@@ -576,7 +581,7 @@ kubectl apply -n brain -k overlay -l brain.example/phase=schedules
 
 ## How to stop a confirmed request
 
-For now nobody can confirm a request: that comes with M13-18.
+Until M13-39 a connection test is all that can be confirmed. The purge, the repair of the bucket and the rebuild of the index come with M13-33.
 
 Switching off the client that asked does not stop a request that a person has confirmed: it is carried out in the name of that person. To stop
 it, do one of these:

@@ -21,85 +21,36 @@ This module names commands and rights and reaches nothing: it is exempt from the
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Final
 
-READ: Final = "read"  # answered at once
-DIRECT: Final = "direct"  # carried out at once
-PERSON: Final = "person"  # stored as a request that a person confirms in the console
-
-KINDS: Final[Mapping[str, str]] = MappingProxyType(
-    {
-        "list_sources": READ,
-        "get_source": READ,
-        "get_metrics": READ,
-        "check_source": READ,
-        "list_gaps": READ,
-        "list_collections": READ,
-        "get_collection": READ,
-        "get_operator": READ,
-        "check_database_roles": READ,
-        "list_stalls": READ,
-        "list_requests": READ,
-        "get_request": READ,
-        "add_source": DIRECT,
-        "edit_source": DIRECT,
-        "disable_source": DIRECT,
-        "sync_source": DIRECT,
-        "unapprove_source": DIRECT,
-        "test_source": DIRECT,
-        "withdraw_request": DIRECT,
-        "reindex_source": DIRECT,
-        "check_index": DIRECT,
-        "count_purge": DIRECT,
-        "check_content_store": DIRECT,
-        "ensure_bucket": DIRECT,
-        "set_up_source": PERSON,
-        "remove_source": PERSON,
-        "retire_collection": PERSON,
-        "reinstate_collection": PERSON,
-        "change_operator": PERSON,
-        "rebuild_index": PERSON,
-        "purge": PERSON,
-        "repair_content_store": PERSON,
-    }
+from brain.operations.operator_tool_kinds_policy import (
+    DIRECT,
+    EXCEPTIONS,
+    KINDS,
+    PERSON,
+    READ,
+    Line,
+    Use,
 )
 
-EXCEPTIONS: Final[Mapping[int, str]] = MappingProxyType(
-    {
-        1: "The click that confirms and the text of a credential protect against a client that "
-        "obeys hostile text.",
-        2: "Nobody could undo the disabling of the identity with which one confirms.",
-        3: "It needs the password of the owner of all tables, and runs with each installation.",
-        4: "It reads a test set and writes a report on the machine of whoever compares models.",
-        5: "The endpoint is in one of these processes; the deployment starts and stops them.",
-        6: "Backup and restore: what is saved is as sensitive as a backup, and the rest runs "
-        "while the platform stands still, this endpoint too.",
-    }
-)
-
-
-@dataclass(frozen=True)
-class Use:
-    """A tool that does it, with its arguments. ``planned``: the item that brings the tool.
-    ``by_request``, in the line of a route or an action: the tool stores a request for it and never
-    calls that route, which stays closed to tools also when the tool is there. Every tool of the
-    kind ``person`` works so, and a ``direct`` one can (``test_source``)."""
-
-    tool: str
-    arguments: tuple[str, ...] = ()
-    planned: str = ""
-    by_request: bool = False
-
-
-@dataclass(frozen=True)
-class Line:
-    """``exception`` beside ``uses`` is for one case of what the tools do."""
-
-    uses: tuple[Use, ...] = ()
-    exception: int | None = None
-    no_action: bool = False
+__all__ = [
+    "ACTION",
+    "DIRECT",
+    "EXCEPTIONS",
+    "JSON_OPTION",
+    "KINDS",
+    "LINES",
+    "PERSON",
+    "READ",
+    "READING",
+    "READ_API",
+    "ROUTE",
+    "Line",
+    "Use",
+    "served_routes",
+    "served_tools",
+]
 
 
 def _by(tool: str, *arguments: str) -> Line:
@@ -119,7 +70,7 @@ _SOURCE_FILE: Final = ("name", "connector_type", "settings", "schedule", "reconc
 _EDIT: Final = Line((Use("edit_source"), Use("edit_source", (), "M13-25", by_request=True)))
 """At once while no person has confirmed the settings, and for the schedules alone. With M13-25 the
 other edits get the kind ``person``."""
-_SET_UP: Final = Use("set_up_source", ("steps",), "M13-18", by_request=True)
+_SET_UP: Final = Use("set_up_source", ("steps",), "M13-39", by_request=True)
 _TEST: Final = (Use("test_source", by_request=True), _SET_UP)
 _STEP: Final = Line((_SET_UP,))
 _CHANGE: Final = _planned("M13-25", "change_operator")
@@ -144,6 +95,8 @@ _ROUTES: Final[Mapping[str, Line]] = {
     ROUTE + "GET /api/requests/{number:operator_rest}": _by("get_request", "number"),
     ROUTE + "POST /api/requests": _by("test_source"),
     ROUTE + "POST /api/requests/{number:operator_rest}/withdraw": _by("withdraw_request", "number"),
+    ROUTE + "POST /api/requests/{number:operator_rest}/confirm": _never(1),
+    ROUTE + "POST /api/requests/{number:operator_rest}/reject": _never(1),
     ROUTE + "POST /api/requests/{number:operator_rest}": _NO_ACTION,  # what is none: a 404
     ROUTE + "GET /": _NO_ACTION,
     ROUTE + "GET /static/{name:operator_rest}": _NO_ACTION,
@@ -184,20 +137,20 @@ _COMMANDS: Final[Mapping[str, Line]] = {
     "brain.worker.onboard show": _by("get_source"),
     "brain.worker.onboard show NAME": _by("get_source", "source"),
     "brain.worker.onboard bind": _STEP,
-    "brain.worker.onboard bind NAME": _planned("M13-18", "set_up_source", "source"),
-    "brain.worker.onboard bind --digest": _planned("M13-18", "set_up_source", "expected_digest"),
+    "brain.worker.onboard bind NAME": _planned("M13-39", "set_up_source", "source"),
+    "brain.worker.onboard bind --digest": _planned("M13-39", "set_up_source", "expected_digest"),
     "brain.worker.onboard bind --secret": _STEP,
     "brain.worker.onboard bind --source-state": _STEP,
     "brain.worker.onboard unbind": _by("unapprove_source"),
     "brain.worker.onboard unbind NAME": _by("unapprove_source", "source"),
     "brain.worker.onboard dry-run": Line(_TEST),
     "brain.worker.onboard dry-run NAME": _by("test_source", "source"),
-    "brain.worker.onboard dry-run --digest": _planned("M13-18", "set_up_source", "expected_digest"),
+    "brain.worker.onboard dry-run --digest": _planned("M13-39", "set_up_source", "expected_digest"),
     "brain.worker.onboard dry-run --sample": _by("test_source", "sample"),
     "brain.worker.onboard dry-run --timeout": _by("test_source", "timeout_seconds"),
     "brain.worker.onboard enable": _STEP,
-    "brain.worker.onboard enable NAME": _planned("M13-18", "set_up_source", "source"),
-    "brain.worker.onboard enable --digest": _planned("M13-18", "set_up_source", "expected_digest"),
+    "brain.worker.onboard enable NAME": _planned("M13-39", "set_up_source", "source"),
+    "brain.worker.onboard enable --digest": _planned("M13-39", "set_up_source", "expected_digest"),
     "brain.worker.onboard disable": _by("disable_source"),
     "brain.worker.onboard disable NAME": _by("disable_source", "source"),
     "brain.operations.onboard": _NO_ACTION,  # it does nothing, says so and ends with 2 (M13-35)

@@ -152,22 +152,20 @@ def test_every_action_of_the_table_is_tried() -> None:
     assert {"test"} == CARRIED_OUT
 
 
-async def test_what_needs_a_person_is_refused(bench: Bench) -> None:
+async def test_what_nobody_carries_out_is_refused(bench: Bench) -> None:
     """Nothing is stored, no connector is built, and the mark of a source stays."""
     source = await bench.ready("wiki", ENTERED, on=True)
     draft = await insert_source(bench.conn, "draft", bench.type, {})
     fresh = await bench.detail({"id": str(draft)})
     assert fresh["unconfirmed"] is True
     async with requests(bench) as rig:
-        refused = await rig.refused("test_source", **rig.about(fresh))
-        assert (refused["code"], refused["field"]) == ("invalid", "steps")
         for action, arguments in STEPS.items():
             own = {"action": action, **arguments}
             about_nothing = {"source": None, "expected_digest": None}
             for about in (rig.about(source), rig.about(fresh), about_nothing):
                 for steps in ([own], [own, TEST], [TEST, own]):
-                    if steps == [own] and action == "test" and about["source"] == source["id"]:
-                        continue
+                    if steps == [own] and action == "test" and about["source"] is not None:
+                        continue  # that of the draft waits for a person (M13-18)
                     body = json.dumps({**about, "steps": steps}).encode()
                     status, error = await rig.asked(body)
                     field = "source" if about["source"] is None and steps == [own] else "steps"
@@ -360,7 +358,7 @@ async def test_nobody_asks_or_withdraws_through_the_console(bench: Bench) -> Non
         for path in (REQUESTS, f"{REQUESTS}/{number}/withdraw"):
             status, read = await unread(rig, path, body)
             assert (status, read) == (403, 0), path
-        for path in ("/confirm", "/reject", "", "/withdraw/", "/nope"):
+        for path in ("/confirm/", "/reject/", "", "/withdraw/", "/nope"):
             answer = await rig.page("POST", f"{REQUESTS}/{number}{path}", b"{}")
             assert answer.status_code == 404
             assert answer.json()["error"]["code"] == "not_found"

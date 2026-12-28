@@ -211,7 +211,7 @@ async def test_a_lease_that_ended_ends_the_test(bench: Bench) -> None:
         await gate.reached()
         await rig.update(number, "lease_until = now() - interval '1 second'")
         assert (await rig.get(number))["state"] == "lost"
-        await rig.time.asleep(60)
+        await rig.minute()
         rig.time.go_on(60)
         await until(lambda: gate.cancelled == 1)
         assert await rig.outcome(number) == ("failed", "stopped", [("unknown", "stopped")])
@@ -410,7 +410,7 @@ async def test_a_step_that_waits_for_the_place_has_not_begun(bench: Bench, how: 
         await gate.reached()
         number = await rig.ask(source)
         await rig.time.asleep(300)  # it waits for the place
-        await rig.time.asleep(60)
+        await rig.minute()
         if how == "the process ends":
             code = "stopped"
             await rig.performer.ended()
@@ -450,7 +450,7 @@ async def test_a_request_does_not_wait_for_ever(bench: Bench) -> None:
         number = await rig.ask(source)
         await rig.time.asleep(300)
         for _ in range(5):  # its lease is kept meanwhile
-            await rig.time.asleep(60)
+            await rig.minute()
             rig.time.go_on(60)
         assert await rig.outcome(number) == ("failed", "busy", NOT_STARTED)
         gate.go.set()
@@ -587,9 +587,9 @@ async def test_switching_off_ends_a_test_that_is_at_work(bench: Bench, how: str)
     async with requests(bench) as rig:
         number = await rig.ask(source)
         await gate.reached()
-        await rig.time.asleep(60)
+        await rig.minute()
         rig.time.go_on(60)
-        await rig.time.asleep(60)
+        await rig.minute()
         assert gate.cancelled == 0  # the first look was a yes
         if how == "disabled":
             await operator(bench.conn, MCP_NAME, enabled=False)
@@ -611,7 +611,7 @@ async def test_a_catalog_that_is_away_during_a_test(bench: Bench) -> None:
     async with requests(bench) as rig:
         number = await rig.ask(source)
         await gate.reached()
-        await rig.time.asleep(60)
+        await rig.minute()
         back = await away(bench, "service_identities")
         for _ in range(2):
             rig.time.go_on(60)
@@ -625,7 +625,7 @@ async def test_a_catalog_that_is_away_during_a_test(bench: Bench) -> None:
         longer = bench.connector.hook = Gate()
         number = await rig.ask(source, timeout_seconds=900)
         await longer.reached()
-        await rig.time.asleep(60)
+        await rig.minute()
         back = await away(bench, "service_identities")
         for _ in range(4):
             rig.time.go_on(60)
@@ -660,12 +660,13 @@ async def test_steps_that_are_not_known_do_not_end_the_performer(bench: Bench) -
 
 
 async def test_an_action_that_this_process_does_not_carry_out(bench: Bench) -> None:
-    """One of a later version, confirmed there: it ends, and what follows it is not begun."""
+    """One of a later version, confirmed there: it ends before the first step (M13-18)."""
     source = await bench.add("wiki", {})
     number = await confirmed(bench, source, TEST, ENABLE)
     async with requests(bench) as rig:
-        wanted = ("failed", "invalid", [("done", None), ("not_started", None)])
+        wanted = ("failed", "invalid", NOT_STARTED * 2)
         assert await rig.outcome(number) == wanted
+    assert bench.connector.sources == []
     assert (await bench.detail(source))["state"] != "on"
 
 

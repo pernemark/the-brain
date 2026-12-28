@@ -54,6 +54,7 @@ from brain.core.source_secret_names_policy import (
     source_secret_name,
 )
 from brain.operations.onboard_calc import ROOT
+from brain.operations.onboard_definition import MAX_DEPTH
 from brain.operations.onboard_source import INVALID, Refused
 
 CONSOLE_PREFIX: Final = "console:"
@@ -157,6 +158,31 @@ def references(
     ]
 
 
+def too_deep(value: Any) -> bool:
+    """Whether settings are nested deeper than whatever writes them lets through
+    (``onboard_definition.check_shape``)."""
+    level = [value]
+    for _ in range(MAX_DEPTH + 1):
+        level = [
+            inner
+            for each in level
+            if isinstance(each, dict | list)
+            for inner in (each.values() if isinstance(each, dict) else each)
+        ]
+        if not level:
+            return False
+    return True
+
+
+def readable(config: Any) -> Any:
+    """``config``, or ``ValueError`` for settings that are nested too deeply. They come from a row
+    that was written another way, and count as settings that cannot be read: a browser cannot draw
+    them, and nobody confirms what no page has shown (``docs/work/M13-18.md`` decision 8)."""
+    if too_deep(config):
+        raise ValueError("the settings are nested too deeply")
+    return config
+
+
 def settings_digest(
     connector_type: str,
     config: Mapping[str, Any],
@@ -170,7 +196,7 @@ def settings_digest(
     canonical = json.dumps(
         {
             "type": connector_type,
-            "settings": config,
+            "settings": readable(config),
             "schedule": schedule,
             "reconcile_schedule": reconcile_schedule,
         },

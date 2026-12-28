@@ -96,7 +96,7 @@ slug = "memurl"
 job = "mem"
 paths = ["tests/connectors/web/test_pass_memory.py::test_a_view_of_many_pages"]
 
-# Seven of GitHub's cycle test files, listed one by one.
+# Seven of GitHub's cycle test files and three of operations, listed one by one.
 [[shard]]
 slug = "ghcyc"
 paths = [
@@ -107,6 +107,11 @@ paths = [
   "tests/connectors/github/test_returning_cycles.py",
   "tests/connectors/github/test_denied_cycles.py",
   "tests/connectors/github/test_inventory_cycles.py",
+  # A person's yes or no to a client's request (M13-18), about 65 s: `oper`, where they would land,
+  # had no room.
+  "tests/operations/test_request_confirm.py",
+  "tests/operations/test_request_decisions.py",
+  "tests/operations/test_request_place.py",
 ]
 
 # A slow GitHub file, one of relationships, two search files, one of Jira and files of the core, the
@@ -147,6 +152,7 @@ paths = [
 ignore = [
   "tests/worker/test_console_end.py",
   "tests/worker/test_console_requests.py",  # `ghwork` runs it (M13-29)
+  "tests/worker/test_console_confirm.py",  # `ghwork` runs it (M13-18)
   "tests/worker/test_console_shown_credential.py",  # `core` runs it (M13-41)
   # Two files that `page` runs (M13-21).
   "tests/worker/test_request_process.py",
@@ -515,6 +521,10 @@ ignore = [
   # Run by `conn`, `purge` (M12-101).
   "tests/operations/test_frozen_path.py",
   "tests/operations/test_console_reading.py",
+  # Three files that `ghcyc` runs (M13-18).
+  "tests/operations/test_request_confirm.py",
+  "tests/operations/test_request_decisions.py",
+  "tests/operations/test_request_place.py",
 ]
 
 # The purge of operations and of the core's content, the bucket check and a file of `conn`: a
@@ -598,6 +608,7 @@ paths = [
   "tests/connectors/github/test_request_costs.py",  # from `github`
   "tests/worker/test_console_end.py",  # from `office`
   "tests/worker/test_console_requests.py",  # `github` had no room (M13-29); about 45 s, the job 525 s
+  "tests/worker/test_console_confirm.py",  # the same (M13-18), with Chrome
   "tests/search/test_code_index_groups.py",  # from `extr`
   "tests/core/test_job_query_plans.py",  # from `extr`
   "tests/core/test_reconcile_limited.py",  # from `extr`
