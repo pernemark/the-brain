@@ -298,14 +298,14 @@ class LateMapping:
         return frozenset({parse_principal(TEAM_A)})
 
 
-async def test_late_authenticator_answer_is_401(db_url: str) -> None:
+async def test_late_authenticator_answer_is_503(db_url: str) -> None:
     late = LateAuthenticator()
     harness = build(db_url, authenticator=late)
     harness.configure(authentication_timeout=0.05)
     response = await harness.get("some-token")
     assert late.answered
-    assert response.status_code == 401
-    assert response.content == UNAUTHORIZED_BODY
+    assert response.status_code == 503  # nobody judged the token (M10-19 decision 5)
+    assert response.content == UNAVAILABLE_BODY
     assert harness.seen == []
 
 

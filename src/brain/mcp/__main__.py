@@ -13,6 +13,7 @@ import uvicorn
 import brain.core.h11_patterns  # noqa: F401
 from brain.api.__main__ import server_options
 from brain.config import Settings
+from brain.core.caller_tokens import CallerTokenAuthenticator
 from brain.core.log import configure
 from brain.mcp.server import create_mcp_app
 
@@ -26,7 +27,7 @@ clients that come at once would wait a second, until their systems try again."""
 def main() -> None:
     settings = Settings()
     configure(settings)
-    app = create_mcp_app(settings)
+    app = create_mcp_app(settings, authenticator=CallerTokenAuthenticator(settings))
     uvicorn.run(app, **server_options(settings), backlog=BACKLOG)
 
 

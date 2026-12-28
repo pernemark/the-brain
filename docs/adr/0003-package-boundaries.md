@@ -232,3 +232,7 @@ What a rule over the text cannot see: `object.__setattr__`; a copy whose `__dict
 What the credential directory holds is listed by a module of its own (`docs/work/M13-41.md`, "Lane and shared files"), `brain.core.source_secret_listing`; `brain.core.source_secrets` stores and deletes, and opens the directory through it.
 
 `source-secrets-write` covers both modules in the same way: only `brain.operations`, `brain.testing` and the two themselves reach either. `file-secret-reader`: `open_source_secrets` is named in `brain.core.source_secret_dir`, `brain.core.secret_refs` and `brain.core.source_secret_listing` only, no longer in `brain.core.source_secrets`.
+
+### 2026-12-28 (M10-19)
+
+The authenticator of the callers of the read API and of the reading MCP server (`docs/work/M10-19.md` decision 4). `caller-tokens`: only `brain.api.__main__`, `brain.mcp.__main__` and the module itself import `brain.core.caller_tokens`, or reach it in any of the ways that `operator-token` refuses; the secret's name in `PLATFORM_SECRET_NAMES` is the one string allowed. So the console's process never takes a caller's token, and `operator-token`, which is unchanged, keeps the operator's tokens from the two processes that serve callers. What the two authenticators share, the form of a token and its digest, is `brain.core.token_form`.

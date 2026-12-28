@@ -1601,37 +1601,74 @@ def platform_name_strings(tree: ast.Module) -> set[int]:
     }
 
 
+# M10-19 decision 4: only the two processes that serve callers check the callers' tokens.
+CALLER_TOKENS_MODULE = "brain.core.caller_tokens"
+CALLER_TOKENS_USERS = ("brain.api.__main__", "brain.mcp.__main__")
+CALLER_TOKENS_STRING = re.compile(r"([\w.]*\.)?caller_tokens(\.[\w.]*)?")
+
+
 def check_operator_token(root: Path) -> list[Violation]:
     """``brain.core.operator_token`` is reached only by ``brain.worker`` and itself: nobody else
     imports it or a name in it, reaches it through ``brain.core`` (a ``*`` import, the
     ``operator_token`` attribute or a string naming it), or has a dynamic import without a literal
     name. The same for ``operator_mcp_token``, the name of its second file. The two names in
     ``PLATFORM_SECRET_NAMES`` are the only such strings allowed."""
+    return _closed_module(
+        root,
+        "operator-token",
+        OPERATOR_TOKEN_MODULE,
+        (OPERATOR_TOKEN_USER,),
+        OPERATOR_TOKEN_NAMES,
+        OPERATOR_TOKEN_STRING,
+    )
+
+
+def check_caller_tokens(root: Path) -> list[Violation]:
+    """``brain.core.caller_tokens`` is reached only by the two entry points that serve callers and
+    itself, in any of the ways that ``check_operator_token`` refuses."""
+    return _closed_module(
+        root,
+        "caller-tokens",
+        CALLER_TOKENS_MODULE,
+        CALLER_TOKENS_USERS,
+        frozenset({"caller_tokens"}),
+        CALLER_TOKENS_STRING,
+    )
+
+
+def _closed_module(
+    root: Path,
+    rule: str,
+    closed: str,
+    users: tuple[str, ...],
+    names: frozenset[str],
+    named: re.Pattern[str],
+) -> list[Violation]:
     found: list[Violation] = []
     for path, shown, tree in modules(root):
         module = module_name(root, path)
-        if any(under(module, ok) for ok in (OPERATOR_TOKEN_MODULE, OPERATOR_TOKEN_USER)):
+        if any(under(module, ok) for ok in (closed, *users)):
             continue
         allowed = platform_name_strings(tree) if module == PLATFORM_NAMES_MODULE else set()
 
         def add(line: int, detail: str, shown: str = shown) -> None:
-            found.append(Violation(shown, line, "operator-token", detail))
+            found.append(Violation(shown, line, rule, detail))
 
         for ref in imports_of(tree, package_of(root, path)):
             if ref.name is None:
                 add(ref.line, "dynamic import without a literal name")
-            elif ref.name == "brain.core.*" or under(ref.name, OPERATOR_TOKEN_MODULE):
+            elif ref.name == "brain.core.*" or under(ref.name, closed):
                 add(ref.line, f"imports {ref.name}")
         for node in ast.walk(tree):
-            if isinstance(node, ast.Attribute) and node.attr in OPERATOR_TOKEN_NAMES:
+            if isinstance(node, ast.Attribute) and node.attr in names:
                 add(node.lineno, f"attribute {node.attr}")
-            elif isinstance(node, ast.Name) and node.id in OPERATOR_TOKEN_NAMES:
+            elif isinstance(node, ast.Name) and node.id in names:
                 add(node.lineno, f"name {node.id}")
             elif (
                 isinstance(node, ast.Constant)
                 and isinstance(node.value, str)
                 and id(node) not in allowed
-                and OPERATOR_TOKEN_STRING.fullmatch(node.value)
+                and named.fullmatch(node.value)
             ):
                 add(node.lineno, "a string naming an operator token")
     return found
@@ -3650,6 +3687,7 @@ RULES: dict[str, Callable[[Path], list[Violation]]] = {
     "secret-bindings-write": check_secret_bindings,
     "source-secrets-write": check_source_secrets,
     "operator-token": check_operator_token,
+    "caller-tokens": check_caller_tokens,
     "operator-door": check_operator_door,
     "source-overview": check_source_overview,
     "change-log-writers": check_change_log_writers,
@@ -6484,6 +6522,32 @@ def test_operator_token_rule_fails_on(tmp_path: Path, package: str, source: str)
 def test_operator_token_rule_allows_the_composition_root(tmp_path: Path, source: str) -> None:
     root = build_tree(tmp_path, {"worker/console.py": source, "worker/sub/more.py": source})
     assert check_operator_token(root) == []
+
+
+CALLER_TOKENS_BAD = {
+    form: source.replace("source_secrets", "caller_tokens")
+    .replace("import store", "import CallerTokenAuthenticator")
+    .replace("import delete_all", "import parse")
+    .replace("import SourceSecretsUnavailable", "import CALLER_TOKENS_SECRET")
+    for form, source in SOURCE_SECRETS_BAD.items()
+}
+
+
+@pytest.mark.parametrize("source", CALLER_TOKENS_BAD.values(), ids=CALLER_TOKENS_BAD.keys())
+@pytest.mark.parametrize(
+    "module",
+    ["api/app", "mcp/server", "operations/app", "worker/console", "testing/x", "core/x"],
+)
+def test_caller_tokens_rule_fails_on(tmp_path: Path, module: str, source: str) -> None:
+    found = check_caller_tokens(build_tree(tmp_path, {f"{module}.py": source}))
+    assert found
+    assert {v.rule for v in found} == {"caller-tokens"}
+
+
+@pytest.mark.parametrize("source", CALLER_TOKENS_BAD.values(), ids=CALLER_TOKENS_BAD.keys())
+def test_caller_tokens_rule_allows_the_two_entry_points(tmp_path: Path, source: str) -> None:
+    root = build_tree(tmp_path, {"api/__main__.py": source, "mcp/__main__.py": source})
+    assert check_caller_tokens(root) == []
 
 
 @pytest.mark.parametrize("name", ["operator_token", "operator_mcp_token"])

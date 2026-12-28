@@ -24,12 +24,13 @@ configured factory, for uses that need the identity only. A route that reads the
 Fail closed (D5): every refusal is a fixed answer of ``brain.api.refusals``, raised outside any
 ``except`` block so it carries no ``__context__``, and nothing logs an exception's text. 401: no
 or malformed credentials, or authentication failed. 400: a malformed ``X-Brain-Sources``. 403: an
-unknown or disabled service identity. 503: the mapping provider, the database, a stored service
-identity or anything else failed, or the run went over its hold bound; the run never continues
-with fewer principals. 429: the client's rate limit (``brain.api.rate_limiter``), checked before
-anything else, so a request over it gets 429 whatever its headers. The precedence is 429, 401,
-then 400, then 403 and 503. No other request header (``X-Brain-Identity``,
-``X-Brain-Service`` or any other) affects the run identity.
+unknown or disabled service identity. 503: the authenticator could not judge the credentials
+(``AuthenticationUndecided``, the guard's time-out included), the mapping provider, the database, a
+stored service identity or anything else failed, or the run went over its hold bound; the run never
+continues with fewer principals. 429: the client's rate limit (``brain.api.rate_limiter``), checked
+before anything else, so a request over it gets 429 whatever its headers. The precedence is 429,
+401 or the authenticator's 503, then 400, then 403 and 503. No other request header
+(``X-Brain-Identity``, ``X-Brain-Service`` or any other) affects the run identity.
 """
 
 from __future__ import annotations
@@ -62,6 +63,7 @@ from brain.api.snapshot import Connection, snapshot, timeout_ms
 from brain.core.identity import (
     AUTHENTICATION_TIMEOUT_SECONDS,
     MAPPING_TIMEOUT_SECONDS,
+    AuthenticationUndecided,
     Caller,
     CallerAuthenticator,
     DirectoryIdentity,
@@ -129,7 +131,8 @@ async def _user_subject(config: RunIdentityConfig, caller: Caller) -> Subject:
 
 
 async def _caller(config: RunIdentityConfig, authorization: list[str]) -> tuple[Caller | None, str]:
-    """The authenticated caller, or None, and the outcome (``brain.api.auth_outcome``)."""
+    """The authenticated caller, or None, and the outcome (``brain.api.auth_outcome``). The
+    outcome is ``undecided`` or ``timeout`` when, and only when, nobody judged the credentials."""
     try:
         token = bearer_token(authorization)
     except Exception:
@@ -140,6 +143,9 @@ async def _caller(config: RunIdentityConfig, authorization: list[str]) -> tuple[
     caller: Caller | None = None
     try:
         caller = await authenticate(observer, token, timeout_seconds=config.authentication_timeout)
+    except AuthenticationUndecided:
+        late = observer.outcome() == auth_outcome.TIMEOUT
+        return None, auth_outcome.TIMEOUT if late else auth_outcome.UNDECIDED
     except Exception:
         caller = None
     return caller, auth_outcome.OK if caller is not None else observer.outcome()
@@ -212,6 +218,8 @@ async def authenticate_run(
                 outcome = auth_outcome.REJECTED
     finally:
         _settle(config, admission, outcome, key.bucket)
+    if outcome in (auth_outcome.UNDECIDED, auth_outcome.TIMEOUT):
+        raise _refusal(503) from None
     if caller is None or (valid and outcome != auth_outcome.OK):
         raise _refusal(401) from None
     if not valid:

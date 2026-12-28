@@ -8,7 +8,8 @@ Every client key (``brain.api.client_key_calc``) has two token buckets (``rate_l
   (``BRAIN_API_AUTH_FAILURE_PER_SECOND`` and ``BRAIN_API_AUTH_FAILURE_BURST``). :meth:`admit`
   checks and takes both in one synchronous call, with no ``await`` between the checks and the
   takes. :meth:`settle` keeps the reserved token for ``rejected`` and ``no_credentials`` and gives
-  it back (never above the burst) for ``ok``, ``error``, ``timeout`` and ``unconfigured``: the
+  it back (never above the burst) for ``ok``, ``error``, ``timeout``, ``undecided`` and
+  ``unconfigured``: the
   client did not cause those. Anything else, a request cancelled before its outcome is known
   included, keeps the token (fail closed). So concurrent requests on one key never have more
   authenticator calls in flight than failure tokens available, and at most ``burst + rate * t``
@@ -41,7 +42,7 @@ from brain.config import Settings
 from brain.core.trusted_proxy_policy import Network
 
 # The outcomes whose reserved failure token is given back: the client did not cause them.
-REFUNDED: Final = frozenset({"ok", "error", "timeout", "unconfigured"})
+REFUNDED: Final = frozenset({"ok", "error", "timeout", "undecided", "unconfigured"})
 REQUESTS: Final = "requests"
 FAILURES: Final = "failures"
 
