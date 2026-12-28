@@ -55,7 +55,7 @@ IO_ALLOWED: dict[str, tuple[str, ...]] = {
         "brain.core.http_reads.LISTENER",
         "brain.core.log.configure",
     ),
-    "office_sweep.py": ("os", "shutil", "signal"),
+    "office_sweep.py": ("os", "signal"),
     "extract_job.py": (
         "psycopg",
         "brain.core.engine_env.Env",

@@ -5,6 +5,7 @@ directories. The killing itself needs a PID namespace (``test_office_container``
 from __future__ import annotations
 
 import os
+import signal
 from pathlib import Path
 
 import pytest
@@ -12,9 +13,9 @@ import pytest
 from brain.extraction import office_sweep
 
 
-def status(state: str, *users: int) -> str:
+def status(state: str, *users: int, threads: int = 1) -> str:
     ids = "\t".join(str(user) for user in users)
-    return f"Name:\tx\nState:\t{state} (words)\nPid:\t9\nUid:\t{ids}\n"
+    return f"Name:\tx\nState:\t{state} (words)\nPid:\t9\nUid:\t{ids}\nThreads:\t{threads}\n"
 
 
 @pytest.mark.parametrize(
@@ -27,6 +28,8 @@ def status(state: str, *users: int) -> str:
         (status("S", 0, 0, 0, 0), False),
         (status("Z", 7, 7, 7, 7), False),
         (status("X", 7, 7, 7, 7), False),
+        (status("Z", 7, 7, 7, 7, threads=2), True),  # only its main thread has ended
+        (status("Z", 0, 0, 0, 0, threads=2), False),
     ],
 )
 def test_which_processes_are_left(text: str, left: bool) -> None:
@@ -37,6 +40,37 @@ def test_only_the_first_process_ends_the_others() -> None:
     """Anywhere else it would kill what runs on the machine."""
     with pytest.raises(RuntimeError):
         office_sweep.end_others({0})
+
+
+def test_the_signal_goes_out_before_the_first_look(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Also when a look would find nothing. Nothing real is signalled or waited for."""
+    done: list[str] = []
+
+    def look(users: object) -> list[int]:
+        done.append("look")
+        return []
+
+    monkeypatch.setattr(office_sweep, "is_first_process", lambda: True)
+    monkeypatch.setattr(office_sweep, "_left", look)
+    monkeypatch.setattr(office_sweep, "_reap", lambda: None)
+    monkeypatch.setattr(os, "kill", lambda pid, number: done.append(f"kill {pid} {number}"))
+
+    assert office_sweep.end_others({7}) is True
+    assert done == [f"kill -1 {signal.SIGKILL}", "look"]
+
+
+def test_a_tree_too_deep_for_recursion_and_for_a_path_is_removed(tmp_path: Path) -> None:
+    here = os.open(tmp_path, os.O_RDONLY)
+    for _ in range(3000):
+        os.mkdir("d" * 3, dir_fd=here)
+        below = os.open("d" * 3, os.O_RDONLY, dir_fd=here)
+        os.close(here)
+        here = below
+    os.close(os.open("file", os.O_CREAT | os.O_WRONLY, 0o600, dir_fd=here))
+    os.close(here)
+
+    assert office_sweep.empty((str(tmp_path),)) is True
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_the_directories_are_emptied_and_no_link_is_followed(tmp_path: Path) -> None:
@@ -63,7 +97,7 @@ def test_the_directories_are_emptied_and_no_link_is_followed(tmp_path: Path) -> 
 
 def test_what_cannot_be_removed_is_said(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (tmp_path / "file").write_text("x")
-    monkeypatch.setattr(os, "unlink", lambda path: None)
+    monkeypatch.setattr(os, "unlink", lambda path, dir_fd=None: None)
     assert office_sweep.empty((str(tmp_path),)) is False
 
 

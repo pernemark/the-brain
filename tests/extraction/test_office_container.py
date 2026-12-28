@@ -176,6 +176,15 @@ def test_what_a_child_leaves_is_gone_before_the_next_file() -> None:
         assert service.state()[0] == "running"
 
 
+def test_a_process_whose_main_thread_has_ended_is_ended_too() -> None:
+    """It reads as a zombie in ``/proc``, and it is all that the file leaves."""
+    with confined() as service:
+        assert service.said(b"linger")["states"] == [["Z", 2]]  # the control
+        found = service.said(b"look")
+        assert (found["others"], found["tmp"]) == ([], [])
+        assert service.state()[0] == "running"
+
+
 def test_a_service_that_cannot_end_what_is_left_ends_itself() -> None:
     with confined(arguments=("--no-kill",)) as service:
         done = docker(
