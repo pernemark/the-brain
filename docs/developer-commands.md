@@ -1284,7 +1284,8 @@ process answers nobody else while a piece is parsed, and that is before any toke
   and behind a proxy that passes a request on before it has all of it, a `502`.
 - **At most 2 KiB are read at once,** and some 10 KiB of a body before the server asks for it; of a body in many small chunks 2 to 4 KiB.
 - **What that leaves.** It bounds what one connection costs, not how many there are: whoever opens connections without end stops a listener,
-  the health routes included, also with 16 at a time that leave at once and come again. Bound the connections of each client and of all in front of it. The log is not bounded either: a client
+  the health routes included, also with 16 at a time that leave at once and come again
+  (against those only a bound on new connections or requests in a second helps). Bound the connections of each client and of all in front of it. The log is not bounded either: a client
   without a token causes a record for each request, hundreds to some thousands a second, at every listener. Let what keeps the logs rotate
   them (Kubernetes does; Docker's default `json-file` does not unless it is told). A process that has no file descriptor left writes thousands of
   records in a few seconds, until files are free again.
@@ -1330,6 +1331,9 @@ its pooled connection (M12-10). Settings:
 - **Answers.** An empty bucket is a fixed `429` with `Retry-After` (whole seconds, at most a day), before any connection is
   borrowed. The `authentication` log record (outcome and `client_bucket`) and the per-process `RequestMetrics`
   (`brain.api.request_metrics`) are for operators; no route of the caller-facing app serves the metrics.
+- **Do not lift these limits.** They are part of what keeps the read API answering, not only a fairness measure: with them
+  raised out of the way, a client sending trailers over the bounds with a good token holds the pool, so another reader waits
+  about three seconds and gets a `503`. Keep the defaults, or lower them, and bound the rate of new connections at the ingress as well ("What a listener reads before the token").
 - **Hold bound.** The client side is `asyncio.timeout`; inside the snapshot `SET LOCAL statement_timeout` bounds each statement on
   the server and ends with the transaction. The authenticator and the mapping provider have their own timeouts.
   A run can take **two seconds more** than the bound (M12-56, `brain.core.run_bound`): a time-out cancels once, and on a
