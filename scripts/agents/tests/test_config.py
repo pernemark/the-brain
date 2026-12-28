@@ -66,8 +66,9 @@ def test_held_and_concurrent_files_are_shared_and_disjoint():
     assert not set(config.concurrent) & set(config.shared)
 
 
-def test_security_critical_items_use_the_stronger_developer_model():
-    assert config.model_for("developer", True) == "opus"
+def test_security_critical_items_are_built_by_sonnet_and_checked_again_by_opus():
+    assert config.model_for("developer", True) == "sonnet"
+    assert config.verdict_models(True) == {"Agent": "sonnet", "Security": "opus", "Architect": "opus"}
 
 
 # The security-critical items of M04 to M13 (M02-13): each makes or enforces an access decision or

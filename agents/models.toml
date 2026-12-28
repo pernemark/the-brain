@@ -20,12 +20,12 @@ parallel = 4
 
 [roles.developer]
 model = "sonnet"
-security_critical_model = "opus"
+security_critical_model = "sonnet"
 parallel = 10
 
 [roles.reviewer]
 model = "sonnet"
-security_critical_model = "opus"
+security_critical_model = "sonnet"
 parallel = 8
 
 [roles.security-reviewer]

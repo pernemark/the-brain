@@ -20,3 +20,7 @@ Independent review at a pinned SHA catches what the author cannot see. Mechanica
 ## Consequences
 
 The owner can read `docs/status.md` for the state of every milestone and what waits for them. Widening the scope of what agents may start is a one-line change the owner makes in `agents/models.toml`.
+
+## Amendments
+
+**Amendment 2026-12-28 (M02-19).** The owner asked to use less Opus. The Developer and the Reviewer use Sonnet for security-critical items too (`security_critical_model` in `agents/models.toml`). The Security Reviewer and the Architect stay on Opus, so the second, stronger review and the integration review are as before. The merge gate's rules are unchanged: it takes the model of each verdict from `main`'s `agents/models.toml`.
