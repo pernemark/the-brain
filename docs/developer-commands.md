@@ -1122,6 +1122,25 @@ installation can expect a busy job queue. As with every upgrade that brings a mi
 `database_roles apply`: the console needs the new column for the gap report. The old records stay until the purge removes them, where a purge window is set.
 The tests against the server need `BRAIN_TEST_TIKA_URL` (see the stand-ins below).
 
+## The service for Office files (M07-16)
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `BRAIN_OFFICE_EXTRACTOR_ENDPOINT` | unset | Base URL of the service for Office files (`http` or `https`, no credentials, query or fragment). Set: the worker posts `.docx`, `.pptx` and `.xlsx` there. Unset: a child of the worker reads them, and the worker warns once at start |
+
+`python -m brain.extraction.office_service` is the service. It listens at `BRAIN_HTTP_HOST` (default `127.0.0.1`) and
+`BRAIN_HTTP_PORT` (default `8000`), reads no other setting and no secret, and answers `POST /extract` (the file as the body, its media
+type as `Content-Type`) and `GET /healthz`. **No manifest starts it yet, and nothing closes its network: that is M07-17.**
+
+**It must be the first process of its container** (so no `init: true`), or it does not start: after each file it kills every
+other process it may signal, checks `/proc` that none of its user is left, and empties `/tmp` and `/dev/shm`. If something stays,
+it exits with status 1, so it needs a restart policy. Anything else run in its container under its user (an exec health check)
+is killed with the rest; probe it over HTTP.
+
+The service reads one file at a time; a second one waits 10 s and then gets `503`. A service that is away, busy or answers no
+health check sets the revision aside (see "Extraction stalls" below). A child that ends without an answer or goes over its time is
+the extraction failure of that file.
+
 ## Extraction stalls (M07-10)
 
 A revision the `extract` job cannot extract now is set aside: a row in `extraction_stalls`, a warning `extraction_stalled`

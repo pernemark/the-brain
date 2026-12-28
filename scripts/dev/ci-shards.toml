@@ -331,6 +331,9 @@ ignore = [
   "tests/extraction/test_docling_lost_tables.py",
   "tests/extraction/test_docling_wire.py",
   "tests/extraction/test_adapter_runtime.py",
+  # `misc` runs these two of the service for Office files (M07-16).
+  "tests/extraction/test_office_container.py",
+  "tests/extraction/test_office_service.py",
 ]
 
 # The rest of the core. A new file of the core lands here.
@@ -629,6 +632,9 @@ paths = [
   "tests/core/test_embeddings_leaks.py",
   "tests/search/test_document_search.py",
   "tests/worker/test_console_shown_state.py",
+  # The service for Office files (M07-16), about 80 s: `extr`, where they would land, had no room.
+  "tests/extraction/test_office_container.py",
+  "tests/extraction/test_office_service.py",
 ]
 
 # The shards below use no service (M12-83). `ghfree` and `pgfree` run side by side in the job

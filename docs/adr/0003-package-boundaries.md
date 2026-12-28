@@ -232,3 +232,11 @@ What a rule over the text cannot see: `object.__setattr__`; a copy whose `__dict
 What the credential directory holds is listed by a module of its own (`docs/work/M13-41.md`, "Lane and shared files"), `brain.core.source_secret_listing`; `brain.core.source_secrets` stores and deletes, and opens the directory through it.
 
 `source-secrets-write` covers both modules in the same way: only `brain.operations`, `brain.testing` and the two themselves reach either. `file-secret-reader`: `open_source_secrets` is named in `brain.core.source_secret_dir`, `brain.core.secret_refs` and `brain.core.source_secret_listing` only, no longer in `brain.core.source_secrets`.
+
+### 2026-12-28 (M07-16)
+
+`brain.extraction` has a second process, the service for Office files (`brain.extraction.office_service`, `docs/work/M07-16.md`), and its client (`office_client`).
+
+- The service takes from the core only `brain.core.http_reads.LISTENER`, `brain.core.h11_patterns` and `brain.core.log.configure`, and reads `brain.config` only for the log's defaults (`tests/test_architecture.py`). It has no database, store or secret.
+- Rule `git`: unchanged in what it allows. The service starts the same child through `extraction/docling_extractor.py` (`start_child`), which stays the only module of the package that starts a process. `office_sweep` signals processes (`os.kill`) and starts none.
+- Rule `network`: the client opens a connection with `httpx`, as `tika_extractor` does.

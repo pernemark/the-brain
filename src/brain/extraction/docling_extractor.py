@@ -1,5 +1,5 @@
 """The ``docling`` adapter: Office documents, slides and sheets, each in a child process (M07-5;
-I/O).
+I/O). The service of M07-16 (``office_service``) starts the same child through this module.
 
 The parse of untrusted content runs in ``docling_child``, a fresh interpreter with a fixed small
 environment, its own resource limits and no network. The content goes on its stdin and the answer
@@ -57,7 +57,7 @@ async def _send(child: Process, content: bytes) -> None:
         pass  # the child ended first; its exit says how
 
 
-async def _receive(child: Process) -> bytes | None:
+async def receive_answer(child: Process) -> bytes | None:
     """The child's stdout, or ``None`` when it passes the bound."""
     assert child.stdout is not None
     chunks: list[bytes] = []
@@ -70,7 +70,7 @@ async def _receive(child: Process) -> bytes | None:
     return b"".join(chunks)
 
 
-async def _end(child: Process) -> None:
+async def end_child(child: Process) -> None:
     """Kill the child's process group, whatever of it still runs, and wait for the child, whatever
     cancels the caller meanwhile."""
     with contextlib.suppress(ProcessLookupError):
@@ -86,6 +86,23 @@ async def _end(child: Process) -> None:
             cancelled = True
     if cancelled:
         raise asyncio.CancelledError
+
+
+async def start_child(command: tuple[str, ...], essence: str, user: int | None = None) -> Process:
+    """The parser child, waiting for the content on its stdin. ``user``: the user and group it
+    runs as, which only a parent that may change them can give."""
+    return await asyncio.create_subprocess_exec(
+        *command,
+        essence,
+        stdin=PIPE,
+        stdout=PIPE,
+        stderr=DEVNULL,
+        env=CHILD_ENVIRONMENT,
+        start_new_session=True,  # a group of its own, so ``end_child`` can kill all of it
+        user=user,
+        group=user,
+        extra_groups=None if user is None else [],
+    )
 
 
 class DoclingExtractor:
@@ -116,18 +133,10 @@ class DoclingExtractor:
         return await off_loop(wire.decode_answer, answer)
 
     async def _run(self, request: ExtractionRequest) -> bytes | None:
-        child = await asyncio.create_subprocess_exec(
-            *self._command,
-            request.essence,
-            stdin=PIPE,
-            stdout=PIPE,
-            stderr=DEVNULL,
-            env=CHILD_ENVIRONMENT,
-            start_new_session=True,  # a group of its own, so ``_end`` can kill all of it
-        )
+        child = await start_child(self._command, request.essence)
         sending = asyncio.ensure_future(_send(child, request.content))
         try:
-            answer = await _receive(child)
+            answer = await receive_answer(child)
             if answer is None:
                 return None
             if await child.wait() != 0:
@@ -135,4 +144,4 @@ class DoclingExtractor:
             return answer
         finally:
             sending.cancel()
-            await _end(child)
+            await end_child(child)

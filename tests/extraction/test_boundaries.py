@@ -18,7 +18,13 @@ from tests.test_architecture import IO_MODULES, under
 
 PACKAGE = "brain.extraction"
 ROOT = Path(__file__).resolve().parents[2] / "src" / "brain" / "extraction"
-ASYNCIO_MODULES = ("docling_extractor.py", "extractor_guard.py", "fake_extractor.py", "slices.py")
+ASYNCIO_MODULES = (
+    "docling_extractor.py",
+    "extractor_guard.py",
+    "fake_extractor.py",
+    "office_service.py",
+    "slices.py",
+)
 FORBIDDEN_CALLS = ("open", "print", "input", "eval", "exec", "compile")
 DYNAMIC_IMPORTS = ("__import__", "import_module")
 ALLOWED_BRAIN = (
@@ -32,7 +38,24 @@ ABSTRACT_MODULES = ("collections.abc", "typing", "numbers", "abc")
 # The modules that do I/O (M07-2), each with what it may import beyond the list above. Every other
 # module stays pure. None of these may import brain.permissions, brain.search or brain.connectors.
 IO_ALLOWED: dict[str, tuple[str, ...]] = {
-    "adapters.py": ("brain.config.Settings",),
+    "adapters.py": ("brain.config.Settings", "logging"),
+    # M07-16: the client of the service for Office files, the service and what ends its leftovers.
+    "office_client.py": (
+        "httpx",
+        "logging",
+        "brain.core.h11_patterns",
+        "brain.core.library_logs.quiet_library_logs",
+    ),
+    "office_service.py": (
+        "logging",
+        "os",
+        "uvicorn",
+        "brain.config.Settings",
+        "brain.core.h11_patterns",
+        "brain.core.http_reads.LISTENER",
+        "brain.core.log.configure",
+    ),
+    "office_sweep.py": ("os", "shutil", "signal"),
     "extract_job.py": (
         "psycopg",
         "brain.core.engine_env.Env",
@@ -366,6 +389,7 @@ def test_asyncio_is_imported_by_no_other_real_module() -> None:
 # M07-4 decision 1: the only module that may import each of these.
 PARSER_OR_NETWORK_OWNERS = {
     "tika_xhtml.py": "defusedxml",
+    "office_client.py": "httpx",  # M07-16: the client of the service for Office files
     "tika_extractor.py": "httpx",
     "docling_sandbox.py": "socket",  # M07-5: it only refuses connections
 }

@@ -5032,11 +5032,40 @@ def test_the_real_listeners_are_seen() -> None:
     }
     assert starts == {
         "brain/api/__main__.py",
+        "brain/extraction/office_service.py",
         "brain/mcp/__main__.py",
         "brain/operations/__main__.py",
         "brain/worker/console.py",
         "brain/worker/console_listeners.py",
     }
+
+
+# M07-16: the service for Office files is a process without a secret or a database. It, what it is
+# made of and its client take no more of the core than this (``brain.config`` is read for defaults).
+OFFICE_MODULES = ("office_client.py", "office_service.py", "office_sweep.py")
+OFFICE_CORE = ("h11_patterns", "http_reads.LISTENER", "log.configure", "library_logs")
+
+
+def office_core_imports(tree: ast.Module) -> list[str]:
+    return [
+        ref.name
+        for ref in imports_of(tree, "brain.extraction")
+        if ref.name is not None
+        and under(ref.name, "brain.core")
+        and not any(under(ref.name, f"brain.core.{allowed}") for allowed in OFFICE_CORE)
+    ]
+
+
+def test_the_office_service_takes_little_of_the_core() -> None:
+    found = [
+        (name, taken)
+        for name in OFFICE_MODULES
+        for taken in office_core_imports(
+            ast.parse((SRC_ROOT / "extraction" / name).read_text(encoding="utf-8"))
+        )
+    ]
+    assert found == []
+    assert office_core_imports(ast.parse("from brain.core import db")) == ["brain.core.db"]
 
 
 # --- M05-7 decision 1: one core module starts processes ---------------------------------------
