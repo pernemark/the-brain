@@ -17,7 +17,6 @@ from brain.connectors.github import (
     ListingInvalid,
     ScopeMismatch,
 )
-from brain.connectors.github import thread_policy as threads_policy
 from brain.connectors.github.inventory import Repository
 from brain.connectors.github.sync_config_policy import parse_settings
 from brain.connectors.github.thread_listings import Tally, repository_threads
@@ -43,6 +42,7 @@ from tests.connectors.github.thread_support import (
     pull,
     pull_in_issues,
     repo,
+    revision,
     thread_stub,
     threads,
 )
@@ -94,8 +94,8 @@ async def test_discover_lists_threads() -> None:
     assert items["repo/101/issue/1"].ref.path == "synthetic-org/alpha/issues/1"
     assert items["repo/101/pull/2"].ref.path == "synthetic-org/alpha/pull/2"
     assert items["repo/205/pull/4"].ref.path == "synthetic-org-2/beta/pull/4"
-    assert items["repo/205/pull/4"].ref.source_revision == threads_policy.revision(
-        "pull", beta_pull
+    assert items["repo/205/pull/4"].ref.source_revision == revision(
+        "pull", beta_pull, "synthetic-org-2/beta"
     )
     urls = built.urls()
     assert f"{API}/repositories/101/issues?{QUERY}" in urls
@@ -203,7 +203,7 @@ async def test_duplicate_keeps_last() -> None:
     built = run(discover_exchanges([repo(ALPHA)], {ALPHA: ([first, last], [])}))
     items = thread_items(await built.connector.discover(built.source))
     assert list(items) == ["repo/101/issue/3"]
-    assert items["repo/101/issue/3"].ref.source_revision == threads_policy.revision("issue", last)
+    assert items["repo/101/issue/3"].ref.source_revision == revision("issue", last)
     again = run(discover_exchanges([repo(ALPHA)], {ALPHA: ([first, last], [])}))
     batch = await again.connector.changes(again.source, None)
     (change,) = (c for c in batch.changes if c.external_id == "repo/101/issue/3")

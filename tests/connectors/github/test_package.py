@@ -95,6 +95,8 @@ GIT_POLICIES = frozenset(
 )
 # The thread modules (M05-8): the API through the client only, no log records.
 THREAD_MODULES = frozenset({"thread_listings.py", "thread_reads.py"})
+# The listing gives way to the event loop between pages (M05-25), and it alone may import this.
+THREAD_LISTINGS = "thread_listings.py"
 # The pure modules M05-8 adds.
 THREAD_POLICIES = frozenset({"thread_policy.py", "thread_view_policy.py"})
 # The denied repository (M05-23): the API through the client only, and one warning of its own.
@@ -441,6 +443,7 @@ def test_thread_modules_import_only_connector_api_and_stdlib() -> None:
         for module in imported(tree):
             allowed = (
                 module in SYNC_STDLIB
+                or (name == THREAD_LISTINGS and module == "asyncio")
                 or module in (CONNECTOR_API, OWN)
                 or module.startswith(OWN + ".")
             )

@@ -52,7 +52,7 @@ from brain.connectors.github.rest_values import ApiObject
 from brain.connectors.github.sync_config_policy import SyncSettings
 from brain.connectors.github.sync_errors import ListingIncomplete, ListingInvalid, ScopeMismatch
 from brain.connectors.github.thread_policy import ThreadId
-from brain.connectors.github.thread_view_policy import MEDIA_TYPE, view
+from brain.connectors.github.thread_view_policy import MEDIA_TYPE, text_digest, view
 from brain.core.connector_api import (
     FetchedItem,
     ItemGone,
@@ -179,7 +179,8 @@ async def fetch_thread(
     if too_large or read is None:
         raise ItemTooLarge(THREAD_TOO_LARGE)
     bound, comments = read
-    facts = threads.facts(bound.full, settings.web_origin, thread, bound.record)
+    digest = text_digest(thread, bound.record, bound.full)
+    facts = threads.facts(bound.full, settings.web_origin, thread, bound.record, digest)
     return FetchedItem(
         ref=ItemRef(facts.external_id, facts.path, facts.revision),
         source_revision=facts.revision,

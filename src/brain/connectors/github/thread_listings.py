@@ -1,5 +1,6 @@
 """The issues and pull requests of one repository (``docs/work/M05-8.md`` decisions 2 and 3,
-as ``docs/work/M05-19.md`` decision 1 and ``docs/work/M05-23.md`` decision 1 amend decision 2).
+as ``docs/work/M05-19.md`` decision 1 and ``docs/work/M05-23.md`` decision 1 amend decision 2, and
+``docs/work/M05-25.md`` decision 4).
 
 For a repository whose record's ``disabled`` is not exactly ``True`` (the caller has already
 checked that its login and name are usable):
@@ -9,6 +10,10 @@ checked that its login and name are usable):
   is a pull request, never an issue item;
 - pull requests: ``GET /repositories/{id}/pulls?state=all&sort=created&direction=asc``; each
   entry's ``base.repo.id`` must be the repository id, else :class:`ScopeMismatch`.
+
+The digest of each thread's text, which its revision states, is worked out here, and the event loop
+gets a turn before each :data:`PER_PAGE` entries: a body can be as long as a page of the API may be,
+and a listing can hold :data:`MAX_THREADS` of them. The text is not kept.
 
 Fail closed (spec D5): a listing with ``complete`` not exactly ``True``, or with more than
 :data:`MAX_THREADS` entries, is :class:`ListingIncomplete`; gone or denied on either listing is
@@ -25,13 +30,16 @@ limit there is raised in the place of :class:`ListingUnavailable`.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from brain.connectors.github import repository_policy as repos
 from brain.connectors.github import thread_policy as threads
 from brain.connectors.github.api_config_policy import Query
 from brain.connectors.github.denied_repository import raise_unreadable
 from brain.connectors.github.inventory import Repository, RestApi
+from brain.connectors.github.paging_policy import PER_PAGE
 from brain.connectors.github.records_policy import Listing
 from brain.connectors.github.sync_config_policy import Organisation, SyncSettings
 from brain.connectors.github.sync_errors import (
@@ -41,6 +49,7 @@ from brain.connectors.github.sync_errors import (
     ScopeMismatch,
 )
 from brain.connectors.github.thread_policy import Kind, ThreadFacts, ThreadId
+from brain.connectors.github.thread_view_policy import text_digest
 from brain.core.connector_api import Change, DiscoveredItem, ItemDenied, ItemGone, ItemRef
 
 MAX_THREADS = 500_000
@@ -50,10 +59,11 @@ _RESOURCE = {"issue": "issues", "pull": "pulls"}
 
 @dataclass(frozen=True, repr=False)
 class Thread:
-    """One listed thread: its id and its listing entry."""
+    """One listed thread: its id, its listing entry and the digest of its text."""
 
     id: ThreadId
     record: dict[str, object]
+    text_digest: str
 
     def __repr__(self) -> str:
         return "<Thread>"
@@ -124,7 +134,10 @@ async def _listed(
     client: RestApi, settings: SyncSettings, repository: Repository, kind: Kind
 ) -> dict[int, Thread]:
     found: dict[int, Thread] = {}
-    for entry in await _entries(client, settings, repository, kind):
+    full = repos.describe(repository.record, repository.id, settings.web_origin).path
+    for index, entry in enumerate(await _entries(client, settings, repository, kind)):
+        if index % PER_PAGE == 0:
+            await asyncio.sleep(0)
         record, number = _number(entry)
         if kind == "issue" and "pull_request" in record:
             continue
@@ -132,7 +145,8 @@ async def _listed(
             base = _base_repository(record)
             if type(base) is not int or base != repository.id:
                 raise ScopeMismatch()
-        found[number] = Thread(ThreadId(kind, repository.id, number), record)
+        thread = ThreadId(kind, repository.id, number)
+        found[number] = Thread(thread, record, text_digest(thread, record, full))
     return found
 
 
@@ -160,7 +174,8 @@ async def repository_threads(
 
 
 def thread_facts(full: str, web_origin: str, thread: Thread) -> ThreadFacts:
-    return threads.facts(full, web_origin, thread.id, thread.record)
+    """``full``: the path of the repository that the listing was read for."""
+    return threads.facts(full, web_origin, thread.id, thread.record, thread.text_digest)
 
 
 def discovered_item(facts: ThreadFacts) -> DiscoveredItem:
