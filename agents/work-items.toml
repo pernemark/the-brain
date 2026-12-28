@@ -183,6 +183,15 @@ lane = "core"
 depends = ["M12-9"]
 title = "fix(core): enqueue inserts again when the conflicting job is purged before the re-read"
 
+# From the parked questions, 2026-12-28. As soon as no open pull request holds `ci.yml`.
+[[item]]
+key = "M01-12"
+issue = 817
+lane = "infra"
+depends = []
+shared = [".github/workflows/ci.yml"]
+title = "ci: GitHub Actions are pinned to commits"
+
 [[item]]
 key = "M02-7"
 issue = 34
@@ -921,7 +930,7 @@ title = "feat(extraction): Docling extractor for Office documents, slides and sh
 key = "M07-6"
 issue = 81
 lane = "extraction"
-depends = ["M07-5", "M07-7"]
+depends = ["M07-5", "M07-7", "M07-17"]
 shared = ["Dockerfile", "src/brain/config.py"]
 owner_gate = "the Docling PDF and OCR models: whether the platform may take model weights from a hosted hub (or which source), their licences and the runtime (docs/status.md, Waiting for the owner)"
 # Also the scanned half of M07's "done when": excerpts from a scanned PDF through M07-7's function.
@@ -994,6 +1003,36 @@ issue = 714
 lane = "extraction"
 depends = ["M07-5"]
 title = "test(extraction): a large workbook for a test is made in one pass"
+
+# From the parked questions, 2026-12-28: what the platform says of a scan while there is no OCR (M07-6).
+# Can run beside the queue of `core`; its migration waits for any that is open.
+[[item]]
+key = "M07-15"
+issue = 815
+lane = "extraction"
+depends = ["M07-13", "M12-50"]
+shared = ["migrations/"]
+title = "feat(extraction): a PDF page without text is recorded and shown"
+
+# Rule (c). Spec amendment of 2026-12-28, taken by the Architect. Before the first real source and before M07-6.
+[[item]]
+key = "M07-16"
+issue = 818
+lane = "extraction"
+depends = ["M07-5"]
+shared = ["src/brain/config.py"]
+security_critical = true
+title = "feat(extraction): Office files are read by a service of their own"
+
+# Rule (c). At once after M07-16: it takes the child process out of the worker.
+[[item]]
+key = "M07-17"
+issue = 819
+lane = "infra"
+depends = ["M07-16"]
+shared = ["compose.yaml"]
+security_critical = true
+title = "feat(infra): the extraction services run in a closed network"
 
 # ---- M08 -------------------------------------------------------------------------------
 
@@ -1579,6 +1618,17 @@ depends = ["M10-12", "M10-17"]
 security_critical = true
 title = "fix(api): the link of an older revision names no place that the reader never saw"
 
+# Rules (b) and (c). From the parked questions, 2026-12-28. Until it merges the read API refuses every caller.
+# First of these items; can run beside the queue of `core`.
+[[item]]
+key = "M10-19"
+issue = 814
+lane = "api"
+depends = ["M10-1", "M10-7", "M12-37", "M12-103"]
+shared = ["compose.yaml"]
+security_critical = true
+title = "feat(api): callers sign in with a token of their own"
+
 # ---- M11 -------------------------------------------------------------------------------
 
 [[item]]
@@ -1620,6 +1670,15 @@ issue = 116
 lane = "evaluation"
 depends = ["M11-1", "M08-1"]
 title = "feat(evaluation): embedding evaluation on English and Nordic text"
+
+# From the parked questions, 2026-12-28. It shows that the measuring works, not how good the answers are (M11-3).
+# Can run beside every other item.
+[[item]]
+key = "M11-6"
+issue = 816
+lane = "evaluation"
+depends = ["M11-1", "M10-3", "M10-4"]
+title = "test(evaluation): the scorecard runs end to end on a synthetic corpus"
 
 # ---- M12 -------------------------------------------------------------------------------
 
@@ -2404,6 +2463,16 @@ depends = ["M05-9"]
 security_critical = true
 title = "feat(core): the Git mirror says when its history was rewritten"
 
+# Rule (a). From the parked questions, 2026-12-28. Last: the Architect reads its work file again before it starts.
+[[item]]
+key = "M12-111"
+issue = 820
+lane = "operations"
+depends = ["M12-6", "M12-29", "M10-17", "M13-22", "M13-33", "M12-85", "M12-108", "M05-26"]
+shared = ["migrations/"]
+security_critical = true
+title = "feat(operations): an operator removes the stored copy of an earlier revision"
+
 # Low priority.
 [[item]]
 key = "M12-60"
@@ -2460,12 +2529,12 @@ depends = ["M12-84"]
 security_critical = true
 title = "feat(operations): a saved file of decisions says which database it was made from"
 
-# Rule (a). It can wait until the owner has chosen how callers sign in: no such identity can read anything before.
+# Rule (a). After M10-19: no such identity can read anything before.
 [[item]]
 key = "M12-85"
 issue = 698
 lane = "operations"
-depends = ["M12-84", "M13-25"]
+depends = ["M10-19", "M12-84", "M13-25"]
 security_critical = true
 title = "feat(operations): commands and MCP tools for the service identities that read content"
 
