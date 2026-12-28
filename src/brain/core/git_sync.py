@@ -17,6 +17,11 @@ remote no longer has it; when it names several, no ref. No line is written when 
 so. Its old value is read under the lock, before anything is fetched. Only this module writes it,
 with an id the sync has just checked; ``Mirror.synced`` reads it.
 
+The transaction also keeps ``refs/brain/history/<name>`` (``docs/work/M12-108.md``), the name of
+the branch's history: kept while the synced head stays or is an ancestor of the new one (asked in
+the quarantine before ``install``), else a new one, and none without a synced head
+(``git_history``).
+
 With ``require_related`` (``docs/work/M05-9.md`` decision 5) a changed branch must share history
 with the key's previous heads, checked in the quarantine before ``install``
 (``git_ancestry``), and the transaction keeps ``refs/brain/previous/*``. Without it nothing of
@@ -32,7 +37,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from brain.core import git_ancestry
+from brain.core import git_ancestry, git_history
 from brain.core.connector_errors import MirrorFailed, ResponseTooLarge
 from brain.core.git_calls import RemoteSpec
 from brain.core.git_context import Context, checked_binary, failure
@@ -128,12 +133,14 @@ async def _into(
         raise MirrorFailed("integrity")
     found = remote_heads(listed.stdout, names)
     old = await heads(context, target)
-    synced = await read_synced(context, target)
+    refs_before = await git_history.read(context, target)
+    synced = refs_before.synced_sha
     previous: dict[int, str] = {}
     if require_related:
         previous = await git_ancestry.read_previous(context, target)
         known = git_ancestry.previous_heads(old, previous)
     new: dict[str, str] = {}
+    keep = False
     if found:
         quarantine = location.temporary("q", key)
         await create(context, quarantine, target)
@@ -156,21 +163,24 @@ async def _into(
         await check_complete(context, quarantine, tuple(new.values()), tuple(old.values()))
         if require_related:
             await git_ancestry.check_related(context, quarantine, old, new, names, known)
+        if len(names) == 1:
+            keep = await git_history.keeps_name(context, quarantine, refs_before, new[names[0]])
         if over():
             raise ResponseTooLarge()
         install(quarantine, target, packs)
         remove_tree(quarantine)
     extra = git_ancestry.previous_lines(old, new, names, previous) if require_related else []
-    extra = [*extra, *_synced_lines(new, names, synced)]
-    transaction = _transaction(old, new, names, extra)
+    after = new.get(names[0]) if len(names) == 1 else None
+    first, last = git_history.lines(refs_before, after, keep)
+    extra = [*extra, *_synced_lines(after, synced), *last]
+    transaction = _transaction(first, old, new, names, extra)
     if transaction:
         await context.local(target, ("update-ref", "--stdin"), stdin=transaction)
     return {name: new.get(name) for name in names}
 
 
-def _synced_lines(new: dict[str, str], names: tuple[str, ...], before: str | None) -> list[str]:
+def _synced_lines(after: str | None, before: str | None) -> list[str]:
     """The ``refs/brain/synced`` command of one sync: the one named branch's head, else no ref."""
-    after = new.get(names[0]) if len(names) == 1 else None
     if after == before:
         return []
     if after is None:
@@ -179,9 +189,13 @@ def _synced_lines(new: dict[str, str], names: tuple[str, ...], before: str | Non
 
 
 def _transaction(
-    old: dict[str, str], new: dict[str, str], names: tuple[str, ...], extra: list[str]
+    first: list[str],
+    old: dict[str, str],
+    new: dict[str, str],
+    names: tuple[str, ...],
+    extra: list[str],
 ) -> bytes:
-    lines: list[str] = []
+    lines = list(first)
     for name in names:
         ref = f"refs/heads/{name}"
         before, after = old.get(name), new.get(name)

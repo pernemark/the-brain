@@ -21,7 +21,12 @@ from tests.core.git_support import GIT, SOURCE, RecordingRunner, git, subcommand
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("git")]
 URL = "https://git.test/org/repo.git"
 HEADS_ARGS = ("for-each-ref", "--format=%(objectname) %(refname)", "refs/heads/")
-SYNCED_ARGS = ("for-each-ref", "--format=%(objectname) %(refname)", "refs/brain/synced")
+SYNCED_ARGS = (
+    "for-each-ref",
+    "--format=%(objectname) %(objecttype) %(refname)",
+    "refs/brain/synced",
+    "refs/brain/history/",
+)
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -63,7 +68,7 @@ class Keys:
     def previous(self) -> dict[str, str]:
         refs = self.refs("refs/brain/")
         refs.pop("refs/brain/synced", None)
-        return refs
+        return {k: v for k, v in refs.items() if not k.startswith("refs/brain/history/")}
 
     def objects(self) -> list[str]:
         base = self.mirror / "objects"
@@ -78,7 +83,9 @@ class Keys:
         return {tuple(call.argv[call.argv.index("for-each-ref") :]) for call in calls}
 
     def merge_bases(self) -> list[GitCall]:
-        return [call for call in self.runner.calls if subcommand(call) == "merge-base"]
+        """The relatedness questions, without the history's ``--is-ancestor`` (M12-108)."""
+        calls = [call for call in self.runner.calls if subcommand(call) == "merge-base"]
+        return [call for call in calls if "--is-ancestor" not in call.argv]
 
 
 async def test_default_unchanged(tmp_path: Path) -> None:
