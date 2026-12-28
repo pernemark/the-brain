@@ -1,0 +1,21 @@
+# SYNTHETIC task over the synthetic corpus. Kind of question: cross-source.
+format = 1
+id = "cross-chimney"
+title = "Chimney cracks and review"
+origin = "synthetic"
+corpus = "synthetic-workshop"
+caller = "planner"
+work_item = "Stop chimney cracks in the next design."
+
+[[queries]]
+text = "glass chimney crack and vent clearance"
+
+[[essential]]
+link = "https://jira.example.test/jira/browse/ALPHA-1"
+source_type = "jira"
+marked_by = "reviewer-a"
+
+[[essential]]
+link = "https://wiki.example.test/confluence/pages/viewpage.action?pageId=2002"
+source_type = "confluence"
+marked_by = "reviewer-a"

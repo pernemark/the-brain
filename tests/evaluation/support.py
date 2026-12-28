@@ -35,12 +35,13 @@ def task_text(
     essential: tuple[tuple[str, str], ...] = (("one", "web"),),
     forbidden: tuple[str, ...] = (),
     corpus: str = "synthetic-test",
+    origin: str = "public-corpus",
 ) -> str:
     parts = [
         "format = 1",
         f'id = "{task_id}"',
         'title = "Synthetic task"',
-        'origin = "synthetic"',
+        f'origin = "{origin}"',
         f'corpus = "{corpus}"',
         'caller = "planner"',
         'work_item = "A synthetic work item."',

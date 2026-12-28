@@ -396,6 +396,7 @@ Every entry point of the image:
 | `python -m brain.worker.reindex` | operator pod |
 | `python -m brain.worker.rebuild_index` | operator pod |
 | `python -m brain.mcp` | deployment `mcp` |
+| `python -m brain.evaluation` | the benchmark tasks against a running read API, not part of a deployment |
 | `python -m brain.evaluation.embedding_main` | the embeddings evaluation, not part of a deployment |
 | `python -m brain.extraction.docling_child` | started by the worker; never by hand |
 

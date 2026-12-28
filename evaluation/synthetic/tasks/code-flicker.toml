@@ -1,0 +1,16 @@
+# SYNTHETIC task over the synthetic corpus. Kind of question: code.
+format = 1
+id = "code-flicker"
+title = "Flicker timing"
+origin = "synthetic"
+corpus = "synthetic-workshop"
+caller = "planner"
+work_item = "Change how the lamp flickers in a draught."
+
+[[queries]]
+text = "flicker_interval"
+
+[[essential]]
+link = "https://github.com/synthetic-org/alpha/blob/07abc782f226cf44e90340bdde5e1539fac4cce4/src/flicker.py"
+source_type = "github"
+marked_by = "reviewer-a"

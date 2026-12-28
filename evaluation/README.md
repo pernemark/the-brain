@@ -15,7 +15,8 @@ One TOML file `<id>.toml` per task, all keys required unless marked optional, no
 - `work_item`: the planning text the task is about (1 to 4000).
 - `[[queries]]`: 1 to 20 tables with `text` (1 to 1000) and optional `filters` (at most 8 keys, each a
   string or a list of at most 50 strings).
-- `[[essential]]`: 1 to 50 tables with `link`, `source_type` (`web`, `files`, `github`, `confluence`,
+- `[[essential]]`: 1 to 50 tables (none, and the key may be left out, only for a task that names a
+  forbidden link: its right answer is nothing) with `link`, `source_type` (`web`, `files`, `github`, `confluence`,
   `jira`), `marked_by` (reviewer label) and optional `note`.
 - `[[forbidden]]` (optional): up to 50 tables with `link` and optional `note`: links the caller must
   never receive.
@@ -43,3 +44,41 @@ must load them.
 
 Embedding models are evaluated on English and Nordic text with the same task files plus a set
 file that gives each document and query a language: see `evaluation/embeddings/README.md`.
+
+## Running against a server
+
+`python -m brain.evaluation TASKS CONFIG OUT_DIR` runs the task files of `TASKS` against a running
+read API and writes `run.json` (the recorded run), `scorecard.json` and `scorecard.md` into
+`OUT_DIR`. It overwrites none. Every hit is opened through `read` with its citation; a hit that
+does not open or does not hold the passage that search showed, an incomplete or failed answer is a
+failed task. The passage is looked for in what `read` gives at the citation's anchor and, if it is
+not there (the lines of an HTML page are its source, with the markup), in the whole text of that
+revision. Exit codes: 0 a scorecard was written, 1 a task could not be run, 2 usage or
+configuration. A good or bad result changes no exit code.
+
+`CONFIG` is TOML; paths are relative to its directory:
+
+```toml
+format = 1
+address = "https://brain.example.org"
+manifest = "manifest.toml"
+
+[tokens]          # one file per caller profile of the tasks, holding that caller's bearer token
+planner = "secrets/planner-token"
+```
+
+A token is read from its file only, and is never in an argument, the environment, output or an error.
+The manifest names the corpus, its `origin` and every link a result of it may cite:
+`format = 1`, `corpus`, `origin`, `links = [...]`. A run whose items do not all come from it is
+refused.
+
+## The synthetic corpus
+
+`evaluation/synthetic/` holds an invented corpus of all five source types (`corpus.toml`), its
+manifest and tasks for two callers, of whom one may not see everything. Three tasks have nothing as
+their right answer. `tests/evaluation/test_synthetic_end_to_end.py` runs the whole way over it.
+
+**What a synthetic run is worth.** It shows that the parts work together: five connectors,
+extraction, index, search, read and the scorecard. It shows nothing about how good search is on real
+text: the texts and tasks were written together, and the embedder is a stand-in. Its scorecard says
+`not judged` instead of a verdict, and no gate of spec section 7 moves on it.

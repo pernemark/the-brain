@@ -1,0 +1,16 @@
+# SYNTHETIC task over the synthetic corpus. Kind of question: restricted.
+format = 1
+id = "planner-pricing"
+title = "Margin floor"
+origin = "synthetic"
+corpus = "synthetic-workshop"
+caller = "planner"
+work_item = "Quote a wholesale contract."
+
+[[queries]]
+text = "confidential margin floor wholesale contracts"
+
+[[essential]]
+link = "https://wiki.example.test/confluence/pages/viewpage.action?pageId=2007"
+source_type = "confluence"
+marked_by = "reviewer-a"

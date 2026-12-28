@@ -1,0 +1,16 @@
+# SYNTHETIC task over the synthetic corpus. Kind of question: how-to.
+format = 1
+id = "files-soldering"
+title = "Solder a tin joint"
+origin = "synthetic"
+corpus = "synthetic-workshop"
+caller = "planner"
+work_item = "Repair a leaking tin seam."
+
+[[queries]]
+text = "flux the seam and solder a tin joint"
+
+[[essential]]
+link = "https://files.example.test/share/handbook/soldering.md"
+source_type = "files"
+marked_by = "reviewer-a"

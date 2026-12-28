@@ -1,0 +1,16 @@
+# SYNTHETIC task over the synthetic corpus. Kind of question: nordic.
+format = 1
+id = "web-swedish"
+title = "Besökstider"
+origin = "synthetic"
+corpus = "synthetic-workshop"
+caller = "intern"
+work_item = "A Swedish visitor asks when to come."
+
+[[queries]]
+text = "när tar verkstaden emot besök"
+
+[[essential]]
+link = "https://docs.example.test/kontakt-sv"
+source_type = "web"
+marked_by = "reviewer-a"

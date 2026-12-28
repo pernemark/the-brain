@@ -1,0 +1,16 @@
+# SYNTHETIC task over the synthetic corpus. Kind of question: number.
+format = 1
+id = "files-kiln"
+title = "Annealing temperature"
+origin = "synthetic"
+corpus = "synthetic-workshop"
+caller = "planner"
+work_item = "Anneal a new batch of globes."
+
+[[queries]]
+text = "anneal borosilicate globes temperature"
+
+[[essential]]
+link = "https://files.example.test/share/archive/kiln.pdf"
+source_type = "files"
+marked_by = "reviewer-a"

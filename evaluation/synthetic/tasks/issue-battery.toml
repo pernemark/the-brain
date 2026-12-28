@@ -1,0 +1,16 @@
+# SYNTHETIC task over the synthetic corpus. Kind of question: bug.
+format = 1
+id = "issue-battery"
+title = "Battery drain"
+origin = "synthetic"
+corpus = "synthetic-workshop"
+caller = "intern"
+work_item = "Find why the lantern drains its battery while off."
+
+[[queries]]
+text = "standby current draining the lithium cell"
+
+[[essential]]
+link = "https://github.com/synthetic-org/alpha/issues/1"
+source_type = "github"
+marked_by = "reviewer-a"

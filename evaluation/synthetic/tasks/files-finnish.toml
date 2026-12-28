@@ -1,0 +1,16 @@
+# SYNTHETIC task over the synthetic corpus. Kind of question: nordic.
+format = 1
+id = "files-finnish"
+title = "Saranan voitelu"
+origin = "synthetic"
+corpus = "synthetic-workshop"
+caller = "planner"
+work_item = "Huolla lyhdyn sarana."
+
+[[queries]]
+text = "lyhdyn sarana mehiläisvaha"
+
+[[essential]]
+link = "https://files.example.test/share/nordic/huolto.md"
+source_type = "files"
+marked_by = "reviewer-a"

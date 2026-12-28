@@ -1,0 +1,16 @@
+# SYNTHETIC task over the synthetic corpus. Kind of question: table.
+format = 1
+id = "files-stock"
+title = "Hinge reorder level"
+origin = "synthetic"
+corpus = "synthetic-workshop"
+caller = "planner"
+work_item = "Decide whether to reorder hinges."
+
+[[queries]]
+text = "hinges reordered below eighty"
+
+[[essential]]
+link = "https://files.example.test/share/stock/inventory.xlsx"
+source_type = "files"
+marked_by = "reviewer-a"

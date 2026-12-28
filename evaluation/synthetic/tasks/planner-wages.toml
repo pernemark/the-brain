@@ -1,0 +1,16 @@
+# SYNTHETIC task over the synthetic corpus. Kind of question: restricted.
+format = 1
+id = "planner-wages"
+title = "Apprentice stipends"
+origin = "synthetic"
+corpus = "synthetic-workshop"
+caller = "planner"
+work_item = "Budget the autumn stipends."
+
+[[queries]]
+text = "apprentice stipend figures autumn quarter"
+
+[[essential]]
+link = "https://files.example.test/share/private/wages.txt"
+source_type = "files"
+marked_by = "reviewer-a"

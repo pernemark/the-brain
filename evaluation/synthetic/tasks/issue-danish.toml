@@ -1,0 +1,16 @@
+# SYNTHETIC task over the synthetic corpus. Kind of question: nordic.
+format = 1
+id = "issue-danish"
+title = "Dansk manual"
+origin = "synthetic"
+corpus = "synthetic-workshop"
+caller = "planner"
+work_item = "Oversæt vejledningen."
+
+[[queries]]
+text = "oversæt brugervejledningen til dansk"
+
+[[essential]]
+link = "https://github.com/synthetic-org/alpha/issues/3"
+source_type = "github"
+marked_by = "reviewer-a"
