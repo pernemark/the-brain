@@ -552,7 +552,7 @@ async def test_the_client_is_switched_off_and_on_again(bench: Any, desk: Desk) -
             found = await run(desk, command, MCP_NAME)
             assert found.code == 0, found.err
         assert (await rig.get(waits))["state"] == "lost"
-        await rig.time.asleep(60)
+        await rig.minute()
         rig.time.go_on(60)
         assert await rig.outcome(works) == ("failed", "stopped", [("unknown", "stopped")])
         assert gate.cancelled == 1

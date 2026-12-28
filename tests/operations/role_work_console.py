@@ -13,7 +13,7 @@ import psycopg
 
 from brain.core.connector_api import Source
 from brain.operations.database_grants_policy import Role
-from tests.core.operator_request_support import put
+from tests.core.operator_request_support import TEST, put
 from tests.operations.console_support import add, approve
 from tests.operations.console_write_support import ENTERED, Bench, make_bench, shown_for_a_test
 from tests.operations.fact_support import ROUTES, Catalog
@@ -110,21 +110,31 @@ async def client(bench: Bench, role: CountingConnections) -> None:
 
 async def asked_for(bench: Bench, role: CountingConnections, source: dict[str, Any]) -> None:
     """The tools for requests (M13-29) and what the process does with them: asked for, taken,
-    carried out and ended; looked at; and one that waits is withdrawn. The owner of the table puts
-    that one there, and empties it first, for its bounds."""
+    carried out and ended; looked at; one that waits is withdrawn, one confirmed and carried out,
+    and one rejected (M13-18). The owner of the table puts those there, and empties it first, for
+    its bounds."""
     await bench.conn.execute("TRUNCATE operator_requests")
     async with requests(bench, connections=role) as rig:
         number = await rig.ask(source)
         assert await rig.outcome(number) == ("done", None, [("done", None)])
-        waits = await put(
-            bench.conn,
-            "waiting",
-            source_id=UUID(source["id"]),
-            settings_digest=source["settings_digest"],
-        )
+
+        async def waiting() -> int:
+            return await put(
+                bench.conn,
+                "waiting",
+                steps=[TEST],
+                source_id=UUID(source["id"]),
+                settings_digest=source["settings_digest"],
+            )
+
+        waits = await waiting()
         assert len((await rig.ok("list_requests"))["requests"]) == 2
         assert (await rig.get(waits))["confirmable"] is True
         await rig.ok("withdraw_request", number=waits)
+        confirmed, rejected = await waiting(), await waiting()
+        assert (await rig.confirm(await rig.read(confirmed)))[0] == 202
+        assert await rig.outcome(confirmed) == ("done", None, [("done", None)])
+        assert (await rig.reject(rejected))[0] == 200
 
 
 @asynccontextmanager
