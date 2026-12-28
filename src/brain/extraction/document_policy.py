@@ -13,7 +13,8 @@ from brain.core.media_types import is_media_type
 
 ELEMENT_KINDS = ("heading", "text", "table", "notes", "sheet")
 LAYOUTS = ("paged", "slides", "sections", "lines", "sheets")
-PART_FAILURE_REASONS = ("unreadable", "ocr_unreadable", "unsupported", "too_large")
+# Stored parts name a reason by its place in this tuple (``parts_place_calc``): add at the end only.
+PART_FAILURE_REASONS = ("unreadable", "ocr_unreadable", "unsupported", "too_large", "no_text")
 ADAPTER_REASONS = ("unsupported_media_type", "too_large", "encrypted", "corrupt")
 GUARD_REASONS = ("timeout", "extractor_error", "invalid_output", "output_too_large")
 FAILURE_REASONS = ADAPTER_REASONS + GUARD_REASONS

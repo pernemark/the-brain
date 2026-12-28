@@ -87,6 +87,7 @@ def test_constants_have_the_documented_values() -> None:
         "ocr_unreadable",
         "unsupported",
         "too_large",
+        "no_text",
     )
     assert extraction.GUARD_REASONS == (
         "timeout",

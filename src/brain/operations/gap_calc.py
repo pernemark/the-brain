@@ -24,6 +24,7 @@ NO_EXTRACTOR: Final = "no_extractor"
 EXTRACTION_FAILED: Final = "extraction_failed"
 NOT_INDEXED: Final = "not_indexed"
 INDEX_INCOMPLETE: Final = "index_incomplete"
+PAGES_WITHOUT_TEXT: Final = "pages_without_text"
 PERMISSION_UNKNOWN: Final = "permission_unknown"
 PERMISSION_ERROR: Final = "permission_error"
 PERMISSION_MISSING: Final = "permission_missing"
@@ -33,7 +34,14 @@ NOT_SERVED: Final = "not_served"  # the indexer took the archive, and Zoekt does
 WAITING: Final = "waiting"  # an archive given by an earlier job was not taken yet
 LEFT_OUT: Final = "left_out"  # the newest archive does not hold the file at this revision
 NO_ARCHIVE: Final = "no_archive"  # the repository has none
-KINDS: Final = (NOT_EXTRACTED, NO_EXTRACTOR, EXTRACTION_FAILED, NOT_INDEXED, INDEX_INCOMPLETE)
+KINDS: Final = (
+    NOT_EXTRACTED,
+    NO_EXTRACTOR,
+    EXTRACTION_FAILED,
+    NOT_INDEXED,
+    INDEX_INCOMPLETE,
+    PAGES_WITHOUT_TEXT,
+)
 
 Fields = dict[str, Any]
 
@@ -47,6 +55,7 @@ class FetchedGroup:
     entry_is_current: bool  # the index holds this revision
     incomplete: str | None  # why the index holds only part of it
     items: int
+    textless: bool = False  # the record counts pages from which no text was read
 
 
 @dataclass(frozen=True)
@@ -87,6 +96,8 @@ def _kinds(group: FetchedGroup, retired: bool) -> Iterable[tuple[str, str | None
         yield NOT_INDEXED, None
     if group.incomplete is not None:
         yield INDEX_INCOMPLETE, group.incomplete
+    if group.textless:
+        yield PAGES_WITHOUT_TEXT, None
 
 
 def gaps(groups: Iterable[FetchedGroup], *, retired: bool) -> list[tuple[str, str | None, int]]:

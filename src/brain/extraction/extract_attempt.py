@@ -142,4 +142,11 @@ async def attempt(
         reason = result.outcome.reason
         return await store.insert(conn, key, limits, reason=reason, result_hash=None)
     stored = await env.store.put(await off_loop(encode, result), EXTRACTION_MEDIA_TYPE)
-    return await store.insert(conn, key, limits, reason=None, result_hash=stored.content_hash)
+    return await store.insert(
+        conn,
+        key,
+        limits,
+        reason=None,
+        result_hash=stored.content_hash,
+        pages_without_text=result.pages_without_text,
+    )

@@ -225,7 +225,7 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
     "extractions": {
         API: _read("id", "reason", "extractor", "extractor_version", "result_hash"),
         WORKER: _on(SELECT, INSERT),
-        CONSOLE: _read("id", "reason"),
+        CONSOLE: _read("id", "reason", "pages_without_text"),
         OPERATOR: _on(SELECT),
         PURGE: {**_on(SELECT, DELETE), UPDATE: ("created_at",)},  # a lock
     },

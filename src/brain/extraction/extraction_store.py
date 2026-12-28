@@ -96,8 +96,8 @@ _FIND = (
 )
 _INSERT = (
     "INSERT INTO extractions (content_hash, media_type, extractor, extractor_version, status, "
-    "reason, result_hash, max_item_bytes, timeout_ms) "
-    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) "
+    "reason, result_hash, max_item_bytes, timeout_ms, pages_without_text) "
+    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
     "ON CONFLICT ON CONSTRAINT extractions_key DO NOTHING"
 )
 _SIZE = "SELECT size FROM content_objects WHERE content_hash = %s"
@@ -161,6 +161,7 @@ async def insert(
     *,
     reason: str | None,
     result_hash: str | None,
+    pages_without_text: int | None = None,
 ) -> StoredRecord:
     """Add the record (``failed`` with a reason, else ``extracted``) and return the row under the
     key: the one already there if another worker was first."""
@@ -170,7 +171,8 @@ async def insert(
     if reason in LIMIT_REASONS:
         applied = (limits.max_item_bytes, limits.timeout_ms)
     async with conn.transaction():
-        await conn.execute(_INSERT, (*params, status, reason, result_hash, *applied))
+        values = (*params, status, reason, result_hash, *applied, pages_without_text)
+        await conn.execute(_INSERT, values)
         row = await (await conn.execute(_FIND, _lookup(key, limits))).fetchone()
     assert row is not None  # inserted above, or committed by the other writer
     return StoredRecord(*row)

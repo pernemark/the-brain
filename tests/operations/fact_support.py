@@ -66,9 +66,11 @@ class Catalog:
         incomplete: str | None = None,
         evidence: str | None = "known",
         deleted: bool = False,
+        pages: int | None = None,
     ) -> tuple[UUID, UUID | None]:
         """An item and its current revision (None without ``crawl``). ``entry``: the index holds
-        the ``current`` revision, an ``old`` one, or none."""
+        the ``current`` revision, an ``old`` one, or none. ``pages``: what the record counts of
+        pages that gave no text."""
         name = f"item-{uuid4().hex}"
         asset = await self.one(
             "INSERT INTO assets (source_id, collection_id, external_id, path, title, deleted_at) "
@@ -95,7 +97,7 @@ class Catalog:
             "UPDATE assets SET current_revision_id = %s WHERE id = %s", (revision, asset)
         )
         if outcome is not None:
-            await self._extraction(asset, revision, outcome, failure)
+            await self._extraction(asset, revision, outcome, failure, pages)
         if entry is not None:
             await self.conn.execute(
                 "INSERT INTO search_index_entries (asset_id, source_id, revision_id, meta_digest, "
@@ -114,15 +116,18 @@ class Catalog:
         )
         return UUID(str(found))
 
-    async def _extraction(self, asset: UUID, revision: UUID, outcome: str, failure: str) -> None:
+    async def _extraction(
+        self, asset: UUID, revision: UUID, outcome: str, failure: str, pages: int | None
+    ) -> None:
         record = None
         if outcome != "no_extractor":
             good = outcome == "extracted"
             record = await self.one(
                 "INSERT INTO extractions (content_hash, media_type, extractor, extractor_version, "
-                "status, reason, result_hash) VALUES (%s, 'text/plain', %s, '1', %s, %s, %s) "
-                "RETURNING id",
-                *(HASH, uuid4().hex, outcome, None if good else failure, HASH if good else None),
+                "status, reason, result_hash, pages_without_text) "
+                "VALUES (%s, 'text/plain', %s, '1', %s, %s, %s, %s) RETURNING id",
+                *(HASH, uuid4().hex, outcome, None if good else failure),
+                *(HASH if good else None, pages),
             )
         await self.conn.execute(
             "INSERT INTO revision_extractions (revision_id, asset_id, selection, outcome, "

@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from brain.core.exact_types import is_exactly
+from brain.extraction.anchors import PageAnchor
 from brain.extraction.document import Document
 from brain.extraction.document_policy import (
     FAILURE_REASONS,
@@ -22,6 +23,7 @@ from brain.extraction.document_policy import (
     is_hash,
 )
 from brain.extraction.errors import InvalidDocument
+from brain.extraction.tika_policy import NAME as TIKA
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,6 +57,19 @@ class ExtractionResult:
             raise InvalidDocument("result extractor is not valid")
         if not is_exactly(self.outcome, Document, ExtractionFailure):
             raise InvalidDocument("result outcome is not valid")
+
+    @property
+    def pages_without_text(self) -> int | None:
+        """How many pages of a paged document of the ``tika`` adapter gave no text; ``None`` where
+        nobody counts them (another adapter, another layout, a failure)."""
+        document = self.outcome
+        if self.extractor != TIKA or type(document) is not Document or document.layout != "paged":
+            return None
+        return sum(
+            failure.anchor.last - failure.anchor.first + 1
+            for failure in document.part_failures
+            if failure.reason == "no_text" and isinstance(failure.anchor, PageAnchor)
+        )
 
     @property
     def ok(self) -> bool:

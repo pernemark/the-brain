@@ -79,7 +79,11 @@ async def fill(made: Catalog, source: UUID) -> None:
         await made.item(source, collection, incomplete="too_many_chunks")
         for evidence in ("unknown", "error", None):
             await made.item(source, collection, evidence=evidence)
-        await made.item(source, collection, deleted=True)
+        # Counted as documents (M07-15): a denied one too; not one of no pages, null or deleted.
+        await made.item(source, collection, pages=3)
+        await made.item(source, collection, state="denied", reason="x", pages=1)
+        await made.item(source, collection, pages=0)
+        await made.item(source, collection, deleted=True, pages=2)
     await made.item(source, ids["A"])  # nothing is missing here
     # A file of a repository that the code index does not have (M08-31).
     file, _ = await made.item(source, ids["Z/\u0416"])
@@ -121,7 +125,14 @@ async def test_the_gaps(db_url: str, catalog: Catalog, desk: Desk) -> None:
     # The control: the catalog has what the criterion names.
     everything = whole["sources"][names.index(FULL)]["collections"]
     kinds = {gap["kind"] for each in everything for gap in each["gaps"]}
-    assert len(kinds) == 9
+    assert len(kinds) == 10
+    textless = {
+        each["external_id"]: gap["items"]
+        for each in everything
+        for gap in each["gaps"]
+        if gap["kind"] == "pages_without_text"
+    }
+    assert textless == {HOSTILE: 2, "a": 2, None: 2}  # "a" is retired
     assert {each["retired"] for each in everything} == {True, False}
     assert None in {each["external_id"] for each in everything}
     states = {"discovered", "indexed", "stale", "denied", "skipped", "failed", "without_state"}
