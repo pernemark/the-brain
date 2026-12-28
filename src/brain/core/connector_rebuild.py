@@ -197,7 +197,8 @@ def _same_hash(given: FetchedItem, rebuilt: FetchedItem) -> bool:
 
 
 def _evidence(result: PermissionEvidence) -> PermissionEvidence:
-    return PermissionEvidence(result.principals, result.read_at)
+    fields = field_values(result, PermissionEvidence)  # every field, never a class default
+    return PermissionEvidence(**fields)  # type: ignore[arg-type]  # the constructor checks them
 
 
 def change_batch(batch: ChangeBatch) -> CheckedBatch:

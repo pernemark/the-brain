@@ -61,6 +61,12 @@ first. A limit on one part of the source that the others do not share (one host 
 not this error. The one exception is ``permissions_of`` below, whose answers each stand by
 themselves.
 
+Still given (``docs/work/M12-99.md``): a connector may also have ``still_gives``
+(:class:`StillGives`), which says of up to ``MAX_STILL_GIVES`` items whether the source still gives
+them as they were read. One without it answers ``fetch`` from the source at the time of the call,
+never from a copy (connector rule 22, ``docs/work/README.md``). ``PermissionEvidence.at_one_moment``
+says that the evidence was true at one moment of its reading; unsaid it is False.
+
 Evidence for several items (``docs/work/M12-72.md``): a connector may also have ``permissions_of``
 (:class:`GroupEvidence`), which gives for up to ``MAX_EVIDENCE_GROUP`` items what ``permissions``
 gives for one. Beside a rate limit it returns the answers read before it, and the limit in
@@ -107,10 +113,16 @@ from brain.core.connector_known import (
     KnownItems,
     evidence_digest,
 )
-from brain.core.connector_protocol import Connector, ConnectorFactory, GroupEvidence
+from brain.core.connector_protocol import (
+    Connector,
+    ConnectorFactory,
+    GroupEvidence,
+    StillGives,
+)
 from brain.core.connector_registry import CheckedConnector, Registry, get, register
 from brain.core.connector_registry import types as registered_types
 from brain.core.connector_source import Source, SourceLimits
+from brain.core.connector_still_gives import MAX_STILL_GIVES
 from brain.core.connector_values import (
     Change,
     ChangeBatch,
@@ -171,6 +183,7 @@ __all__ = [
     "MAX_REQUEST_HEADERS",
     "MAX_RESPONSE_HEADERS",
     "MAX_RESPONSE_HEADER_BYTES",
+    "MAX_STILL_GIVES",
     "MAX_TITLE_BYTES",
     "MAX_TREE_ENTRIES",
     "MAX_URL_BYTES",
@@ -227,6 +240,7 @@ __all__ = [
     "SecretUnavailable",
     "Source",
     "SourceLimits",
+    "StillGives",
     "TreeChange",
     "TreeEntry",
     "check_namespaces",

@@ -139,6 +139,14 @@ class BoundConnector:
     def answers_groups(self) -> bool:
         return self._connector.answers_groups
 
+    @property
+    def answers_still_gives(self) -> bool:
+        return self._connector.answers_still_gives
+
+    async def still_gives(self, source: Source, refs: tuple[ItemRef, ...]) -> frozenset[str]:
+        async with viewing(source, self._open) as bound:
+            return await self._connector.still_gives(bound, refs)
+
     async def permissions_of(self, source: Source, refs: tuple[ItemRef, ...]) -> CheckedEvidence:
         async with viewing(source, self._open) as bound:
             return await self._connector.permissions_of(bound, refs)

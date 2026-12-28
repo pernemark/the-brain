@@ -20,24 +20,29 @@ raises.
 :class:`CheckedDiscovery` (``brain.core.connector_refusals``): the valid entries, and separately
 the entries whose text the one predicate refused, so one bad entry never refuses the whole result
 (``docs/work/M02-15.md`` criterion 4). The optional ``permissions_of`` returns the core's own
-:class:`CheckedEvidence`, one answer for each item (``docs/work/M12-72.md``). A
+:class:`CheckedEvidence`, one answer for each item (``docs/work/M12-72.md``). The optional
+``still_gives`` returns the core's own set of ids, and nobody for any error but ``RateLimited``
+and a cancellation (``docs/work/M12-99.md``). A
 :class:`CheckedConnector` is therefore not itself a ``Connector``: nothing hands it to code that
 expects one.
 
-Every call into a connector's own code made here (the factory, and the reads of
-``connector_type``, ``principal_namespaces`` and ``permissions_of``) runs inside a guard: any
-exception becomes a :class:`RegistryError` with fixed text, raised outside the ``except`` block, and
-a ``BaseException`` that is not an ``Exception`` is decided by
-:func:`brain.core.guard_exceptions.propagates`.
+What is read of a connector when it is built (the factory, its declared values and its optional
+calls) is read inside the guard of ``brain.core.connector_probe``.
 """
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from typing import TypeVar, cast
 
-from brain.core import connector_evidence_check, connector_rebuild, guard_exceptions
+from brain.core import (
+    connector_evidence_check,
+    connector_rebuild,
+    connector_still_gives,
+    guard_exceptions,
+)
 from brain.core.connector_errors import (
     ConnectorError,
     ContractViolation,
@@ -48,19 +53,27 @@ from brain.core.connector_errors import (
 from brain.core.connector_evidence import PermissionEvidence, check_namespaces
 from brain.core.connector_evidence_check import CheckedEvidence
 from brain.core.connector_evidence_group import MAX_EVIDENCE_GROUP, EvidenceBatch
+from brain.core.connector_probe import (
+    checked_namespaces,
+    declared_values,
+    guarded,
+    optional_call,
+    same_type,
+)
 from brain.core.connector_protocol import Connector, ConnectorFactory
 from brain.core.connector_refusals import CheckedBatch, CheckedDiscovery
 from brain.core.connector_source import Source
 from brain.core.connector_values import ChangeBatch, Checkpoint, Discovery, FetchedItem, ItemRef
-from brain.core.principals import RESERVED_NAMESPACES, is_name
+from brain.core.principals import is_name
 
 T = TypeVar("T")
 GroupCall = Callable[[Source, tuple[ItemRef, ...]], Awaitable[EvidenceBatch]]
-_ABSENT = object()
+GivesCall = Callable[[Source, tuple[ItemRef, ...]], Awaitable[frozenset[str]]]
+logger = logging.getLogger(__name__)
 TOO_LARGE = "the item is larger than the source's item size limit"
 FACTORY_FAILED = "the connector factory failed"
-UNREADABLE = "the connector's declared type or namespaces could not be read"
 NOT_CALLABLE = "the connector's permissions_of cannot be called"
+GIVES_NOT_CALLABLE = "the connector's still_gives cannot be called"
 
 
 def _too_large_outside() -> ConnectorError:
@@ -68,73 +81,20 @@ def _too_large_outside() -> ConnectorError:
     return ContractViolation("the connector raised ItemTooLarge outside fetch")
 
 
-def _same_type(declared: object, connector_type: str) -> bool:
-    """Exactly a ``str`` equal to ``connector_type``: a subclass's ``__eq__`` is never asked."""
-    return type(declared) is str and declared == connector_type
-
-
-def _guarded[R](call: Callable[[], R], message: str) -> R:
-    """``call()``, or :class:`RegistryError` with ``message`` for anything it raises.
-
-    The connector's text never reaches the error: it is raised outside the ``except`` block, so
-    the original is neither its cause nor its context. A ``BaseException`` that is not an
-    ``Exception`` is decided by :func:`brain.core.guard_exceptions.propagates` (cancellation and
-    interpreter exits propagate unchanged); this guard has no time-out of its own.
-    """
-    try:
-        return call()
-    except BaseException as error:
-        if guard_exceptions.propagates(error, guard_exceptions.cancelling()):
-            raise
-    raise RegistryError(message) from None
-
-
-def _declared(connector: object) -> tuple[object, object]:
-    """The connector's ``connector_type`` and ``principal_namespaces``, each read once, guarded."""
-    return _guarded(
-        lambda: (
-            getattr(connector, "connector_type", None),
-            getattr(connector, "principal_namespaces", None),
-        ),
-        UNREADABLE,
-    )
-
-
-def _group_call(connector: object) -> GroupCall | None:
-    """The connector's optional call ``permissions_of``, looked up once, guarded; None without."""
-    found = _guarded(lambda: getattr(connector, "permissions_of", _ABSENT), UNREADABLE)
-    if found is _ABSENT:
-        return None
-    if not callable(found):
-        raise RegistryError(NOT_CALLABLE)
-    return cast(GroupCall, found)
-
-
-def checked_namespaces(namespaces: object) -> frozenset[str]:
-    """``namespaces`` if it is exactly a frozenset of valid, unreserved names; else
-    :class:`RegistryError`. Only stdlib code runs on it: its type is checked first."""
-    if type(namespaces) is not frozenset:
-        raise RegistryError("principal_namespaces must be a frozenset")
-    for namespace in namespaces:
-        if not is_name(namespace):
-            raise RegistryError("a principal namespace is not a valid name")
-        if namespace in RESERVED_NAMESPACES:
-            raise RegistryError("a connector may not claim a reserved principal namespace")
-    return namespaces
-
-
 class CheckedConnector:
     """A registered connector, with every result checked against the contract. It is given copies of
     the refs: one that it alters is not the ref the engine goes on with."""
 
     def __init__(self, inner: Connector, connector_type: str, namespaces: frozenset[str]) -> None:
-        declared_type, declared = _declared(inner)
-        if not _same_type(declared_type, connector_type):
+        declared_type, declared = declared_values(inner)
+        if not same_type(declared_type, connector_type):
             raise RegistryError("the factory built a connector of another type")
         if checked_namespaces(declared) != namespaces:
             raise RegistryError("the factory built a connector with other namespaces")
         self._inner = inner
-        self._group = _group_call(inner)
+        self._group = cast(GroupCall | None, optional_call(inner, "permissions_of", NOT_CALLABLE))
+        found = optional_call(inner, "still_gives", GIVES_NOT_CALLABLE)
+        self._gives = cast(GivesCall | None, found)
         self._type = connector_type
         self._namespaces = namespaces
 
@@ -150,6 +110,11 @@ class CheckedConnector:
     def answers_groups(self) -> bool:
         """Whether the connector has the optional call ``permissions_of``."""
         return self._group is not None
+
+    @property
+    def answers_still_gives(self) -> bool:
+        """Whether the connector has the optional call ``still_gives``."""
+        return self._gives is not None
 
     async def _guard(self, call: Callable[[], Awaitable[T]], too_large: ConnectorError) -> T:
         """``await call()``; ``ConnectorError`` passes, ``ItemTooLarge`` becomes ``too_large``, and
@@ -248,6 +213,26 @@ class CheckedConnector:
             raise ContractViolation("permissions_of returned something other than a batch")
         return await connector_evidence_check.checked(result, ids, self._namespaces, source_id)
 
+    async def still_gives(self, source: Source, refs: tuple[ItemRef, ...]) -> frozenset[str]:
+        """The ids of ``refs`` that the source still gives (``brain.core.connector_protocol``),
+        checked (``brain.core.connector_still_gives``). Every error of the connector, and an answer
+        that is not one, gives nobody; only ``RateLimited`` and a cancellation come out."""
+        self._check_source(source)
+        call = self._gives
+        if call is None:
+            raise ValueError(connector_still_gives.NOT_BY_RULES)
+        ids = connector_still_gives.asked_ids(refs)
+        given = tuple(replace(ref) for ref in refs)
+        try:
+            answer = await self._guard(lambda: call(source, given), _too_large_outside())
+            return connector_still_gives.checked(answer, ids)
+        except RateLimited:
+            raise
+        except ConnectorError:
+            fields = {"source_id": str(source.id), "count": len(ids)}  # never an id or a text
+        logger.warning("the call still_gives failed; nobody is given", extra={"fields": fields})
+        return frozenset()
+
 
 class Registry:
     """Connector types and their factories. The module-level ``register``/``get`` use one."""
@@ -261,9 +246,9 @@ class Registry:
             raise RegistryError("a connector type must match [a-z][a-z0-9-]{0,31}")
         if connector_type in self._entries:
             raise RegistryError("this connector type is already registered")
-        probe = _guarded(factory, FACTORY_FAILED)
-        declared_type, declared = _declared(probe)
-        if not _same_type(declared_type, connector_type):
+        probe = guarded(factory, FACTORY_FAILED)
+        declared_type, declared = declared_values(probe)
+        if not same_type(declared_type, connector_type):
             raise RegistryError("the factory builds a connector of another type")
         namespaces = checked_namespaces(declared)
         if any(namespace in self._owners for namespace in namespaces):
@@ -279,7 +264,7 @@ class Registry:
         factory, namespaces = entry
 
         def build() -> CheckedConnector:
-            return CheckedConnector(_guarded(factory, FACTORY_FAILED), connector_type, namespaces)
+            return CheckedConnector(guarded(factory, FACTORY_FAILED), connector_type, namespaces)
 
         return build
 

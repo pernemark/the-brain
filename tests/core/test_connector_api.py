@@ -353,7 +353,12 @@ def test_evidence_refuses_a_naive_future_or_missing_read_at(make_read_at: Any) -
 
 def test_evidence_has_no_defaults() -> None:
     parameters = inspect.signature(PermissionEvidence).parameters
-    assert all(p.default is inspect.Parameter.empty for p in parameters.values())
+    assert set(parameters) == {"principals", "read_at", "at_one_moment"}
+    empty = inspect.Parameter.empty
+    assert parameters["principals"].default is empty
+    assert parameters["read_at"].default is empty
+    # The one default (M12-99 decision 9) is the strict value: the core then reads twice.
+    assert parameters["at_one_moment"].default is False
     with pytest.raises(TypeError):
         PermissionEvidence()  # type: ignore[call-arg]
     with pytest.raises(TypeError):

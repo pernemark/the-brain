@@ -2,7 +2,8 @@
 
 :class:`FakeBackend` scripts adds, changes, renames, deletions (and re-creation), permission
 changes, denied items, failing items, unknown permissions and skipped items, and keeps an event
-log. While ``limited`` is set, every connector call meets a rate limit with ``retry_after``.
+log. ``at_one_moment`` is what its evidence says. While ``limited`` is set, every connector call
+meets a rate limit with ``retry_after``.
 :meth:`FakeBackend.remove` takes an item away with no event, so only a sweep of the known items
 finds it (M04-15). ``brain.testing.fake_connector`` serves it through the contract and re-exports
 these names.
@@ -55,6 +56,7 @@ class FakeBackend:
         self.skipped: dict[str, str] = {}
         self.limited = False  # a limit of the whole source: every connector call meets it
         self.retry_after: int | None = None
+        self.at_one_moment = False  # what its evidence says (``PermissionEvidence``)
 
     def _log(self, kind: Kind, external_id: str, item: FakeItem) -> None:
         revision = None if kind == "deleted" else revision_of(item.content)

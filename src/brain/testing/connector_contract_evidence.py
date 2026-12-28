@@ -71,6 +71,8 @@ def check_evidence(
     if type(evidence) is not PermissionEvidence:
         raise ContractFailure("evidence-valid", f"{label} gave no PermissionEvidence")
     principals = principals_of(evidence, label)
+    if type(read(evidence, "at_one_moment", f"at_one_moment of {label}")) is not bool:
+        raise ContractFailure(VALUE_TYPE, f"at_one_moment of {label} is not exactly a bool")
     # Normalised first: nothing is ever called on a tzinfo that is not the stdlib's own.
     read_at = to_utc(read(evidence, "read_at", f"read_at of {label}"))
     if read_at is None:
