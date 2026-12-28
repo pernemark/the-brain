@@ -309,3 +309,32 @@ def test_the_tika_endpoint_is_read_and_not_shown(monkeypatch: pytest.MonkeyPatch
     settings = Settings()
     assert settings.tika_endpoint == "http://tika-host:9998"
     assert "tika-host" not in repr(settings)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "ftp://office:8000",
+        "http://user:pw@office:8000",
+        "http://office:8000?x=1",
+        "office:8000",
+        "",
+    ],
+)
+def test_an_office_extractor_endpoint_that_is_not_a_plain_base_url_is_refused(
+    value: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("BRAIN_OFFICE_EXTRACTOR_ENDPOINT", value)
+    with pytest.raises(ValidationError) as caught:
+        Settings()
+    assert "pw@" not in str(caught.value)
+
+
+def test_the_office_extractor_endpoint_is_read_and_not_shown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert Settings().office_extractor_endpoint is None
+    monkeypatch.setenv("BRAIN_OFFICE_EXTRACTOR_ENDPOINT", "http://office-host:8000")
+    settings = Settings()
+    assert settings.office_extractor_endpoint == "http://office-host:8000"
+    assert "office-host" not in repr(settings)

@@ -159,9 +159,10 @@ class Settings(
     # The purge's window (M12-6, one day to 3650). Unset: no policy, so nothing is ever purged.
     purge_retention_seconds: Count | None = Field(default=None, ge=86_400, le=315_360_000)
 
-    # The Apache Tika server of the extraction fallback (M07-4, `BRAIN_TIKA_ENDPOINT`): a base URL
-    # without credentials, query or fragment. Unset: there is no Tika adapter.
+    # The base URLs, without credentials, query or fragment, of the Tika server (M07-4; unset: no
+    # Tika adapter) and of the Office service (M07-16; unset: the worker reads Office files itself).
     tika_endpoint: str | None = Field(default=None, repr=False)
+    office_extractor_endpoint: str | None = Field(default=None, repr=False)
 
     # Code search (M08-5): the base URL of the Zoekt web server (internal network only: it has no
     # authentication) and the spool directory of its indexer, which only the worker has. Unset: no
@@ -183,11 +184,11 @@ class Settings(
             raise ValueError("zoekt_spool_dir must be an absolute path")
         return value
 
-    @field_validator("tika_endpoint")
+    @field_validator("tika_endpoint", "office_extractor_endpoint")
     @classmethod
-    def _tika_endpoint(cls, value: str | None) -> str | None:
+    def _extractor_endpoint(cls, value: str | None) -> str | None:
         if value is not None and not endpoint_ok(value):
-            raise ValueError("tika_endpoint must be an http or https base URL without credentials")
+            raise ValueError("an extractor endpoint is an http(s) base URL without credentials")
         return value
 
     @field_validator("source_secrets_dir")

@@ -405,7 +405,8 @@ Every entry point of the image:
 | `python -m brain.mcp` | deployment `mcp` |
 | `python -m brain.evaluation` | the benchmark tasks against a running read API, not part of a deployment |
 | `python -m brain.evaluation.embedding_main` | the embeddings evaluation, not part of a deployment |
-| `python -m brain.extraction.docling_child` | started by the worker; never by hand |
+| `python -m brain.extraction.docling_child` | started by the worker and by the service for Office files; never by hand |
+| `python -m brain.extraction.office_service` | the service for Office files; no manifest starts it yet (M07-17) |
 
 ## The operator MCP server
 

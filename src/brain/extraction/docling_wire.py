@@ -37,6 +37,15 @@ CPU_SECONDS = 330
 """The child's CPU limit, a little over the job's extraction time-out."""
 OPEN_FILES = 64
 
+# Between the worker and the service of M07-16.
+EXTRACT_PATH = "/extract"
+HEALTH_PATH = "/healthz"
+CHILD_FAILED_STATUS = 422
+"""The service's answer for a child that ended without one: a failure of that file."""
+MAX_BODY_BYTES = 256 * 1024 * 1024
+"""The largest file the service takes; the worker says ``too_large`` itself above it. The child
+reads the whole file and at this size already answers ``too_large``."""
+
 _ELEMENT_KEYS = frozenset({"kind", "anchor", "section", "level", "text", "rows"})
 _FAILURE_KEYS = frozenset({"anchor", "reason"})
 _DOCUMENT_KEYS = frozenset({"layout", "elements", "failures"})

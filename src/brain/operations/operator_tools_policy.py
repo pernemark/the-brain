@@ -225,6 +225,7 @@ _COMMANDS: Final[Mapping[str, Line]] = {
     "brain.worker": _never(5),
     "brain.worker.console": _never(5),
     "brain.extraction.docling_child": _NO_ACTION,
+    "brain.extraction.office_service": _never(5),
 }
 
 LINES: Final[Mapping[str, Line]] = MappingProxyType({**_ROUTES, **_COMMANDS})
