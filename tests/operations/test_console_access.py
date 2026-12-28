@@ -156,6 +156,7 @@ def test_the_routes_are_there_only_when_the_types_are_passed() -> None:
         assert set(found) == {
             *(LIST, f"{LIST}/{{source_id:operator_rest}}", *page),
             *(requests, one, f"{one}/withdraw"),
+            *(f"{one}/confirm", f"{one}/reject"),  # M13-18
         }
         assert {path: found[path] for path in page} == {path: {"GET"} for path in page}
         served = sorted(
@@ -169,12 +170,14 @@ def test_the_routes_are_there_only_when_the_types_are_passed() -> None:
             (requests, "POST"),
             (one, "GET"),
             (one, "POST"),
+            (f"{one}/confirm", "POST"),
+            (f"{one}/reject", "POST"),
             (f"{one}/withdraw", "POST"),
             (LIST, "GET"),
             (LIST, "POST"),
             *((rest, method) for method in ("DELETE", "GET", "POST", "PUT")),
         ]
-        assert len(app.routes) == 21
+        assert len(app.routes) == 23
 
 
 def test_the_caller_facing_app_has_no_console_route() -> None:
