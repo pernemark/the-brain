@@ -18,7 +18,6 @@ from brain.core.operator_request_policy import ACTIONS, CONSOLE, MCP, plan
 from brain.operations import request_decisions, request_reads
 from brain.operations.operator_read import OperatorReads
 from brain.operations.request_answer_calc import CONFIRMABLE
-from brain.operations.request_performer import RequestPerformer
 from brain.operations.request_writes import CARRIED_OUT
 from tests.core.operator_request_support import ENABLE, TEST, put
 from tests.operations.console_write_support import ENTERED, make_bench
@@ -376,12 +375,12 @@ async def test_after_a_lost_answer_the_next_reading_tells_the_truth(
                     raise RuntimeError("canary")
 
                 patched.setattr(request_decisions, "note", broken)
-                patched.setattr(RequestPerformer, "wake", lambda _: None)
                 assert await click() == 503
         assert (await rig.read(number))["state"] in (after, "running", "done")
         assert await says(rig, seen) == (409, "already_decided")
         assert (await rig.reject(number))[1]["code"] == "already_decided"
-        rig.time.go_on(30)  # nobody was woken
+        await rig.idle()  # time that goes on ends a transaction of the performer too
+        rig.time.go_on(30)  # without an answer to the server nobody was woken
         if action == "confirm":
             assert (await rig.outcome(number))[0] == "done"
         await rig.idle()
