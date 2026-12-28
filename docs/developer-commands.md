@@ -3108,6 +3108,10 @@ scripts/dev/smoke-search-index.sh                                        # the r
 scripts/dev/smoke-console-browser.sh                                     # the running stack in Chrome: a source added, synced and removed in the console (below)
 ```
 
+The job `static` runs `scripts/dev/check-pinned-actions.sh` (its test: `test-check-pinned-actions.sh`): every `uses:` under `.github/` is a local
+path or a full commit id with the version in a comment. To raise a version of an action: change the comment and the commit together, take the commit
+from the action's release page, and look at the lines "Download action repository" in the run's log.
+
 **Not run by `ci`:** `scripts/dev/smoke-decisions-origin.sh` (M12-97) tries which database a file of `decisions save` is of, with real replicas and
 restores. Run it when `src/brain/operations/decisions_origin_calc.py`, `_made` in `decisions_commands.py`, the script or the PostgreSQL image in
 `compose.yaml` changes, and put its output into that pull request. It takes about 70 s and needs docker and uv, but no running stack.
