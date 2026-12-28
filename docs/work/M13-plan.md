@@ -257,7 +257,7 @@ One `set_up_source` holds all the steps that a new source needs, in the order cr
 | `brain.core.migrate upgrade --dir` | none | **exception 3** | - |
 | `brain.evaluation TASKS CONFIG OUT_DIR` | none | **exception 4** | - |
 | `brain.evaluation.embedding_main SET_DIR OUT_DIR` | none | **exception 4** | - |
-| `brain.api`, `brain.mcp`, `brain.worker`, `brain.worker.console`, `brain.operations`, the request runner | none | **exception 5** | - |
+| `brain.api`, `brain.mcp`, `brain.worker`, `brain.worker.console`, `brain.operations`, `brain.extraction.office_service`, the request runner | none | **exception 5** | - |
 
 ### Work without a command
 
@@ -272,7 +272,7 @@ Added 2026-12-24 (first reviews of PR #660): what an operator does today with ot
 
 ### No action
 
-A closed list of what the test finds and an operator does not do: the page and its files (`GET /`, `GET /static/{name}`), `/healthz` of the operator app, `/healthz` and `/readyz` of the read API, `POST /mcp` itself, `brain.extraction.docling_child`, which the worker starts and never a person, and the option `--json` of every command, since every answer here is JSON. `scripts/` is for building the product, not for running it.
+A closed list of what the test finds and an operator does not do: the page and its files (`GET /`, `GET /static/{name}`), `/healthz` of the operator app, `/healthz` and `/readyz` of the read API, `POST /mcp` itself, `brain.extraction.docling_child`, which the worker and the service for Office files (M07-16) start and never a person, and the option `--json` of every command, since every answer here is JSON. `scripts/` is for building the product, not for running it.
 
 ### Reading content
 

@@ -236,3 +236,11 @@ What the credential directory holds is listed by a module of its own (`docs/work
 ### 2026-12-28 (M10-19)
 
 The authenticator of the callers of the read API and of the reading MCP server (`docs/work/M10-19.md` decision 4). `caller-tokens`: only `brain.api.__main__`, `brain.mcp.__main__` and the module itself import `brain.core.caller_tokens`, or reach it in any of the ways that `operator-token` refuses; the secret's name in `PLATFORM_SECRET_NAMES` is the one string allowed. So the console's process never takes a caller's token, and `operator-token`, which is unchanged, keeps the operator's tokens from the two processes that serve callers. What the two authenticators share, the form of a token and its digest, is `brain.core.token_form`.
+
+### 2026-12-28 (M07-16)
+
+`brain.extraction` has a second process, the service for Office files (`brain.extraction.office_service`, `docs/work/M07-16.md`), and its client (`office_client`).
+
+- The service takes from the core only `brain.core.http_reads.LISTENER`, `brain.core.h11_patterns` and `brain.core.log.configure`, and reads `brain.config` only for the log's defaults (`tests/test_architecture.py`). It has no database, store or secret.
+- Rule `git`: unchanged in what it allows. The service starts the same child through `extraction/docling_extractor.py` (`start_child`), which stays the only module of the package that starts a process. `office_sweep` signals processes (`os.kill`) and starts none.
+- Rule `network`: the client opens a connection with `httpx`, as `tika_extractor` does.
