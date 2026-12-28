@@ -10,7 +10,8 @@ store is configured, and ``brain.testing.fake_git.local_mirrors`` in tests. Core
 - ``sync(key, url, *, branches, credential=None, require_related=False)``: ``git_sync``; with
   ``require_related`` a history unrelated to the key's previous heads is
   ``MirrorFailed("unrelated")`` (``git_ancestry``, ``docs/work/M05-9.md`` decision 5).
-- ``open(key)``: a :class:`~brain.core.git_reads.Mirror` (``head``, ``synced``, ``has_commit``,
+- ``open(key)``: a :class:`~brain.core.git_reads.Mirror` (``head``, ``synced``, ``history``,
+  ``has_commit``,
   ``commit``, ``log``, ``tree``, ``changes``, ``blob``, ``read_path``), or None when there is no
   mirror.
 - ``remove(key)``: deletes the mirror and its lock, under the lock. The files go in a thread, since

@@ -176,8 +176,9 @@ async def test_exact_arguments_and_environment(
     assert git_dir(calls[3]) == fresh
     assert tail(calls[3]) == [
         "for-each-ref",
-        "--format=%(objectname) %(refname)",
+        "--format=%(objectname) %(objecttype) %(refname)",
         "refs/brain/synced",
+        "refs/brain/history/",
     ]
     assert tail(calls[4]) == ["init", "--quiet", "--bare", "--template=", str(quarantine)]
     assert tail(by_name["count-objects"]) == ["count-objects", "-v"]
