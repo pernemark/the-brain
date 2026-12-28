@@ -86,14 +86,19 @@ Rules:
   together in three orders, have the answers they have one by one; with ``rate_limit`` on, the
   answers given beside the limit are those too. Its scenario needs a step with two items of
   different principals and one without evidence (rule ``scenario``).
+- ``still-gives``, ``one-answer``, ``fetch-live``: whether the source still gives an item as it was
+  read (``brain.testing.connector_contract_still``): a connector with the optional ``still_gives``
+  gives every live item in its last revision and none that is deleted or of before; with
+  ``Scenario.one_answer`` it gives every ref and all evidence is ``public``; without the call, a
+  second ``fetch`` after a change never gives the old revision.
 - ``vacuous``: a run that reported changes fetched at least one item and checked at least one
   piece of evidence.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from collections.abc import Callable, Sequence
+from dataclasses import replace
 
 from brain.core.connector_api import Change, Checkpoint, Connector, KnownItems, Source
 from brain.testing import connector_contract_discovery as discovery_rules
@@ -109,66 +114,10 @@ from brain.testing.connector_contract_replay import (
     check_replay_present,
     signature,
 )
+from brain.testing.connector_contract_scenario import ContractReport, Scenario, Step
+from brain.testing.connector_contract_still import StillRule
 
 __all__ = ["ContractFailure", "ContractReport", "LimitSwitch", "Scenario", "Step", "run_contract"]
-
-
-@dataclass(frozen=True)
-class Step:
-    """One change to the backend and what the connector must then report.
-
-    ``expect`` maps an external id to the kind ``changes`` must report for it. ``principals`` maps
-    an external id to the exact principals its evidence must hold afterwards; ``unknown`` lists ids
-    whose evidence the backend cannot establish; ``denied`` and ``failing`` list ids whose fetch
-    may raise ``ItemDenied`` or ``ConnectorError``; ``too_large`` lists ids whose ``fetch`` must
-    raise ``ItemTooLarge`` (a connector that knows the size from metadata raises it before reading
-    the content).
-
-    ``denied`` also covers a deleted id: where the step lists an id it reports ``deleted``, its
-    ``fetch`` may raise ``ItemDenied`` instead of ``ItemGone`` (the source took the platform's
-    access away). The listing counts for that step only.
-
-    The evidence read gets a reported change's ``ref``; for an id stated but not reported, the ref
-    of its last reported non-``deleted`` change; else ``ItemRef(external_id)``.
-
-    For an id that is a key of ``principals`` and not in ``unknown``, ``permissions`` must return
-    exactly those principals: ``PermissionUnknown`` fails (``evidence-current``). For an id in
-    ``unknown``, ``PermissionUnknown`` is required (``unknown-permission``).
-    """
-
-    name: str
-    apply: Callable[[], object]
-    expect: Mapping[str, str] = field(default_factory=dict)
-    principals: Mapping[str, frozenset[str]] = field(default_factory=dict)
-    unknown: frozenset[str] = frozenset()
-    denied: frozenset[str] = frozenset()
-    failing: frozenset[str] = frozenset()
-    too_large: frozenset[str] = frozenset()
-
-
-@dataclass(frozen=True)
-class Scenario:
-    source: Source
-    steps: Sequence[Step]
-    snapshot: bool = False  # a source that sees only its present state: ``replay-present``
-    rate_limit: LimitSwitch | None = None  # a source with a limit of its own: ``rate-limited``
-
-
-@dataclass(frozen=True)
-class ContractReport:
-    """What the run exercised, so a test can tell a vacuous pass from a real one."""
-
-    steps: int
-    changes: int
-    kinds: frozenset[str]
-    fetched: int
-    evidence: int
-    permission_unknown: int
-    discovered: int
-    left_deleted: int  # items whose last reported change is ``deleted`` at the end of the run
-    too_large: int  # ``ItemTooLarge`` answers seen where the step lists the id in ``too_large``
-    rate_limited: int = 0  # ``RateLimited`` answers: 4 with ``Scenario.rate_limit``, else 0
-    together: int = 0  # answers of ``permissions_of`` compared with those of the single call
 
 
 async def _drain(
@@ -225,6 +174,8 @@ async def run_contract(
         raise ContractFailure("scenario", "a scenario needs at least one step")
     if type(scenario.snapshot) is not bool:
         raise ContractFailure("scenario", "a scenario's snapshot flag must be a bool")
+    if type(scenario.one_answer) is not bool:
+        raise ContractFailure("scenario", "a scenario's one_answer flag must be a bool")
     if scenario.source.known.available:
         raise ContractFailure("scenario", "a scenario's source may not carry its own known items")
     view = KitView()
@@ -232,12 +183,15 @@ async def run_contract(
     namespaces = declared(make_connector())
     checks = Checks(source, namespaces, _named(scenario), view)
     group = GroupRule(checks, make_connector)
+    still = StillRule(checks, make_connector, scenario.one_answer)
     checkpoint: Checkpoint | None = None
     total = 0
     kinds: set[str] = set()
     history: list[tuple[Checkpoint | None, list[Change]]] = []
     for step in scenario.steps:
+        await still.before_step()
         await maybe_await(step.apply())
+        await still.after_apply()
         start = checkpoint
         changes, checkpoint = await _drain(make_connector, source, checkpoint, checks.named, view)
         history.append((start, changes))
@@ -253,6 +207,7 @@ async def run_contract(
         for external_id in sorted((set(step.principals) | step.unknown) - set(last)):
             await checks.stated(connector, step, external_id)
         await group.step(step)
+        await still.step(step)
     final = scenario.steps[-1]
     discovered = await discovery_rules.discovery(checks, make_connector(), final)
     replay = check_replay_present if scenario.snapshot else check_replay_earlier
@@ -267,6 +222,7 @@ async def run_contract(
             checks, make_connector, scenario.rate_limit, checkpoint
         )
     await group.end(scenario.rate_limit, final)
+    await still.end(scenario.rate_limit)
     return ContractReport(
         steps=len(scenario.steps),
         changes=total,
@@ -279,4 +235,7 @@ async def run_contract(
         too_large=checks.too_large,
         rate_limited=limited,
         together=group.answers,
+        given=still.given,
+        not_given=still.not_given,
+        fetched_again=still.fetched_again,
     )

@@ -47,11 +47,13 @@ INVALID = "permissions_of returned an invalid batch"
 
 @dataclass(frozen=True)
 class CheckedAnswer:
-    """What the call gave for one item. Principals and ``read_at`` only with ``known``."""
+    """What the call gave for one item. Principals, ``read_at`` and ``at_one_moment`` only with
+    ``known``."""
 
     status: str
     principals: tuple[str, ...] = field(default=(), repr=False)
     read_at: datetime | None = None
+    at_one_moment: bool = False
 
 
 @dataclass(frozen=True)
@@ -149,4 +151,5 @@ def _checked(own: dict[str, object], namespaces: frozenset[str]) -> CheckedAnswe
         return CheckedAnswer(ERROR)  # ``gone``, ``failed``, both, neither or another type
     evidence = connector_rebuild.evidence(given)
     check_namespaces(evidence, namespaces)
-    return CheckedAnswer(KNOWN, tuple(evidence.principal_strings()), evidence.read_at)
+    principals = tuple(evidence.principal_strings())
+    return CheckedAnswer(KNOWN, principals, evidence.read_at, evidence.at_one_moment)

@@ -9,6 +9,10 @@ log, a change key is the event's sequence number, and a source revision is the S
 content, so one revision never names two contents. :func:`standard_scenario` exercises all of it
 and passes ``brain.testing.connector_contract``.
 
+It has the optional ``still_gives`` (``docs/work/M12-99.md``), answered from the backend by
+content and path; :class:`FakeConnectorWithoutStillGives` is the variant without it, asked with
+``fetch``.
+
 With ``partial`` (off by default) every discovery and batch says that the pass was partial.
 
 With ``use_known`` (off by default) the connector uses ``source.known`` (M04-15): ``changes``
@@ -23,7 +27,6 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import UTC, datetime
-from uuid import UUID, uuid4
 
 from brain.core.connector_api import (
     MAX_KNOWN_PAGE,
@@ -37,31 +40,25 @@ from brain.core.connector_api import (
     EvidenceAnswer,
     EvidenceBatch,
     FetchedItem,
-    Fetcher,
     ItemDenied,
     ItemGone,
     ItemRef,
     ItemTooLarge,
     KnownItemsUnavailable,
-    LocalRoots,
-    MirrorStore,
     PermissionEvidence,
     PermissionUnknown,
     RateLimited,
-    SecretReader,
     Source,
-    no_local_roots,
 )
-from brain.core.fetch_client import no_network
-from brain.core.git_mirror import no_mirrors
-from brain.core.secret_refs import no_secrets
 from brain.testing.fake_backend import FakeBackend, FakeEvent, FakeItem, revision_of
+from brain.testing.fake_source import FAKE_TYPE, make_source
 
 __all__ = [
     "FAKE_NAMESPACE",
     "FAKE_TYPE",
     "FakeBackend",
     "FakeConnector",
+    "FakeConnectorWithoutStillGives",
     "FakeEvent",
     "FakeItem",
     "GroupedFakeConnector",
@@ -69,11 +66,10 @@ __all__ = [
     "revision_of",
 ]
 
-FAKE_TYPE = "fake"
 FAKE_NAMESPACE = "fake"
 
 
-class FakeConnector:
+class FakeConnectorWithoutStillGives:
     """Serves a :class:`FakeBackend`. Holds no state of its own besides its configuration."""
 
     def __init__(
@@ -211,7 +207,24 @@ class FakeConnector:
         item = self._readable(item_ref.external_id)
         if item_ref.external_id in self.backend.unknown:
             raise PermissionUnknown("the item's permissions cannot be read")
-        return PermissionEvidence(item.principals, self.clock())
+        return PermissionEvidence(
+            item.principals, self.clock(), at_one_moment=self.backend.at_one_moment
+        )
+
+
+class FakeConnector(FakeConnectorWithoutStillGives):
+    """The fake with ``still_gives``: a ref is given if the backend holds its id live, readable by
+    the platform, at its path and with the content of its revision."""
+
+    async def still_gives(self, source: Source, refs: tuple[ItemRef, ...]) -> frozenset[str]:
+        self._check(source)
+        return frozenset(ref.external_id for ref in refs if self._gives(ref))
+
+    def _gives(self, ref: ItemRef) -> bool:
+        item = self.backend.items.get(ref.external_id)
+        if item is None or item.deleted or ref.external_id in self.backend.denied:
+            return False
+        return item.path == ref.path and revision_of(item.content) == ref.source_revision
 
 
 class GroupedFakeConnector(FakeConnector):
@@ -236,35 +249,3 @@ class GroupedFakeConnector(FakeConnector):
             else:
                 answers.append(EvidenceAnswer(ref.external_id, evidence))
         return EvidenceBatch(answers)
-
-
-def make_source(
-    connector_type: str = FAKE_TYPE,
-    config: dict[str, object] | None = None,
-    secrets: SecretReader | None = None,
-    fetcher: Fetcher | None = None,
-    *,
-    source_id: UUID | None = None,
-    mirrors: MirrorStore | None = None,
-    local_roots: LocalRoots | None = None,
-) -> Source:
-    """A synthetic source for tests; it holds no secret unless ``secrets`` is given, reaches no
-    network unless ``fetcher`` is given (for example ``brain.testing.fake_fetch.replay_fetcher``)
-    and has no Git mirrors unless ``mirrors`` is given (``brain.testing.fake_git.local_mirrors``)
-    and no local root unless ``local_roots`` is given (``brain.testing.local_roots``).
-    Without ``source_id`` it takes the id the fetcher or the store was built for."""
-    chosen = (
-        source_id
-        or (fetcher.source_id if fetcher is not None else None)
-        or (mirrors.source_id if mirrors is not None else None)
-        or uuid4()
-    )
-    return Source(
-        chosen,
-        connector_type,
-        config or {},
-        secrets or no_secrets(),
-        fetcher=fetcher or no_network(),
-        mirrors=mirrors or no_mirrors(),
-        local_roots=local_roots or no_local_roots(),
-    )

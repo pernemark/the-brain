@@ -168,7 +168,7 @@ def test_built_from_settings() -> None:
     assert limiter.limits.failure_burst == 10
     assert limiter.limits.clients == 10_000
     assert [str(n) for n in limiter.trusted] == ["192.0.2.0/24"]
-    assert {"ok", "error", "timeout", "unconfigured"} == rate_limiter.REFUNDED
+    assert {"ok", "error", "timeout", "undecided", "unconfigured"} == rate_limiter.REFUNDED
 
 
 # --- through the app ----------------------------------------------------------------------------

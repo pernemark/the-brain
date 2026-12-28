@@ -170,18 +170,21 @@ async def test_a_token_that_nobody_judged_in_time_is_one_503_whatever_the_token(
     assert CANARY not in caplog.text + "".join(repr(r.__dict__) for r in caplog.records)
 
 
-async def test_the_read_api_answers_an_undecided_token_with_its_401(caplog: Any) -> None:
-    """It knows one refusal, and this is a kind of it."""
+async def test_the_read_api_answers_an_undecided_token_with_its_503(caplog: Any) -> None:
+    """Nobody judged it, so it is not a refused one (M10-19 decision 5); an adapter that fails
+    otherwise still refuses."""
     caplog.set_level(logging.DEBUG)
     answers = []
     for adapter in (Raising(), Undecided()):
         app = create_app(settings(), checks={}, authenticator=adapter)
         sent = [("X-Request-ID", REQUEST_ID), ("Authorization", f"Bearer {'a' * 40}")]
         answers.append(await fetch(app, f"/related/{uuid4()}", sent))
-    for response in answers:
-        assert (response.status_code, response.content) == (401, UNAUTHORIZED_BODY)
-        assert raw(response) == raw(answers[0])
-    assert CANARY not in caplog.text
+    assert [(r.status_code, r.content) for r in answers] == [
+        (401, UNAUTHORIZED_BODY),
+        (503, UNAVAILABLE_BODY),
+    ]
+    assert "www-authenticate" not in answers[1].headers
+    assert CANARY not in caplog.text + "".join(str(raw(r)) for r in answers)
 
 
 async def test_no_authenticator_is_401(db_url: str, aconn: AConn) -> None:
