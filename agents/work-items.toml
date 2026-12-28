@@ -2980,7 +2980,7 @@ security_critical = true
 title = "fix(core): no listener lets a request in small pieces hold up the others"
 
 # Rule (c): the accept queue of every listener, before any token. It completes M13-36 and M13-37 for the read API,
-# `/metrics` and the console's own port, which were left on the operating system's default of 2048. After M12-98 and
+# `/metrics` and the console's own port, which were left on uvicorn's default of 2048. After M12-98 and
 # M13-37; the only common file with the other open `core` items is tests/test_architecture.py.
 [[item]]
 key = "M12-109"

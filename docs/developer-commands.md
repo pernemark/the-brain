@@ -1333,7 +1333,7 @@ its pooled connection (M12-10). Settings:
   (`brain.api.request_metrics`) are for operators; no route of the caller-facing app serves the metrics.
 - **Do not lift these limits.** They are part of what keeps the read API answering, not only a fairness measure: with them
   raised out of the way, a client sending trailers over the bounds with a good token holds the pool, so another reader waits
-  about three seconds and then gets a `503` — worse than before the limits. Keep the defaults, or lower them, and bound the
+  about three seconds and then gets a `503`. That is worse than before the bounds on trailers came in (PR #802). Keep the defaults, or lower them, and bound the
   rate of new connections at the ingress as well ("What a listener reads before the token").
 - **Hold bound.** The client side is `asyncio.timeout`; inside the snapshot `SET LOCAL statement_timeout` bounds each statement on
   the server and ends with the transaction. The authenticator and the mapping provider have their own timeouts.
