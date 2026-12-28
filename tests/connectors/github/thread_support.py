@@ -12,7 +12,9 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from brain.connectors.github import GitHubConnector
+from brain.connectors.github import GitHubConnector, thread_policy
+from brain.connectors.github.thread_policy import Kind, ThreadId
+from brain.connectors.github.thread_view_policy import text_digest
 from brain.core.connector_api import ItemRef, Source
 from brain.testing.fake_fetch import Exchange, load_exchanges
 from tests.connectors.github.rest_support import ok
@@ -165,6 +167,12 @@ def threads(
     if with_issues:
         found.insert(0, ok(issues_url(repository_id, api), list(issues), times=times))
     return found
+
+
+def revision(kind: Kind, value: dict[str, Any], full: str = f"{ORG}/alpha") -> str:
+    """The revision of the thread ``value`` in the repository ``full``."""
+    digest = text_digest(ThreadId(kind, ALPHA, value["number"]), value, full)
+    return thread_policy.revision(kind, value, digest)
 
 
 def fetch_exchanges(
