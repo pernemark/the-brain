@@ -109,7 +109,7 @@ class RequestReads:
 
         async def action(conn: Connection) -> tuple[datetime, Found | None]:
             now = self._clock()  # after the check
-            return now, None if number is None else await self._found(conn, number)
+            return now, None if number is None else await self.found(conn, number)
 
         now, found = await self._reads.read_as(operator, action)
         if found is None:
@@ -119,7 +119,9 @@ class RequestReads:
             directory = await self._directory.read([found.waits_for])
         return one_answer(found, now, directory)
 
-    async def _found(self, conn: Connection, number: int) -> Found | None:
+    async def found(self, conn: Connection, number: int) -> Found | None:
+        """What a person is shown of this request, but for the files; None when there is none.
+        ``conn`` is in one snapshot, or holds the lock of the source."""
         request = await get(conn, number)
         if request is None:
             return None

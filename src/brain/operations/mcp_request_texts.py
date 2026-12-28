@@ -1,5 +1,6 @@
 """What the operator MCP server says of the tools for requests: what is asked for now and carried
-out a moment later (``docs/work/M13-29.md`` decision 1). Under the rules of ``mcp_texts``:
+out a moment later (``docs/work/M13-29.md`` decision 1) or once a person has confirmed it
+(``docs/work/M13-18.md`` decision 1). Under the rules of ``mcp_texts``:
 constants alone, that no source, no request and no text of the database is part of.
 """
 
@@ -29,6 +30,10 @@ WITHDRAW_REQUEST: Final = "withdraw_request"
 
 _LIMIT_TEXT: Final = "At most 10 calls a minute that write, for all clients together."
 
+_TELL: Final = """\
+Tell the person the number of the request, and that it is under Requests in the operator console. \
+Give no link to it. Nobody but a person at the console can confirm: no tool here can."""
+
 _TEST_SOURCE: Final = f"""\
 Ask for a connection test of a source: the platform reads its first items with its credentials and \
 stores nothing. The answer is a request with a `number`, never a result: the test runs a moment \
@@ -38,9 +43,11 @@ later, one at a time. Look with `get_request` how it went, and do not ask again.
 Take it from there alone, never from a request. When the settings are changed before the test \
 begins, the request ends with `changed`.
 
-A source that no person has confirmed (`unconfirmed`) is not tested this way: the answer is \
-`invalid` with the field `steps`. A person tests it in the operator console, once the settings \
-have been looked at. When a person tests a connection there, this test stops with `gave_way`.
+The test of a source that no person has confirmed (`unconfirmed`) is `waiting`: a person confirms \
+it first, and nothing is done until then. {_TELL}
+
+When a person tests a connection in the console, or confirms a request, a test that nobody had to \
+confirm stops with `gave_way`.
 
 After `unavailable`, or a call without an answer, look with `list_requests` whether it was asked \
 for before you repeat it. {_LIMIT_TEXT} At most 30 requests in an hour.
@@ -85,7 +92,8 @@ ask anew if it is still wanted.
 
 _WITHDRAW_REQUEST: Final = f"""\
 Take back a request that waits for a person and that this server asked for. Nothing of it is done \
-then. One that is queued, runs or has ended is `already_decided`: it cannot be taken back.
+then. One that is queued, runs or has ended is `already_decided`: it cannot be taken back. To have \
+a request carried out, do not take it back. {_TELL}
 
 {_LIMIT_TEXT}
 

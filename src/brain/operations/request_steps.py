@@ -5,6 +5,9 @@ It is the page's test, with the digest of the request, and no person acts in it:
 mark ``unconfirmed`` away, and ``dry_run`` refuses a row that has it, on the very row that the
 connector is built from. Nothing else here compares the settings.
 
+**A test that nobody confirmed gives way** to a request that a person confirmed, as it does to the
+page's button; one that a person confirmed gives way to nobody (``docs/work/M13-18.md`` decision 7).
+
 A step **begins** once it has the place for a test and its own transaction is committed. That locks
 the source and extends the lease of the request, which says no to a process that hung: then nothing
 is done. What stops a step before that leaves it ``not_started``. No connection is held while the
@@ -13,6 +16,7 @@ connector works.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Final
@@ -32,7 +36,7 @@ from brain.core.operator_request_steps_policy import (
     UNKNOWN,
     Report,
 )
-from brain.core.operator_requests import Request, extend
+from brain.core.operator_requests import Request, confirmed_queued, extend
 from brain.core.source_secret_names_policy import field_of
 from brain.operations import onboard_source
 from brain.operations.console_body_policy import CHANGED, ENTRY_OFF
@@ -43,6 +47,8 @@ from brain.operations.operator_read import Operator, OperatorReads
 from brain.operations.read_snapshot import Connection
 from brain.operations.request_reads import locked_source
 from brain.operations.test_place import Busy, GaveWay, Place
+
+_log: Final = logging.getLogger("brain.operations.requests")
 
 PERFORMER: Final = "console"
 TEST_FAILED: Final = "test_failed"
@@ -93,17 +99,45 @@ class RequestSteps:
     def __repr__(self) -> str:
         return "<RequestSteps>"
 
+    def wake(self) -> None:
+        """A person may have confirmed a request: a test that nobody confirmed looks now."""
+        self._place.look()
+
+    async def _confirmed_waits(self, operator: Operator) -> bool:
+        """Whether a confirmed request waits. No answer of the database is no yes."""
+        try:
+            return await self._reads.read_as(
+                operator, lambda conn: confirmed_queued(conn, PERFORMER)
+            )
+        except Exception as error:  # what it says is not known, so the class name alone
+            fields = {"event": "look_failed", "error": type(error).__name__}
+            _log.warning("operator request", extra={"fields": fields})
+            return False
+
     async def _test(
         self, operator: Operator, request: Request, step: Mapping[str, Any], begun: Begun
     ) -> Outcome:
+        at_work = False
+
+        def begins() -> None:
+            nonlocal at_work
+            at_work = True
+            begun()
+
         async def work() -> Outcome:
-            return await self._tested(operator, request, step, begun)
+            return await self._tested(operator, request, step, begins)
 
         try:
-            outcome: Outcome = await self._place.for_request(work)
+            outcome: Outcome = await (
+                self._place.for_confirmed(work)
+                if request.needs_person
+                else self._place.for_request(work, lambda: self._confirmed_waits(operator))
+            )
         except Busy:
             raise NotBegun(BUSY) from None
         except GaveWay:
+            if not at_work:
+                raise NotBegun(GAVE_WAY) from None
             return Outcome(FAILED, GAVE_WAY)
         return outcome
 

@@ -19,7 +19,12 @@ from brain.core.operator_requests import Request, RequestLine
 from brain.core.secret_binding_policy import Binding, config_digest
 from brain.core.source_secret_names_policy import is_field
 from brain.operations.console_answer_calc import Directory, SourceFacts, detail_answer, shown_time
-from brain.operations.console_settings_policy import CONSOLE_PREFIX, shown_name, source_state
+from brain.operations.console_settings_policy import (
+    CONSOLE_PREFIX,
+    settings_digest,
+    shown_name,
+    source_state,
+)
 
 WAITING: Final = "waiting"
 QUEUED: Final = "queued"
@@ -164,7 +169,8 @@ def _known(request: Request) -> bool:
 
 def why_not(found: Found, digest: str | None) -> str | None:
     """Why nobody can confirm the request, the first that fits; None when a person can. ``digest``
-    is that of the settings that its source has now, None when they cannot be read."""
+    is that of the settings that its source has now, None when they cannot be read. A confirmation
+    is refused by the same looks (``brain.operations.request_decisions``)."""
     request, source = found.request, found.source
     if request.state != WAITING:
         return "state"
@@ -172,11 +178,8 @@ def why_not(found: Found, digest: str | None) -> str | None:
         return "asker_off"
     if source is not None and source.removed_at is not None:
         return "removed"
-    if source is not None and request.settings_digest is not None:
-        if digest is None:
-            return "unreadable"
-        if digest != request.settings_digest:
-            return "changed"
+    if source is not None and digest != request.settings_digest:
+        return "unreadable" if digest is None else "changed"
     return None if _known(request) else "invalid"
 
 
@@ -221,7 +224,19 @@ def _credentials(found: Found, facts: SourceFacts, directory: Directory) -> list
     return shown
 
 
-def _state(found: Found, directory: Directory) -> str | None:
+def digest_of(found: Found) -> str | None:
+    """The digest of the settings that the source of a waiting request has now; None when there is
+    no source or when they cannot be read."""
+    if found.facts is None:
+        return None
+    source = found.facts.overview
+    return settings_digest(
+        source.connector_type, found.facts.config, source.schedule, source.reconcile_schedule
+    )
+
+
+def state_shown(found: Found, directory: Directory) -> str | None:
+    """``source_state`` of ``RequestDetail``."""
     source_id, source = found.waits_for, found.source
     if source_id is None or source is None:
         return None
@@ -233,12 +248,12 @@ def detail_json(found: Found, now: datetime, directory: Directory) -> dict[str, 
     """``RequestDetail``."""
     request, facts = found.request, found.facts
     detail = None if facts is None else detail_answer(facts, now, directory)["source"]
-    reason = why_not(found, None if detail is None else detail["settings_digest"])
+    reason = why_not(found, digest_of(found))
     return {
         **line_json(request, found.source),
         "steps": request.steps,
         "settings_digest": request.settings_digest,
-        "source_state": _state(found, directory),
+        "source_state": state_shown(found, directory),
         "confirmable": reason is None,
         "why_not": reason,
         "asker_off": found.asker_off,

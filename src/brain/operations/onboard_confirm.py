@@ -68,5 +68,6 @@ async def reviewed(conn: Conn, ref: Ref, *, expected_digest: str, person: bool) 
     async with conn.transaction():
         row = await locked(conn, ref)
         seen(row, expected_digest)
+        digest = source_digest(row)  # settings that have none are not confirmed
         await confirmed(conn, row, person=person)
-    return source_digest(row)
+    return digest

@@ -52,10 +52,8 @@ def _read(*columns: str) -> dict[str, Columns]:
 _CHANGED: Final = (SELECT, INSERT, UPDATE, DELETE)
 _LOCK: Final = {UPDATE: ("updated_at",)}  # to lock a row, on a column that decides nothing
 # Who carries requests out: never who confirmed one.
-_CARRIES_OUT: Final[Rights] = {
-    **_on(SELECT),
-    UPDATE: ("state", "started_at", "lease_until", "finished_at", "result", "failed_code"),
-}
+_ENDS: Final = ("state", "started_at", "lease_until", "finished_at", "result", "failed_code")
+_CARRIES_OUT: Final[Rights] = {**_on(SELECT), UPDATE: _ENDS}
 
 TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
     # --- the catalog ------------------------------------------------------------------------------
@@ -201,8 +199,12 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
         PURGE: _on(SELECT, INSERT, UPDATE),
     },
     "operator_requests": {
-        # It asks too, for the client of the operator MCP server.
-        CONSOLE: {**_CARRIES_OUT, INSERT: EVERY},
+        # It asks too, for the client of the operator MCP server, and writes what a person decided.
+        CONSOLE: {
+            **_CARRIES_OUT,
+            INSERT: EVERY,
+            UPDATE: (*_ENDS, "decided_by", "decided_at"),
+        },
         WORKER: _CARRIES_OUT,
         PURGE: _CARRIES_OUT,
         # To empty a queue that a restore brought back, and to end the requests that would undo what

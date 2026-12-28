@@ -1,10 +1,10 @@
 """Asking for something that is carried out later, and taking it back (``docs/work/M13-29.md``
 decision 2), each in one transaction.
 
-**Nothing that needs a person is stored here,** nor anything that this process does not carry out:
-:data:`CARRIED_OUT` is the list. Whether a person is needed is worked out from the steps and from
-the mark of the source, which is read under its lock; no caller says it. The channel is the door
-and the one who asks is its token's name, so no body can give either.
+**Nothing that this process does not carry out is stored:** :data:`CARRIED_OUT` is the list. A
+request ``waits`` when a person has to confirm it first. The core works that out from the steps and
+from the mark of the source, which is read under its lock; no caller says it. The channel is the
+door and the one who asks is its token's name, so no body can give either.
 
 Lock order: the source, then the request. The bounds hold one lock for all who ask, so the
 transaction ends directly after ``ask``.
@@ -23,7 +23,7 @@ from brain.core.operator_requests import RequestLine
 from brain.operations import onboard_source
 from brain.operations.operator_read import Operator, OperatorReads
 from brain.operations.read_snapshot import Connection
-from brain.operations.request_answer_calc import WAITING, LineSource, request_answer
+from brain.operations.request_answer_calc import QUEUED, WAITING, LineSource, request_answer
 from brain.operations.request_body_policy import (
     ALREADY_DECIDED,
     CHANGED,
@@ -61,21 +61,17 @@ def note(event: str, line: RequestLine, operator: str) -> None:
     _log.info("operator request", extra={"fields": fields})
 
 
-def _needs_person(steps: object, channel: str, *, unconfirmed: bool) -> bool:
-    try:
-        return plan(steps, channel=channel, unconfirmed=unconfirmed).needs_person
-    except InvalidSteps:
-        raise Refused(INVALID, STEPS) from None
-
-
 def _within_reach(asked: Asked, channel: str) -> None:
     """The steps are of the contract, and each is carried out by this process."""
-    _needs_person(asked.steps, channel, unconfirmed=False)
+    try:
+        plan(asked.steps, channel=channel, unconfirmed=False)
+    except InvalidSteps:
+        raise Refused(INVALID, STEPS) from None
     if any(step["action"] not in CARRIED_OUT for step in asked.steps):
         raise Refused(INVALID, STEPS)
 
 
-class RequestWrites:
+class RequestTransactions:
     """Built once per app. ``wake`` tells whoever carries requests out that there is one."""
 
     def __init__(
@@ -86,7 +82,7 @@ class RequestWrites:
         self._wake = wake
 
     def __repr__(self) -> str:
-        return "<RequestWrites>"
+        return f"<{type(self).__name__}>"
 
     async def _write(
         self, operator: Operator, action: Callable[[Connection], Any]
@@ -107,6 +103,17 @@ class RequestWrites:
         changed: Changed = found
         return changed
 
+    async def _after(self, conn: Connection, line: RequestLine) -> Changed:
+        """What a write of this request answers."""
+        source = None
+        if line.source_id is not None:
+            source = (await line_sources(conn, [line.source_id]))[line.source_id]
+        return line, source, self._clock()
+
+
+class RequestWrites(RequestTransactions):
+    """What a client does."""
+
     async def ask(self, operator: Operator, asked: Asked) -> dict[str, Any]:
         """Store the request; ``RequestAnswer``, or :class:`Refused` with nothing stored."""
         channel = operator.door
@@ -121,8 +128,6 @@ class RequestWrites:
             row, digest = await locked_source(conn, source_id)
             if digest != asked.expected_digest:
                 raise Refused(CHANGED)
-            if _needs_person(asked.steps, channel, unconfirmed=row.unconfirmed):
-                raise Refused(INVALID, STEPS)
             source = (await line_sources(conn, [row.id]))[row.id]
             now = self._clock()
             try:
@@ -145,7 +150,8 @@ class RequestWrites:
         found = await self._write(operator, action)
         if isinstance(found, Refused):
             raise found
-        self._wake()
+        if found[0].state == QUEUED:
+            self._wake()
         note("asked", found[0], operator.name)
         return request_answer(*found)
 
@@ -156,13 +162,12 @@ class RequestWrites:
             if number is None:
                 raise Refused(NOT_FOUND)
             done = await operator_requests.withdraw(conn, number, operator.name)
-            line = await _line(conn, number)
+            line = await line_of(conn, number)
             if not done:
-                raise _not_withdrawn(line, operator.name)
-            source = None
-            if line.source_id is not None:
-                source = (await line_sources(conn, [line.source_id]))[line.source_id]
-            return line, source, self._clock()
+                if line.state == WAITING and line.asked_by != operator.name:
+                    raise Refused(NOT_YOURS)
+                raise over(line)
+            return await self._after(conn, line)
 
         found = await self._write(operator, action)
         if isinstance(found, Refused):
@@ -176,7 +181,7 @@ def _place(code: str) -> str | None:
     return SOURCE if code in (onboard_source.NOT_FOUND, onboard_source.INVALID) else None
 
 
-async def _line(conn: Connection, number: int) -> RequestLine:
+async def line_of(conn: Connection, number: int) -> RequestLine:
     """This request without what its steps say."""
     found = await operator_requests.list_requests(conn, None, number + 1, 1)
     if not found or found[0].number != number:
@@ -184,12 +189,10 @@ async def _line(conn: Connection, number: int) -> RequestLine:
     return found[0]
 
 
-def _not_withdrawn(line: RequestLine, by: str) -> Exception:
-    """Why ``by`` could not take the request back."""
+def over(line: RequestLine) -> Exception:
+    """Why nothing can be decided on a request that does not wait any more."""
     if line.state == EXPIRED:
         return Refused(EXPIRED)
     if line.state != WAITING:
         return Refused(ALREADY_DECIDED)
-    if line.asked_by != by:
-        return Refused(NOT_YOURS)
-    return LookupError("a request that waits was not withdrawn")
+    return LookupError("a request that waits was not changed")

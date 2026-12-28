@@ -1,11 +1,12 @@
 """The routes of the requests of an operator (``docs/work/M13-29.md`` decisions 2, 6 and 8; the
 JSON is "The contract" in ``docs/work/M13-18.md``). They exist exactly when the console's do.
 
-**The door.** Whoever has the console's token lists requests and looks at one; asking and
-withdrawing are for the door ``mcp`` alone, and anyone else is refused before a byte of the body is
-read. Each action of :attr:`RequestRoutes.operations` has a route of its own, so the table of the
-operator's tools has a line for each. Every other path below ``/api/requests/`` is a 404 once the
-operator check has passed; the door ``mcp`` answers none of them (``operator_door``).
+**The door.** Both list requests and look at one. Asking and withdrawing are for the door ``mcp``
+alone, confirming and rejecting for the console alone (:data:`DOORS`), and anyone else is refused
+before a byte of the body is read. Each action of :attr:`RequestRoutes.operations` has a route of
+its own, so the table of the operator's tools has a line for each. Every other path below
+``/api/requests/`` is a 404 once the operator check has passed; the door ``mcp`` answers none of
+them (``operator_door``).
 
 **Order,** as for the console's writes: phase one of the check without a connection, the door, the
 body, a transaction with phase two, and only then any refusal.
@@ -16,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping
+from types import MappingProxyType
 from typing import Any, Final
 from urllib.parse import parse_qsl
 
@@ -28,18 +30,28 @@ from brain.operations.console_routes import ConsoleReads
 from brain.operations.operator_read import Operator
 from brain.operations.read_snapshot import Connection
 from brain.operations.request_body_policy import REQUESTS, Refused
+from brain.operations.request_decisions import RequestDecisions
 from brain.operations.request_reads import RequestReads
 from brain.operations.request_writes import RequestWrites
 
 ASK: Final = "ask"
 WITHDRAW: Final = "withdraw"
+CONFIRM: Final = "confirm"
+REJECT: Final = "reject"
 REQUEST_REST: Final = REQUESTS + "/{number:operator_rest}"  # everything after it, unparsed
 
 OK: Final = 200
 CREATED: Final = 201
+ACCEPTED: Final = 202
 Answer = tuple[int, dict[str, Any]]
 _BOTH: Final = (operator_access.CONSOLE, operator_access.MCP)
 _CLIENT: Final = (operator_access.MCP,)
+_PERSON: Final = (operator_access.CONSOLE,)
+DOORS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType(
+    {ASK: _CLIENT, WITHDRAW: _CLIENT, CONFIRM: _PERSON, REJECT: _PERSON}
+)
+"""Who may do what. That a person confirms is said here and nowhere else: the database knows only
+that whoever confirms is not the one who asked."""
 
 _log = logging.getLogger("brain.operations.requests")
 
@@ -78,9 +90,14 @@ class RequestRoutes:
             console.reads, console.clock, console.directory, console.settings_named
         )
         self._writes = RequestWrites(console.reads, console.clock, wake)
+        self._decisions = RequestDecisions(
+            console.reads, console.clock, wake, self._shown, console.directory
+        )
         self.operations: Mapping[str, Callable[[Operator, Request], Awaitable[Answer]]] = {
             ASK: self._ask,
             WITHDRAW: self._withdraw,
+            CONFIRM: self._confirm,
+            REJECT: self._reject,
         }
 
     def __repr__(self) -> str:
@@ -90,12 +107,26 @@ class RequestRoutes:
         raw = await _body(request, rules.MAX_ASK_BYTES, self._reads.timeout)
         return CREATED, await self._writes.ask(operator, rules.asked(raw))
 
-    async def _withdraw(self, operator: Operator, request: Request) -> Answer:
+    async def _about(self, request: Request) -> tuple[int, bytes]:
+        """The number in the path and the body, which is small."""
         number = rules.number_of(request.path_params["number"])
         if number is None:
             raise Refused(rules.NOT_FOUND)
-        rules.nothing(await _body(request, rules.MAX_EMPTY_BYTES, self._reads.timeout))
+        return number, await _body(request, rules.MAX_EMPTY_BYTES, self._reads.timeout)
+
+    async def _withdraw(self, operator: Operator, request: Request) -> Answer:
+        number, raw = await self._about(request)
+        rules.nothing(raw)
         return OK, await self._writes.withdraw(operator, number)
+
+    async def _confirm(self, operator: Operator, request: Request) -> Answer:
+        number, raw = await self._about(request)
+        return ACCEPTED, await self._decisions.confirm(operator, number, rules.shown(raw))
+
+    async def _reject(self, operator: Operator, request: Request) -> Answer:
+        number, raw = await self._about(request)
+        rules.nothing(raw)
+        return OK, await self._decisions.reject(operator, number)
 
     async def _list(self, operator: Operator, request: Request) -> Answer:
         page = rules.page_of(_pairs(request.scope["query_string"]))
@@ -148,7 +179,7 @@ class RequestRoutes:
 
     async def operate(self, action: str, request: Request) -> JSONResponse:
         asking = action == ASK
-        return await self._answer(request, self.operations[action], _CLIENT, asking=asking)
+        return await self._answer(request, self.operations[action], DOORS[action], asking=asking)
 
     async def nowhere(self, request: Request) -> JSONResponse:
         return await self._answer(request, self._nowhere, _BOTH)
