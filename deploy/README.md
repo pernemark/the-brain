@@ -12,11 +12,17 @@ Manifests for every process of the image, for Zoekt and its indexer, and for Apa
 
 **You bring** PostgreSQL 16 or later with `max_connections` of 150 or more ("Database connections"), an S3-compatible object store, OpenSearch with its security plugin and TLS, and, if
 wanted, an embeddings service. **You decide** the image and its registry, the hosts and addresses, the sizes, who may reach
-the API, the MCP server and the console, how callers are authenticated, the purge's retention window, and backups.
+the API, the MCP server and the console, which callers get a token, the purge's retention window, and backups.
 
-**Until an authenticator is chosen, the read API answers every run with `401`, the MCP server every tool call, and the metrics
-listener every scrape.** That is an open decision of the platform's owner. Only the console works, with its operator token.
-To leave the MCP server out until then, set its replicas to 0 in your overlay:
+**Until the Secret `brain-caller-tokens` names a caller, the read API answers every run with `401` and the MCP server every tool
+call.** A caller is a service identity with a token of its own: `docs/developer-commands.md`, "Caller tokens". The metrics
+listener has no authenticator yet and answers every scrape with `401`. The console works with its operator token.
+
+**Do not connect a source with real content yet.** A reader who is let in after an item changed can still be shown its text from
+before (M12-100, issue #779), and rights that a connector reads in several requests can let in somebody who never had all of
+them at one moment (M12-104, issue #792). Wait for both.
+
+To leave the MCP server out, set its replicas to 0 in your overlay:
 
 ```yaml
 # leave out the MCP server: under patches in your overlay
@@ -106,6 +112,7 @@ is also seen.
 | `brain-search-writer` | `search_password` | worker, purge, operator, request-runner |
 | `brain-operator-token` | `operator_token` | console |
 | `brain-operator-mcp-token` (optional) | `operator_mcp_token` | console |
+| `brain-caller-tokens` (optional) | `caller_tokens` | api, mcp |
 | `brain-ca` | `database_ca.pem`, `search_ca.pem` | migrate, api, mcp, worker, console, metrics, purge, content-check, operator, request-runner |
 | `brain-embeddings` (optional) | every key | api, mcp, worker, operator |
 | `brain-source-secrets` (optional) | every key | worker, console, operator |

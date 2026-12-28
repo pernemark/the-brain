@@ -40,9 +40,8 @@ import asyncio
 import hashlib
 import hmac
 import logging
-import re
 from collections.abc import Callable, Mapping
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from types import MappingProxyType
 from typing import Final
 
@@ -50,21 +49,19 @@ from pydantic import SecretStr
 
 from brain.config import MissingSecret, Settings, read_secret
 from brain.core.identity import (
-    MAX_CREDENTIAL_LENGTH,
     AuthenticationFailed,
     AuthenticationUndecided,
     Caller,
 )
 from brain.core.shared_read import ReadFailed, SharedRead
 from brain.core.single_thread import SingleThread
+from brain.core.token_form import CALLER_LIFETIME as CALLER_LIFETIME
+from brain.core.token_form import digest, usable
 
 # The names of the files, both in `PLATFORM_SECRET_NAMES`.
 OPERATOR_TOKEN_SECRET = "operator_token"
 OPERATOR_MCP_TOKEN_SECRET = "operator_mcp_token"
 OPERATOR_NAME = "operator"
-MIN_TOKEN_LENGTH = 32
-# Short: it bounds any caller object that is kept by mistake. A caller is made per request.
-CALLER_LIFETIME = timedelta(seconds=60)
 
 # Why the token is not usable: fixed codes for the log. `malformed` covers the length too; `slow`:
 # the file, or the one it is compared with, could not be read in time; `same_as_operator`: it is the
@@ -83,21 +80,7 @@ SECOND_THREAD_NAME = "operator-mcp-token"
 # say why. Read at call time, so a test can shorten it.
 read_timeout_seconds: float = 4.0
 
-_BEARER_FORM = re.compile(r"[A-Za-z0-9._~+/-]+=*")
-
 logger = logging.getLogger(__name__)
-
-
-def _digest(token: str) -> bytes:
-    # `surrogatepass`: a lone surrogate has a digest like any other text, so it is compared too.
-    return hashlib.sha256(token.encode("utf-8", "surrogatepass")).digest()
-
-
-def _usable(token: str) -> bool:
-    return (
-        MIN_TOKEN_LENGTH <= len(token) <= MAX_CREDENTIAL_LENGTH
-        and _BEARER_FORM.fullmatch(token) is not None
-    )
 
 
 def _console(settings: Settings) -> SecretStr:
@@ -151,7 +134,7 @@ class OperatorTokenAuthenticator:
         if (
             stored is None
             or problem is not None
-            or not hmac.compare_digest(_digest(credentials), _digest(stored.get_secret_value()))
+            or not hmac.compare_digest(digest(credentials), digest(stored.get_secret_value()))
         ):
             raise AuthenticationFailed("authentication failed") from None
         return Caller("service", self._name, self._clock() + CALLER_LIFETIME)
@@ -177,7 +160,7 @@ class OperatorTokenAuthenticator:
             stored = self._stored_token(self._settings)
         except MissingSecret:
             return None, UNAVAILABLE
-        if not _usable(stored.get_secret_value()):
+        if not usable(stored.get_secret_value()):
             return None, MALFORMED
         return stored, self._as_operator(stored) if self._second else None
 
@@ -191,7 +174,7 @@ class OperatorTokenAuthenticator:
         except OSError:
             return NOT_TOLD
         same = hmac.compare_digest(
-            hashlib.sha256(other.removesuffix(b"\n")).digest(), _digest(stored.get_secret_value())
+            hashlib.sha256(other.removesuffix(b"\n")).digest(), digest(stored.get_secret_value())
         )
         return SAME if same else None
 

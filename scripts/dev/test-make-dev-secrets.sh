@@ -20,12 +20,12 @@ scratch="$work/tmp"
 mkdir "$scratch"
 run() { TMPDIR="$scratch" BRAIN_SECRETS_OUT="$1" "$script"; }
 
-private_files=(postgres_password s3_access_key s3_secret_key s3_config.json smb_password operator_token operator_mcp_token)
+private_files=(postgres_password s3_access_key s3_secret_key s3_config.json smb_password operator_token operator_mcp_token caller_tokens)
 certificates=(opensearch_ca.pem opensearch_server.pem opensearch_server_key.pem)
 readable_files=(opensearch_password "${certificates[@]}")
 files=("${private_files[@]}" "${readable_files[@]}")
 
-# Fresh run: exactly these files, seven 0600 (M13-23) and four 0444 (M08-17), directory 0700; a second run
+# Fresh run: exactly these files, eight 0600 (M13-23, M10-19) and four 0444 (M08-17), directory 0700; a second run
 # changes nothing.
 out="$work/fresh/secrets"
 mkdir -p "$work/fresh"
@@ -37,7 +37,7 @@ for f in "${files[@]}"; do
   case "$f" in opensearch_*) want=444 ;; esac
   [ "$(mode "$out/$f")" = "$want" ] || fail "$f mode is $(mode "$out/$f"), want $want"
 done
-[ "$(find "$out" -type f -perm 0600 | wc -l)" -eq 7 ] || fail "not seven files are 0600"
+[ "$(find "$out" -type f -perm 0600 | wc -l)" -eq 8 ] || fail "not eight files are 0600"
 [ "$(find "$out" -type f -perm 0444 | wc -l)" -eq 4 ] || fail "not four files are 0444"
 [ "$(find "$out" -mindepth 1 | wc -l)" -eq "${#files[@]}" ] || fail "unexpected extra files after a run"
 [ -z "$(ls -A "$scratch")" ] || fail "a run left something in the temporary directory"
@@ -215,12 +215,12 @@ mkdir -p "$work/other"
 run "$work/other/secrets" >/dev/null || fail "second fresh run failed"
 [ "$(cat "$work/other/secrets/smb_password")" != "$(cat "$out/smb_password")" ] || fail "smb_password is not random"
 
-# The console's operator token (M13-8): a form that the rule of operator_token.py accepts (its length and
+# The console's operator token (M13-8): a form that the rule of token_form.py accepts (its length and
 # its pattern are read from there), random, and new after it was deleted.
-rule="$here/../../src/brain/core/operator_token.py"
-least="$(sed -n 's/^MIN_TOKEN_LENGTH = \([0-9]*\)$/\1/p' "$rule")"
+rule="$here/../../src/brain/core/token_form.py"
+least="$(sed -n 's/^MIN_TOKEN_LENGTH: Final = \([0-9]*\)$/\1/p' "$rule")"
 form="$(sed -n 's/^_BEARER_FORM = re.compile(r"\(.*\)")$/\1/p' "$rule")"
-[ -n "$least" ] && [ -n "$form" ] || fail "the rule for a token was not found in operator_token.py"
+[ -n "$least" ] && [ -n "$form" ] || fail "the rule for a token was not found in token_form.py"
 token="$(cat "$out/operator_token")"
 [ "${#token}" -ge "$least" ] || fail "operator_token is shorter than $least characters"
 printf '%s' "$token" | grep -Exq -- "$form" || fail "operator_token has not the form of a bearer token"
@@ -252,6 +252,17 @@ said="$(run "$out" 2>&1)" || fail "run after deleting operator_mcp_token failed"
 grep -F -- "$off" <<<"$said" | grep -qF -- "$restart" || fail "after a deleted token the script does not say that a running console still takes it"
 if grep -qiE "MCP server is off|is refused" <<<"$said"; then fail "the script says more than it knows of a running console"; fi
 [ -f "$mcp" ] && [ ! -s "$mcp" ] && [ "$(mode "$mcp")" = 600 ] || fail "a deleted operator_mcp_token is not empty and 0600 again"
+
+# The callers' token digests (M10-19): made empty, never filled, and kept byte for byte.
+callers="$out/caller_tokens"
+[ -f "$callers" ] && [ ! -s "$callers" ] || fail "caller_tokens is not an empty file"
+printf 'synthetic-callers-canary\n\n  x' >"$callers"
+cp "$callers" "$work/callers.before"
+chmod 0644 "$callers"
+said="$(run "$out" 2>&1)" || fail "the run with a filled caller_tokens failed"
+cmp -s "$callers" "$work/callers.before" || fail "a filled caller_tokens was changed"
+[ "$(mode "$callers")" = 600 ] || fail "a filled caller_tokens is $(mode "$callers"), want 600"
+[[ "$said" != *synthetic-callers* ]] || fail "the script prints what caller_tokens holds"
 
 # No value of a file is in what the script prints, on a first run and on a later one.
 run "$work/quiet" >"$work/said" 2>&1 || fail "the run for the output failed"
@@ -309,7 +320,7 @@ for name in "${files[@]}"; do
 done
 
 # A directory where a file should be is refused too, with nothing written.
-for name in postgres_password operator_mcp_token; do
+for name in postgres_password operator_mcp_token caller_tokens; do
   base="$work/dirfile-$name/secrets"
   mkdir -p "$base/$name"
   chmod 0700 "$base"

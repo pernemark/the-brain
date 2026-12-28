@@ -131,13 +131,16 @@ mounts='{
 # target as Compose renders it. Only `opensearch` gets the server certificate and key; `worker`,
 # `request-runner` (M13-22) and `brain` (and `mcp`, which is `brain` with another command, M12-37) get the CA certificate and the password; the CA's key is no secret of the stack at all. Only
 # `console` gets the operator token (M13-8) and the token of the operator MCP server (M13-23), and nothing for the content store or the search index.
+# Only `brain` and `mcp` get the digests of the callers' tokens (M10-19).
 secrets='{
   "brain":         [["postgres_password", "database_password"],
                     ["s3_access_key", "content_store_access_key"], ["s3_secret_key", "content_store_secret_key"],
-                    ["opensearch_password", "search_password"], ["opensearch_ca", "search_ca.pem"]],
+                    ["opensearch_password", "search_password"], ["opensearch_ca", "search_ca.pem"],
+                    ["caller_tokens", "caller_tokens"]],
   "mcp":           [["postgres_password", "database_password"],
                     ["s3_access_key", "content_store_access_key"], ["s3_secret_key", "content_store_secret_key"],
-                    ["opensearch_password", "search_password"], ["opensearch_ca", "search_ca.pem"]],
+                    ["opensearch_password", "search_password"], ["opensearch_ca", "search_ca.pem"],
+                    ["caller_tokens", "caller_tokens"]],
   "s3-init":       [["s3_access_key", "content_store_access_key"], ["s3_secret_key", "content_store_secret_key"]],
   "migrate":       [["postgres_password", "database_password"]],
   "worker":        [["postgres_password", "database_password"],
@@ -179,7 +182,8 @@ secret_files='{
   "opensearch_server": "opensearch_server.pem",
   "opensearch_server_key": "opensearch_server_key.pem",
   "operator_token": "operator_token",
-  "operator_mcp_token": "operator_mcp_token"
+  "operator_mcp_token": "operator_mcp_token",
+  "caller_tokens": "caller_tokens"
 }'
 
 # The service keys each service may have (M08-10 decision 6). A key outside its set fails whatever

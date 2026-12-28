@@ -15,6 +15,7 @@ import uvicorn
 import brain.core.h11_patterns  # noqa: F401
 from brain.api.app import create_app
 from brain.config import Settings
+from brain.core.caller_tokens import CallerTokenAuthenticator
 from brain.core.http_reads import LISTENER
 from brain.core.log import configure
 
@@ -37,7 +38,8 @@ def server_options(settings: Settings) -> dict[str, Any]:
 def main() -> None:
     settings = Settings()
     configure(settings)
-    uvicorn.run(create_app(settings), **server_options(settings))
+    app = create_app(settings, authenticator=CallerTokenAuthenticator(settings))
+    uvicorn.run(app, **server_options(settings))
 
 
 if __name__ == "__main__":

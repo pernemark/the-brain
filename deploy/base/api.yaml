@@ -17,7 +17,7 @@ spec:
   selector:
     matchLabels: {app.kubernetes.io/name: brain, app.kubernetes.io/component: api}
 ---
-# The read API. Until a deployment supplies an authenticator (an owner decision), every run is 401.
+# The read API. Until the Secret brain-caller-tokens names a caller, every run is 401.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -102,3 +102,7 @@ spec:
                     - {key: database_ca.pem, path: database_ca.pem}
                     - {key: search_ca.pem, path: search_ca.pem}
               - secret: {name: brain-embeddings, optional: true}
+              - secret:
+                  name: brain-caller-tokens
+                  optional: true
+                  items: [{key: caller_tokens, path: caller_tokens}]
