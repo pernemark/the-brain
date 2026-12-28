@@ -5,6 +5,7 @@ moving ``..data``. Synthetic values only; no service."""
 from __future__ import annotations
 
 import base64
+import hashlib
 import os
 import shutil
 from collections.abc import Mapping
@@ -17,6 +18,7 @@ import httpx
 import pytest
 
 from brain.config import Settings
+from brain.core.caller_tokens import CallerTokenAuthenticator
 from brain.core.db import connection_kwargs
 from brain.core.identity import AuthenticationFailed, authenticate
 from brain.core.operator_token import OPERATOR_MCP_TOKEN_SECRET, OperatorTokenAuthenticator
@@ -54,7 +56,15 @@ class SecretVolume:
 
 def values(generation: str) -> dict[str, str]:
     names = sorted(PLATFORM_SECRET_NAMES | {"github_token", "embeddings_key"})
-    return {name: f"synthetic-{generation}-{name}-0123456789abcdef" for name in names}
+    made = {name: f"synthetic-{generation}-{name}-0123456789abcdef" for name in names}
+    # The file of the callers holds the digest of a token and a name, not a value that is read back.
+    token = caller_token(generation).encode()
+    made["caller_tokens"] = f"{hashlib.sha256(token).hexdigest()} reader\n"
+    return made
+
+
+def caller_token(generation: str) -> str:
+    return f"synthetic-{generation}-caller-0123456789abcdef"
 
 
 @pytest.fixture
@@ -66,7 +76,7 @@ def volume(tmp_path: Path) -> SecretVolume:
 
 
 def read_all(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
-    """Each secret but an operator's two tokens, as the platform's own reader of it gives it."""
+    """Each secret but the tokens that are compared, as the platform's own reader of it gives it."""
     client: dict[str, Any] = {}
     monkeypatch.setattr("boto3.client", lambda _service, **kwargs: client.update(kwargs))
     S3ContentStore(settings, lambda: pytest.fail("no database"))
@@ -88,7 +98,9 @@ def read_all(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> dict[str, s
     }
 
 
-async def accepts(operator: OperatorTokenAuthenticator, token: str) -> bool:
+async def accepts(
+    operator: OperatorTokenAuthenticator | CallerTokenAuthenticator, token: str
+) -> bool:
     try:
         await authenticate(operator, token, now=lambda: datetime.now(UTC), timeout_seconds=10)
     except AuthenticationFailed:
@@ -107,16 +119,21 @@ async def test_every_reader_follows_the_volume_and_its_rotation(
             settings, secret=OPERATOR_MCP_TOKEN_SECRET, name="operator-mcp"
         ),
     }
+    callers = CallerTokenAuthenticator(settings)
     first, second = values("first"), values("second")
+    compared = {*operators, "caller_tokens"}  # these compare a presented token instead
 
-    expected = {name: value for name, value in first.items() if name not in operators}
+    expected = {name: value for name, value in first.items() if name not in compared}
     assert read_all(settings, monkeypatch) == expected
     for name, operator in operators.items():
         assert await accepts(operator, first[name])
+    assert await accepts(callers, caller_token("first"))
 
     volume.write(second)
-    expected = {name: value for name, value in second.items() if name not in operators}
+    expected = {name: value for name, value in second.items() if name not in compared}
     assert read_all(settings, monkeypatch) == expected
     for name, operator in operators.items():
         assert await accepts(operator, second[name])
         assert not await accepts(operator, first[name])
+    assert await accepts(callers, caller_token("second"))
+    assert not await accepts(callers, caller_token("first"))

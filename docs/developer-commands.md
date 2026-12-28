@@ -75,6 +75,97 @@ server has a token of its own, `operator_mcp_token` ("Operator MCP server" below
   enabled and empty: no principals and no sources (`python -m brain.operations.operator_identity add operator`, below).
 - The name is a platform secret: no source can bind or read it.
 
+## Caller tokens (M10-19)
+
+The read API and the reading MCP server know their callers by the file `caller_tokens` in `BRAIN_SECRETS_DIR`
+(`brain.core.caller_tokens`). A caller is a **service identity** with a token of its own, sent as `Authorization: Bearer <token>`.
+The file holds digests, not tokens, so whoever reads it, a backup of it or a rendered manifest can sign in as nobody. Neither
+process accepts an operator token, and the console accepts no caller's token. Do not use one token for two things.
+
+**Do not give a token for a source with real content yet** ("Source onboarding", the note there).
+
+A token and its line, without the token in the shell's history or in an argument (here for the identity `reader`; never choose a
+token yourself, the digest has no salt):
+
+```bash
+(umask 077 && openssl rand -hex 32 > secrets/reader.token)                          # hand this file to the client
+printf '%s %s\n' "$(tr -d '\n' < secrets/reader.token | sha256sum | cut -c1-64)" reader >> secrets/caller_tokens
+```
+
+- One line for each identity: 64 lower-case hexadecimal digits, one space, the exact name of the service identity to the end of
+  the line. Empty lines and lines that begin with `#` are allowed. A token is 32 to 4096 characters of `A-Z a-z 0-9 . _ ~ + / -`,
+  then optional `=`.
+- **All or nothing.** A file that is missing, unreadable or empty, over 64 KiB or 256 entries, not UTF-8, or with one line that is
+  malformed, a name twice or a digest twice refuses everybody with `401`. The log then has one warning, `caller tokens not usable`,
+  with `reason` `unavailable` (missing or unreadable), `empty` (no entry), `too_large`, `malformed` (also not UTF-8) or `duplicate`.
+- **`503`: nobody could judge the token, so try again.** A right and a wrong token of the right form get the same. The warning has
+  `reason` `slow` (not read within 4 seconds, its turn included) or `error` (the read raised). The request does not count against
+  the client's limit of failed authentications.
+- The file is read for every request. A token grants nothing by itself: the identity must be stored and enabled, else `403`, and it
+  reads only what its sources and principals allow.
+
+**The identity** has no command yet (M12-85), except `disable`. In the Compose stack, as the owner of the tables (the name
+`team-wiki` is the source that it may read):
+
+```bash
+BRAIN_UID=$(id -u) docker compose run --rm --no-deps -T migrate python - <<'EOF'
+import asyncio
+
+import psycopg
+
+from brain.config import Settings
+from brain.core import db, service_identities
+
+
+async def main() -> None:
+    async with await psycopg.AsyncConnection.connect(**db.connection_kwargs(Settings()), autocommit=True) as conn:
+        await service_identities.upsert(conn, "reader")
+        rows = await (await conn.execute("SELECT id FROM sources WHERE name = ANY(%s)", (["team-wiki"],))).fetchall()
+        await service_identities.set_sources(conn, "reader", [row[0] for row in rows])
+        # Principals as the source names them; without any, the identity reads what is public.
+        await service_identities.set_principals(conn, "reader", [])
+
+
+asyncio.run(main())
+EOF
+```
+
+**Try it** (`401` without a listed token, `403` while the identity is missing or off, `200` otherwise, with no result while the
+identity has no source). The token goes to `curl` from a file descriptor, not as an argument:
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' -H @<(printf 'Authorization: Bearer %s' "$(cat secrets/reader.token)") \
+  'http://127.0.0.1:8000/search?query=test'
+```
+
+**Replacing and withdrawing a token.** To take access away **at once**, switch the identity off in the database first:
+
+```bash
+BRAIN_UID=$(id -u) docker compose run --rm --no-deps operator-identity python -m brain.operations.operator_identity disable reader
+```
+
+| What | How | From when |
+|---|---|---|
+| Replace | put the new digest in the place of the old | the next request after the process sees the file; the old one fails from the same moment |
+| Without a gap | a second identity with the same scope, move the client, then remove the first | as above |
+| Withdraw the token | remove the line; **in Compose restart `brain` and `mcp` afterwards** | as above on Kubernetes; in Compose from the restart |
+| Withdraw at once | switch the identity off in the database (`operator_identity disable NAME`, or `service_identities.set_enabled`) | the next request; a run that is under way ends within its own bound, 10 seconds |
+
+- **When the process sees the file.** On Kubernetes the kubelet renews a mounted secret with a delay, up to a minute or more (its
+  documentation; not tried here). In Compose a secret is the mount of one file: a file written in place counts at the next
+  request, one that was replaced only after a restart of the service.
+- **In Compose a withdrawal can silently do nothing.** A file that was replaced (`mv`, and many editors save that way) keeps its
+  old content in the running container, and one that was deleted can still be read there. So switch off in the database, then edit,
+  then restart, and then check that a request with the old token gets `401`:
+
+  ```bash
+  (umask 077 && sed '/ reader$/d' secrets/caller_tokens > secrets/caller_tokens.new) && mv secrets/caller_tokens.new secrets/caller_tokens
+  docker compose restart brain
+  docker compose --profile mcp restart mcp      # when you run it
+  ```
+
+  A switched-off identity is switched on again with `service_identities.set_enabled(conn, "reader", True)`, in the script above.
+
 ## Kubernetes and OpenShift manifests (M12-11)
 
 Installation and upgrade: [deploy/README.md](../deploy/README.md). Their tests need no service:
@@ -1326,7 +1417,7 @@ its pooled connection (M12-10). Settings:
 - **No peer.** Clients on a Unix socket, or with no peer address, all share the `unknown` key, so one of them can exhaust it
   for all: serve over TCP behind a trusted proxy instead.
 - **In flight.** A failure token is taken before the authenticator is called and given back once the outcome is `ok`, `error`,
-  `timeout` or `unconfigured`, so a client has at most the failure burst of authentications in flight at once.
+  `timeout`, `undecided` or `unconfigured`, so a client has at most the failure burst of authentications in flight at once.
 - **Answers.** An empty bucket is a fixed `429` with `Retry-After` (whole seconds, at most a day), before any connection is
   borrowed. The `authentication` log record (outcome and `client_bucket`) and the per-process `RequestMetrics`
   (`brain.api.request_metrics`) are for operators; no route of the caller-facing app serves the metrics.
@@ -1464,8 +1555,8 @@ the rest is room for searches over many files, `docs/work/M12-37.md`, amendment,
 **In the Compose stack** the service is `mcp`, `brain` with another command on `http://127.0.0.1:8001/mcp`. It has a profile of its
 own and is not started with the stack: `docker compose --profile mcp up -d --wait mcp`. In a cluster: `deploy/README.md`.
 
-**Until an authenticator is chosen, it refuses every tool call with `401`**, as the API does. Listing the tools works with any
-well-formed token, because the list is a constant.
+A tool call needs a caller's token, as a request to the API does ("Caller tokens"): without a listed one it is `401`. Listing the
+tools works with any well-formed token, because the list is a constant.
 
 | Tool | Arguments (the first is required) | The route |
 |---|---|---|
@@ -2216,6 +2307,10 @@ The console process ("Operator console", above) serves these routes: `create_ope
   `UPDATE` and `DELETE` on `source_secret_bindings`, `INSERT` on `jobs`.
 
 ## Source onboarding
+
+**Before a source with real content:** wait for M12-100 (issue #779) and M12-104 (issue #792), if a caller has a token
+("Caller tokens"). Until then a reader who is let in after an item changed can still be shown its text from before, and rights
+that a connector reads in several requests can let in somebody who never had all of them at one moment.
 
 A source is added with `python -m brain.worker.onboard` (M12-8). Write a definition file (TOML, at most 64 KiB):
 
