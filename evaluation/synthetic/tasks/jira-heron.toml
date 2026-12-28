@@ -1,0 +1,16 @@
+# SYNTHETIC task over the synthetic corpus. Kind of question: bug.
+format = 1
+id = "jira-heron"
+title = "Heron chimney cracks"
+origin = "synthetic"
+corpus = "synthetic-workshop"
+caller = "intern"
+work_item = "Handle cracked Heron lanterns."
+
+[[queries]]
+text = "hairline crack in the glass chimney"
+
+[[essential]]
+link = "https://jira.example.test/jira/browse/ALPHA-1"
+source_type = "jira"
+marked_by = "reviewer-a"

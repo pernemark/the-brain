@@ -1,0 +1,16 @@
+# SYNTHETIC task over the synthetic corpus. Kind of question: slides.
+format = 1
+id = "files-rivets"
+title = "Rivet lesson"
+origin = "synthetic"
+corpus = "synthetic-workshop"
+caller = "planner"
+work_item = "Teach an apprentice to peen rivets."
+
+[[queries]]
+text = "peen the rivet head with the ball hammer"
+
+[[essential]]
+link = "https://files.example.test/share/training/rivets.pptx"
+source_type = "files"
+marked_by = "reviewer-a"

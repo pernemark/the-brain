@@ -117,9 +117,8 @@ def parse_task(data: dict[str, object], name: str, digest: str) -> Task:
     top = fields.check_keys(
         data,
         name,
-        {"format", "id", "title", "origin", "corpus", "caller", "work_item"}
-        | {"queries", "essential"},
-        {"forbidden"},
+        {"format", "id", "title", "origin", "corpus", "caller", "work_item"} | {"queries"},
+        {"essential", "forbidden"},
     )
     fields.bool_free_int(top["format"], f"{name}: format", 1)
     task_id = fields.pattern(top["id"], f"{name}: id", fields.ID_PATTERN)
@@ -130,8 +129,10 @@ def parse_task(data: dict[str, object], name: str, digest: str) -> Task:
         raise fields.refuse(f"{name}: origin", 'must be "synthetic" or "public-corpus"')
     tables = fields.table_list
     raw_queries = tables(top["queries"], f"{name}: queries", 1, MAX_QUERIES)
-    raw_essential = tables(top["essential"], f"{name}: essential", 1, MAX_ESSENTIAL)
     raw_forbidden = tables(top.get("forbidden", []), f"{name}: forbidden", 0, MAX_FORBIDDEN)
+    # A task whose right answer is nothing names no essential source, and then what is forbidden.
+    fewest = 0 if raw_forbidden else 1
+    raw_essential = tables(top.get("essential", []), f"{name}: essential", fewest, MAX_ESSENTIAL)
     queries = tuple(
         _query(item, f"{name}: queries[{i}]", task_id, i) for i, item in enumerate(raw_queries)
     )

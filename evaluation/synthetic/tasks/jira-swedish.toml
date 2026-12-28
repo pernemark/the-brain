@@ -1,0 +1,16 @@
+# SYNTHETIC task over the synthetic corpus. Kind of question: nordic.
+format = 1
+id = "jira-swedish"
+title = "Lampolja"
+origin = "synthetic"
+corpus = "synthetic-workshop"
+caller = "intern"
+work_item = "Följ upp leverantörsfrågan."
+
+[[queries]]
+text = "ny leverantör av lampolja före höstmarknaden"
+
+[[essential]]
+link = "https://jira.example.test/jira/browse/ALPHA-5"
+source_type = "jira"
+marked_by = "reviewer-a"

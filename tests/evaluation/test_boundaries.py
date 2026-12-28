@@ -13,7 +13,12 @@ ALLOWED_BRAIN = {
     "brain.core.embeddings",
 }
 # M11-5 decision 6: the entry point alone reads settings and builds the one HTTP adapter.
-PER_MODULE = {"embedding_main.py": {"brain.config", "brain.core.http_embedder"}}
+# M11-6 decision 1: the retriever alone speaks HTTP, to the read API, as a client does. ``httpx``
+# brings h11 in, so it imports the guard of its patterns too.
+PER_MODULE = {
+    "embedding_main.py": {"brain.config", "brain.core.http_embedder"},
+    "http_retriever.py": {"httpx", "brain.core"},
+}
 FORBIDDEN_STDLIB = {"socket", "subprocess", "os", "http", "urllib", "requests", "httpx", "ssl"}
 
 
@@ -32,7 +37,7 @@ def violations(source: str, module: str = "synthetic.py") -> list[str]:
             top = name.split(".")[0]
             if (
                 name == "relative"
-                or top in FORBIDDEN_STDLIB
+                or (top in FORBIDDEN_STDLIB and name not in allowed)
                 or (
                     top == "brain"
                     and not (

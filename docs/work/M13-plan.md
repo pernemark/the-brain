@@ -255,6 +255,7 @@ One `set_up_source` holds all the steps that a new source needs, in the order cr
 | `brain.core.content_check --allow-missing --allow-unknown` | `repair_content_store` | P | M13-22, M13-33 |
 | `brain.core.s3_content_store ensure-bucket` | `ensure_bucket` | D | M13-22, M13-33 |
 | `brain.core.migrate upgrade --dir` | none | **exception 3** | - |
+| `brain.evaluation TASKS CONFIG OUT_DIR` | none | **exception 4** | - |
 | `brain.evaluation.embedding_main SET_DIR OUT_DIR` | none | **exception 4** | - |
 | `brain.api`, `brain.mcp`, `brain.worker`, `brain.worker.console`, `brain.operations`, the request runner | none | **exception 5** | - |
 
@@ -288,7 +289,7 @@ It refuses every call until M10-19 has merged (note of 2026-12-28: callers sign 
 | 1 | the click that confirms, and the text of a credential | they are what protects against a client that obeys hostile text | the console, Requests: one page, one click for a source. A credential can also be a file that the deployment mounts; the client then gives its name |
 | 2 | disabling the identity with which one confirms | nobody could undo it without a shell. Looked at when it is asked and when it is confirmed | `operator_identity disable operator` on the command line, or taking the token file away |
 | 3 | `migrate upgrade`, `database_roles apply` | they need the password of the owner of all tables. A server that held it would make every limit between the processes worthless. A running server also has only the migrations that are applied already | both run by themselves with each installation and update (`migrate` in Compose, the job `migrate` in Kubernetes). `check_database_roles` tells over MCP when something differs |
-| 4 | the evaluation of an embedding model | it reads a directory with a test set and writes a report beside it, on the machine of whoever compares models, with the settings of a model that the platform does not use yet | the command, on that machine |
+| 4 | the evaluation of an embedding model, or of search with the benchmark tasks | it reads a directory with a test set and writes a report beside it, on the machine of whoever compares, with the settings of a model that the platform does not use yet, or with a caller's token from a file | the command, on that machine |
 | 5 | starting and stopping the processes | the endpoint is in one of them | Compose or Kubernetes |
 | 6 | backup and restore | they are made with the tools of the database, the bucket and the volumes. The three commands of `brain.operations.decisions` (M12-84) are part of it: what `save` prints, beside a platform that works, is as sensitive as a backup, and `compare` and `sources-off` run while the platform stands still, the console with its MCP endpoint too. A process that could make one would have to read everything there is, passwords' files included; one that could restore would overwrite the very records that say what a person has confirmed, and has to run while the platform stands still | the deployment's own tools and those three commands; what belongs together is in `docs/developer-commands.md` |
 

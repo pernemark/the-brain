@@ -1,0 +1,16 @@
+# SYNTHETIC task over the synthetic corpus. Kind of question: choice.
+format = 1
+id = "web-wicks"
+title = "Choosing a wick"
+origin = "synthetic"
+corpus = "synthetic-workshop"
+caller = "planner"
+work_item = "Pick the wick for a new lantern."
+
+[[queries]]
+text = "braided or twisted cotton wick burns steadier"
+
+[[essential]]
+link = "https://docs.example.test/wicks"
+source_type = "web"
+marked_by = "reviewer-a"

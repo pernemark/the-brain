@@ -1,0 +1,16 @@
+# SYNTHETIC task over the synthetic corpus. Kind of question: document.
+format = 1
+id = "files-invoice"
+title = "Invoice surcharge"
+origin = "synthetic"
+corpus = "synthetic-workshop"
+caller = "planner"
+work_item = "Prepare an invoice."
+
+[[queries]]
+text = "copper surcharge on the invoice"
+
+[[essential]]
+link = "https://files.example.test/share/orders/invoice-template.docx"
+source_type = "files"
+marked_by = "reviewer-a"

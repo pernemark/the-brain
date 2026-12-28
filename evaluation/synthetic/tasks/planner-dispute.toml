@@ -1,0 +1,16 @@
+# SYNTHETIC task over the synthetic corpus. Kind of question: restricted.
+format = 1
+id = "planner-dispute"
+title = "Patent disagreement"
+origin = "synthetic"
+corpus = "synthetic-workshop"
+caller = "planner"
+work_item = "Prepare for the handle dispute."
+
+[[queries]]
+text = "patent disagreement folding handle"
+
+[[essential]]
+link = "https://jira.example.test/jira/browse/ALPHA-7"
+source_type = "jira"
+marked_by = "reviewer-a"

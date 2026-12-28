@@ -1,0 +1,16 @@
+# SYNTHETIC task over the synthetic corpus. Kind of question: policy.
+format = 1
+id = "web-returns"
+title = "Return window"
+origin = "synthetic"
+corpus = "synthetic-workshop"
+caller = "intern"
+work_item = "A customer wants to send a lantern back."
+
+[[queries]]
+text = "lantern returned within thirty days with its brass tag"
+
+[[essential]]
+link = "https://docs.example.test/returns"
+source_type = "web"
+marked_by = "reviewer-a"

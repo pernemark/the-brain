@@ -1,0 +1,16 @@
+# SYNTHETIC task over the synthetic corpus. Kind of question: nordic.
+format = 1
+id = "wiki-norwegian"
+title = "Merking av lykter"
+origin = "synthetic"
+corpus = "synthetic-workshop"
+caller = "intern"
+work_item = "Merk en ny lykt."
+
+[[queries]]
+text = "hvordan merkes en lykt med nummerskilt"
+
+[[essential]]
+link = "https://wiki.example.test/confluence/pages/viewpage.action?pageId=2004"
+source_type = "confluence"
+marked_by = "reviewer-a"

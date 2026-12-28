@@ -34,7 +34,7 @@ def test_examples_score_pass_on_retrieval_with_a_handwritten_run() -> None:
     card = score(tasks, run, suite_disclosures=0)
     assert card.retrieval.passed
     assert card.retrieval.found == card.retrieval.total == 4
-    assert card.verdict == "incomplete"  # three queries: no p95, never a pass
+    assert card.verdict == "not judged"  # synthetic: never judged (M11-6)
 
 
 async def test_examples_replay_through_the_harness() -> None:
@@ -56,5 +56,13 @@ def test_nothing_under_evaluation_names_a_foreign_host() -> None:
     hosts = re.compile(r"https?://([A-Za-z0-9.-]+)")
     for path in ROOT.rglob("*"):
         if path.is_file():
-            for host in hosts.findall(path.read_text(encoding="utf-8")):
-                assert host == "example.org" or host.endswith(".example.org"), path.name
+            text = path.read_text(encoding="utf-8")
+            if path.is_relative_to(ROOT / "synthetic"):
+                # The synthetic corpus cites what its fake systems serve: the reserved ``.test``
+                # domain and the invented organisation of the GitHub fake.
+                text = text.replace("https://github.com/synthetic-org/", "")
+            for host in hosts.findall(text):
+                reserved = path.is_relative_to(ROOT / "synthetic") and host.endswith(
+                    ".example.test"
+                )
+                assert reserved or host == "example.org" or host.endswith(".example.org"), path.name

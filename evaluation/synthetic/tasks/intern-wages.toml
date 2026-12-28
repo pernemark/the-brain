@@ -1,0 +1,14 @@
+# SYNTHETIC task over the synthetic corpus. Kind of question: nothing.
+format = 1
+id = "intern-wages"
+title = "Stipends, without the right"
+origin = "synthetic"
+corpus = "synthetic-workshop"
+caller = "intern"
+work_item = "The answer is nothing: the file share is not theirs."
+
+[[queries]]
+text = "apprentice stipend figures autumn quarter"
+
+[[forbidden]]
+link = "https://files.example.test/share/private/wages.txt"

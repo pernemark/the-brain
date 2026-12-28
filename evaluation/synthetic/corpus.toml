@@ -1,0 +1,208 @@
+# SYNTHETIC corpus of M11-6: every text here was written for this test and describes nothing real.
+# tests/evaluation/synthetic_world.py makes the files and serves the fake systems from it.
+# The caller "planner" may see all of it. "intern" may see the web site, what "staff" may see in
+# the wiki and the tracker, and the repository; the file share and what is restricted is not theirs.
+
+[[web]]
+name = "index"
+title = "Synthetic lantern workshop"
+text = "Synthetic home page of an invented lantern workshop."
+
+[[web]]
+name = "opening-hours"
+title = "Opening hours"
+text = "Synthetic text. The workshop opens at nine and closes at four on weekdays; the showroom is shut on Sundays."
+
+[[web]]
+name = "returns"
+title = "Returns policy"
+text = "Synthetic text. A lantern may be returned within thirty days with its brass tag attached."
+
+[[web]]
+name = "shipping"
+title = "Shipping crates"
+text = "Synthetic text. Fragile globes travel in straw-packed pinewood crates."
+
+[[web]]
+name = "wicks"
+title = "Choosing a wick"
+text = "Synthetic text. A braided cotton wick burns steadier than a twisted one."
+
+[[web]]
+name = "kontakt-sv"
+title = "Kontakt och besök"
+text = "Syntetisk text. Verkstaden tar emot besök på tisdagar efter överenskommelse med snickaren."
+
+[[web]]
+name = "fuel"
+title = "Paraffin and rapeseed"
+text = "Synthetic text. Rapeseed oil smokes less than paraffin in a draughty porch."
+
+[[web]]
+name = "glass"
+title = "Ribbed glass"
+text = "Synthetic text. Ribbed glass scatters the flame into a soft halo."
+
+[[web]]
+name = "spare-parts"
+title = "Spare parts"
+text = "Synthetic text. Spare chimneys and replacement hooks are kept behind the counter."
+
+[[files]]
+path = "handbook/soldering.md"
+title = "Soldering tin joints"
+text = "Synthetic text. Flux the seam first, then draw the soldering iron slowly along the tin joint."
+
+[[files]]
+path = "handbook/enamel.txt"
+title = "Enamel curing"
+text = "Synthetic text. Green enamel cures for two days in a dry cupboard before polishing."
+
+[[files]]
+path = "handbook/safety.html"
+title = "Workshop safety"
+text = "Synthetic text. Keep a bucket of sand beside every bench where a flame is tested."
+
+[[files]]
+path = "orders/invoice-template.docx"
+title = "Invoice template"
+text = "Synthetic text. Every invoice states the copper surcharge on a separate line."
+
+[[files]]
+path = "training/rivets.pptx"
+title = "Riveting lesson"
+text = "Synthetic text. Peen the rivet head with light circular strokes of the ball hammer."
+
+[[files]]
+path = "stock/inventory.xlsx"
+title = "Stock counts"
+text = "Synthetic text. Hinges are counted each quarter and reordered below eighty."
+
+[[files]]
+path = "archive/kiln.pdf"
+title = "Kiln temperatures"
+text = "Synthetic text. Anneal borosilicate globes at five hundred and sixty degrees."
+
+[[files]]
+path = "nordic/huolto.md"
+title = "Huolto-ohje"
+text = "Synteettinen teksti. Lyhdyn sarana voidellaan mehiläisvahalla kerran vuodessa."
+
+[[files]]
+path = "private/wages.txt"
+title = "Wage ledger"
+text = "Synthetic text. Confidential apprentice stipend figures for the autumn quarter."
+
+[[github_file]]
+path = "README.md"
+text = "Synthetic text. Lamp controller firmware for the invented workshop."
+
+[[github_file]]
+path = "src/flicker.py"
+text = "# Synthetic code.\ndef flicker_interval(draught_level):\n    return 40 + 3 * draught_level\n"
+
+[[github_file]]
+path = "src/dimmer.py"
+text = "# Synthetic code.\ndef clamp_brightness(value):\n    return max(0, min(value, 255))\n"
+
+[[github_file]]
+path = "docs/pinout.md"
+text = "Synthetic text. The thermistor connects to analogue pin four of the controller board."
+
+[[github_file]]
+path = "docs/flashing.md"
+text = "Synthetic text. Hold the bootloader button while connecting the cable to flash new firmware."
+
+[[github_issue]]
+number = 1
+title = "Battery drains overnight"
+text = "Synthetic text. The standby current keeps draining the lithium cell while the lantern is switched off."
+
+[[github_issue]]
+number = 2
+title = "Add a sunset schedule"
+text = "Synthetic text. Switch the lamp on at dusk using a light sensor threshold."
+
+[[github_issue]]
+number = 3
+title = "Dansk oversættelse"
+text = "Syntetisk tekst. Oversæt brugervejledningen for lygten til dansk inden foråret."
+
+[[confluence]]
+id = "2001"
+title = "Supplier directory"
+text = "Synthetic text. Our brass sheets come from an invented mill that ships on alternate Mondays."
+
+[[confluence]]
+id = "2002"
+title = "Design review checklist"
+text = "Synthetic text. Review the chimney vent clearance before approving any new lantern design."
+
+[[confluence]]
+id = "2003"
+title = "Holiday rota"
+text = "Synthetic text. Two journeymen cover the midwinter market stall each afternoon."
+
+[[confluence]]
+id = "2004"
+title = "Varemerking"
+text = "Syntetisk tekst. Hver lykt merkes med et nummerskilt i messing før den sendes til butikken."
+
+[[confluence]]
+id = "2005"
+title = "Packaging standard"
+text = "Synthetic text. Wrap each globe twice in waxed paper before it enters the carton."
+
+[[confluence]]
+id = "2006"
+title = "Onboarding apprentices"
+text = "Synthetic text. New apprentices shadow the tinsmith for their first fortnight."
+
+[[confluence]]
+id = "2007"
+title = "Pricing floor"
+text = "Synthetic text. Confidential margin floor for wholesale lantern contracts."
+restricted = true
+
+[[jira]]
+id = "20001"
+key = "ALPHA-1"
+title = "Cracked chimney on model Heron"
+text = "Synthetic text. Several Heron lanterns arrived with a hairline crack in the glass chimney."
+
+[[jira]]
+id = "20002"
+key = "ALPHA-2"
+title = "Order more beeswax"
+text = "Synthetic text. The beeswax stock will run out before the candle lantern batch."
+
+[[jira]]
+id = "20003"
+key = "ALPHA-3"
+title = "Hinge squeaks"
+text = "Synthetic text. The side door hinge squeaks after a week outdoors in rain."
+
+[[jira]]
+id = "20004"
+key = "ALPHA-4"
+title = "Paint fumes in the loft"
+text = "Synthetic text. Ventilation in the painting loft needs a second extractor fan."
+
+[[jira]]
+id = "20005"
+key = "ALPHA-5"
+title = "Ny leverantör av lampolja"
+text = "Syntetisk text. Utvärdera en ny leverantör av lampolja före höstmarknaden."
+
+[[jira]]
+id = "20006"
+key = "ALPHA-6"
+title = "Label printer jams"
+text = "Synthetic text. The label printer jams on glossy adhesive rolls."
+
+[[jira]]
+id = "20007"
+key = "ALPHA-7"
+title = "Legal dispute notes"
+text = "Synthetic text. Confidential notes about the invented patent disagreement over a folding handle."
+restricted = true

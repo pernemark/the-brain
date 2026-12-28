@@ -264,6 +264,7 @@ _COMMANDS: Final[Mapping[str, Line]] = {
     "brain.core.migrate upgrade": _never(3),
     "brain.core.migrate upgrade --dir": _never(3),
     "brain.evaluation.embedding_main": _never(4),
+    "brain.evaluation": _never(4),
     "brain.api": _never(5),
     "brain.mcp": _never(5),
     "brain.operations": _never(5),
