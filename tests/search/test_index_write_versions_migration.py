@@ -68,9 +68,13 @@ async def test_on_a_filled_database(tmp_path: Path) -> None:
         world = OldWorld(url)
         # Not by `sources.upsert`: the code of today runs on the schema of today (0029, 0031) only.
         ((source,),) = await world.rows(OLD_SOURCE)
+        # Today's ``extraction_store.insert`` names the column of 0032; it goes again before the
+        # upgrade, which adds it.
+        await world.execute("ALTER TABLE extractions ADD COLUMN pages_without_text integer")
         assets = [await world.add(source, f"a-{n}", lines(f"text {n}")) for n in range(3)]
         await world.execute(OLD_ENTRY)
         entries = await world.entries()
+        await world.execute("ALTER TABLE extractions DROP COLUMN pages_without_text")
 
         assert upgrade(MIGRATIONS, url)[0] == NEW
         assert await world.entries() == entries

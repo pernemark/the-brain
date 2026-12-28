@@ -1118,7 +1118,8 @@ its pages, and is found by its title and path.
 **Upgrading to this version.** The Tika adapter's version went to `2`, so each current revision that Tika reads (**every type, not
 only PDF**) is extracted once more with its source's next run, one at a time in the background, and then indexed and embedded again,
 although its text may be the same. Nothing is asked of the source, and until the new record is there the old one is served. A large
-installation can expect a busy job queue. The old records stay until the purge removes them, where a purge window is set.
+installation can expect a busy job queue. As with every upgrade that brings a migration, migrate before the new worker starts, and run
+`database_roles apply`: the console needs the new column for the gap report. The old records stay until the purge removes them, where a purge window is set.
 The tests against the server need `BRAIN_TEST_TIKA_URL` (see the stand-ins below).
 
 ## Extraction stalls (M07-10)
