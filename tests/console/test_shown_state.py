@@ -168,7 +168,10 @@ def test_the_switch_sends_the_state_that_it_shows(
     page.wait_text("The settings were changed since they were read.")
     assert row.state == "off"
     page.quiet()  # it reads the source again, and the next click has what that showed
+    operator.idle()
     flip(operator, view, row)
+    page.quiet()  # the words of an earlier switch can still be there
+    operator.idle()
     page.wait_text("eng-wiki is on.")
     assert sent(stub)[-1] == fake.states[-1] != fake.states[-3]
 

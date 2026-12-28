@@ -38,6 +38,7 @@ from brain.config import Settings
 from brain.core.asgi_call import Answer, get, values
 from brain.core.asgi_edge import refuse_request
 from brain.core.body_turns import body_is_parsed
+from brain.core.identity import CallerAuthenticator
 from brain.mcp import tool_texts
 from brain.mcp.edge import MAX_BODY_BYTES, Edge
 from brain.mcp.inner_call import SOURCES, forwarded
@@ -114,12 +115,17 @@ class _Tools:
         return _result(UNAVAILABLE, error=True)
 
 
-def create_mcp_app(settings: Settings, api: FastAPI | None = None) -> Router:
+def create_mcp_app(
+    settings: Settings,
+    api: FastAPI | None = None,
+    *,
+    authenticator: CallerAuthenticator | None = None,
+) -> Router:
     """The app of the listener. ``api`` is the read API's app, for tests; by default it is built
-    from ``settings``, which gives it no authenticator, so every run is refused (401) until the
-    deployment's is chosen. Its lifespan runs inside this app's."""
+    from ``settings`` with ``authenticator``, without which every run is refused (401). Its
+    lifespan runs inside this app's."""
     _quiet_sdk()
-    inner = create_app(settings) if api is None else api
+    inner = create_app(settings, authenticator=authenticator) if api is None else api
     tools = _Tools(inner)
     server: Server[Any] = Server(
         tool_texts.NAME,

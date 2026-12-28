@@ -75,6 +75,97 @@ server has a token of its own, `operator_mcp_token` ("Operator MCP server" below
   enabled and empty: no principals and no sources (`python -m brain.operations.operator_identity add operator`, below).
 - The name is a platform secret: no source can bind or read it.
 
+## Caller tokens (M10-19)
+
+The read API and the reading MCP server know their callers by the file `caller_tokens` in `BRAIN_SECRETS_DIR`
+(`brain.core.caller_tokens`). A caller is a **service identity** with a token of its own, sent as `Authorization: Bearer <token>`.
+The file holds digests, not tokens, so whoever reads it, a backup of it or a rendered manifest can sign in as nobody. Neither
+process accepts an operator token, and the console accepts no caller's token. Do not use one token for two things.
+
+**Do not give a token for a source with real content yet** ("Source onboarding", the note there).
+
+A token and its line, without the token in the shell's history or in an argument (here for the identity `reader`; never choose a
+token yourself, the digest has no salt):
+
+```bash
+(umask 077 && openssl rand -hex 32 > secrets/reader.token)                          # hand this file to the client
+printf '%s %s\n' "$(tr -d '\n' < secrets/reader.token | sha256sum | cut -c1-64)" reader >> secrets/caller_tokens
+```
+
+- One line for each identity: 64 lower-case hexadecimal digits, one space, the exact name of the service identity to the end of
+  the line. Empty lines and lines that begin with `#` are allowed. A token is 32 to 4096 characters of `A-Z a-z 0-9 . _ ~ + / -`,
+  then optional `=`.
+- **All or nothing.** A file that is missing, unreadable or empty, over 64 KiB or 256 entries, not UTF-8, or with one line that is
+  malformed, a name twice or a digest twice refuses everybody with `401`. The log then has one warning, `caller tokens not usable`,
+  with `reason` `unavailable` (missing or unreadable), `empty` (no entry), `too_large`, `malformed` (also not UTF-8) or `duplicate`.
+- **`503`: nobody could judge the token, so try again.** A right and a wrong token of the right form get the same. The warning has
+  `reason` `slow` (not read within 4 seconds, its turn included) or `error` (the read raised). The request does not count against
+  the client's limit of failed authentications.
+- The file is read for every request. A token grants nothing by itself: the identity must be stored and enabled, else `403`, and it
+  reads only what its sources and principals allow.
+
+**The identity** has no command yet (M12-85), except `disable`. In the Compose stack, as the owner of the tables (the name
+`team-wiki` is the source that it may read):
+
+```bash
+BRAIN_UID=$(id -u) docker compose run --rm --no-deps -T migrate python - <<'EOF'
+import asyncio
+
+import psycopg
+
+from brain.config import Settings
+from brain.core import db, service_identities
+
+
+async def main() -> None:
+    async with await psycopg.AsyncConnection.connect(**db.connection_kwargs(Settings()), autocommit=True) as conn:
+        await service_identities.upsert(conn, "reader")
+        rows = await (await conn.execute("SELECT id FROM sources WHERE name = ANY(%s)", (["team-wiki"],))).fetchall()
+        await service_identities.set_sources(conn, "reader", [row[0] for row in rows])
+        # Principals as the source names them; without any, the identity reads what is public.
+        await service_identities.set_principals(conn, "reader", [])
+
+
+asyncio.run(main())
+EOF
+```
+
+**Try it** (`401` without a listed token, `403` while the identity is missing or off, `200` otherwise, with no result while the
+identity has no source). The token goes to `curl` from a file descriptor, not as an argument:
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' -H @<(printf 'Authorization: Bearer %s' "$(cat secrets/reader.token)") \
+  'http://127.0.0.1:8000/search?query=test'
+```
+
+**Replacing and withdrawing a token.** To take access away **at once**, switch the identity off in the database first:
+
+```bash
+BRAIN_UID=$(id -u) docker compose run --rm --no-deps operator-identity python -m brain.operations.operator_identity disable reader
+```
+
+| What | How | From when |
+|---|---|---|
+| Replace | put the new digest in the place of the old | the next request after the process sees the file; the old one fails from the same moment |
+| Without a gap | a second identity with the same scope, move the client, then remove the first | as above |
+| Withdraw the token | remove the line; **in Compose restart `brain` and `mcp` afterwards** | as above on Kubernetes; in Compose from the restart |
+| Withdraw at once | switch the identity off in the database (`operator_identity disable NAME`, or `service_identities.set_enabled`) | the next request; a run that is under way ends within its own bound, 10 seconds |
+
+- **When the process sees the file.** On Kubernetes the kubelet renews a mounted secret with a delay, up to a minute or more (its
+  documentation; not tried here). In Compose a secret is the mount of one file: a file written in place counts at the next
+  request, one that was replaced only after a restart of the service.
+- **In Compose a withdrawal can silently do nothing.** A file that was replaced (`mv`, and many editors save that way) keeps its
+  old content in the running container, and one that was deleted can still be read there. So switch off in the database, then edit,
+  then restart, and then check that a request with the old token gets `401`:
+
+  ```bash
+  (umask 077 && sed '/ reader$/d' secrets/caller_tokens > secrets/caller_tokens.new) && mv secrets/caller_tokens.new secrets/caller_tokens
+  docker compose restart brain
+  docker compose --profile mcp restart mcp      # when you run it
+  ```
+
+  A switched-off identity is switched on again with `service_identities.set_enabled(conn, "reader", True)`, in the script above.
+
 ## Kubernetes and OpenShift manifests (M12-11)
 
 Installation and upgrade: [deploy/README.md](../deploy/README.md). Their tests need no service:
@@ -1214,8 +1305,8 @@ met the loss before:
 
 ### A content store that refuses writes
 
-When the store refuses the new content of an item (a full disk, a wrong key, no answer), the item keeps its old revision, path and
-collection, and a new item is not made. Everything else of the run is written: the other items, withdrawn rights and deletions (M12-95).
+When the store refuses the new content of an item (a full disk, a wrong key, no answer), the item keeps its old revision and path, and
+a new item is not made. An item that moved is in its new collection all the same, so retiring that one hides it at once (M12-96). Everything else of the run is written: the other items, withdrawn rights and deletions (M12-95).
 
 - **Who sees such an item:** nobody new, since the old text still stands there. A right that the source has withdrawn goes at once. If
   the source has also named somebody new, the item is hidden from everybody until its content is stored; the same when it goes from
@@ -1230,7 +1321,7 @@ collection, and a new item is not made. Everything else of the run is written: t
   `unconfirmed`. Neither the coverage nor the figures of "Ingestion lag" say anything of an item that waits.
 - **An attempt fetches nothing more after three refusals in a row or ten in all.** One object that is refused for good keeps no other item
   from its content. Three of them, or ten in one attempt, can stop the new content of all items of the source, redactions too, while
-  withdrawn rights and deletions go on: repair the store, or exclude them as below.
+  withdrawn rights and deletions go on: repair the store. Only a source of the type `web` can leave them out (`exclude`).
 - **How long it takes.** A store that does not answer costs an attempt up to three times 45 seconds, and one that answers now and then
   up to ten times. What a sync has read of its batch by then is written after that, and `retire` waits for the open batch as well: up to
   135 seconds, seven and a half minutes at worst.
@@ -1359,7 +1450,7 @@ its pooled connection (M12-10). Settings:
 - **No peer.** Clients on a Unix socket, or with no peer address, all share the `unknown` key, so one of them can exhaust it
   for all: serve over TCP behind a trusted proxy instead.
 - **In flight.** A failure token is taken before the authenticator is called and given back once the outcome is `ok`, `error`,
-  `timeout` or `unconfigured`, so a client has at most the failure burst of authentications in flight at once.
+  `timeout`, `undecided` or `unconfigured`, so a client has at most the failure burst of authentications in flight at once.
 - **Answers.** An empty bucket is a fixed `429` with `Retry-After` (whole seconds, at most a day), before any connection is
   borrowed. The `authentication` log record (outcome and `client_bucket`) and the per-process `RequestMetrics`
   (`brain.api.request_metrics`) are for operators; no route of the caller-facing app serves the metrics.
@@ -1500,8 +1591,8 @@ the rest is room for searches over many files, `docs/work/M12-37.md`, amendment,
 **In the Compose stack** the service is `mcp`, `brain` with another command on `http://127.0.0.1:8001/mcp`. It has a profile of its
 own and is not started with the stack: `docker compose --profile mcp up -d --wait mcp`. In a cluster: `deploy/README.md`.
 
-**Until an authenticator is chosen, it refuses every tool call with `401`**, as the API does. Listing the tools works with any
-well-formed token, because the list is a constant.
+A tool call needs a caller's token, as a request to the API does ("Caller tokens"): without a listed one it is `401`. Listing the
+tools works with any well-formed token, because the list is a constant.
 
 | Tool | Arguments (the first is required) | The route |
 |---|---|---|
@@ -1750,7 +1841,7 @@ uv run python -m brain.worker.console                                          #
   that is the usual one, capital letters, a dot at the end. **The hold is a safeguard of the page alone:** a request to the API, or
   `bind`, that has the current state goes through without a question. The server knows that the state was read, not that somebody looked.
 - **Requests** (M13-19, M13-30). What a client may not do by itself it asks for, and a person decides. "Requests (3)" at the top of each view says
-  how many wait. The link has no number when the page could not read it. Deciding on a request needs the routes of M13-18, and until then no client can make one that waits. Nothing opens or sounds when a request comes in.
+  how many wait. The link has no number when the page could not read it. Nothing opens or sounds when a request comes in.
   - **The list** has two filters, "Waiting" and "All", newest first, 50 at a time. It is read again every 30 seconds without moving a
     row: one that was decided elsewhere stays and says "No longer waiting", and new ones come in with "Show them". After "Older" it is not
     read again by itself; "Read again" does that.
@@ -1760,8 +1851,8 @@ uv run python -m brain.worker.console                                          #
   - **Text in a box was written by a client.** What the page itself says is never in one. A character that shows nothing or reorders text
     is written out, and so is a blank at an end or after another one.
   - **"This page does not know this"** means that the page is older than its server. Reload it. Such a request cannot be confirmed there.
-  - **Deciding on it** (M13-30) is at the end of the view of a request that waits, below everything that it shows. The routes for it come
-    with M13-18.
+  - **Deciding on it** (M13-30) is at the end of the view of a request that waits, below everything that it shows. The server
+    compares what you were shown with what there is (M13-18): after any change in between nothing is confirmed, and the view says so.
     - **"Store"** stores what you typed in "Enter the credentials", each value once, and confirms nothing. A value is out of its field as
       soon as it is sent, whatever the answer is, and also when you leave, sign out, or the request changes. For a source that nobody has
       confirmed, storing confirms its settings.
@@ -1850,11 +1941,11 @@ These two ask for something that is done a moment later, and take it back ("Test
 
 | Tool | Arguments | Does |
 |---|---|---|
-| `test_source` | `source`, `expected_digest`, both required; `sample` (1 to 20 items, default 5), `timeout_seconds` (1 to 900, default 120) | asks for a connection test of a source whose settings a person has confirmed. The answer is the number of the request, never a result |
-| `withdraw_request` | `number` (required) | takes back a request that waits for a person. No client can make such a request yet (M13-18), and a test never waits for one |
+| `test_source` | `source`, `expected_digest`, both required; `sample` (1 to 20 items, default 5), `timeout_seconds` (1 to 900, default 120) | asks for a connection test. When nobody has confirmed the settings of the source, it waits for a person. The answer is the number of the request, never a result |
+| `withdraw_request` | `number` (required) | takes back a request that waits for a person: a test of a source whose settings nobody has confirmed |
 
-- **What a client cannot do:** enter or approve a credential, test a source that nobody has confirmed, switch a source on, remove one. These requests are
-  `403` with its token. Nor can it change settings that a person has confirmed, also not after it has switched the source off or taken its
+- **What a client cannot do:** enter or approve a credential, test a source that nobody has confirmed without asking a person, switch a source on, remove one, confirm or
+  reject a request. These requests are `403` with its token. Nor can it change settings that a person has confirmed, also not after it has switched the source off or taken its
   approval away: `needs_person`. A person changes them in the console.
 - **A source that a client added** is read by nobody until a person has confirmed its settings: "Settings that no person has confirmed" under
   "Console writes". **Its name is taken for good,** also when you remove it, as every name is: a client can use names up that you wanted.
@@ -1975,7 +2066,8 @@ These two ask for something that is done a moment later, and take it back ("Test
 - **Logs.** One record for each call, `tool call`, with the tool, the outcome, `channel` `mcp` and the id of the source when it is about one; no
   argument, name or setting. The console's records of a change (`console write`, `console write refused`, `console write not stored`) say with
   `channel` whether it came from the page (`console`) or from a client (`mcp`). What becomes of a request is in `operator request`, with its number and
-  the `event`: `asked`, `withdrawn`, `started`, `step`, `ended` (with the code) or `lost`; `step` names the operator in whose name it was done. A refused token or
+  the `event`: `asked`, `withdrawn`, `confirmed`, `rejected`, `started`, `step`, `ended` (with the code) or `lost`; `confirmed` and `rejected` name who
+  decided, and `step` the operator in whose name it was done. A refused token or
   identity is `operator refused` with `door` `mcp` or `console`. **A proxy before it must not log bodies.**
 - **For a developer: every command, option, route and action has a line** in `src/brain/operations/operator_tools_policy.py`. A new one
   without a line, or a line for one that is gone, fails `tests/operations/test_operator_parity.py`. The line names the tool that does it or the
@@ -1987,17 +2079,25 @@ The client looks at the source with `get_source`, asks with `test_source` and th
 went, a few seconds later. The test reads the first items of the source with its credentials and stores nothing, as the button "Test
 connection" does. The console's process carries it out, one after the other, by itself: there is nothing to switch on.
 
-- **Only a source whose settings a person has confirmed.** For any other the answer is `invalid` with the field `steps`, and nothing is stored: a test
-  sends the credential to the address in the settings. A person tests it in the console, which confirms the settings.
+- **A source whose settings nobody has confirmed waits for a person** (M13-18), since a test sends the credential to the address in the settings.
+  The request is `waiting` for up to 24 hours, then it is `expired`. At most 20 wait at a time (`too_many_requests`), and one for each
+  source (`already_waiting`). A person finds it under "Requests" in the console, sees the settings, and confirms or rejects it.
+  - **Who can confirm or reject:** a person in the console, never a client: with the token of `/mcp` it is refused.
+  - **Confirming confirms the settings too,** those on the screen and no others: when the source, its approval, a stored credential or the
+    request has changed since, it is `changed`, and nothing is confirmed. From then on the test is done in the name of who confirmed it.
+  - **While the client is switched off, nobody can confirm what it asked for** (`asker_off`). Rejecting works.
+  - Until M13-39 a connection test is all that a client can ask for, and so all that can be confirmed.
 - **The settings are those that the client looked at.** When they, or a schedule, were changed before the test read them, it ends with `changed`. Look again and
   ask again.
 - **A person goes first.** When somebody tests a connection in the console, a client's test that is at work is stopped and ends with `gave_way`; ask
-  again. The other way round the client's test waits, up to 5 minutes, then it ends with `busy`.
+  again. The same when a person confirms a request, at once, or within a minute when that was in another process of the console. The other way
+  round the client's test waits, up to 5 minutes, then it ends with `busy`. **A test that a person confirmed gives way to nobody:** meanwhile
+  "Test connection" is `503`. It waits for a person's test as a client's does, and in the queue it goes before those that nobody confirmed.
 - **The states** of a request:
 
   | `state` | Meaning |
   |---|---|
-  | `waiting` | a person has to confirm it. Nobody can yet (M13-18) |
+  | `waiting` | a person has to confirm it, under "Requests" in the console |
   | `queued` | it will be carried out. When the console does not run, that is after its next start |
   | `running` | it is being carried out, or the console was killed less than five minutes ago |
   | `done`, `failed` | it has ended. `failed_code` says why it failed, and `result` what became of each step, with the report of a test |
@@ -2006,7 +2106,7 @@ connection" does. The console's process carries it out, one after the other, by 
   | `lost` | the process that carried it out has stopped, and nobody knows what was done. Or it was in the queue and was ended there, because the client was switched off (below): then nothing was done |
 
 - **`failed_code` of a test:** `test_failed` (the test ran, and its report says which call failed and why), `changed`, `removed`, `gave_way`, `busy`,
-  `stopped` (the console was stopped, it stood still for too long, or the request was ended because somebody switched off what it is for), `not_allowed` (the client's identity was disabled or is not listed any more),
+  `stopped` (the console was stopped, it stood still for too long, or the request was ended because somebody switched off what it is for), `not_allowed` (the identity in whose name it is done, the client's or that of the person who confirmed it, was disabled or is not listed any more),
   `credential_entry_off` (the directory of the entered credentials cannot be read), `unavailable` (PostgreSQL did not answer), `invalid` (this version
   does not know the request) and `error` (the platform made a mistake; the log has the class of the error).
 - **`lost`: what to do.** Nothing repeats it. A test changes nothing, so ask for another one; the lost one is not in its way. It happens when the
@@ -2015,10 +2115,14 @@ connection" does. The console's process carries it out, one after the other, by 
 - **An orderly stop of the console** ends a test that is at work with `stopped`. What is in the queue stays there for the next start.
 - **A connection test that a client asked for goes on when its source is edited, removed or switched off, or its approval is taken away,**
   with the credential and the address that it began with, until it ends, up to its `timeout_seconds`, 15 minutes at most. To end it: "Test
-  connection" of any source on the page, at once, or disable `operator-mcp`, within about two minutes.
+  connection" of any source on the page, at once, or disable `operator-mcp`, within about two minutes. **One that a person confirmed** gives
+  way to nobody and does not end with `operator-mcp`: it ends within about two minutes when the operator who confirmed it is disabled
+  ("How to stop a confirmed request"), and not when the source is switched off.
 - **Switching the client off** with `operator_identity disable operator-mcp`:
   - a test that is at work ends within about two minutes, with `not_allowed`, or with `stopped` when the identity was enabled again meanwhile;
   - one in the queue is ended at once, and shown as `lost`. It is not carried out, also when the identity is enabled again;
+  - one that waits for a person stays, and nobody can confirm it while the client is off;
+  - one that a person has confirmed goes on ("How to stop a confirmed request");
   - with its name taken off `BRAIN_OPERATOR_IDENTITIES` instead, which needs a restart, one in the queue ends with `not_allowed` at its turn;
   - **taking the token away alone stops no request.** Disable the identity as well.
 - **After a restore of the database** the queue of the backup is there again: `python -m brain.operations.decisions sources-off` empties it before
@@ -2069,7 +2173,8 @@ commands of the identity; on one that is not, they end with an error and change 
 
    This refuses the tool calls. It does not stop the reading of bodies: a client that floods goes on taking some of the page's time. A connection
    test that the client asked for and that is at work ends within about two minutes. One in the queue is ended by the command itself: nobody carries it
-   out, also when you enable the identity again.
+   out, also when you enable the identity again. One that waits for a person cannot be confirmed while the client is off; one that a
+   person has confirmed goes on ("How to stop a confirmed request").
 
    For good, and against a client that floods: empty the file as well, in place. Everything is `401` then, `initialize` too, and no body is read
    any more, from the next request on. This alone stops no request that was asked for before, so disable the identity too:
@@ -2083,7 +2188,8 @@ commands of the identity; on one that is not, they end with an error and change 
 
    The console and its token go on working in each case. An identity that was disabled stays so, also after an `up`, and the first command under
    "On" refuses it with exit 3: somebody locked it out. The way back is a command of its own. **If the token
-   leaked, write a new one first,** as under 4: `enable` lets in whoever has the one in the file. **And look through what he can have changed,**
+   leaked, write a new one first,** as under 4: `enable` lets in whoever has the one in the file. **Then, before `enable`, reject every request that waits under Requests:** the
+   server cannot tell his requests from yours, and after `enable` they could be confirmed again. **And look through what he can have changed,**
    in the console: the sources that nobody has confirmed, those that were switched off or lost their approval, and the schedules of all. The
    server cannot tell what he did from what your own client did; the records with `channel` `mcp` have the time and the source. **Look only
    `BRAIN_OPERATOR_TIMEOUT_SECONDS` (10 s by default) after the `disable`, or after a restart of the console:** a change that was let in
@@ -2101,8 +2207,8 @@ commands of the identity; on one that is not, they end with an error and change 
 refuses, and changes nothing, when somebody has switched it on.
 
 Tests: `uv run pytest tests/operations/test_mcp_*.py tests/operations/test_draft_bounds.py tests/operations/test_operator_parity.py tests/worker/test_console_mcp*.py tests/worker/test_console_ports*.py tests/core/test_http_reads.py` needs PostgreSQL.
-`uv run pytest tests/operations/test_request_tools.py tests/operations/test_request_answers.py tests/operations/test_request_performer.py tests/operations/test_request_quiet.py tests/operations/test_off_ends_requests.py tests/operations/test_off_ends_requests_commands.py tests/worker/test_off_ends_requests.py tests/worker/test_console_requests.py`
-are those of the requests, and need PostgreSQL; the last one needs the `BRAIN_TEST_S3_*` variables too.
+`uv run pytest tests/operations/test_request_tools.py tests/operations/test_request_answers.py tests/operations/test_request_performer.py tests/operations/test_request_quiet.py tests/operations/test_request_confirm.py tests/operations/test_request_decisions.py tests/operations/test_request_place.py tests/operations/test_off_ends_requests.py tests/operations/test_off_ends_requests_commands.py tests/worker/test_off_ends_requests.py tests/worker/test_console_requests.py tests/worker/test_console_confirm.py`
+are those of the requests, and need PostgreSQL; the last two need the `BRAIN_TEST_S3_*` variables too, and the last one Chrome.
 `uv run pytest tests/operations/test_manifests_operator_mcp.py` needs nothing; it holds the commands above to those of the script.
 
 ## Console API (M13-5, M13-6)
@@ -2123,7 +2229,10 @@ The console process ("Operator console", above) serves these routes: `create_ope
 | `GET /api/stalls` | The extraction stalls: `source`, `revision_id`, `reason`, `extractor`, `attempts`, `first_at`, `last_at`. Query: `source` (an id), `after` (a revision id), `limit` (1 to 500, default 100) |
 
 - **The two of the requests (M13-29)** are for the page and the tools alike. Their JSON is "The contract" in `docs/work/M13-18.md`. `POST /api/requests` and
-  `POST /api/requests/{number}/withdraw` are for the operator MCP server alone: with the console's token they are 403. Confirming and rejecting come with M13-18.
+  `POST /api/requests/{number}/withdraw` are for the operator MCP server alone: with the console's token they are 403.
+  `POST /api/requests/{number}/confirm` and `/reject` (M13-18) are for the console alone: at the port of `/mcp` they are 403. The body of `confirm` is
+  what the person was shown: `shown_digest` (`settings_digest`), `shown_state` (`source_state`), both null for a request about no source, and
+  `asked_at`; that of `reject` is `{}`. 409 is `changed`, `asker_off`, `removed`, `already_decided` or `expired`.
 - **The other six (M13-20)**, from `/api/gaps` on, are the reads of four commands and of the query of "Extraction stalls", for the tools of the operator MCP server;
   the page has no view of them. The bodies are ASCII: any other character of a name is written with an escape.
   - **Pages.** A page ends at `limit` or before it would pass 256 KiB, never without one row. `next` is null, or what to give as `after`
@@ -2178,7 +2287,7 @@ The console process ("Operator console", above) serves these routes: `create_ope
 | `PUT /api/sources/{id}/credentials/{field}` | Stores a credential that the settings name as `console:<field>` |
 | `POST /api/sources/{id}/approve` | Binds exactly the given names to the current settings |
 | `POST /api/sources/{id}/unapprove` | Takes that approval away, whatever the settings are now; the stored values stay; repeating is no error. Ends the requests that would approve again; 503 when it could not, and the approval is gone: repeat it. The page has no button for it |
-| `POST /api/sources/{id}/test` | One dry run of the settings with the given `expected_digest`, else 409 `changed`; at most 135 seconds; one at a time in the process, another one is 503. A test that a client asked for gives way to it |
+| `POST /api/sources/{id}/test` | One dry run of the settings with the given `expected_digest`, else 409 `changed`; at most 135 seconds; one at a time in the process, another one is 503. A test that a client asked for gives way to it, unless a person confirmed that one: then this is 503 |
 | `POST /api/sources/{id}/enable` | Switches on the settings with the given `expected_digest`, else 409 `changed`; repeating with the `source_state` of the last answer is no error, the same body again is `changed` |
 | `POST /api/sources/{id}/disable` | Switches off, whatever the settings are now; repeating is no error. Ends the requests that would switch it on; 503 when it could not, and the source is off: repeat it, a person with the command `onboard disable NAME` |
 | `POST /api/sources/{id}/sync` | Queues a sync unless one waits |
@@ -2252,6 +2361,10 @@ The console process ("Operator console", above) serves these routes: `create_ope
   `UPDATE` and `DELETE` on `source_secret_bindings`, `INSERT` on `jobs`.
 
 ## Source onboarding
+
+**Before a source with real content:** wait for M12-100 (issue #779) and M12-104 (issue #792), if a caller has a token
+("Caller tokens"). Until then a reader who is let in after an item changed can still be shown its text from before, and rights
+that a connector reads in several requests can let in somebody who never had all of them at one moment.
 
 A source is added with `python -m brain.worker.onboard` (M12-8). Write a definition file (TOML, at most 64 KiB):
 
@@ -2536,10 +2649,14 @@ uv run python -m brain.operations.retire reinstate SOURCE COLLECTION
 - **Retiring** hides every item of the collection from every caller and service identity, on every surface, in the transaction
   that records it. Nothing is deleted, and the operator counts keep the collection's items (marked retired).
 - **Reinstating** shows the items again where their permission evidence is still fresh. After a long retirement nothing shows
-  until a reconcile of the source has refreshed the evidence; the command does not start one. Items that were purged return only
+  until a reconcile of the source has refreshed the evidence. An item that the source changed while the collection was retired stays
+  hidden until its next change or the next reconcile, since the change may have withdrawn a right (M12-96); after a sync that read the
+  source from its beginning, that is the whole collection. **Nothing starts a reconcile but its schedule,** and the command does not
+  either: a source without a `reconcile_schedule` needs one, or those items stay hidden. Items that were purged return only
   when the source is read again; within the retention window nothing is purged.
-- **Syncs** of the source go on, but skip a retired collection: its items are neither fetched, read nor written, and deletions
-  the source reports still apply. A live item the source reports under a retired collection is hidden too.
+- **Syncs** of the source go on, but skip a retired collection: its items are neither fetched nor read, and all that is written
+  of a change is that the item must be read again before anybody sees it. Deletions the source reports still apply. A live item the
+  source reports under a retired collection is hidden too.
 - **Copies.** Index documents of retired items are never served and leave the index when it is refreshed or rebuilt. Stored
   copies are removed only by the purge, once the collection has been retired for the retention window ("Purging deleted content").
 - **A whole source** is not retired: disable it (`sources.enabled`; the onboarding command enables only, the console of M13-6 will do both).
@@ -2710,7 +2827,7 @@ one of these actions**, so for now it finds nothing to do.
 
 ### How to stop a confirmed request
 
-For now nobody can confirm a request: that comes with M13-18.
+Until M13-39 a connection test is all that can be confirmed. The purge, the repair of the bucket and the rebuild of the index come with M13-33.
 
 Switching off the client that asked does not stop a request that a person has confirmed: it is carried out in the name of that person. To stop
 it, do one of these:

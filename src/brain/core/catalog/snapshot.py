@@ -233,3 +233,9 @@ def changed(snapshot: AssetState | None, now: AssetState | None) -> bool:
         or snapshot.current_revision_id != now.current_revision_id
         or snapshot.changes != now.changes
     )
+
+
+def placed(snapshot: AssetState | None, now: AssetState | None) -> bool:
+    """Whether an asset that is not ``changed`` had its collection written alone since the
+    snapshot, which leaves no change row (``asset_place``)."""
+    return snapshot is not None and now is not None and snapshot.collection != now.collection

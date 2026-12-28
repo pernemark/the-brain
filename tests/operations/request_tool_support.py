@@ -33,7 +33,7 @@ from tests.operations.support import REQUEST_ID
 REQUESTS = "/api/requests"
 BOUND = 30.0  # of a test that hangs; none waits for it
 OPEN = ("waiting", "queued", "running")
-CHECKED = (200, 201, 404, 409, 413, 422)
+CHECKED = (200, 201, 202, 404, 409, 413, 422)
 Json = dict[str, Any]
 
 
@@ -56,6 +56,16 @@ def checked(method: str, path: str, status: int, body: bytes, *known: str) -> No
             line = "GET api/requests/{number}"
         found = contract.problems(line, status, json.loads(body))
         assert found == [*known], body.decode()
+
+
+def sent_for(seen: Json) -> Json:
+    """What the page sends to confirm the request that it shows."""
+    detail = seen["source_detail"]
+    return {
+        "shown_digest": None if detail is None else detail["settings_digest"],
+        "shown_state": seen["source_state"],
+        "asked_at": seen["asked_at"],
+    }
 
 
 async def put_ended(
@@ -216,6 +226,25 @@ class Rig:
         checked(method, path, answer.status_code, answer.content, *known)
         return answer
 
+    async def read(self, number: int) -> Json:
+        """The request as the page has it on the screen."""
+        found: Json = (await self.page("GET", f"{REQUESTS}/{number}")).json()["request"]
+        return found
+
+    async def confirm(self, seen: Json, **changes: Any) -> tuple[int, Json]:
+        """A person confirms the request that is on the screen: the status, and the error or the
+        request."""
+        return await self.decide(seen["number"], "confirm", {**sent_for(seen), **changes})
+
+    async def reject(self, number: int) -> tuple[int, Json]:
+        return await self.decide(number, "reject", {})
+
+    async def decide(self, number: int, action: str, body: object) -> tuple[int, Json]:
+        path = f"{REQUESTS}/{number}/{action}"
+        answer = await self.page("POST", path, json.dumps(body).encode())
+        found: Json = answer.json()
+        return answer.status_code, found.get("error") or found["request"]
+
     # --- the rows -----------------------------------------------------------------------------
 
     async def stored(self, number: int) -> Json:
@@ -227,6 +256,12 @@ class Rig:
     async def rows(self) -> int:
         ((count,),) = await self.bench.rows("SELECT count(*) FROM operator_requests")
         return int(count)
+
+    async def minute(self) -> None:
+        """Until both that look once a minute rest: the loop, and the step of a request that nobody
+        had to confirm, which looks whether a confirmed one waits (M13-18)."""
+        rests = self.time.sleepers
+        await until(lambda: [s for _, s, each in rests if not each.done()].count(60.0) == 2)
 
     async def idle(self) -> None:
         """Until the performer rests: there is no request, or an error came before."""
@@ -264,4 +299,14 @@ async def requests(bench: Bench, *, performs: bool = True, **changes: Any) -> As
             yield Rig(both, time, reads, carries, shared)
 
 
-__all__ = ["REQUESTS", "Bench", "Gate", "Rig", "checked", "put_ended", "requests", "until"]
+__all__ = [
+    "REQUESTS",
+    "Bench",
+    "Gate",
+    "Rig",
+    "checked",
+    "put_ended",
+    "requests",
+    "sent_for",
+    "until",
+]

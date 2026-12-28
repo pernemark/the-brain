@@ -116,6 +116,10 @@ services:
         target: search_password
       - source: opensearch_ca
         target: search_ca.pem
+      # Who may call the read API and the MCP server (M10-19): digests of tokens, one a line. Empty, as
+      # make-dev-secrets.sh makes it, lets nobody in. After an edit: docker compose restart brain mcp.
+      - source: caller_tokens
+        target: caller_tokens
     healthcheck:
       test:
         - CMD
@@ -137,8 +141,8 @@ services:
         condition: service_completed_successfully
 
   # The MCP server (M10-7, M12-37): `brain` with another command and port, on http://127.0.0.1:8001/mcp.
-  # In a profile of its own, not in the default stack: until an authentication of callers is chosen it
-  # refuses every tool call. Start it with `docker compose --profile mcp up -d --wait mcp`.
+  # In a profile of its own, not in the default stack. It takes the callers' tokens of `brain` (M10-19) and
+  # refuses every tool call while secrets/caller_tokens is empty. Start it with `docker compose --profile mcp up -d --wait mcp`.
   mcp:
     <<: *brain
     profiles: [mcp]
@@ -998,6 +1002,8 @@ secrets:
     file: ./secrets/operator_token
   operator_mcp_token:
     file: ./secrets/operator_mcp_token
+  caller_tokens:
+    file: ./secrets/caller_tokens
 
 volumes:
   postgres-data:

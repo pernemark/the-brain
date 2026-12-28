@@ -16,9 +16,15 @@ import psycopg
 import pytest
 
 from brain.api import auth_outcome, run_identity
-from brain.core.identity import AuthenticationFailed, Caller
+from brain.core.identity import AuthenticationFailed, AuthenticationUndecided, Caller
 from tests.api.limit_support import RUN, Limited, deep_strings, fields, limited
-from tests.api.run_support import UNAUTHORIZED_BODY, new_service, new_source, raw
+from tests.api.run_support import (
+    UNAUTHORIZED_BODY,
+    UNAVAILABLE_BODY,
+    new_service,
+    new_source,
+    raw,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -160,6 +166,12 @@ REFUSED: list[Row] = [
     ("returns an altered caller", _adapter(lambda: forged("service", "")), BEARER, "error"),
     ("blocks past the time-out", _with(Stalls(), 0.05), BEARER, "timeout"),
     ("answers late", _with(SwallowsAndAnswersLate(), 0.05), BEARER, "timeout"),
+    (
+        "nobody has judged",
+        _adapter(raises(AuthenticationUndecided(CANARY))),
+        BEARER,
+        "undecided",
+    ),
     ("unconfigured", _unconfigured, BEARER, "unconfigured"),
 ]
 
@@ -175,7 +187,7 @@ class Recorded(auth_outcome.Observer):
 @pytest.mark.parametrize(
     ("setup", "headers", "outcome"), [r[1:] for r in REFUSED], ids=[r[0] for r in REFUSED]
 )
-async def test_every_refusal_is_the_same_401_with_its_own_outcome(
+async def test_every_refusal_has_its_own_outcome_and_one_of_two_answers(
     db_url: str,
     caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
@@ -191,8 +203,12 @@ async def test_every_refusal_is_the_same_401_with_its_own_outcome(
     harness = limited(db_url)
     setup(harness, monkeypatch)
     response = await harness.get(RUN, headers=headers)
-    assert raw(response) == expected
-    assert response.content == UNAUTHORIZED_BODY
+    if outcome in ("timeout", "undecided"):  # nobody judged the token (M10-19 decision 5)
+        assert (response.status_code, response.content) == (503, UNAVAILABLE_BODY)
+        assert "www-authenticate" not in response.headers
+    else:
+        assert raw(response) == expected
+        assert response.content == UNAUTHORIZED_BODY
     logged = records(caplog)
     assert [(r.name, fields(r)["outcome"]) for r in logged] == [("brain.api.run_identity", outcome)]
     assert response.headers["X-Request-ID"]
@@ -292,6 +308,10 @@ async def test_the_observer_returns_and_raises_what_the_adapter_did() -> None:
         await refusing.authenticate(TOKEN)
     assert denied.value is refused
     assert refusing.outcome() == "rejected"
+    undecided = auth_outcome.Observer(Answers(raises(AuthenticationUndecided("no"))))
+    with pytest.raises(AuthenticationUndecided):
+        await undecided.authenticate(TOKEN)
+    assert undecided.outcome() == "undecided"
     assert auth_outcome.Observer(Answers(lambda: None)).outcome() == "no_credentials"
     assert {
         "ok",
@@ -299,5 +319,6 @@ async def test_the_observer_returns_and_raises_what_the_adapter_did() -> None:
         "rejected",
         "error",
         "timeout",
+        "undecided",
         "unconfigured",
     } == auth_outcome.OUTCOMES

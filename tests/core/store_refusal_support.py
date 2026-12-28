@@ -114,3 +114,10 @@ def grant(hold: HoldRig, item: str, *groups: str) -> None:
     held = hold.rig.backend.items[item]
     held.principals = principals(hold, *groups)
     hold.rig.backend.change(item, held.content)
+
+
+async def kept_but_place(hold: HoldRig, item: str) -> tuple[Any, ...]:
+    """What an item keeps whose new content was not stored: log, revisions and path; not the
+    collection, whose write makes the coverage stale (``docs/work/M12-96.md``, amendment 3)."""
+    tables = await hold.contents([item], ("asset_changes", "asset_revisions"))
+    return tables, (await hold.rig.asset(item))[:4]

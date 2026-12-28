@@ -69,8 +69,11 @@ def test_what_each_role_may_do_with_the_table() -> None:
             "DROP TRIGGER operator_requests_guard ON operator_requests",
         }
         allowed: dict[Role, set[str]] = {
-            # It asks too (M13-29). That a person has confirmed it cannot write (M13-18).
-            Role.CONSOLE: {INSERT, *reads(*columns), *writes(*ENDING), *EVERY_READING},
+            # It asks too (M13-29), and writes what a person decided (M13-18).
+            Role.CONSOLE: {
+                *(INSERT, *reads(*columns), *writes(*ENDING), *EVERY_READING),
+                *writes("decided_by", "decided_at"),
+            },
             Role.WORKER: {*reads(*columns), *writes(*ENDING), *EVERY_READING},
             Role.PURGE: {*reads(*columns), *writes(*ENDING), *EVERY_READING},
             Role.OPERATOR: {
@@ -95,8 +98,8 @@ def test_what_each_role_may_do_with_the_table() -> None:
         assert database_roles.execute("check", roles.prefix, conninfo=url) == []
 
 
-@pytest.mark.parametrize("role", [Role.CONSOLE, Role.WORKER, Role.PURGE, Role.OPERATOR])
-def test_no_role_that_changes_a_state_can_confirm(role: Role) -> None:
+@pytest.mark.parametrize("role", [Role.WORKER, Role.PURGE, Role.OPERATOR])
+def test_no_role_but_the_consoles_can_confirm(role: Role) -> None:
     with role_set() as roles, granted_database(roles) as url:
         with psycopg.connect(url, autocommit=True) as owner:
             owner.execute(INSERT.encode())

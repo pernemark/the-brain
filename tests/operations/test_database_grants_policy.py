@@ -70,7 +70,9 @@ def test_the_bounds_of_the_console() -> None:
         ("operator_requests", UPDATE),
     }
     changes = TABLES["operator_requests"][Role.CONSOLE]
-    assert changes[UPDATE] == TABLES["operator_requests"][Role.WORKER][UPDATE]
+    # As the worker, and besides it alone who decided and when (M13-18).
+    carried_out = TABLES["operator_requests"][Role.WORKER][UPDATE]
+    assert changes[UPDATE] == (*carried_out, "decided_by", "decided_at")
 
 
 def test_the_bounds_of_the_worker() -> None:

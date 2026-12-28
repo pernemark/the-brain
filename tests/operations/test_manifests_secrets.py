@@ -32,8 +32,8 @@ STORE = ("content_store_access_key", "content_store_secret_key")
 # name.
 READS = {
     "migrate": {OWN},
-    "api": {OWN, *STORE, "search_password"},
-    "mcp": {OWN, *STORE, "search_password"},
+    "api": {OWN, *STORE, "search_password", "caller_tokens"},
+    "mcp": {OWN, *STORE, "search_password", "caller_tokens"},
     "worker": {OWN, *STORE, "search_password"},
     "console": {OWN, "operator_token", "operator_mcp_token"},
     "metrics": {OWN},
@@ -96,6 +96,8 @@ def test_a_pod_waits_for_every_secret_but_the_optional_ones() -> None:
                 found.setdefault(secret["name"], set()).add(secret.get("optional", False))
     assert found == {name.split("`")[1]: {name.split("`")[1] in said} for name, _, _ in rows}
     assert "brain-operator-mcp-token" in said
+    # M10-19 criterion 11: without it the pod starts, and everybody is refused.
+    assert "brain-caller-tokens" in said
 
 
 def test_the_settings_and_the_secrets_agree() -> None:

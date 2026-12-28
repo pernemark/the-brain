@@ -62,6 +62,7 @@ class RequestPerformer:
     def wake(self) -> None:
         """There may be a request: look now."""
         self._loop.wake()
+        self._steps.wake()
 
     def start(self) -> None:
         self._stop.clear()
@@ -79,7 +80,11 @@ class RequestPerformer:
     async def _carry_out(self, request: Request, steps: Steps) -> str | None:
         """The steps in their order, until one is not done. ``at_work`` is true only from when a
         step begins until the next one is looked at: one that is stopped before it began, while it
-        waits for the place among others, is ``not_started``."""
+        waits for the place among others, is ``not_started``. Nothing begins for a request with a
+        step that this process does not carry out."""
+        steps.at_work = False  # the loop says so of the whole request
+        if any(step["action"] not in self._steps.actions for step in request.steps):
+            return INVALID  # of a version that carries out more
         try:
             operator = self._reads.stored_operator(request.decided_by or request.asked_by)
         except HTTPException:
@@ -93,11 +98,9 @@ class RequestPerformer:
     async def _step(
         self, operator: Operator, request: Request, step: dict[str, Any], steps: Steps
     ) -> str | None:
-        steps.at_work = False  # the loop says so of the whole request
+        steps.at_work = False
         action = step["action"]
-        do = self._steps.actions.get(action)
-        if do is None:  # of a version that carries out more
-            return INVALID
+        do = self._steps.actions[action]
 
         def begun() -> None:
             steps.at_work = True

@@ -40,6 +40,7 @@ from brain.core.single_thread import SingleThread
 from brain.core.source_secrets import Held, Written
 from brain.operations import credential_uses
 from brain.operations.console_answer_calc import RUNS_LIMIT, Directory, SourceFacts
+from brain.operations.console_settings_policy import readable
 from brain.operations.read_snapshot import Connection
 
 THREAD_NAME = "operator-credential-directory"
@@ -68,7 +69,8 @@ async def read_source(
     conn: Connection, source_id: UUID, *, settings_named: str | None
 ) -> SourceFacts | None:
     """The source's overview, stored configuration and newest runs; None for an unknown id. A
-    removed source is found too. :class:`UnreadableSettings` when its own settings are. The
+    removed source is found too. :class:`UnreadableSettings` when its own settings are, those that
+    are nested too deeply too. The
     configuration is that of the overview's one reading of the row. Of the other sources only what
     ``review`` needs is read (``credential_uses``; ``docs/work/M13-28.md`` decision 6)."""
     found = await source_overview.overview(
@@ -76,7 +78,7 @@ async def read_source(
         settings_named=settings_named,
         include_removed=True,
         source_id=source_id,
-        derive=lambda _type, config, _schedule, _reconcile: config,
+        derive=lambda _type, config, _schedule, _reconcile: readable(config),
     )
     if not found:
         return None

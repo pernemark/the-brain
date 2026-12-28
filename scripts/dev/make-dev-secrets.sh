@@ -3,9 +3,9 @@
 #
 # Idempotent: a secret file that already exists is kept, so running it again never rotates a
 # password under a running stack. To rotate, delete the file (or the whole directory) and run it
-# again; not operator_mcp_token (below), and a service that runs keeps what it had until it is started again. Files are mode 0600 and the directory 0700. Nothing secret is printed.
+# again; not operator_mcp_token and caller_tokens (below), and a service that runs keeps what it had until it is started again. Files are mode 0600 and the directory 0700. Nothing secret is printed.
 #
-# One file stays empty: operator_mcp_token (M13-23). Without a token the operator MCP server refuses every
+# Two files stay empty: caller_tokens (M10-19) and operator_mcp_token (M13-23). Without a token the operator MCP server refuses every
 # request, and only a person switches it on, by writing one into that file. This script never writes into it.
 # DO NOT ROTATE IT BY DELETING IT: a console that runs keeps the deleted file, and the old token works, until
 # `docker compose restart console`. Write a new token into the file, or empty it, in place
@@ -29,7 +29,7 @@ umask 077
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 dir="${BRAIN_SECRETS_OUT:-$root/secrets}"
 names=(postgres_password s3_access_key s3_secret_key s3_config.json smb_password operator_token operator_mcp_token
-  opensearch_password opensearch_ca.pem opensearch_server.pem opensearch_server_key.pem)
+  caller_tokens opensearch_password opensearch_ca.pem opensearch_server.pem opensearch_server_key.pem)
 certificate_days=365
 renew_seconds=$((30 * 24 * 3600))
 
@@ -193,6 +193,9 @@ ensure_secret operator_token
 # What an MCP client signs in with at the operator MCP server (M13-23): empty, so nobody can, until a person
 # writes a token into it (docs/developer-commands.md, "Operator MCP server").
 ensure_empty operator_mcp_token
+# Who may call the read API and the MCP server (M10-19): digests of tokens. Empty, so nobody may, until a person
+# writes a line into it (docs/developer-commands.md, "Callers of the read API").
+ensure_empty caller_tokens
 
 # The S3 store reads its identities from one JSON file. It is derived from the two key files, so
 # the three always agree; rewritten on every run (same content when the keys are unchanged).

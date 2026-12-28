@@ -18,8 +18,8 @@ spec:
     matchLabels: {app.kubernetes.io/name: brain, app.kubernetes.io/component: mcp}
 ---
 # The MCP server: the pod of api.yaml but for its name, labels and command (M12-37; a test holds it).
-# It has no ConfigMap or Secret of its own. Until a deployment supplies an authenticator, every tool
-# call is 401; deploy/README.md says how to leave it out.
+# It has no ConfigMap or Secret of its own. Until the Secret brain-caller-tokens names a caller, every
+# tool call is 401; deploy/README.md says how to leave it out.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -104,3 +104,7 @@ spec:
                     - {key: database_ca.pem, path: database_ca.pem}
                     - {key: search_ca.pem, path: search_ca.pem}
               - secret: {name: brain-embeddings, optional: true}
+              - secret:
+                  name: brain-caller-tokens
+                  optional: true
+                  items: [{key: caller_tokens, path: caller_tokens}]

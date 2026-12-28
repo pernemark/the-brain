@@ -10,12 +10,14 @@ import signal
 from pathlib import Path
 from typing import Any
 
+import httpx
 import httpx2
 import pytest
 from mcp.client.streamable_http import streamable_http_client
 
 from mcp import Client
 from tests.mcp.support import LEGACY, MODERN
+from tests.operations.request_tool_support import sent_for
 from tests.worker.console_process import API, ENTERED, ConsoleProcess, Site, started, stated, until
 from tests.worker.test_console_end import orderly
 from tests.worker.test_console_mcp import ask, site, token
@@ -24,7 +26,7 @@ __all__ = ["site", "token"]
 Json = dict[str, Any]
 
 
-def call(process: ConsoleProcess, token: str, name: str, **arguments: Any) -> Json:
+def call(process: ConsoleProcess, token: str, name: str, /, **arguments: Any) -> Json:
     """The answer of the route behind the tool."""
     response = ask(process, token, "tools/call", {"name": name, "arguments": arguments})
     assert response.status_code == 200, response.text
@@ -38,6 +40,14 @@ def asked(process: ConsoleProcess, token: str, source: Json) -> int:
     about = {"source": source["id"], "expected_digest": source["settings_digest"]}
     number: int = call(process, token, "test_source", **about)["request"]["number"]
     return number
+
+
+def decided(process: ConsoleProcess, number: int, action: str) -> httpx.Response:
+    """A person confirms or rejects what the console shows of the request (M13-18)."""
+    path = f"/api/requests/{number}"
+    shown = process.send("GET", path).json()["request"]
+    body = {} if action == "reject" else sent_for(shown)
+    return process.send("POST", f"{path}/{action}", body)
 
 
 def ended(process: ConsoleProcess, token: str, number: int) -> Json:
@@ -109,8 +119,15 @@ async def test_the_sdks_client_tests_a_source(
                 "source": drafted["source"]["id"],
                 "expected_digest": drafted["source"]["settings_digest"],
             }
-            refused = await answer("test_source", error=True, **about)
-            assert (refused["code"], refused["field"]) == ("invalid", "steps")
+            # Nobody has confirmed these settings: a person decides first (M13-18).
+            given = await answer("test_source", **about)
+            waits, number = given["request"], given["request"]["number"]
+            assert waits["state"] == "waiting"
+            assert decided(process, number, "confirm").status_code == 202
+            done = ended(process, token, number)
+            (step,) = done["result"]["steps"]
+            assert (done["state"], step["report"]["passed"]) == ("done", True)
+            assert (await answer("get_request", number=number))["request"] == done
         process.stop(signal.SIGTERM)
         orderly(process)
 

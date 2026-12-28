@@ -264,7 +264,7 @@ def test_a_tool_that_stores_a_request_does_not_open_the_route_it_asks_for(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     now = served_routes()
-    later = without_planned("M13-18", "M13-25")
+    later = without_planned("M13-39", "M13-25")
     monkeypatch.setattr(table, "_ROUTES", later)
     monkeypatch.setattr(table, "LINES", later)
     assert {"test_source", "set_up_source", "remove_source", "edit_source"} <= served_tools()
@@ -290,7 +290,7 @@ def test_each_action_on_a_request_has_a_route_and_a_line_of_its_own(found: froze
     of_them = {f"{ROUTE}POST {path_of(name)}" for name in keys}
     catch_all = ROUTE + "POST /api/requests/{number:operator_rest}"
     assert {name for name in found if name.startswith(ASK)} == of_them | {catch_all}
-    assert set(keys) == {"ask", "withdraw"}
+    assert set(keys) == {"ask", "withdraw", "confirm", "reject"}
     assert LINES[catch_all].no_action
     app = operator_app()
 
