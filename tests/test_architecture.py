@@ -4287,6 +4287,7 @@ def test_every_rule_can_fail(tmp_path: Path) -> None:
             "core/uc.py": "x = 'UPDATE sources SET unconfirmed = false'\n",
             "api/dr.py": "from brain.operations import database_roles\n",
             "api/op.py": "from brain.core.operator_token import OperatorTokenAuthenticator\n",
+            "core/ct.py": "from brain.core.caller_tokens import CallerTokenAuthenticator\n",
             "core/db.py": "from brain.config import read_secret\nx = read_secret('x')\n",
             "config.py": "from brain.core.engine import Engine\n",
             "mcp/f.py": "from brain.testing import fake_fetch\nimport httpx\n",
@@ -6672,8 +6673,9 @@ def test_platform_secrets_rule_allows_a_constant_of_the_set(tmp_path: Path) -> N
 
 
 def test_the_platform_names_are_the_constants_the_real_tree_reads() -> None:
-    """Every ``read_secret`` call in ``src/brain`` names a member of the set, and every member
-    is read somewhere: the set is neither short nor stale."""
+    """Every ``read_secret`` call in ``src/brain``, and every path ``<settings>.secrets_dir /
+    NAME`` of a reader with its own bound (``caller_tokens``, M10-19), names a member of the set,
+    and every member is read somewhere: the set is neither short nor stale."""
     read: set[object] = set()
     for path, _, tree in modules(SRC_ROOT):
         bound = name_bindings(tree, package_of(SRC_ROOT, path))
@@ -6683,6 +6685,15 @@ def test_the_platform_names_are_the_constants_the_real_tree_reads() -> None:
                 argument = node.args[0]
                 assert isinstance(argument, ast.Name)
                 read.add(constants[argument.id])
+            if (
+                isinstance(node, ast.BinOp)
+                and isinstance(node.op, ast.Div)
+                and isinstance(node.left, ast.Attribute)
+                and node.left.attr == "secrets_dir"
+                and isinstance(node.right, ast.Name)
+                and node.right.id in constants
+            ):
+                read.add(constants[node.right.id])
     assert read == PLATFORM_SECRET_NAMES
 
 
