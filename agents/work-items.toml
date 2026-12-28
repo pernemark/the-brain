@@ -1030,7 +1030,7 @@ key = "M07-17"
 issue = 819
 lane = "infra"
 depends = ["M07-16"]
-shared = ["compose.yaml"]
+shared = ["compose.yaml", "src/brain/config.py", ".github/workflows/ci.yml"]
 security_critical = true
 title = "feat(infra): the extraction services run in a closed network"
 
