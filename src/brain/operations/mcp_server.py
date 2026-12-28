@@ -49,7 +49,7 @@ from brain.operations.mcp_answer_calc import Refused, id_of, number_of
 from brain.operations.mcp_args_policy import AppCall, app_call
 from brain.operations.mcp_edge import MAX_BODY_BYTES, Edge
 from brain.operations.mcp_limits import Limits, RateLimited
-from brain.operations.mcp_request_texts import TEST_SOURCE
+from brain.operations.mcp_request_texts import SET_UP_SOURCE, TEST_SOURCE
 from brain.operations.mcp_texts import LIST_GAPS
 from brain.operations.mcp_turns import Turns
 from brain.operations.mcp_write_texts import ADD_SOURCE, DISABLE_SOURCE
@@ -158,7 +158,7 @@ class _Tools:
                     written.nothing = outcome in ("error", "refused")
             if adds and outcome == "ok":
                 about["source_id"] = id_of(text)
-            if params.name == TEST_SOURCE and outcome == "ok":
+            if params.name in (TEST_SOURCE, SET_UP_SOURCE) and outcome == "ok":
                 about["request"] = number_of(text)
             return text, outcome
 

@@ -232,3 +232,11 @@ What a rule over the text cannot see: `object.__setattr__`; a copy whose `__dict
 What the credential directory holds is listed by a module of its own (`docs/work/M13-41.md`, "Lane and shared files"), `brain.core.source_secret_listing`; `brain.core.source_secrets` stores and deletes, and opens the directory through it.
 
 `source-secrets-write` covers both modules in the same way: only `brain.operations`, `brain.testing` and the two themselves reach either. `file-secret-reader`: `open_source_secrets` is named in `brain.core.source_secret_dir`, `brain.core.secret_refs` and `brain.core.source_secret_listing` only, no longer in `brain.core.source_secrets`.
+
+### 2026-12-28 (M13-39)
+
+A step of a request is no person's act, although a person confirmed the request (`docs/work/M13-39.md` decision 6). The operator of a confirmed request has the door `console`, and an `Ask` with that door takes the mark `unconfirmed` away.
+
+`request-steps`: `brain.operations.request_performer` and the modules `brain.operations.request_steps*` make an `Ask` only as a call with `door=request.channel`, or use the class as a type; they give no `person=` a value but `False`, set no `door` or `person`, call no `setattr` or `replace`, and do not reach `source_confirmation`. M13-25 adds its modules.
+
+The rule reads the text of the code: it catches mistakes, not a hostile author. It does not see what a function outside these modules does with an `Ask` that they give it.

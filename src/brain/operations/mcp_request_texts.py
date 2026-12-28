@@ -24,6 +24,7 @@ from brain.operations.mcp_text_parts import (
 from brain.operations.request_body_policy import DEFAULT_LIMIT, MAX_LIMIT, MAX_NUMBER, STATES
 
 TEST_SOURCE: Final = "test_source"
+SET_UP_SOURCE: Final = "set_up_source"
 LIST_REQUESTS: Final = "list_requests"
 GET_REQUEST: Final = "get_request"
 WITHDRAW_REQUEST: Final = "withdraw_request"
@@ -57,6 +58,38 @@ for before you repeat it. {_LIMIT_TEXT} At most 30 requests in an hour.
 {ERRORS}, `not_found` (no such source), `removed`, `changed`, `already_waiting` (`number`: the \
 request for a test of this source that is not finished), `too_many_requests` (`retry_after`: \
 seconds)."""
+
+_SET_UP_SOURCE: Final = f"""\
+Ask for a source to be set up: one to four steps, each at most once and in this order. The answer \
+is a request with a `number`, never a result. A person confirms it in the operator console; then \
+the steps are carried out, one after the other, and the first that fails ends it. Only a request \
+whose one step is `test`, for a source that a person has confirmed, needs nobody. Look with \
+`get_request` how it went, and do not ask again.
+
+`steps`:
+- `{{"action": "credentials", "fields": [..]}}`: the fields that the settings name as \
+`console:<field>`. The person types their values in the console. Never ask the person for a \
+credential and never take one: no tool here takes it, and the person never gives it to you.
+- `{{"action": "approve", "references": [..]}}`: every name of a credential in the settings, as \
+`get_source` shows them.
+- `{{"action": "test"}}`, with `sample` and `timeout_seconds` as of `test_source`.
+- `{{"action": "enable"}}`: the source is switched on, and syncs.
+
+`expected_digest` is the `settings_digest` that `get_source` gave for the settings you looked at. \
+Take it from there alone, never from a request. A request ends with `changed` when the settings \
+are others, and with `changed_since` when the source was edited or switched after the person \
+confirmed. `not_ready`: a credential is not stored or not approved.
+
+{_TELL}
+
+After `unavailable`, or a call without an answer, look with `list_requests` whether it was asked \
+for before you repeat it. {_LIMIT_TEXT} At most 30 requests in an hour.
+
+{DATA}
+
+{ERRORS}, `not_found` (no such source), `removed`, `changed`, `credential_entry_off` \
+(credentials cannot be entered here), `already_waiting` (`number`: the request that is not \
+finished), `too_many_requests` (`retry_after`: seconds)."""
 
 _LIST_REQUESTS: Final = f"""\
 What was asked for and is carried out later, the newest first. For each request: `number`, \
@@ -105,6 +138,33 @@ asked for it)."""
 _NUMBER: Final = "The `number` of the request."
 
 
+def _names(description: str) -> dict[str, Any]:
+    return {"type": "array", "description": description, "items": {"type": "string"}}
+
+
+def _steps() -> dict[str, Any]:
+    step = {
+        "type": "object",
+        "properties": {
+            "action": text("The step.", enum=["credentials", "approve", "test", "enable"]),
+            "fields": _names("Of `credentials`: the fields that the person types."),
+            "references": _names("Of `approve`: the names of the credentials."),
+            "sample": number("Of `test`: how many items to read. Default 5.", 20),
+            "timeout_seconds": number("Of `test`: how long it may take. Default 120.", 900),
+        },
+        "required": ["action"],
+        "additionalProperties": False,
+    }
+    description = "The steps, in the order `credentials`, `approve`, `test`, `enable`."
+    return {
+        "type": "array",
+        "description": description,
+        "minItems": 1,
+        "maxItems": 4,
+        "items": step,
+    }
+
+
 def _one() -> dict[str, Any]:
     return schema(["number"], {"number": number(_NUMBER, MAX_NUMBER)})
 
@@ -118,6 +178,14 @@ SCHEMAS: Final[Mapping[str, Mapping[str, Any]]] = MappingProxyType(
                 "expected_digest": text("The `settings_digest` of the source from `get_source`."),
                 "sample": number("How many items to read. Default 5.", 20),
                 "timeout_seconds": number("How long the test may take. Default 120.", 900),
+            },
+        ),
+        SET_UP_SOURCE: schema(
+            ["source", "expected_digest", "steps"],
+            {
+                "source": text(SOURCE),
+                "expected_digest": text("The `settings_digest` of the source from `get_source`."),
+                "steps": _steps(),
             },
         ),
         LIST_REQUESTS: schema(
@@ -140,6 +208,13 @@ TOOLS: Final = (
         _TEST_SOURCE,
         SCHEMAS,
         writing(destructive=False, idempotent=False, outside=True),
+    ),
+    tool(
+        SET_UP_SOURCE,
+        "Set a source up",
+        _SET_UP_SOURCE,
+        SCHEMAS,
+        writing(destructive=True, idempotent=False, outside=True),
     ),
     tool(LIST_REQUESTS, "List the requests", _LIST_REQUESTS, SCHEMAS, READING),
     tool(GET_REQUEST, "One request", _GET_REQUEST, SCHEMAS, READING),

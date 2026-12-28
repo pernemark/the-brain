@@ -70,7 +70,7 @@ _SOURCE_FILE: Final = ("name", "connector_type", "settings", "schedule", "reconc
 _EDIT: Final = Line((Use("edit_source"), Use("edit_source", (), "M13-25", by_request=True)))
 """At once while no person has confirmed the settings, and for the schedules alone. With M13-25 the
 other edits get the kind ``person``."""
-_SET_UP: Final = Use("set_up_source", ("steps",), "M13-39", by_request=True)
+_SET_UP: Final = Use("set_up_source", ("steps",), by_request=True)
 _TEST: Final = (Use("test_source", by_request=True), _SET_UP)
 _STEP: Final = Line((_SET_UP,))
 _CHANGE: Final = _planned("M13-25", "change_operator")
@@ -137,20 +137,20 @@ _COMMANDS: Final[Mapping[str, Line]] = {
     "brain.worker.onboard show": _by("get_source"),
     "brain.worker.onboard show NAME": _by("get_source", "source"),
     "brain.worker.onboard bind": _STEP,
-    "brain.worker.onboard bind NAME": _planned("M13-39", "set_up_source", "source"),
-    "brain.worker.onboard bind --digest": _planned("M13-39", "set_up_source", "expected_digest"),
+    "brain.worker.onboard bind NAME": _by("set_up_source", "source"),
+    "brain.worker.onboard bind --digest": _by("set_up_source", "expected_digest"),
     "brain.worker.onboard bind --secret": _STEP,
     "brain.worker.onboard bind --source-state": _STEP,
     "brain.worker.onboard unbind": _by("unapprove_source"),
     "brain.worker.onboard unbind NAME": _by("unapprove_source", "source"),
     "brain.worker.onboard dry-run": Line(_TEST),
     "brain.worker.onboard dry-run NAME": _by("test_source", "source"),
-    "brain.worker.onboard dry-run --digest": _planned("M13-39", "set_up_source", "expected_digest"),
+    "brain.worker.onboard dry-run --digest": _by("set_up_source", "expected_digest"),
     "brain.worker.onboard dry-run --sample": _by("test_source", "sample"),
     "brain.worker.onboard dry-run --timeout": _by("test_source", "timeout_seconds"),
     "brain.worker.onboard enable": _STEP,
-    "brain.worker.onboard enable NAME": _planned("M13-39", "set_up_source", "source"),
-    "brain.worker.onboard enable --digest": _planned("M13-39", "set_up_source", "expected_digest"),
+    "brain.worker.onboard enable NAME": _by("set_up_source", "source"),
+    "brain.worker.onboard enable --digest": _by("set_up_source", "expected_digest"),
     "brain.worker.onboard disable": _by("disable_source"),
     "brain.worker.onboard disable NAME": _by("disable_source", "source"),
     "brain.operations.onboard": _NO_ACTION,  # it does nothing, says so and ends with 2 (M13-35)

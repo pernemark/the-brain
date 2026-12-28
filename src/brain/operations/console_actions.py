@@ -105,6 +105,10 @@ class Ask:
         self.started = started  # the event loop's clock when the request passed phase one
         self.audited = False  # onboarding wrote its audit record in the open transaction
         self.listing: Directory | None = None  # of the open transaction, under the row lock
+        # Both of a step of a request alone (``request_steps_setup``): what it looks at under the
+        # lock, directly after the digest, and the number that its records have.
+        self.under_lock: Callable[[Connection, Source], Awaitable[None]] | None = None
+        self.number: int | None = None
 
     def __repr__(self) -> str:
         return f"<Ask {self.action}>"
@@ -124,6 +128,8 @@ class Ask:
         held: dict[str, object] = {"action": self.action, "channel": self.door, **fields}
         if self.source_id is not None:
             held["source_id"] = str(self.source_id)
+        if self.number is not None:
+            held["request"] = self.number
         _log.log(level, message, extra={"fields": held})
 
     def not_stored(self, error: str) -> None:
@@ -193,6 +199,8 @@ class Actions:
         ask.listing = None  # another transaction may have had one
         if ask.body["expected_digest"] != source_digest(row):
             raise Refused(CHANGED, CHANGED)
+        if ask.under_lock is not None:
+            await ask.under_lock(conn, row)
         if ask.person and ask.action in STATED:
             directory = await self.listed(ask)
             entered = [n for n in ask.body.get(REFERENCES, ()) if n.startswith(CONSOLE_PREFIX)]

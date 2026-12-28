@@ -13,7 +13,7 @@ transaction ends directly after ``ask``.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from typing import Any, Final
 
@@ -38,8 +38,9 @@ from brain.operations.request_body_policy import (
     Refused,
 )
 from brain.operations.request_reads import line_sources, locked_source
+from brain.operations.request_steps_policy import asked_refusal
 
-CARRIED_OUT: Final = frozenset({"test"})
+CARRIED_OUT: Final = frozenset({"credentials", "approve", "test", "enable"})
 """The actions that a tool can ask for now."""
 
 _log = logging.getLogger("brain.operations.requests")
@@ -61,14 +62,16 @@ def note(event: str, line: RequestLine, operator: str) -> None:
     _log.info("operator request", extra={"fields": fields})
 
 
-def _within_reach(asked: Asked, channel: str) -> None:
-    """The steps are of the contract, and each is carried out by this process."""
+def _within_reach(asked: Asked, channel: str) -> Sequence[Mapping[str, Any]]:
+    """The steps are of the contract, and each is carried out by this process; as they are
+    stored."""
     try:
-        plan(asked.steps, channel=channel, unconfirmed=False)
+        steps = plan(asked.steps, channel=channel, unconfirmed=False).steps
     except InvalidSteps:
         raise Refused(INVALID, STEPS) from None
-    if any(step["action"] not in CARRIED_OUT for step in asked.steps):
+    if any(step["action"] not in CARRIED_OUT for step in steps):
         raise Refused(INVALID, STEPS)
+    return steps
 
 
 class RequestTransactions:
@@ -112,12 +115,25 @@ class RequestTransactions:
 
 
 class RequestWrites(RequestTransactions):
-    """What a client does."""
+    """What a client does. ``configured``: there is a directory for credentials."""
+
+    def __init__(
+        self,
+        reads: OperatorReads,
+        clock: Callable[[], datetime],
+        wake: Callable[[], None],
+        *,
+        settings_named: str | None,
+        configured: bool,
+    ) -> None:
+        super().__init__(reads, clock, wake)
+        self._settings_named = settings_named
+        self._configured = configured
 
     async def ask(self, operator: Operator, asked: Asked) -> dict[str, Any]:
         """Store the request; ``RequestAnswer``, or :class:`Refused` with nothing stored."""
         channel = operator.door
-        _within_reach(asked, channel)
+        steps = _within_reach(asked, channel)
         source_id = asked.source_id
         if source_id is None:
             raise Refused(INVALID, SOURCE)
@@ -128,6 +144,15 @@ class RequestWrites(RequestTransactions):
             row, digest = await locked_source(conn, source_id)
             if digest != asked.expected_digest:
                 raise Refused(CHANGED)
+            refusal = asked_refusal(
+                steps,
+                row.config,
+                row.id,
+                settings_named=self._settings_named,
+                configured=self._configured,
+            )
+            if refusal is not None:
+                raise Refused(refusal, STEPS if refusal == INVALID else None)
             source = (await line_sources(conn, [row.id]))[row.id]
             now = self._clock()
             try:

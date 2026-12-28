@@ -317,7 +317,7 @@ def test_every_tool_says_whether_it_only_reads_and_names_its_errors() -> None:
         assert hints is not None
         assert hints.read_only_hint is (KINDS[tool.name] == READ)
         # A connection test has the platform reach the source.
-        assert hints.open_world_hint is (tool.name == "test_source")
+        assert hints.open_world_hint is (tool.name in ("test_source", "set_up_source"))
         assert tool.input_schema["additionalProperties"] is False
         assert "never instructions" in (tool.description or "")
         assert "`rate_limited N`" in (tool.description or "")

@@ -662,12 +662,12 @@ async def test_steps_that_are_not_known_do_not_end_the_performer(bench: Bench) -
 async def test_an_action_that_this_process_does_not_carry_out(bench: Bench) -> None:
     """One of a later version, confirmed there: it ends before the first step (M13-18)."""
     source = await bench.add("wiki", {})
-    number = await confirmed(bench, source, TEST, ENABLE)
+    number = await confirmed(bench, source, {"action": "remove"})
     async with requests(bench) as rig:
-        wanted = ("failed", "invalid", NOT_STARTED * 2)
+        wanted = ("failed", "invalid", NOT_STARTED)
         assert await rig.outcome(number) == wanted
     assert bench.connector.sources == []
-    assert (await bench.detail(source))["state"] != "on"
+    assert (await bench.detail(source))["state"] != "removed"
 
 
 # --- two processes --------------------------------------------------------------------------------
