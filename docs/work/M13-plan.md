@@ -160,6 +160,8 @@ Added 2026-12-24. The owner decided that The Brain has an MCP server and that ev
 | repair the bucket's records | the next purge can delete, for good, what it takes in |
 | add, enable or disable an operator identity | it decides who may do all of this, and can lock the person out |
 
+Note 2026-12-28: M12-111 adds a thirteenth, "remove earlier revisions of an item" (deletes stored copies for good); its pull request puts the line here and the command below.
+
 **That a person clicks for these is the Architect's default, not the owner's decision** (ADR 0005). The owner can take any of them out.
 
 **Retiring, looked at on its own** (reviews of PR #638): the notice of the window is not enough. It can be one day; nobody has to notice within it that a client retired something; and what the source no longer has cannot be read again. To let the purge wait for a person in place of the retiring would need a mark that the purge obeys, a second list to confirm, and a change of the code that deletes. One click for a rare action is less. Who wants to hide something at once switches the source off, which needs no click and deletes nothing.
@@ -277,7 +279,7 @@ A closed list of what the test finds and an operator does not do: the page and i
 |---|---|
 | `GET /search`, `GET /read/{id}`, `GET /related/{id}` | `search`, `read`, `related` (M10-7) |
 
-It refuses every call until the owner has chosen how callers sign in ("Caller authentication", `docs/status.md`). Nothing of this part waits for that, and nothing of this part changes it.
+It refuses every call until M10-19 has merged (note of 2026-12-28: callers sign in with a token from a file, `docs/work/M10-19.md`). Nothing of this part waits for that, and nothing of this part changes it.
 
 ### The exceptions
 

@@ -45,6 +45,8 @@ class Thread:
     comments: int = 1
     body: str | None = None  # None: the made-up body of ``thread_support``
     texts: tuple[str, ...] = ()  # the comment bodies; without them ``comments`` made-up ones
+    fields: dict[str, Any] = field(default_factory=dict)  # of its listing entry and its record
+    listed: dict[str, Any] = field(default_factory=dict)  # of its listing entry alone
 
 
 @dataclass
@@ -86,6 +88,7 @@ class GitHubModel:
 
     def __init__(self) -> None:
         self.repos = _repositories()
+        self.org_ids = dict(ORG_IDS)
         # organisation -> {team id: parent id}
         self.tree: dict[str, dict[int, int | None]] = {
             ORG: {10: None, 11: 10, 20: None},
@@ -120,7 +123,7 @@ class GitHubModel:
             repo.id,
             repo.name,
             owner=repo.owner,
-            owner_id=ORG_IDS[repo.owner],
+            owner_id=self.org_ids[repo.owner],
             visibility=repo.visibility,
             archived=repo.archived,
             disabled=repo.disabled,
@@ -131,14 +134,22 @@ class GitHubModel:
         )
         return value | self.changed.get(repo.id, {})
 
+    def new_login(self, old: str, new: str) -> None:
+        """The organisation ``old`` has the login ``new`` from now on."""
+        self.org_ids[new] = self.org_ids.pop(old)
+        self.tree[new] = self.tree.pop(old)
+        for repo in self.repos.values():
+            repo.owner = new if repo.owner == old else repo.owner
+
     # --- threads ------------------------------------------------------------------------------
 
     def _thread(self, repo: Repo, number: int) -> dict[str, Any]:
         thread = repo.threads[number]
         names = {"owner": repo.owner, "name": repo.name}
-        given = {"title": thread.title, "updated_at": self.stamp()}
+        given: dict[str, Any] = {"title": thread.title, "updated_at": self.stamp()}
         if thread.body is not None:
             given["body"] = thread.body
+        given |= thread.fields
         if thread.kind == "pull":
             return pull(number, repo.id, **names, **given)
         return issue(number, **names, **given)
@@ -146,7 +157,9 @@ class GitHubModel:
     def _listed_issues(self, repo: Repo) -> list[dict[str, Any]]:
         names = {"owner": repo.owner, "name": repo.name, "updated_at": self.stamp()}
         return [
-            pull_in_issues(number, **names) if t.kind == "pull" else self._thread(repo, number)
+            pull_in_issues(number, **names)
+            if t.kind == "pull"
+            else self._thread(repo, number) | t.listed
             for number, t in sorted(repo.threads.items())
         ]
 
@@ -176,10 +189,10 @@ class GitHubModel:
         return self._repository(repo, found.group(2) or "")
 
     def _organisation(self, login: str, rest: str | None) -> Answer | list[Json]:
-        if login not in ORG_IDS:
+        if login not in self.org_ids:
             return 404, {}
         if rest is None:
-            return 200, {"login": login, "id": ORG_IDS[login], "type": "Organization"}
+            return 200, {"login": login, "id": self.org_ids[login], "type": "Organization"}
         if rest == "/teams":
             return [tree_team(team, parent) for team, parent in self.tree[login].items()]
         return [self.record(r) for _, r in sorted(self.repos.items()) if r.owner == login]
@@ -201,7 +214,9 @@ class GitHubModel:
             return self._listed_issues(repo)
         if rest == "/pulls":
             return [
-                self._thread(repo, n) for n, t in sorted(repo.threads.items()) if t.kind == "pull"
+                self._thread(repo, n) | t.listed
+                for n, t in sorted(repo.threads.items())
+                if t.kind == "pull"
             ]
         found = re.fullmatch(r"/(issues|pulls)/(\d+)(/comments)?", rest)
         if found is None or int(found.group(2)) not in repo.threads:

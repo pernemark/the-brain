@@ -4,7 +4,7 @@
 # request must reference an issue: `Closes #N` when it completes the item, `Part of #N` otherwise.
 # `depends` lists item keys ("M02-1") or whole milestones ("M01" = every M01 item).
 # `shared` lists the shared files (agents/lanes.toml) the item will change.
-# `security_critical` items get the stronger models and a Security review.
+# `security_critical` items get the stronger reviewer (Opus).
 # `owner_gate` names a decision only the owner can make; the item waits until it is lifted.
 # Only milestones in agents/models.toml [scope] are started.
 
@@ -183,6 +183,15 @@ lane = "core"
 depends = ["M12-9"]
 title = "fix(core): enqueue inserts again when the conflicting job is purged before the re-read"
 
+# From the parked questions, 2026-12-28. As soon as no open pull request holds `ci.yml`.
+[[item]]
+key = "M01-12"
+issue = 817
+lane = "infra"
+depends = []
+shared = [".github/workflows/ci.yml"]
+title = "ci: GitHub Actions are pinned to commits"
+
 [[item]]
 key = "M02-7"
 issue = 34
@@ -262,6 +271,13 @@ issue = 218
 lane = "agents"
 depends = []
 title = "fix(agents): merged docs pull requests no longer mark their items merged"
+
+[[item]]
+key = "M02-19"
+issue = 825
+lane = "agents"
+depends = []
+title = "chore(agents): one review for each pull request"
 
 
 [[item]]
@@ -771,12 +787,12 @@ depends = ["M05-8", "M05-17"]
 security_critical = true
 title = "fix(connector/github): an issue is still there after its repository was renamed"
 
-# Rule (a), with M12-106 to M12-108: what a citation tells new readers. Before the first GitHub source with real content.
+# Rule (a), with M12-106 and M12-108: what a citation tells new readers. Before the first GitHub source with real content.
 [[item]]
 key = "M05-26"
 issue = 807
 lane = "connector/github"
-depends = ["M05-24", "M10-18", "M12-106", "M12-107", "M12-108"]
+depends = ["M05-24", "M10-18", "M12-106", "M12-108"]
 security_critical = true
 title = "fix(connector/github): a citation names a commit that the branch still has"
 
@@ -921,7 +937,7 @@ title = "feat(extraction): Docling extractor for Office documents, slides and sh
 key = "M07-6"
 issue = 81
 lane = "extraction"
-depends = ["M07-5", "M07-7"]
+depends = ["M07-5", "M07-7", "M07-17"]
 shared = ["Dockerfile", "src/brain/config.py"]
 owner_gate = "the Docling PDF and OCR models: whether the platform may take model weights from a hosted hub (or which source), their licences and the runtime (docs/status.md, Waiting for the owner)"
 # Also the scanned half of M07's "done when": excerpts from a scanned PDF through M07-7's function.
@@ -994,6 +1010,36 @@ issue = 714
 lane = "extraction"
 depends = ["M07-5"]
 title = "test(extraction): a large workbook for a test is made in one pass"
+
+# From the parked questions, 2026-12-28: what the platform says of a scan while there is no OCR (M07-6).
+# Can run beside the queue of `core`; its migration waits for any that is open.
+[[item]]
+key = "M07-15"
+issue = 815
+lane = "extraction"
+depends = ["M07-13", "M12-50"]
+shared = ["migrations/"]
+title = "feat(extraction): a PDF page without text is recorded and shown"
+
+# Rule (c). Spec amendment of 2026-12-28, taken by the Architect. Before the first real source and before M07-6.
+[[item]]
+key = "M07-16"
+issue = 818
+lane = "extraction"
+depends = ["M07-5"]
+shared = ["src/brain/config.py"]
+security_critical = true
+title = "feat(extraction): Office files are read by a service of their own"
+
+# Rule (c). At once after M07-16: it takes the child process out of the worker.
+[[item]]
+key = "M07-17"
+issue = 819
+lane = "infra"
+depends = ["M07-16"]
+shared = ["compose.yaml", "src/brain/config.py", ".github/workflows/ci.yml"]
+security_critical = true
+title = "feat(infra): the extraction services run in a closed network"
 
 # ---- M08 -------------------------------------------------------------------------------
 
@@ -1579,6 +1625,17 @@ depends = ["M10-12", "M10-17"]
 security_critical = true
 title = "fix(api): the link of an older revision names no place that the reader never saw"
 
+# Rules (b) and (c). From the parked questions, 2026-12-28. Until it merges the read API refuses every caller.
+# First of these items; can run beside the queue of `core`.
+[[item]]
+key = "M10-19"
+issue = 814
+lane = "api"
+depends = ["M10-1", "M10-7", "M12-37", "M12-103"]
+shared = ["compose.yaml"]
+security_critical = true
+title = "feat(api): callers sign in with a token of their own"
+
 # ---- M11 -------------------------------------------------------------------------------
 
 [[item]]
@@ -1620,6 +1677,15 @@ issue = 116
 lane = "evaluation"
 depends = ["M11-1", "M08-1"]
 title = "feat(evaluation): embedding evaluation on English and Nordic text"
+
+# From the parked questions, 2026-12-28. It shows that the measuring works, not how good the answers are (M11-3).
+# Can run beside every other item.
+[[item]]
+key = "M11-6"
+issue = 816
+lane = "evaluation"
+depends = ["M11-1", "M10-3", "M10-4"]
+title = "test(evaluation): the scorecard runs end to end on a synthetic corpus"
 
 # ---- M12 -------------------------------------------------------------------------------
 
@@ -2376,26 +2442,17 @@ depends = ["M12-73", "M12-104"]
 security_critical = true
 title = "perf(connector/files): a group of files is confirmed on one connection"
 
-# Rule (a), with M05-26. A change of the connector contract, so before it. After M12-104.
+# Rule (a), with M05-26. A change of the connector contract, so before it. After M12-104. It has M12-107 in it.
 [[item]]
 key = "M12-106"
 issue = 806
 lane = "core"
-depends = ["M12-100", "M12-104"]
-security_critical = true
-title = "feat(core): a reconcile keeps the link of an unchanged item up to date"
-
-# Rule (a). The history that a link belongs to: a change of the connector contract. After M12-106.
-[[item]]
-key = "M12-107"
-issue = 811
-lane = "core"
-depends = ["M10-18", "M12-106"]
+depends = ["M10-18", "M12-100", "M12-104"]
 shared = ["migrations/"]
 security_critical = true
-title = "feat(core): a link captured in another history no longer gives its commit"
+title = "feat(core): the link of an item stays right after its history was rewritten"
 
-# Rules (a) and (c). The Git half of M12-107, which it does not need; before M05-26.
+# Rules (a) and (c). The Git half of M12-106, which it does not need. While M05-24 is built and `core` is free.
 [[item]]
 key = "M12-108"
 issue = 812
@@ -2403,6 +2460,16 @@ lane = "core"
 depends = ["M05-9"]
 security_critical = true
 title = "feat(core): the Git mirror says when its history was rewritten"
+
+# Rule (a). From the parked questions, 2026-12-28. Last: the Architect reads its work file again before it starts.
+[[item]]
+key = "M12-111"
+issue = 820
+lane = "operations"
+depends = ["M12-6", "M12-29", "M10-17", "M13-22", "M13-33", "M12-85", "M12-108", "M05-26"]
+shared = ["migrations/"]
+security_critical = true
+title = "feat(operations): an operator removes the stored copy of an earlier revision"
 
 # Low priority.
 [[item]]
@@ -2460,12 +2527,12 @@ depends = ["M12-84"]
 security_critical = true
 title = "feat(operations): a saved file of decisions says which database it was made from"
 
-# Rule (a). It can wait until the owner has chosen how callers sign in: no such identity can read anything before.
+# Rule (a). After M10-19: no such identity can read anything before.
 [[item]]
 key = "M12-85"
 issue = 698
 lane = "operations"
-depends = ["M12-84", "M13-25"]
+depends = ["M10-19", "M12-84", "M13-25"]
 security_critical = true
 title = "feat(operations): commands and MCP tools for the service identities that read content"
 
@@ -2978,6 +3045,17 @@ lane = "core"
 depends = ["M12-102", "M13-36", "M13-37"]
 security_critical = true
 title = "fix(core): no listener lets a request in small pieces hold up the others"
+
+# Rule (c): the accept queue of every listener, before any token. It completes M13-36 and M13-37 for the read API,
+# `/metrics` and the console's own port, which were left on uvicorn's default of 2048. After M12-98 and
+# M13-37; the only common file with the other open `core` items is tests/test_architecture.py.
+[[item]]
+key = "M12-109"
+issue = 821
+lane = "core"
+depends = ["M12-98", "M13-37"]
+security_critical = true
+title = "fix(core): a listener keeps answering when clients leave the moment they connect"
 
 # Rule (d). It takes the word `planned` out of the parity table of M13-15. migrations/: the search path of the two
 # trigger functions of 0029 (docs/work/M13-plan.md).

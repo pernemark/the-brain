@@ -3,7 +3,8 @@ from reviews import PR, merge_blockers, merge_warnings
 from verdicts import Comment
 
 HEAD = "c" * 40
-MODELS = {"Agent": "sonnet", "Security": "opus", "Architect": "opus"}
+MODELS = {"Agent": "sonnet"}
+CRITICAL = {"Agent": "opus"}
 GREEN = {"ci": "success", "pr-title": "success"}
 
 
@@ -18,25 +19,35 @@ SEC = f"Security review (Opus): PASS {HEAD}"
 
 
 def test_open_gate():
-    assert merge_blockers(pr(AGENT, ARCH), False, MODELS) == []
+    assert merge_blockers(pr(AGENT, ARCH), MODELS) == []
 
 
-def test_security_critical_needs_security_pass():
-    assert merge_blockers(pr(AGENT, ARCH), True, MODELS)
-    assert merge_blockers(pr(AGENT, ARCH, SEC), True, MODELS) == []
+def test_one_agent_pass_is_enough():
+    assert merge_blockers(pr(AGENT), MODELS) == []
+    assert merge_blockers(pr(ARCH, SEC), MODELS)  # neither title stands in for the review
+
+
+def test_security_critical_needs_the_review_from_opus():
+    assert merge_blockers(pr(AGENT, ARCH, SEC), CRITICAL)
+    assert merge_blockers(pr(AGENT.replace("Sonnet", "Opus")), CRITICAL) == []
+
+
+@pytest.mark.parametrize("kind", ["Agent", "Security", "Architect"])
+def test_a_fail_under_any_title_blocks(kind):
+    assert merge_blockers(pr(AGENT, f"{kind} review (Opus): FAIL {HEAD}"), MODELS)
 
 
 def test_pass_from_the_wrong_model_is_no_review():
-    assert merge_blockers(pr(f"Agent review (Haiku): PASS {HEAD}", ARCH), False, MODELS)
+    assert merge_blockers(pr(f"Agent review (Haiku): PASS {HEAD}", ARCH), MODELS)
 
 
 def test_model_name_is_compared_case_insensitively():
-    assert merge_blockers(pr(AGENT.replace("Sonnet", "SONNET"), ARCH), False, MODELS) == []
+    assert merge_blockers(pr(AGENT.replace("Sonnet", "SONNET"), ARCH), MODELS) == []
 
 
 def test_red_or_missing_check_blocks():
-    assert merge_blockers(pr(AGENT, ARCH, checks={"ci": "success"}), False, MODELS)
-    assert merge_blockers(pr(AGENT, ARCH, checks={**GREEN, "ci": "failure"}), False, MODELS)
+    assert merge_blockers(pr(AGENT, ARCH, checks={"ci": "success"}), MODELS)
+    assert merge_blockers(pr(AGENT, ARCH, checks={**GREEN, "ci": "failure"}), MODELS)
 
 
 @pytest.mark.parametrize("name", ["ci", "pr-title"])
@@ -44,33 +55,29 @@ def test_a_cancelled_required_check_blocks(name):
     # A superseded run of `ci.yml` is cancelled (M12-39): that is never green.
     cancelled = pr(AGENT, ARCH, checks={**GREEN, name: "cancelled"})
     assert cancelled.checks_state() == "red"
-    assert merge_blockers(cancelled, False, MODELS) == [
+    assert merge_blockers(cancelled, MODELS) == [
         f"required check `{name}` is cancelled at the head"
     ]
-
-
-def test_any_fail_blocks_even_beside_passes():
-    assert merge_blockers(pr(AGENT, ARCH, f"Security review (Opus): FAIL {HEAD}"), False, MODELS)
 
 
 def test_untrusted_author_pass_does_not_count():
     p = pr(AGENT, ARCH)
     p.trusted_authors = frozenset({"someone-else"})
-    assert merge_blockers(p, False, MODELS)
+    assert merge_blockers(p, MODELS)
 
 
 def test_draft_wrong_base_and_unkeyed_branch_block():
-    assert merge_blockers(pr(AGENT, ARCH, draft=True), False, MODELS)
-    assert merge_blockers(pr(AGENT, ARCH, base="dev"), False, MODELS)
+    assert merge_blockers(pr(AGENT, ARCH, draft=True), MODELS)
+    assert merge_blockers(pr(AGENT, ARCH, base="dev"), MODELS)
     p = pr(AGENT, ARCH)
     p.key = None
-    assert merge_blockers(p, False, MODELS)
+    assert merge_blockers(p, MODELS)
 
 
 def test_an_item_already_merged_by_another_pull_request_blocks():
-    out = merge_blockers(pr(AGENT, ARCH), False, MODELS, frozenset({"M01-1"}))
+    out = merge_blockers(pr(AGENT, ARCH), MODELS, frozenset({"M01-1"}))
     assert any("already merged" in b for b in out)
-    assert merge_blockers(pr(AGENT, ARCH), False, MODELS, frozenset({"M01-2"})) == []
+    assert merge_blockers(pr(AGENT, ARCH), MODELS, frozenset({"M01-2"})) == []
 
 
 def _closed(ref, body=None, merged_at="2026-01-01T00:00:00Z", title=None):
@@ -96,7 +103,7 @@ def test_merged_scan_reads_the_body_key_for_a_keyless_branch():
 def blockers_for(body: str, item_issue: int | None = 20, number: int = 1) -> list[str]:
     p = pr(AGENT, ARCH, body=body, repo="o/r")
     p.number = number
-    return merge_blockers(p, False, MODELS, item_issue=item_issue)
+    return merge_blockers(p, MODELS, item_issue=item_issue)
 
 
 def test_a_body_without_an_issue_reference_blocks():
@@ -125,15 +132,15 @@ def test_other_repositories_are_ignored_for_the_rule():
 
 def test_referencing_only_another_issue_warns_without_blocking():
     p = pr(AGENT, ARCH, body="Part of #7")
-    assert merge_blockers(p, False, MODELS, item_issue=20) == []
+    assert merge_blockers(p, MODELS, item_issue=20) == []
     assert merge_warnings(p, 20) == ["references #7 but not the item's issue #20"]
     assert merge_warnings(pr(AGENT, ARCH, body="Closes #20"), 20) == []
     assert merge_warnings(pr(AGENT, ARCH, body="Part of #20, #7"), 20) == []
 
 
 def test_without_an_item_issue_only_the_no_reference_rule_applies():
-    assert merge_blockers(pr(AGENT, ARCH, body="Closes #9"), False, MODELS) == []
-    assert merge_blockers(pr(AGENT, ARCH, body=""), False, MODELS)
+    assert merge_blockers(pr(AGENT, ARCH, body="Closes #9"), MODELS) == []
+    assert merge_blockers(pr(AGENT, ARCH, body=""), MODELS)
 
 
 # M02-17: a merged work-file pull request (the Architect's `prepare` step) merges acceptance
@@ -262,15 +269,15 @@ def test_gate_accepts_an_open_work_file_pull_request():
     from agentlib import key_for_pull
 
     assert key_for_pull("m05-2-work-files", "Part of #63") == "M05-2"
-    assert merge_blockers(_work_file_pr(AGENT, ARCH), False, MODELS, frozenset(), 63) == []
-    assert merge_blockers(_work_file_pr(AGENT, ARCH), False, MODELS, frozenset({"M05-2"}), 63) == []
-    assert merge_blockers(_work_file_pr(AGENT), False, MODELS, frozenset(), 63)  # reviews still required
+    assert merge_blockers(_work_file_pr(AGENT, ARCH), MODELS, frozenset(), 63) == []
+    assert merge_blockers(_work_file_pr(AGENT, ARCH), MODELS, frozenset({"M05-2"}), 63) == []
+    assert merge_blockers(_work_file_pr(), MODELS, frozenset(), 63)  # the review is still required
 
 
 def test_gate_still_blocks_a_second_code_pull_request_for_a_merged_item():
     p = PR(1, HEAD, "m05-2-again", key="M05-2", comments=[Comment(AGENT, "me"), Comment(ARCH, "me")],
            checks=dict(GREEN), body="Part of #63")
-    assert any("already merged" in b for b in merge_blockers(p, False, MODELS, frozenset({"M05-2"}), 63))
+    assert any("already merged" in b for b in merge_blockers(p, MODELS, frozenset({"M05-2"}), 63))
 
 
 def test_a_left_over_work_file_branch_does_not_mark_its_item_running(monkeypatch):

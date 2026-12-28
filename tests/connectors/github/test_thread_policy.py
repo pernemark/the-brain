@@ -14,9 +14,10 @@ from brain.connectors.github import thread_policy as threads
 from brain.connectors.github.thread_policy import ThreadId
 from brain.core.connector_api import MAX_KEY_BYTES, MAX_TITLE_BYTES
 from brain.core.text_policy import text_ok
-from tests.connectors.github.thread_support import GHES_WEB, WEB, issue, pull
+from tests.connectors.github.thread_support import GHES_WEB, WEB, issue, pull, revision
 
 LARGEST = 2**63 - 1
+DIGEST = "0" * 64  # of a text that this test does not look at
 TITLES = [
     "with\x00nul",
     "lone \ud800 surrogate",
@@ -76,14 +77,14 @@ def test_external_id_refused(value: str) -> None:
 )
 def test_path_title_link(web: str, expected: str) -> None:
     full = "synthetic-org/alpha"
-    found = threads.facts(full, web, ThreadId("issue", 101, 5), issue(5, title="Hello"))
+    found = threads.facts(full, web, ThreadId("issue", 101, 5), issue(5, title="Hello"), DIGEST)
     assert found.external_id == "repo/101/issue/5"
     assert found.collection_id == "repo/101"
     assert found.path == "synthetic-org/alpha/issues/5"
     assert found.label == "synthetic-org/alpha#5: Hello"
     assert found.link == f"{expected}/synthetic-org/alpha/issues/5"
     assert ":443" not in found.link
-    pulled = threads.facts(full, web, ThreadId("pull", 101, 6), pull(6, title="Change"))
+    pulled = threads.facts(full, web, ThreadId("pull", 101, 6), pull(6, title="Change"), DIGEST)
     assert pulled.path == "synthetic-org/alpha/pull/6"
     assert pulled.label == "synthetic-org/alpha#6: Change"
     assert pulled.link == f"{expected}/synthetic-org/alpha/pull/6"
@@ -109,7 +110,7 @@ def test_title_not_str(title: Any) -> None:
 
 def _listing_entry(value: dict[str, Any]) -> dict[str, Any]:
     """The same thread as a listing gives it: fewer fields than the object record."""
-    keep = (*threads.PULL_FIELDS, "user", "labels", "url", "repository_url", "issue_url")
+    keep = (*threads.PULL_FIELDS, "body", "user", "labels", "url", "repository_url", "issue_url")
     return {key: value[key] for key in keep if key in value}
 
 
@@ -118,8 +119,8 @@ def test_revision_listing_equals_record(kind: Any) -> None:
     full_record = issue(5, closed_at="2026-05-03T10:00:00Z") if kind == "issue" else pull(5)
     full_record |= {"body": "a long body", "comments": 4, "milestone": None}
     entry = _listing_entry(full_record)
-    assert threads.revision(kind, entry) == threads.revision(kind, full_record)
-    assert threads.revision(kind, full_record).startswith("state:")
+    assert revision(kind, entry) == revision(kind, full_record)
+    assert revision(kind, full_record).startswith("state:")
 
 
 # Written out (not taken from ``thread_policy``), so a field left out of the revision is caught.
@@ -132,13 +133,18 @@ FIELDS: list[tuple[str, str, Any]] = [
 
 @pytest.mark.parametrize(("kind", "name", "value"), FIELDS)
 def test_revision_sensitive(kind: Any, name: str, value: Any) -> None:
+    """The fields alone: the text is one and the same (its own are in ``test_thread_revisions``)."""
     base = issue(5) if kind == "issue" else pull(5)
-    assert threads.revision(kind, base) != threads.revision(kind, base | {name: value})
+    assert threads.revision(kind, base, DIGEST) != threads.revision(
+        kind, base | {name: value}, DIGEST
+    )
     missing = {key: item for key, item in base.items() if key != name}
     if base.get(name) is not None:
-        assert threads.revision(kind, base) != threads.revision(kind, missing)
+        assert threads.revision(kind, base, DIGEST) != threads.revision(kind, missing, DIGEST)
     for unlisted in ("body", "comments", "labels", "user", "html_url"):
-        assert threads.revision(kind, base) == threads.revision(kind, base | {unlisted: "other"})
+        assert threads.revision(kind, base, DIGEST) == threads.revision(
+            kind, base | {unlisted: "other"}, DIGEST
+        )
 
 
 def test_ids_hide_numbers() -> None:

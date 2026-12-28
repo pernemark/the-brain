@@ -1,5 +1,5 @@
 """Thread (issue and pull request) ids, paths, titles, links, revisions and change keys
-(``docs/work/M05-8.md`` decision 1). Pure: no I/O.
+(``docs/work/M05-8.md`` decision 1, as ``docs/work/M05-25.md`` amends it). Pure: no I/O.
 
 - External id: ``repo/<repository id>/issue/<number>`` or ``repo/<repository id>/pull/<number>``,
   both decimal with no sign and no leading zero, 1 to 2^63 - 1. :func:`parse_external_id` accepts
@@ -13,7 +13,10 @@
 - Canonical link: the web origin plus ``/<login>/<name>/issues/<number>`` or ``.../pull/<number>``.
 - Source revision: ``state:`` and the SHA-256 hex digest of the canonical JSON (sorted keys, ASCII,
   no whitespace) of :data:`ISSUE_FIELDS` (and for a pull request :data:`PULL_FIELDS`), missing ones
-  as ``null``. Each is in both a listing entry and the object record.
+  as ``null``, and of the digest of the text without its comments (:data:`TEXT`,
+  ``thread_view_policy.text_digest``): the text names the repository, and one revision never has two
+  texts. Each is in both a listing entry and the object record; ``updated_at`` alone stands for the
+  comments.
 - Change key: ``<external id>:<revision>``, the base of the reported key, which follows the known
   item (``pass_policy.repository_key``, ``docs/work/M05-17.md`` decision 1).
 """
@@ -38,6 +41,7 @@ _EXTERNAL_ID = re.compile(r"repo/([1-9][0-9]{0,18})/(issue|pull)/([1-9][0-9]{0,1
 _LINE_BREAKS = re.compile("[\r\n\x85\u2028\u2029]")
 ISSUE_FIELDS = ("id", "number", "title", "state", "locked", "updated_at", "closed_at")
 PULL_FIELDS = (*ISSUE_FIELDS, "draft", "merged_at")
+TEXT = "text"
 _WEB_SEGMENT = {"issue": "issues", "pull": "pull"}
 
 
@@ -107,10 +111,11 @@ def title(full: str, thread: ThreadId, record: dict[str, object]) -> str:
     return repos.cut(text.encode("utf-8"), MAX_TITLE_BYTES).decode("utf-8")
 
 
-def revision(kind: Kind, record: dict[str, object]) -> str:
-    """``state:`` and the digest of the record's revision fields (module docstring)."""
+def revision(kind: Kind, record: dict[str, object], text_digest: str) -> str:
+    """``state:`` and the digest of the record's revision fields and of ``text_digest``, which
+    ``thread_view_policy`` gives (module docstring)."""
     names = PULL_FIELDS if kind == "pull" else ISSUE_FIELDS
-    fields = {name: record.get(name) for name in names}
+    fields = {name: record.get(name) for name in names} | {TEXT: text_digest}
     text = json.dumps(fields, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
     return "state:" + hashlib.sha256(text.encode("ascii")).hexdigest()
 
@@ -135,9 +140,12 @@ class ThreadFacts:
         return "<ThreadFacts>"
 
 
-def facts(full: str, web_origin: str, thread: ThreadId, record: dict[str, object]) -> ThreadFacts:
-    """The ids, path, title, link, revision and key of ``thread`` (module docstring)."""
-    state = revision(thread.kind, record)
+def facts(
+    full: str, web_origin: str, thread: ThreadId, record: dict[str, object], text_digest: str
+) -> ThreadFacts:
+    """The ids, path, title, link, revision and key of ``thread`` (module docstring).
+    ``text_digest`` is that of ``record`` in the repository ``full``."""
+    state = revision(thread.kind, record, text_digest)
     return ThreadFacts(
         external_id=external_id(thread.kind, thread.repository_id, thread.number),
         collection_id=repos.external_id(thread.repository_id),

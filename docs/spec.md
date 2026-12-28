@@ -257,4 +257,18 @@ D4 pins code to a commit. It does not say what a citation does when the history 
 
 **Section 5, the connector interface:** a listed item may say its link of now, and a source may name the history that a collection's links belong to. A connector that says neither stays as it is. The catalog gets three columns for it. No component, external service, dependency or setting is added.
 
-The design is in `docs/work/M12-106.md`, `docs/work/M12-107.md`, `docs/work/M12-108.md` and `docs/work/M05-26.md`.
+The design is in `docs/work/M12-106.md` (since 2026-12-28 with what was M12-107), `docs/work/M12-108.md` and `docs/work/M05-26.md`.
+
+### 2026-12-28: extraction in a container of its own
+
+Taken by the Architect. The sections above stand; this amendment adds to them. **The owner was not asked about this point: it stood as an open question in `docs/status.md` since 2026-12-24, without an answer. This is not the owner's approval, and the owner can revisit it at any time.** It is taken now because it is the safer of the two ways and has to be there before the first real source.
+
+Word, PowerPoint and Excel files are read by Docling in a child process in the worker's container. Code that a crafted file started there, through a fault in one of the native libraries, would have the worker's rights: all indexed content, who may see it, and every source credential. No such fault is known in the pinned versions, and nobody has looked for one here. Tika reads the other formats in a container of its own already, but in Compose that container reaches the database, the store, the code index and the internet.
+
+- **Section 4, one component added:** a service for Office files, started from the platform's own image. It takes one file and gives back its text. It has no secret, no volume and no way out. No product, licence or external service is added.
+- **It and Tika are in a closed network** that only the worker reaches, in Compose and in the manifests.
+- **The rule that follows from it: no process that has a source credential or a right on the catalog parses an Office file.** The worker checks the answer as something that a stranger wrote.
+- **What it costs:** up to 768 MiB of memory more while a file is read, and one more container to run.
+- **What remains:** code that survives in one of the two services can read the files that come after, and write what it read into the text of a file that the attacker may open. It reaches no password, database or source. The item closes this for the Office service if it can be done at a bearable speed; if not, it says so and this sentence stands.
+
+The design is in `docs/work/M07-16.md` and `docs/work/M07-17.md`.

@@ -21,7 +21,6 @@ def config(**kw) -> Config:
         roles={
             "developer": Role("sonnet", 3, "opus"),
             "reviewer": Role("sonnet", 2, "opus"),
-            "security-reviewer": Role("opus"),
             "architect": Role("opus"),
         },
         lanes={"infra": (".github/",), "core": ("src/",), "docs": ("docs/",), "permissions": ("src/brain/permissions/",)},
@@ -82,19 +81,17 @@ def test_shared_file_held_by_a_running_item_blocks_a_start():
     assert any(l.startswith("start M01-3") for l in plan(cfg, with_pr, None))
 
 
-def test_review_then_integration_then_merge():
+def test_review_then_merge():
     p = pr()
     assert any(l.startswith("review PR#1") for l in plan(config(), State(open_prs=[p]), None))
     p = pr("M01-1", f"Agent review (Sonnet): PASS {HEAD}")
-    assert any(l.startswith("integration-review") for l in plan(config(), State(open_prs=[p]), None))
-    p = pr("M01-1", f"Agent review (Sonnet): PASS {HEAD}", f"Architect review (Opus): PASS {HEAD}")
     assert any(l.startswith("merge PR#1") for l in plan(config(), State(open_prs=[p]), None))
 
 
-def test_security_critical_needs_both_reviews_before_integration():
-    out = plan(config(), State(open_prs=[pr("M01-4")]), None)
-    assert any(l.startswith("review") for l in out) and any(l.startswith("security-review") for l in out)
-    assert not any(l.startswith("integration-review") for l in out)
+def test_security_critical_gets_one_review_from_the_stronger_model():
+    out = plan(config(), State(open_prs=[pr("M01-4", f"Agent review (Sonnet): PASS {HEAD}")]), None)
+    assert [l for l in out if l.startswith("review PR#1")][0].endswith("model=opus")
+    assert not any(l.startswith("merge") for l in out)
 
 
 def test_fail_sends_the_pr_back_to_its_developer():
@@ -163,7 +160,7 @@ def test_pr_without_an_issue_reference_is_fixed_before_any_review():
     out = plan(config(), State(open_prs=[pr(body="Work item: M01-1")]), None)
     fix = [l for l in out if l.startswith("fix PR#1")]
     assert fix and "reason=no issue reference" in fix[0] and "no new commit needed" in fix[0]
-    assert not any(l.startswith(("review", "integration-review", "merge")) for l in out)
+    assert not any(l.startswith(("review", "merge")) for l in out)
     pending = pr(body="", checks={})  # even while CI is pending
     assert any(l.startswith("fix PR#1") for l in plan(config(), State(open_prs=[pending]), None))
     assert not any(l.startswith("fix") for l in plan(config(), State(open_prs=[pr()]), None))
