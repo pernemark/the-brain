@@ -1,9 +1,10 @@
-"""Confluence Cloud connector: the permission mapping (M06-14).
+"""Confluence Cloud connector: the permission mapping (M06-14) and the sync (M06-15).
 
-The mapping turns what the Confluence Cloud REST API reports of one item (space permissions or
-role assignments, the restriction states and permissions of it and of everything above it, group
-members, accounts) into ``PermissionEvidence`` with ``confluencecloud:`` principals. Everything here
-is pure: no request (M06-15), no factory and no registration (M06-16).
+:mod:`~brain.connectors.confluencecloud.connector` reads the site; there is no factory and no
+registration yet (M06-16). The mapping turns what the Confluence Cloud REST API reports of one item
+(space permissions or role assignments, the restriction states and permissions of it and of
+everything above it, group members, accounts) into ``PermissionEvidence`` with
+``confluencecloud:`` principals. It is pure.
 """
 
 from __future__ import annotations

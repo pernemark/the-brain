@@ -35,15 +35,34 @@ MODULES = {
     "access_check.py",
     "access_model.py",
     "access_policy.py",
+    "access_reads.py",
     "access_values.py",
     "chain_policy.py",
+    "changes.py",
+    "checkpoint_policy.py",
+    "client.py",
+    "config.py",
+    "connector.py",
+    "content.py",
+    "cursor_paging.py",
+    "errors.py",
     "instance.py",
+    "items.py",
+    "items_policy.py",
+    "json_policy.py",
+    "listing.py",
     "member_policy.py",
+    "member_reads.py",
     "principal_policy.py",
     "restriction_policy.py",
+    "retry_after_policy.py",
     "shape_policy.py",
+    "site.py",
     "space_policy.py",
+    "sync.py",
 }
+# The client and the connector (M06-15) log; every other module stays silent.
+LOGGING = {"client.py", "connector.py"}
 
 
 def _trees() -> dict[str, ast.Module]:
@@ -86,7 +105,7 @@ def test_imports_only_the_contract() -> None:
 
 def test_policy_modules_have_no_io_clock_or_log() -> None:
     for name, tree in _trees().items():
-        assert "logging" not in _imports(tree), name
+        assert name in LOGGING or "logging" not in _imports(tree), name
         assert "print" not in _names(tree), name
         if name.endswith("_policy.py"):
             assert not {m.split(".")[0] for m in _imports(tree)} & IO_MODULES, name
