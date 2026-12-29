@@ -222,7 +222,8 @@ async def test_the_review_is_that_of_the_proposed_settings(bench: Bench, wanted:
         assert shown != now
 
 
-ROW = """SELECT replace(s.config::text, replace(s.id::text, '-', ''), 'ID'), s.schedule, s.reconcile_schedule, s.enabled, s.unconfirmed,
+ROW = """SELECT replace(s.config::text, replace(s.id::text, '-', ''), 'ID'),
+    s.schedule, s.reconcile_schedule, s.enabled, s.unconfirmed,
     s.removed_at IS NULL,
     (SELECT count(*) FROM source_secret_bindings b WHERE b.source_id = s.id)
 FROM sources s WHERE s.name = %s"""
