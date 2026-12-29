@@ -1758,6 +1758,15 @@ depends = ["M10-7", "M10-8", "M10-15", "M10-17", "M11-6"]
 security_critical = true
 title = "feat(api): read gives the extracted text at the lines of a citation"
 
+# Rule (a). Measured in PR #878 (M11-4). Before the first source with real content.
+[[item]]
+key = "M10-21"
+issue = 890
+lane = "api"
+depends = ["M10-5", "M10-6", "M10-8", "M10-20"]
+security_critical = true
+title = "fix(api): the time of a related answer does not say that something is hidden"
+
 # ---- M11 -------------------------------------------------------------------------------
 
 [[item]]
