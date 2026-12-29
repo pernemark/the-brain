@@ -915,6 +915,9 @@ and no stored content should be lost (expected from the code, not tried).
   reads one file at a time; a second waits 10 s and then gets `503`, and the worker's job is tried again later. The worker's
   client does not queue, so run **one extract job beside one service**: with `BRAIN_WORKER_CONCURRENCY=1`, as given, that
   holds. It ends itself when it cannot clean up after a file, and the cluster starts it again.
+- **Tika:** one replica, 1536 MiB (request 1024 MiB) and 2 CPUs, `/tmp` in memory up to 128 MiB, one file at a time. Measured
+  peak with OCR: 933 MiB for 50 densely written scanned pages, 1054 MiB for one PDF page close to 40 million pixels
+  (`docs/developer-commands.md`, "OCR").
 - **Worker:** one replica. 1536 MiB at least with `BRAIN_WORKER_CONCURRENCY=1`, and 1400 MiB more for each further handler;
   `BRAIN_DATABASE_POOL_MAX` at least `2 * (concurrency + 1)`. It has 10 minutes to stop; a job still running is killed and
   runs again when its lease has expired.
