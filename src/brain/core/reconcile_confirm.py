@@ -72,7 +72,7 @@ async def claims_of(
         if unit.fetch is None and text and listed == (text.source_revision, text.path):
             asked = ItemRef(ext, text.path, text.source_revision)
             claims[ext] = Claim(ref, None, unit.read, asked, text.content_hash, names)
-        elif text and unit.item.source_revision in (None, text.source_revision):
+        elif text and not (unit.ingest and listed[0] not in (None, text.source_revision)):
             continue  # the held text stays the current one: the read can only take away
         elif unit.recheck and unit.old and unit.old.revision_status == DENIED:
             continue  # it stays denied, which nobody sees whatever is read
