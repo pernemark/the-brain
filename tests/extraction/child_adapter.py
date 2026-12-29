@@ -7,7 +7,9 @@ The platform has no such adapter (M07-17): its worker starts no child.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from asyncio.subprocess import Process
+from collections.abc import Iterator
 
 import pytest
 
@@ -21,6 +23,8 @@ from brain.extraction.extractor import ExtractionRequest, Extractors
 from brain.extraction.result import ExtractionFailure
 from brain.extraction.slices import off_loop
 from brain.extraction.tika_policy import is_encrypted_package
+
+ENDPOINT = "http://office.invalid"  # never asked
 
 
 async def _send(child: Process, content: bytes) -> None:
@@ -75,10 +79,18 @@ class DoclingExtractor:
             await parent.end_child(child)
 
 
+@contextlib.contextmanager
+def child_in_place_of_the_service() -> Iterator[None]:
+    """The adapters built inside have the child where the client of the service would be. The
+    settings still say whether there is one: give them :data:`ENDPOINT`."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(adapters, "OfficeServiceExtractor", lambda endpoint: DoclingExtractor())
+        yield
+
+
 def production_extractors(settings: Settings) -> Extractors:
     """The adapters the worker extracts with where the service for Office files is set, with the
     child in the place of its client."""
-    at = settings.model_copy(update={"office_extractor_endpoint": "http://office.invalid"})
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(adapters, "OfficeServiceExtractor", lambda endpoint: DoclingExtractor())
+    at = settings.model_copy(update={"office_extractor_endpoint": ENDPOINT})
+    with child_in_place_of_the_service():
         return adapters.production_extractors(at)
