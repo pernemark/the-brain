@@ -106,6 +106,7 @@ class Issue:
     summary: str = "CLOUD-CANARY-summary"
     description: str = "CLOUD-CANARY-description"
     fields: dict[str, Json] = field(default_factory=dict)
+    absent: set[str] = field(default_factory=set)  # fields no answer holds
     comments: dict[str, Comment] = field(default_factory=dict)
 
 
@@ -256,7 +257,7 @@ class Site:
             "security": None if issue.level is None else {"id": issue.level, "name": "x"},
         }
         all_fields.update(issue.fields)
-        return {f: all_fields[f] for f in wanted if f in all_fields}
+        return {f: all_fields[f] for f in wanted if f in all_fields and f not in issue.absent}
 
     def _bean(self, iid: str, issue: Issue, fields: str) -> Json:
         body: Json = {"id": iid, "key": issue.key, "self": "https://elsewhere.example.test/y"}

@@ -14,6 +14,7 @@ from brain.connectors.jiracloud.content_policy import (
     issue_content,
     project_content,
 )
+from brain.connectors.jiracloud.errors import JiraCloudError
 from brain.connectors.jiracloud.items_policy import (
     change_key,
     clean_title,
@@ -98,7 +99,10 @@ def issue_project_id(result: dict[str, object]) -> str | None:
 def issue_item(project: ProjectInfo, result: dict[str, object]) -> Built | Skip | None:
     """The issue item of ``result`` in ``project`` (see the module docstring)."""
     fields = _dict(result.get("fields"))
-    if issue_project_id(result) != project.id or fields.get("archived") is True:
+    archived = fields.get("archived", False)
+    if type(archived) is not bool:
+        raise JiraCloudError("malformed")
+    if issue_project_id(result) != project.id or archived:
         return None
     collection = collection_id(project.key)
     ident = numeric_id(result.get("id"))

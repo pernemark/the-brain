@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import pytest
@@ -82,9 +83,80 @@ async def test_custom_fields_of_the_issue() -> None:
     assert values(await read(site, ISSUE)) == {U("100000:eve"), G("g-field")}
 
 
-async def test_no_security_field_is_unknown() -> None:
+@pytest.mark.parametrize("ref", [ISSUE, GROUP_COMMENT], ids=["issue", "comment"])
+async def test_an_absent_security_field_is_unknown(ref: ItemRef) -> None:
+    site = small_site()
+    site.issues["20001"].absent = {"security"}
+    with pytest.raises(PermissionUnknown):
+        await read(site, ref)
+
+
+async def test_a_security_level_without_an_id_is_unknown() -> None:
     site = small_site()
     site.issues["20001"].fields = {"security": {}}
+    with pytest.raises(PermissionUnknown):
+        await read(site, ISSUE)
+
+
+@pytest.mark.parametrize("value", [True, None, 0, "false"], ids=["true", "null", "zero", "text"])
+@pytest.mark.parametrize("ref", [ISSUE, GROUP_COMMENT], ids=["issue", "comment"])
+async def test_an_archived_issue_is_unknown(ref: ItemRef, value: object) -> None:
+    site = small_site()
+    site.issues["20001"].fields = {"archived": value}
+    with pytest.raises(PermissionUnknown):
+        await read(site, ref)
+
+
+async def test_an_issue_that_is_not_archived() -> None:
+    site = small_site()
+    site.issues["20001"].fields = {"archived": False}
+    assert values(await read(site, ISSUE)) == {G(STAFF), G(DEVS), U(DAN)}
+
+
+@pytest.mark.parametrize(
+    "more",
+    [
+        {"deleted": True},
+        {"deleted": None},
+        {"deleted": 0},
+        {"archived": True},
+        {"archived": None},
+        {"archived": 0},
+    ],
+    ids=str,
+)
+@pytest.mark.parametrize("ref", [PROJECT, ISSUE], ids=["project", "issue"])
+async def test_a_project_that_is_not_live_is_unknown(ref: ItemRef, more: dict[str, object]) -> None:
+    site = small_site()
+    site.projects["10000"].more = more
+    with pytest.raises(PermissionUnknown):
+        await read(site, ref)
+
+
+@pytest.mark.parametrize("ref", [PROJECT, ISSUE, GROUP_COMMENT], ids=lambda r: r.external_id)
+async def test_a_project_that_is_not_configured_is_unknown(ref: ItemRef) -> None:
+    """An issue moved to such a project still answers, and so does its project."""
+    jira, src = connector(), source(transport(small_site()), config("BETA"))
+    with pytest.raises(PermissionUnknown):
+        await jira.permissions(src, ref)
+
+
+async def test_a_member_without_an_account_id_leaves_the_group_incomplete(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.INFO, logger="brain.connectors.jiracloud")
+    page = {"startAt": 0, "maxResults": 50, "isLast": True, "values": [{"active": True}]}
+    site = small_site()
+    await read(site, GROUP_COMMENT)
+    assert "listing_incomplete" not in caplog.records[-1].__dict__["fields"]["reasons"]
+    site.override = {"groupId=g-testers": (200, page)}
+    await read(site, GROUP_COMMENT)
+    assert caplog.records[-1].__dict__["fields"]["reasons"]["listing_incomplete"] == 1
+
+
+async def test_a_role_answer_for_another_role_is_unknown() -> None:
+    site = small_site()
+    site.override = {"/role/10100": (200, {"id": 10101, "name": "x", "actors": []})}
     with pytest.raises(PermissionUnknown):
         await read(site, ISSUE)
 
@@ -142,8 +214,6 @@ async def test_each_read_failed_is_unknown(ref: ItemRef, gateway: bool) -> None:
         own = next(u for u in urls if "/comment/" in u)
     for url in urls:
         for status, body in FAILURES:
-            if url.endswith("/serverInfo") and body == {} and status == 200:
-                pass  # no baseUrl: another site
             site = _fielded()
             if gateway:
                 site.api = GATEWAY

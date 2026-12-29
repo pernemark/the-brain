@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from brain.connectors.jiracloud.errors import JiraCloudError
 from brain.core.connector_api import ItemGone, ItemRef, ItemTooLarge
 
 from .site import BASE, Comment, Site, config, connector, small_site, source, transport
@@ -95,3 +96,33 @@ async def test_a_project_that_is_no_longer_configured_is_gone() -> None:
     site = small_site()
     with pytest.raises(ItemGone):
         await fetch(site, ItemRef("21001", "BETA/BETA-1"))
+
+
+async def test_an_archived_issue_is_gone_with_its_comments() -> None:
+    site = small_site()
+    site.issues["20001"].fields = {"archived": True}
+    with pytest.raises(ItemGone):
+        await fetch(site, ISSUE)
+    with pytest.raises(ItemGone):
+        await fetch(site, COMMENT)
+
+
+@pytest.mark.parametrize("value", [None, 0, "true"], ids=["null", "zero", "text"])
+async def test_an_archived_value_that_is_no_boolean(value: object) -> None:
+    """Neither content nor gone: fetch and discover fail."""
+    site = small_site()
+    site.issues["20001"].fields = {"archived": value}
+    for ref in (ISSUE, COMMENT):
+        with pytest.raises(JiraCloudError):
+            await fetch(site, ref)
+    with pytest.raises(JiraCloudError):
+        await connector().discover(source(transport(site), config("ALPHA")))
+
+
+async def test_an_archived_issue_is_left_out_of_a_listing() -> None:
+    site = small_site()
+    site.issues["20001"].fields = {"archived": True}
+    found = await connector().discover(source(transport(site), config("ALPHA")))
+    listed = {item.ref.external_id for item in found.items}
+    assert "20002" in listed
+    assert not {"20001", "comment:30001"} & listed

@@ -37,7 +37,8 @@ MAX_COMMENTS = 10_000
 MAX_COMMENT_REQUESTS = 200
 ISSUE_FIELDS = (
     "project,summary,issuetype,status,priority,resolution,labels,components,"
-    "fixVersions,created,updated,duedate,description,reporter,assignee,issuelinks,parent,subtasks"
+    "fixVersions,created,updated,duedate,description,reporter,assignee,issuelinks,parent,"
+    "subtasks,archived"
 )
 OVER_BOUND = None
 

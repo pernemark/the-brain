@@ -6,7 +6,8 @@ Shapes, as the public "Jira Cloud platform REST API" (version 2) documents them:
   user with ``accountId``) and, where given, ``archived`` and ``deleted``. It must be a configured
   project. The documented example of a live project has neither flag, so an absent one is false;
   any value but a boolean is unknown.
-- **Issue** (``GET issue/{id}?fields=...``): ``security`` present and null is ``NO_SECURITY``,
+- **Issue** (``GET issue/{id}?fields=...``): ``archived`` where given, a boolean, absent is false
+  (public reports say Cloud does not give it); ``security`` present and null is ``NO_SECURITY``,
   absent is unknown, an object gives its ``id``. ``reporter`` and ``assignee`` null are nobody,
   absent unknown, a user gives its ``accountId``. A custom field that a grant names is read by the
   kind of that grant: a user picker's entries give account ids, a group picker's ``groupId``;
@@ -43,7 +44,7 @@ from brain.connectors.jiracloud.value_check import MAX_LISTING, unknown
 
 USER_FIELD = "userCustomField"
 GROUP_FIELD = "groupCustomField"
-BASE_FIELDS = ("project", "reporter", "assignee", "security")
+BASE_FIELDS = ("project", "reporter", "assignee", "security", "archived")
 
 
 @dataclass(frozen=True, repr=False)
@@ -167,12 +168,15 @@ def issue_read(
     """The issue of ``body``; ``extra`` is the read of the custom fields ``kinds`` names."""
     ident, project = issue_ids(body)
     fields = _dict(_dict(body).get("fields"))
+    archived = fields.get("archived", False)
+    if type(archived) is not bool:
+        raise unknown("the Jira issue archived state is unknown")
     values: list[FieldValue] = []
     if kinds:
         given = _dict(_dict(extra).get("fields"))
         values = [_field(f, given[f], kinds[f]) for f in sorted(kinds) if f in given]
     reporter, assignee = _slot(fields, "reporter"), _slot(fields, "assignee")
-    return Issue(ident, project, False, reporter, assignee, _security(fields), values, at)
+    return Issue(ident, project, archived, reporter, assignee, _security(fields), values, at)
 
 
 def level_scheme(body: object) -> tuple[str, tuple[str, ...]]:
