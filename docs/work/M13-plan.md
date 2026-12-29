@@ -407,6 +407,16 @@ Measured on 2026-12-24 with answers of the largest size built in memory, encoded
 
 **M13-25 repeats this measurement** (its criterion 12) on the real console process, against the 384 MiB, with the largest answers that exist by then. It also brings the sentence of the page for `changes_more` over 0; until then such a request counts as not understood (M13-19, decision 7; M13-30, decision 1).
 
+**Measured on the real console process** (M13-25, 2026-12-29; its peak resident memory, `VmHWM`; a connector that stands in for a source; one run on a shared machine):
+
+| Case | Peak |
+|---|---|
+| idle, after the largest answers were given once | 191 MiB |
+| 8 times: `get_source` of 251 KB of settings twice and `get_request` of an `edit` with 199 changes (704 KB over MCP) twice, at once, with that request read on the page, beside 12 connection tests that each read an item of 50 MiB | 194 MiB |
+| 16 such `get_request` answers that no client reads, and the page beside them | 194 MiB |
+
+Under the 300 MiB, with the answers as they are today. Not measured: a real source system, whose connector can use more.
+
 **Answers that nobody reads** (added 2026-12-25, from the reviews of PR #671). The edge of `/mcp` holds 16 requests at once, from the token check to the end of their answers, while only four calls and two `disable_source` run. So the table's one body for a call is up to 16 at once, 5 MiB together, and besides the calls that run up to 16 finished answers can wait for a client that does not read them: 16 times 2.9 MB, about 45 MB. With the 115 MiB above that is about 165 of the 270 MiB. M13-17, M13-29 and M13-25 measure this case too.
 
 **No time limit for the sending of an answer** (decided 2026-12-25, `docs/work/M13-25.md`, decision 8). A client that has the token and does not read holds its places, which blocks `/mcp` and not the console (`docs/work/M13-23.md`, amendment). A real MCP client, a cluster and a proxy in front have not been tried.
