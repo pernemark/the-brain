@@ -6,7 +6,11 @@ Both handlers ask :func:`holds_back` before a write and, after it, hand the read
 holds now decides, and a read that was not confirmed for that text gives nobody anything
 (``evidence_withdrawal.record_withdrawal``).
 
-* A write that would bring **new content** without a yes for it is not made.
+* A write that **fetched content** and has no yes for it is made only where it shows nothing new:
+  the live asset holds that text as its current ``fetched`` revision, at the same path, under the
+  same title and link (an empty title is none). Anything else is held back whole: new content, a
+  held text at a new path, another title or link. A collection alone holds nothing back
+  (amendment 3, point 13).
 * One that **brought no content** is not made either where it would move a held text off its
   path, bring a deleted item back with it, or make a held revision current again.
 * Held back, the item keeps what it has: only the collection and the coverage ``stale`` are
@@ -26,10 +30,10 @@ import psycopg
 
 from brain.core import coverage
 from brain.core import coverage_policy as policy
-from brain.core.catalog import evidence, revisions
+from brain.core.catalog import assets, evidence, revisions
 from brain.core.catalog.snapshot import AssetState
 from brain.core.engine_counts import Counts
-from brain.core.item_reads import DENIED, ERROR, FETCHED, KNOWN, Fetch, Read
+from brain.core.item_reads import DENIED, ERROR, FETCHED, KNOWN, Content, Fetch, Read
 from brain.core.item_writes import record_read, record_withdrawal, set_collection
 
 HELD_BACK = "held_back"  # items whose read was not recorded as it was
@@ -39,6 +43,18 @@ Confirmed = tuple[str, str] | None  # the revision and path the read counts for
 
 def _holds_text(state: AssetState | None) -> bool:
     return state is not None and state.revision_status == FETCHED
+
+
+async def _as_stored(
+    conn: psycopg.AsyncConnection[Any], source_id: UUID, external_id: str, content: Content
+) -> bool:
+    """Whether title and link are the stored ones, as ``apply_change`` would set them."""
+    stored = await assets.get(conn, source_id, external_id)
+    return (
+        stored is not None
+        and (content.title or None) == stored.title
+        and content.canonical_url == stored.canonical_url
+    )
 
 
 async def holds_back(
@@ -63,8 +79,11 @@ async def holds_back(
             and before.live
             and _holds_text(before)
             and before.revision_source == content.source_revision
+            and before.path == content.path
         )
-        return not held and confirmed != (content.source_revision, content.path)
+        if confirmed == (content.source_revision, content.path):
+            return False
+        return not (held and await _as_stored(conn, source_id, external_id, content))
     if before is None:
         return False
     named_current = named_revision in (None, before.revision_source)

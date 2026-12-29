@@ -1,11 +1,17 @@
-"""A source that changes between any two calls, and a ledger of whom it gave which text and which
-path (``docs/work/M12-100.md`` criterion 12). SYNTHETIC FIXTURES.
+"""A source that changes between any two calls, and a ledger of whom it gave which text, path,
+title and link (``docs/work/M12-100.md`` criterion 12 and amendment 3, point 16). SYNTHETIC
+FIXTURES.
 
 The ledger is written after every step of the source: whoever may read an item then has been given
 its text and its path. :meth:`Walk.after_write` holds the platform to it, at every call of a run and
 after it, an older revision asked by its name included. :meth:`Walk.after_run` holds the run to its
 own reads, and :meth:`Walk.at_rest` to the
 source once it is quiet.
+
+Title and link change at the same revision too. They are held to the ledger **only for a connector
+without ``still_gives``**, and only when a write changes what a row shows: a yes of
+``still_gives`` says nothing of them, and an item at rest is not asked of them (amendment 3,
+point 15: the two accepted exceptions).
 """
 
 from __future__ import annotations
@@ -53,10 +59,15 @@ class Walk:
         self.names = [f"i{n}" for n in range(4 if seed % 2 else 1)]
         self.reuse = isinstance(rig.connector, Callless) and seed % 5 == 2
         self.reused = False
+        self.reused_names: set[str] = set()
         self.writes = 0
         self.texts: dict[str, list[bytes]] = {}
         self.given: set[tuple[str, str, str]] = set()  # (item, hash of a text, user)
         self.given_paths: set[tuple[str, str, str]] = set()
+        self.given_titles: set[tuple[str, str | None, str]] = set()
+        self.given_links: set[tuple[str, str, str]] = set()
+        self.labelled = isinstance(rig.connector, Callless)
+        self.shown: dict[str, tuple[Any, ...]] = {}  # text, path, title and link of each row
         self.steps = 0  # that the source may still take in this run
         self.busy = 0.0  # how often the source takes a step before a call
         self.faults = 0.0
@@ -109,6 +120,32 @@ class Walk:
             for u in self.readers(name):
                 self.given.add((name, digest, u))
                 self.given_paths.add((name, item.path, u))
+                title, link = self.labels(name, item.path)
+                self.given_titles.add((name, title or None, u))
+                self.given_links.add((name, link, u))
+
+    def labels(self, name: str, path: str) -> tuple[str, str]:
+        connector: Any = self.rig.connector
+        return (
+            connector.titles.get(name, path.rsplit("/", 1)[-1]),
+            connector.links.get(name, f"https://example.invalid/items/{name}"),
+        )
+
+    def write_any(self, name: str) -> None:
+        self.write(name, self.text())
+
+    def relabel(self, name: str) -> None:
+        """Another title or link at the same revision, with an event."""
+        connector: Any = self.rig.connector
+        self.writes += 1
+        choice = self.random.random()
+        if choice < 0.4:
+            connector.titles[name] = f"title {self.writes}"
+        elif choice < 0.6:
+            connector.titles[name] = ""
+        else:
+            connector.links[name] = f"https://example.invalid/at/{self.writes}"
+        self.backend.change(name, self.backend.items[name].content)
 
     def write(self, name: str, content: bytes) -> None:
         self.backend.change(name, content)
@@ -125,13 +162,14 @@ class Walk:
             if r.random() < 0.6:
                 self.create(name)
             return
-        if r.random() < 0.2:  # closed, then written into; or cleaned, then opened
+        if r.random() < 0.3:  # closed, then changed; or changed back, then opened
+            change = self.write_any if r.random() < 0.5 else self.relabel
             if r.random() < 0.5:
                 self.rights(name, ("g1",))
                 self.note()
-                self.write(name, self.text())
+                change(name)
             else:
-                self.write(name, self.text())
+                change(name)
                 self.note()
                 self.rights(name, r.choice([("g1", "g2", "g3"), ("public",)]))
             self.note()
@@ -142,6 +180,7 @@ class Walk:
                 self.write(name, r.choice(self.texts[name]))  # a text comes back
             elif self.reuse and r.random() < 0.3:  # another text under the same revision
                 self.reused = True
+                self.reused_names.add(name)
                 self.writes += 1
                 self.write(name, item.content.split(b"#")[0] + b"#%d" % self.writes)
             else:
@@ -176,6 +215,7 @@ class Walk:
         fetch, permissions = connector.fetch, connector.permissions
 
         async def fetched(source: Any, ref: Any) -> Any:
+            self.relabel_for(ref.external_id, ("g1",))
             try:
                 return await fetch(source, ref)
             except (ItemGone, ItemDenied):
@@ -183,6 +223,7 @@ class Walk:
                 raise
 
         async def read(source: Any, ref: Any) -> Any:
+            self.relabel_for(ref.external_id, ("g1", "g2", "g3"))
             try:
                 evidence = await permissions(source, ref)
             except RateLimited:
@@ -202,6 +243,23 @@ class Walk:
         connector.fetch = fetched  # type: ignore[method-assign, assignment]
         connector.permissions = read  # type: ignore[method-assign, assignment]
 
+    def relabel_for(self, name: str, rights: tuple[str, ...]) -> None:
+        """Around an item's reads: the next title or link, to those of ``rights``. Before a
+        ``fetch`` to one reader alone and before the permission read to all, so what was fetched
+        is a title or link that the others were not given.
+        """
+        item = self.backend.items.get(name)
+        live = item is not None and not item.deleted
+        if live and self.labelled and self.steps and self.random.random() < self.busy / 2:
+            self.steps -= 1
+            self.rights(name, ("g1",))
+            self.note()
+            self.relabel(name)
+            self.note()
+            if rights != ("g1",):
+                self.rights(name, rights)
+                self.note()
+
     def answered_off(self, name: str) -> None:
         if not self.nested:
             self.off.add(name)
@@ -209,14 +267,14 @@ class Walk:
 
     def between(self, name: str, *, fails: bool) -> Any:
         async def happen(*args: Any) -> None:
-            if name == "changes" and not self.nested:  # a deletion that the sync replays
-                at = 0 if args[0] is None else self.rig.connector.position(args[0])
-                self.never_off -= {
-                    e.external_id for e in self.backend.events[at:] if e.kind == "deleted"
-                }
             while self.steps and self.random.random() < self.busy:
                 self.steps -= 1
                 self.step()
+            if name == "changes" and not self.nested:  # a deletion that the sync replays
+                at = 0 if args[0] is None else self.rig.connector.position(args[0])
+                self.never_off -= {  # after the steps: the batch holds those too
+                    e.external_id for e in self.backend.events[at:] if e.kind == "deleted"
+                }
             await self.after_write()
             if self.running == "reconcile" and not self.nested and self.random.random() < 0.04:
                 await self.inside()
@@ -300,7 +358,8 @@ class Walk:
 
     async def after_write(self) -> None:
         state = await self.query(
-            "SELECT id, path, deleted_at, current_revision_id, current_evidence_id FROM assets "
+            "SELECT id, path, deleted_at, current_revision_id, current_evidence_id, title, "
+            "canonical_url FROM assets "
             "WHERE source_id = %s ORDER BY id",
             self.rig.source_id,
         )
@@ -311,8 +370,28 @@ class Walk:
                 continue  # no text: the row of an item that was never fetched
             assert (name, digest, u) in self.given, f"{u} sees a text of {name} never given to him"
             assert (name, path, u) in self.given_paths, f"{u} sees a path never given: {path}"
+        if self.labelled:
+            await self.labels_shown()
         await self.by_name()
         self.checked = state
+
+    async def labels_shown(self) -> None:
+        """Whoever sees a row that a write has changed was given its title and its link."""
+        rows = await self.query(
+            "SELECT a.external_id, r.content_hash, a.path, a.title, a.canonical_url "
+            "FROM assets a JOIN asset_revisions r ON r.id = a.current_revision_id "
+            "WHERE a.source_id = %s AND a.deleted_at IS NULL AND r.content_hash IS NOT NULL",
+            self.rig.source_id,
+        )
+        seen = await self.seen()
+        for name, *shown in rows:
+            if self.shown.get(name) == tuple(shown):
+                continue
+            _, _, title, link = shown
+            for u in (u for item, u in seen if item == name):
+                assert (name, title, u) in self.given_titles, f"{u} sees a title never given"
+                assert (name, link, u) in self.given_links, f"{u} sees a link never given"
+            self.shown[name] = tuple(shown)
 
     async def by_name(self) -> None:
         """An older revision is read by its name by nobody who was never given its text (M10-17)."""
@@ -351,7 +430,17 @@ class Walk:
                 assert "public" in named or self.rig.principal(u) in named, (
                     f"{u} sees {name}, which its last read did not name him for"
                 )
+        conflicted = {  # another text under one revision: the catalog withdraws the item
+            str(row[0])
+            for row in await self.query(
+                "SELECT a.external_id FROM assets a JOIN permission_evidence e "
+                "ON e.id = a.current_evidence_id WHERE a.source_id = %s AND e.status = 'error'",
+                self.rig.source_id,
+            )
+        } & self.reused_names
         for (name, u), (_, digest) in before.items():
+            if name in conflicted:
+                continue
             reads = self.reads.get(name)
             if digest is None or not reads or name not in self.never_off or name in self.off:
                 continue

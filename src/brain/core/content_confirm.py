@@ -8,7 +8,9 @@ content: ``brain.core.content_writes`` takes the answers.
 
 **The question** is ``still_gives`` for up to ``MOST`` claims at once, or, for a connector without
 that call, one more ``fetch`` of each, whose content is not stored: the revision, the path and the
-hash of the content are compared. An error is no answer (:data:`FAILED`), which is not a
+hash of the content are compared, and for content that was just fetched the title and the link too
+(amendment 3, point 15; ``still_gives`` says nothing of them, and neither is asked of an item at
+rest). An error is no answer (:data:`FAILED`), which is not a
 :data:`NO`: the content has not been seen to move. ``ItemGone`` and ``ItemDenied`` of a ``fetch``
 are said as they are.
 
@@ -184,4 +186,7 @@ async def _fetched(asker: Asker, claim: Claim) -> str:
         claim.asked.path,
         claim.content_hash,
     )
+    if claim.fetch is not None and claim.fetch.content is not None:
+        content = claim.fetch.content
+        same = same and (item.title, item.canonical_url) == (content.title, content.canonical_url)
     return YES if same else NO

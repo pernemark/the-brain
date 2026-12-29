@@ -7,9 +7,10 @@ before, ``SECRET`` in it; ``CLEAN`` is what the source holds when it opens the i
 
 from __future__ import annotations
 
+import dataclasses
 from typing import Any
 
-from brain.core.connector_api import ItemRef, Source
+from brain.core.connector_api import FetchedItem, ItemRef, Source
 from tests.core.engine_support import HookedConnector, Rig
 from tests.core.group_support import Grouped
 
@@ -17,23 +18,44 @@ SECRET = b"the text with the SECRET in it"
 CLEAN = b"the clean text"
 
 
-class Calling(HookedConnector):
-    """With ``still_gives``: the refs of each call are kept, and it can fail."""
+class Labelled(HookedConnector):
+    """A title and a link of its own for an item, which change without the revision."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.titles: dict[str, str] = {}
+        self.links: dict[str, str] = {}
+
+    async def fetch(self, source: Source, item_ref: ItemRef) -> FetchedItem:
+        item = await super().fetch(source, item_ref)
+        name = item_ref.external_id
+        return dataclasses.replace(
+            item,
+            title=self.titles.get(name, item.title),
+            canonical_url=self.links.get(name, item.canonical_url),
+        )
+
+
+class Calling(Labelled):
+    """With ``still_gives``: the refs of each call are kept, and it can fail or give nothing."""
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.asked: list[list[str]] = []
         self.fail_gives: Exception | None = None
+        self.refuse = False
 
     async def still_gives(self, source: Source, refs: tuple[ItemRef, ...]) -> frozenset[str]:
         self.asked.append([ref.external_id for ref in refs])
         await self._hook("gives")
         if self.fail_gives is not None:
             raise self.fail_gives
+        if self.refuse:
+            return frozenset()
         return await super().still_gives(source, refs)
 
 
-class Callless(HookedConnector):
+class Callless(Labelled):
     @property
     def still_gives(self) -> Any:
         raise AttributeError("no such call")
