@@ -8,6 +8,7 @@ step; the review of the settings of now."""
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
@@ -24,6 +25,7 @@ from tests.operations.confirmed_support import (
     identity,
     retired,
 )
+from tests.operations.console_write_support import ENTERED
 from tests.operations.request_tool_support import Bench, Json, Rig, requests
 from tests.operations.unconfirmed_support import at_the_load
 
@@ -218,3 +220,50 @@ async def test_the_review_is_that_of_the_proposed_settings(bench: Bench, wanted:
         await carried(rig, number)
         assert shown == (await bench.detail(source))["review"]
         assert shown != now
+
+
+ROW = """SELECT replace(s.config::text, replace(s.id::text, '-', ''), 'ID'), s.schedule, s.reconcile_schedule, s.enabled, s.unconfirmed,
+    s.removed_at IS NULL,
+    (SELECT count(*) FROM source_secret_bindings b WHERE b.source_id = s.id)
+FROM sources s WHERE s.name = %s"""
+
+
+@pytest.mark.parametrize("how", ["edit", "remove"])
+async def test_an_edit_and_a_removal_as_in_the_console(
+    bench: Bench, how: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    async with requests(bench) as rig:
+        by_hand = await bench.ready("one", ENTERED)
+        by_request = await bench.ready("two", ENTERED)
+        caplog.set_level(logging.INFO)
+        caplog.clear()
+        if how == "edit":
+            await bench.edited(by_hand, {**ENTERED, "n": 1})
+        else:
+            await bench.ok("DELETE", f"/{by_hand['id']}")
+        expected = acts(caplog)
+        if how == "edit":
+            told = await rig.both.edit(by_request, {**ENTERED, "n": 1})
+            assert not told.error, told.text
+            number = json.loads(told.text)["request"]["number"]
+        else:
+            number = await asked(rig, "remove_source", by_request)
+        caplog.clear()
+        await carried(rig, number)
+        assert acts(caplog) == expected
+        assert expected
+        assert await bench.rows(ROW, "one") == await bench.rows(ROW, "two")
+        kept = [
+            sorted(each.name.split(".", 1)[-1] for each in bench.entered.glob(f"*{source['id']}*"))
+            for source in (by_hand, by_request)
+        ]
+        assert len(kept[0]) == len(kept[1])
+
+
+def acts(caplog: pytest.LogCaptureFixture) -> list[tuple[str, str]]:
+    """What is recorded of an act on a source: not who asked for it and how."""
+    return [
+        (each.name, each.getMessage())
+        for each in caplog.records
+        if each.name.startswith(("brain.operations.onboard", "brain.core.source_secret"))
+    ]
