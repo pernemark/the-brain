@@ -76,7 +76,9 @@ async def _apply(
         if denied:
             read = Read(ERROR, read.now)
         counts.add(DENIED if denied else fetch.status)
-        collection = await collection_of(conn, ctx.source_id, change.collection_id)
+        moved = before is None or change.collection_id != before.collection
+        named = change.collection_id if moved else None
+        collection = await collection_of(conn, ctx.source_id, named)
         await hold_back(conn, before, collection, read, read_clock(ctx.clock), counts)
         return
     # the text stays the current one, and nothing of this entry is its title

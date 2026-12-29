@@ -91,6 +91,12 @@ async def hold_back(
     away. A new item and a deleted one get nothing: they are shown to nobody."""
     if state is None or not state.live:
         return
+    if state.revision_status == DENIED:  # seen by nobody, its coverage stays (amendment 1)
+        if collection_id is not None:
+            await set_collection(conn, state.id, collection_id, now)
+        if read is not None:
+            await evidence.record_unreadable(conn, state.id, ERROR, read.now)
+        return
     if collection_id is not None:
         await set_collection(conn, state.id, collection_id, now)
     else:

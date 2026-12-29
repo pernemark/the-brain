@@ -203,7 +203,9 @@ async def _write(
                         read = Read(ERROR, read.now)
                 elif unit.fetch is not None and unit.fetch.status == DENIED:
                     item.add(DENIED)
-                collection = w.collections.get(unit.item.collection_id or "")
+                named = unit.item.collection_id
+                moved = current is None or named != current.collection
+                collection = w.collections.get(named or "") if moved else None
                 recorded = None if hidden else read
                 now = read_clock(w.env.clock)
                 await hold_back(conn, current, collection, recorded, now, item)
