@@ -110,7 +110,12 @@ spread over source types; a second marker context marked the two new ones.
 **Running them over the public corpus locally** (with the `BRAIN_TEST_*` services of
 `docs/developer-commands.md`): `SCORECARD_RUN_DIR=<empty directory> uv run pytest
 tests/evaluation/test_public_scorecard.py` syncs the corpus, runs the command and then measures the
-ingestion lag (`lag.json`). Green says that the run was made, nothing about its result.
+ingestion lag (`lag.json`). Green says that the run was made, nothing about its result. The result
+is judged as the CI job `scorecard` judges it: `uv run python scripts/dev/scorecard_gate.py
+<that directory> <directory of JUnit files> <output directory>`, which writes `scorecard.json` and
+`scorecard.md` and exits 0 only on `pass`. The JUnit files are those of the two leak suites (`uv run
+pytest tests/api/leak tests/mcp/leak --junitxml=<directory>/junit-leak.xml`); without a case of
+every module of both, or with one skipped, the verdict is `incomplete`.
 
 **What this is worth.** It is weaker than marks by a person who knows the work: writer and markers
 may be the same model and share its blind spots. How well two markers agree was only sampled (the same

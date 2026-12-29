@@ -3574,7 +3574,7 @@ Tika's version and text extraction, no `/pipes`, no fetch header, the heap limit
 
 ## Backend test shards in CI (M01-10)
 
-CI runs the backend tests as parallel shard jobs (`tests-<slug>`), each with its own service containers, three jobs without services (`tests-<job>`, M12-83) for the tests that need none, and a final job named `ci` that is green only when every one of them, `static` and
+CI runs the backend tests as parallel shard jobs (`tests-<slug>`), each with its own service containers, three jobs without services (`tests-<job>`, M12-83) for the tests that need none, the job `scorecard` (M11-4: the run of the shard `corpus` over the public corpus, judged after the shards), and a final job named `ci` that is green only when every one of them, `static` and
 `compose-smoke` succeeded. The shards are written in one place, `scripts/dev/ci-shards.toml`, whose header says how to add a test directory and how to rebalance. Locally:
 
 ```bash
@@ -3585,6 +3585,7 @@ uv run python scripts/dev/ci_shards.py times <tmp>   # judge the map by the JUni
 uv run python scripts/dev/ci_shards.py check         # every test id is in exactly one shard (collection only, no services)
 uv run pytest tests/search                           # run one directory; a shard is its `paths` and `--ignore`s (`matrix`), with the BRAIN_TEST_* services below
 uv run python -m pytest scripts/dev/test_ci_shards.py -q   # tests of the check
+uv run python -m pytest scripts/dev/test_scorecard_gate.py -q   # tests of the judge of the job `scorecard` (M11-4; how to run it: evaluation/README.md)
 ```
 
 ## Backend tests against real services
