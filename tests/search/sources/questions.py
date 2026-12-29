@@ -61,6 +61,7 @@ QUESTIONS: tuple[Question, ...] = (
         ("spares", "sheet=Spares!A1:C2"),
     ),
     _q("warranty", "probes warranty: how many months from delivery", ("warranty", "page=2")),
+    _q("seedshed", "field mice: when is the seed shed door locked", ("seedshed", "page=1")),
     _q(
         "mounting",
         "controller box metre above floor, sprinklers",

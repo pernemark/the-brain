@@ -18,6 +18,7 @@ import io
 import os
 import shutil
 import tempfile
+import textwrap
 from collections.abc import Callable, Iterator
 from datetime import datetime
 from pathlib import Path
@@ -49,6 +50,7 @@ from tests.connectors.web.crawl_support import Page, html, status
 from tests.connectors.web.static_server import StaticServer
 from tests.connectors.web.sync_support import registered_web, web_config
 from tests.extraction.docling_inputs import workbook
+from tests.extraction.ocr_inputs import document, printed, scan
 from tests.extraction.tika_inputs import pdf
 from tests.search.sources import corpus
 from tests.search.sources.corpus import ITEMS, Item
@@ -402,6 +404,9 @@ def _file(item: Item, text: str) -> bytes:
         return _deck(item, text)
     if item.name.endswith(".xlsx"):
         return _sheet(item, text)
+    if item.name.endswith("-scan.pdf"):
+        picture = printed("\n".join(textwrap.wrap(item.parts[0], 48)), size=(1500, 400))
+        return document([scan(picture)])
     if item.name.endswith(".pdf"):
         return pdf([item.parts[0], text])
     heading = item.name.removesuffix(".md").replace("-", " ").title()

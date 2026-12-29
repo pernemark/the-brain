@@ -1,7 +1,7 @@
 # Running The Brain on Kubernetes or OpenShift
 
 Manifests for every process of the image, the service for Office files among them, for Zoekt and its indexer, and for
-Apache Tika (`docs/work/M12-11.md`). They use Kustomize and need nothing else.
+Apache Tika with OCR (`docs/work/M12-11.md`, M07-6). They use Kustomize and need nothing else.
 
 | Directory | What it is |
 |---|---|
@@ -50,6 +50,22 @@ A run on a real cluster is the integration gate, which the owner marks.
 A network policy does nothing without a CNI that enforces it:
 check yours.
 
+## The image of Tika
+
+Tika reads the scanned pages of PDFs and images with Tesseract, so its image is not the upstream one but the stage `tika` of
+the repository's `Dockerfile`: `apache/tika:4.3.0` by digest with Tesseract and the language data of English, Swedish,
+Norwegian, Danish and Finnish at exact versions (`scripts/dev/tika-image/`). Build it and push it beside the platform's image,
+and name both in your overlay:
+
+```bash
+docker build --target tika -t registry.example.org/platform/brain-tika:2026-12-29 .
+docker push registry.example.org/platform/brain-tika:2026-12-29
+```
+
+The build downloads Ubuntu packages. If the distribution has taken one of the versions away, it fails and takes no other.
+**The upstream image does not start with `tika-config.json`** (tried: the server ends with exit 255 and says that the engine
+`tesseract` advertises no media types), so the pod never becomes ready, and documents that need Tika are set aside until it is.
+
 ## Your overlay
 
 Keep an overlay of your own beside this directory. It sets the image, the hosts, the addresses of the network rules and the
@@ -66,6 +82,9 @@ images:
   - name: brain
     newName: registry.example.org/platform/brain
     newTag: "2026-12-24"
+  - name: brain-tika
+    newName: registry.example.org/platform/brain-tika
+    newTag: "2026-12-29"
 patches:
   - target: {kind: ConfigMap, name: brain-database}
     patch: |-
@@ -896,6 +915,9 @@ and no stored content should be lost (expected from the code, not tried).
   reads one file at a time; a second waits 10 s and then gets `503`, and the worker's job is tried again later. The worker's
   client does not queue, so run **one extract job beside one service**: with `BRAIN_WORKER_CONCURRENCY=1`, as given, that
   holds. It ends itself when it cannot clean up after a file, and the cluster starts it again.
+- **Tika:** one replica, 1536 MiB (request 1024 MiB) and 2 CPUs, `/tmp` in memory up to 128 MiB, one file at a time. Measured
+  peak with OCR: 933 MiB for 50 densely written scanned pages, 1054 MiB for one PDF page close to 40 million pixels
+  (`docs/developer-commands.md`, "OCR").
 - **Worker:** one replica. 1536 MiB at least with `BRAIN_WORKER_CONCURRENCY=1`, and 1400 MiB more for each further handler;
   `BRAIN_DATABASE_POOL_MAX` at least `2 * (concurrency + 1)`. It has 10 minutes to stop; a job still running is killed and
   runs again when its lease has expired.
@@ -921,7 +943,7 @@ and in the default one. No port of either service is published.
 - **Docker Engine 28.0 or later.** 27 refuses to create the network; 26 and older create it and ignore the option, which
   leaves the way to the host open. Check `docker version` before you bring the stack up.
 - **IPv6 is off** in that network. Whoever turns it on sets `gateway_mode_ipv6: isolated` too.
-- **Memory:** the limits of the long-running services of `compose.yaml` add up to 9344 MiB; the service for Office files is
+- **Memory:** the limits of the long-running services of `compose.yaml` add up to 9856 MiB; the service for Office files is
   768 MiB of it.
 - **To reach Tika for a test,** run `scripts/dev/test-services.sh`, which starts one of its own with a port on
   `127.0.0.1`, or ask from inside the stack: `docker compose exec worker python` and `http://tika:9998`.

@@ -1,0 +1,7 @@
+tesseract-ocr=5.5.0-1build1
+tesseract-ocr-dan=1:4.1.0-2build1
+tesseract-ocr-eng=1:4.1.0-2build1
+tesseract-ocr-fin=1:4.1.0-2build1
+tesseract-ocr-nor=1:4.1.0-2build1
+tesseract-ocr-osd=1:4.1.0-2build1
+tesseract-ocr-swe=1:4.1.0-2build1

@@ -14,17 +14,18 @@ TIKA_VERSION = "4.3.0"
 TIMEOUT_SECONDS = 240
 HEAP_MIB = 512
 NAME = "tika"
-VERSION = f"2/tika-{TIKA_VERSION}/t{TIMEOUT_SECONDS}s/h{HEAP_MIB}m"
+VERSION = f"3/tika-{TIKA_VERSION}/t{TIMEOUT_SECONDS}s/h{HEAP_MIB}m"
 """The adapter version: its own (the leading number), Tika's, Tika's per-task time-out and the
 parsing JVM's heap, as ``scripts/dev/tika/tika-config.json`` sets them."""
 
 # SHA-256 of the canonical JSON of the whole tika-config.json and the `tika` service's command,
-# environment, tmpfs and mem_limit as `docker compose config` renders them
-# (tests/extraction/test_tika_registration.py). The rule when it changes: if the change can alter
-# what Tika answers for some document (a limit, heap, time-out, temp space, an enabled parser or
-# option), the adapter version's leading number goes up too (`2/...`); a change that cannot (a
-# port, a health check) updates the digest only, and the pull request says which.
-TIKA_SETTINGS_DIGEST = "4d7540c1ec8986f925fd49392796572580a340152e10d8a76bc152f8024c08e5"
+# environment, tmpfs and mem_limit as `docker compose config` renders them, and of what builds its
+# image: the Dockerfile's TIKA_IMAGE and the stage `tika` without its comments, so Tesseract and the
+# language data too (tests/extraction/test_tika_registration.py). The rule when it changes: if the
+# change can alter what Tika answers for some document (a limit, heap, time-out, temp space, an
+# enabled parser or option), the adapter version's leading number goes up too (`2/...`); a change
+# that cannot (a port, a health check) updates the digest only, and the pull request says which.
+TIKA_SETTINGS_DIGEST = "3c66003eded0e89ab6944196cc04d0e01177bf0191be642a2ced23d18d14f52a"
 
 VERSION_BODY = f"Apache Tika {TIKA_VERSION}".encode()
 """The exact answer of ``GET /version``."""
@@ -44,8 +45,21 @@ MEDIA_TYPES = frozenset(
         "application/epub+zip",
         "message/rfc822",
         "application/vnd.ms-outlook",
+        "image/png",
+        "image/jpeg",
     }
 )
+IMAGES = frozenset({"image/png", "image/jpeg"})
+
+# The one route on which the engine runs (M07-6): the preset `ocr` of tika-config.json.
+OCR_PATH = "/tika/preset/ocr/xml"
+OCR_TIMEOUT_SECONDS = 200  # the preset's task time-out, as tika-config.json sets it
+OCR_EXCHANGE_SECONDS = OCR_TIMEOUT_SECONDS + 15.0  # Tika's grace is 5 s
+OCR_ONLY_AFTER_SECONDS = 60.0  # a PDF is asked again only if the ordinary route took less
+MAX_IMAGE_PIXELS = 40_000_000
+MAX_IMAGE_SIDE = 20_000
+MIN_IMAGE_WIDTH = 200
+MIN_IMAGE_HEIGHT = 100
 # An OOXML package is a zip; one that starts like a compound file is an encrypted package.
 COMPOUND_FILE_SIGNATURE = bytes.fromhex("d0cf11e0a1b11ae1")
 

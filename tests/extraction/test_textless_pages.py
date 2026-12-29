@@ -15,7 +15,7 @@ from brain.extraction.document_policy import PART_FAILURE_REASONS
 from brain.extraction.parts_place_calc import failure_of
 from brain.extraction.result import ExtractionFailure, ExtractionResult
 from brain.extraction.textless_pages_calc import with_textless_pages
-from brain.extraction.tika_xhtml import read_xhtml
+from tests.extraction.tika_support import read_xhtml
 
 pytestmark = pytest.mark.anyio
 

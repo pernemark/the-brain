@@ -41,7 +41,7 @@ from brain.search.chunks_calc import CHUNK_CHARS, MAX_CHUNKS, chunk_document
 from brain.search.place_calc import places
 from brain.testing import services
 from tests.core.conftest import S3Env, s3_env
-from tests.extraction import docling_inputs, tika_inputs
+from tests.extraction import docling_inputs, ocr_inputs, tika_inputs
 from tests.extraction.child_adapter import production_extractors as with_child
 from tests.extraction.job_support import World, job
 
@@ -316,3 +316,17 @@ async def test_every_place_of_every_chunk_stands_there(real: World, name: str) -
                 assert stands_at(document, anchor, text), (anchor, text)
                 checked += 1
     assert checked >= 3
+
+
+async def test_each_scanned_page_gives_an_excerpt_at_its_page_that_read_opens(real: World) -> None:
+    """M07-6 criterion 2, the "done when" of M07: a word of a scanned page is at that page."""
+    stored = await extracted(real, tika_inputs.PDF, ocr_inputs.six_languages())
+    for number, (_, words) in enumerate(ocr_inputs.LANGUAGES.values(), start=1):
+        found = await stored.read(PageAnchor(number, number))
+        assert isinstance(found, FoundExcerpt), found
+        assert found.excerpt.anchor == PageAnchor(number, number)
+        for word_read in words:
+            assert word_read in found.excerpt.text
+        assert await stored.text(found.excerpt.anchor) == found.excerpt.text
+        assert stands_at(stored.document, found.excerpt.anchor, words[0])
+        assert not stands_at(stored.document, PageAnchor(number % 6 + 1, number % 6 + 1), words[0])
