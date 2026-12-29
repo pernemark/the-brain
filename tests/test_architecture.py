@@ -1639,6 +1639,7 @@ def platform_name_strings(tree: ast.Module) -> set[int]:
 # M10-19 decision 4: only the two processes that serve callers check the callers' tokens.
 CALLER_TOKENS_MODULE = "brain.core.caller_tokens"
 CALLER_TOKENS_USERS = ("brain.api.__main__", "brain.mcp.__main__")
+CALLER_TOKENS_THROUGH = ("*", "CallerTokenAuthenticator", "caller_tokens")
 CALLER_TOKENS_STRING = re.compile(r"([\w.]*\.)?caller_tokens(\.[\w.]*)?")
 
 
@@ -1660,15 +1661,27 @@ def check_operator_token(root: Path) -> list[Violation]:
 
 def check_caller_tokens(root: Path) -> list[Violation]:
     """``brain.core.caller_tokens`` is reached only by the two entry points that serve callers and
-    itself, in any of the ways that ``check_operator_token`` refuses."""
-    return _closed_module(
+    itself, in any of the ways that ``check_operator_token`` refuses; and what an entry point has
+    imported is not imported from it either."""
+    found = _closed_module(
         root,
         "caller-tokens",
         CALLER_TOKENS_MODULE,
         CALLER_TOKENS_USERS,
-        frozenset({"caller_tokens"}),
+        frozenset({"caller_tokens", "CallerTokenAuthenticator"}),
         CALLER_TOKENS_STRING,
     )
+    through = {f"{user}.{name}" for user in CALLER_TOKENS_USERS for name in CALLER_TOKENS_THROUGH}
+    for path, shown, tree in modules(root):
+        module = module_name(root, path)
+        if any(under(module, ok) for ok in (CALLER_TOKENS_MODULE, *CALLER_TOKENS_USERS)):
+            continue
+        found += [
+            Violation(shown, ref.line, "caller-tokens", f"imports {ref.name}")
+            for ref in imports_of(tree, package_of(root, path))
+            if ref.name in through
+        ]
+    return found
 
 
 def _closed_module(
@@ -6875,6 +6888,12 @@ CALLER_TOKENS_BAD = {
     .replace("import delete_all", "import parse")
     .replace("import SourceSecretsUnavailable", "import CALLER_TOKENS_SECRET")
     for form, source in SOURCE_SECRETS_BAD.items()
+} | {
+    # M12-85: what an entry point has imported, taken from the entry point.
+    "through_api": "from brain.api.__main__ import CallerTokenAuthenticator as A\n",
+    "through_mcp": "from brain.mcp.__main__ import CallerTokenAuthenticator\n",
+    "through_star": "from brain.api.__main__ import *\n",
+    "through_attribute": "import brain.api.__main__ as m\nm.CallerTokenAuthenticator\n",
 }
 
 

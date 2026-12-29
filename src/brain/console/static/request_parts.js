@@ -7,7 +7,9 @@ import { link, make, setText, within } from "./dom.js";
 import { knownType, settingsShown, stamp, typeLabel } from "./format.js";
 import { ACTIONS, entryOf, stopOf, strangeKeys } from "./request_actions.js";
 import { asked, problemsIn, proposalOf } from "./request_problems.js";
-import { collectionPart, editParts, operatorPart, reportOf } from "./request_proposed.js";
+import {
+  collectionPart, editParts, operatorPart, readingPart, reportOf,
+} from "./request_proposed.js";
 import { CODES, OUTCOMES, SINCE, STORED_NOW, WHY_NOT, askerSentence, distance, leftBehind,
   stateSentence, stopSentence } from "./request_text.js";
 import { accessPart, boxed, credentialWords, placesPart, settingsPart } from "./review_box.js";
@@ -153,12 +155,13 @@ function withoutSettings({ state, source, source_detail: detail, why_not: why })
     : WHY_NOT.get("unreadable");
 }
 
-/** The card of a collection or an operator identity, or none. */
+/** The card of a collection or an identity, or none. */
 function targetParts(request) {
   const [step] = request.steps;
   const form = entryOf(step)?.shows.proposed;
   if (form === "collection") return [collectionPart(step.action, step, proposalOf(request))];
-  return form === "operator" ? [operatorPart(step.action, step, proposalOf(request))] : [];
+  if (form === "operator") return [operatorPart(step.action, step, proposalOf(request))];
+  return form === "reading" ? [readingPart(step.action, step, proposalOf(request))] : [];
 }
 
 function sourceParts(request, mine) {

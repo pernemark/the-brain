@@ -167,11 +167,15 @@ SERVED = {
     *("test_source", "list_requests", "get_request", "withdraw_request"),
     *("set_up_source", "remove_source", "retire_collection", "reinstate_collection"),
     "change_operator",
+    *("list_service_identities", "get_service_identity", "disable_service_identity"),
+    *("set_identity_sources", "set_identity_principals", "change_service_identity"),
 }
+IDENTITY_WRITES = ("disable_service_identity", "set_identity_sources", "set_identity_principals")
 ON_REQUESTS = ("test_source", "withdraw_request")
 PERSONS = (
     "set_up_source",
     *("remove_source", "retire_collection", "reinstate_collection", "change_operator"),
+    "change_service_identity",
 )
 
 
@@ -202,12 +206,17 @@ def test_what_is_served_now() -> None:
         "operator app: GET /api/requests/{number:operator_rest}",
         "operator app: POST /api/requests",
         "operator app: POST /api/requests/{number:operator_rest}/withdraw",
+        "operator app: GET /api/identities",
+        "operator app: GET /api/identity",
+        "operator app: POST /api/identity/disable",
+        "operator app: PUT /api/identity/sources",
+        "operator app: PUT /api/identity/principals",
         *(ACTION + name for name in ("add", "check", "edit", "unapprove", "disable", "sync")),
     }
-    writing = {*WRITING, *ON_REQUESTS, *PERSONS}
+    writing = {*WRITING, *ON_REQUESTS, *PERSONS, *IDENTITY_WRITES}
     assert {name for name in served_tools() if KINDS[name] != READ} == writing
     assert {KINDS[name] for name in PERSONS} == {PERSON}
-    assert {KINDS[name] for name in (*WRITING, *ON_REQUESTS)} == {DIRECT}
+    assert {KINDS[name] for name in (*WRITING, *ON_REQUESTS, *IDENTITY_WRITES)} == {DIRECT}
     assert set(KINDS.values()) == {READ, DIRECT, PERSON}
 
 
@@ -222,6 +231,7 @@ FACTS = {
     "brain.operations.retire show COLLECTION": ("get_collection", "collection"),
     "brain.operations.operator_identity show NAME": ("get_operator", "name"),
     "brain.operations.database_roles check --prefix": ("check_database_roles", "prefix"),
+    "brain.operations.service_identity show NAME": ("get_service_identity", "name"),
 }
 
 
@@ -240,6 +250,10 @@ def test_the_facts_are_served_and_so_are_their_changes(found: frozenset[str]) ->
     changes = [
         *(f"brain.operations.retire {each}" for each in ("retire", "reinstate")),
         *(f"brain.operations.operator_identity {each}" for each in ("add", "enable", "disable")),
+        *(
+            f"brain.operations.service_identity {each}"
+            for each in ("add", "enable", "disable", "set-sources", "set-principals")
+        ),
     ]
     for name in changes:
         for line in (each for each in found if each.startswith(name)):

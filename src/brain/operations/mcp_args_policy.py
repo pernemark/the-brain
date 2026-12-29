@@ -27,6 +27,14 @@ from brain.operations.mcp_change_texts import (
     REMOVE_SOURCE,
     RETIRE_COLLECTION,
 )
+from brain.operations.mcp_identity_texts import (
+    CHANGE_IDENTITY,
+    DISABLE_IDENTITY,
+    GET_IDENTITY,
+    LIST_IDENTITIES,
+    SET_IDENTITY_PRINCIPALS,
+    SET_IDENTITY_SOURCES,
+)
 from brain.operations.mcp_request_texts import (
     GET_REQUEST,
     LIST_REQUESTS,
@@ -69,6 +77,12 @@ _TYPES: Final[Mapping[str, type]] = {
     "object": dict,
     "null": type(None),
 }
+_IDENTITIES: Final = "/api/identities"
+_IDENTITY: Final = "/api/identity"  # as `identity_routes` has them; a test holds them together
+_SETS: Final[Mapping[str, str]] = {
+    SET_IDENTITY_SOURCES: "sources",
+    SET_IDENTITY_PRINCIPALS: "principals",
+}
 _FACTS: Final[Mapping[str, str]] = {
     LIST_GAPS: routes.GAPS,
     LIST_COLLECTIONS: routes.COLLECTIONS,
@@ -77,6 +91,8 @@ _FACTS: Final[Mapping[str, str]] = {
     CHECK_DATABASE_ROLES: routes.DATABASE_ROLES,
     LIST_STALLS: routes.STALLS,
     LIST_REQUESTS: REQUESTS,
+    LIST_IDENTITIES: _IDENTITIES,
+    GET_IDENTITY: _IDENTITY,
 }
 """The tools whose arguments are the query of a route, by the same names (``docs/work/M13-20.md``
 decision 2)."""
@@ -119,7 +135,7 @@ def _fits(value: object, schema: Mapping[str, Any]) -> bool:
         most: int = schema["maximum"]
         return least <= value <= most
     if isinstance(value, list):
-        return len(value) >= schema["minItems"] and all(
+        return schema["minItems"] <= len(value) <= schema.get("maxItems", len(value)) and all(
             _fits(entry, schema["items"]) for entry in value
         )
     return "enum" not in schema or value in schema["enum"]
@@ -226,6 +242,20 @@ def _ask(source: str, digest: str | None, steps: object) -> AppCall:
     return AppCall(REQUESTS, _whole, method="POST", body=body, source=source)
 
 
+def _identity(name: str, given: Mapping[str, Any]) -> AppCall:
+    """The request of a tool of ``mcp_identity_texts`` that changes something."""
+    if name == DISABLE_IDENTITY:
+        return AppCall(f"{_IDENTITY}/disable", _whole, method="POST", body=_body(given, "name"))
+    if name == CHANGE_IDENTITY:  # about a name: no source, and so no digest of one
+        step = {"action": f"identity_{given['action']}", "name": given["name"]}
+        if "expected_digest" in given:
+            step["expected_digest"] = given["expected_digest"]
+        return _ask("", None, [step])
+    kind = _SETS[name]
+    body = _body(given, "name", "expected_digest", kind)
+    return AppCall(f"{_IDENTITY}/{kind}", _whole, method="PUT", body=body)
+
+
 def _request(name: str, given: Mapping[str, Any]) -> AppCall:
     """The request about one that was asked for."""
     number: int = given["number"]
@@ -254,6 +284,8 @@ def app_call(name: str, arguments: Mapping[str, Any] | None) -> AppCall:
         return AppCall(_FACTS[name], _whole, query)
     if name == EDIT_SOURCE or name in _NEW or name in _ON_ONE:
         return _write(name, given)
+    if name in (DISABLE_IDENTITY, CHANGE_IDENTITY, *_SETS):
+        return _identity(name, given)
     if name == TEST_SOURCE:
         return _test(given)
     if name == SET_UP_SOURCE:

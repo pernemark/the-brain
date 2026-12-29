@@ -21,7 +21,7 @@ from brain.core import connector_api, content_check, operator_requests
 from brain.core.connector_api import Source
 from brain.core.content_store import object_key
 from brain.core.s3_content_store import S3ContentStore
-from brain.operations import decisions, gaps, operator_identity, purge, retire
+from brain.operations import decisions, gaps, operator_identity, purge, retire, service_identity
 from brain.operations.database_grants_policy import Role
 from brain.testing import services
 from brain.testing.fake_connector import FakeBackend
@@ -171,6 +171,20 @@ async def operator_work(place: Place) -> AsyncIterator[Work]:
         await command(onboarding, "enable", title, *given)
         assert "unconfirmed" not in await fields_of(onboarding, "show", title)
 
+    async def reading_identity(source_name: str) -> None:
+        """The commands for a service identity that reads content (M12-85)."""
+        reader = f"reader-{uuid4().hex[:8]}"
+        command_of = service_identity.main
+        await command(command_of, "add", reader)
+        await command(command_of, "set-sources", reader, "--source", source_name)
+        await command(command_of, "set-principals", reader, "--principal", "fake:group/a")
+        digest = (await fields_of(command_of, "show", reader))["digest"]
+        await command(command_of, "enable", reader, "--expected", str(digest))
+        await command(command_of, "list")
+        await command(command_of, "set-principals", reader)
+        await command(command_of, "set-sources", reader)
+        await command(command_of, "disable", reader)
+
     async def work() -> None:
         await onboarded()
         await unconfirmed()
@@ -182,6 +196,7 @@ async def operator_work(place: Place) -> AsyncIterator[Work]:
         await command(identity, "disable", "operator")
         await command(identity, "enable", "operator")
         await command(identity, "show", "operator")
+        await reading_identity(name)
         await command(decisions.main, "save")
         for step in ("retire", "show", "reinstate"):
             await command(retire.main, step, name, external)

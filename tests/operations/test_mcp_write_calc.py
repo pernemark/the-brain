@@ -19,6 +19,7 @@ from brain.operations import mcp_limits, mcp_texts, mcp_write_texts
 from brain.operations.console_edit_policy import PersonNeeded, same_settings, settings_to_write
 from brain.operations.mcp_answer_calc import Refused as Answered
 from brain.operations.mcp_args_policy import AppCall, app_call
+from brain.operations.mcp_identity_texts import IDENTITY_TOOLS
 from brain.operations.mcp_limits import (
     ADDED_AN_HOUR,
     AT_ONCE,
@@ -39,7 +40,7 @@ ON_REQUESTS = ("test_source", "withdraw_request")  # tests/operations/test_mcp_r
 WRITES = [
     name
     for name, kind in KINDS.items()
-    if kind == DIRECT and name in served_tools() and name not in ON_REQUESTS
+    if kind == DIRECT and name in served_tools() and name not in (*ON_REQUESTS, *IDENTITY_TOOLS)
 ]
 
 
@@ -399,6 +400,28 @@ def test_the_arguments_that_are_refused_here() -> None:
         )
     for name in WRITES[2:]:
         assert refusal(name, {"source": ID, "expected_digest": "d"}).startswith("invalid")
+
+
+IDENTITY_SETS = {"set_identity_sources": "sources", "set_identity_principals": "principals"}
+ONE: dict[str, Any] = {"name": "reader", "expected_digest": "d"}
+
+
+def test_an_identity_is_named_and_its_sets_are_given_whole() -> None:
+    """M12-85: a set that is left out is refused, and so would not take everything away."""
+    assert refusal("disable_service_identity", {}) == "invalid name"
+    assert refusal("disable_service_identity", {"name": "reader", "source": ID}) == "invalid"
+    for name, kind in IDENTITY_SETS.items():
+        whole = {**ONE, kind: []}
+        for key in whole:
+            assert refusal(name, {k: v for k, v in whole.items() if k != key}) == f"invalid {key}"
+        for value in (None, "wiki", [1], ["a"] * 257):
+            assert refusal(name, {**ONE, kind: value}) == f"invalid {kind}"
+        assert refusal(name, {**whole, "door": "console"}) == "invalid"
+    texts = {tool.name: tool.description or "" for tool in mcp_texts.TOOLS}
+    for name in ("disable_service_identity", *IDENTITY_SETS):
+        assert "After `unavailable`, or a call without an answer, nobody knows" in texts[name]
+    for name in IDENTITY_SETS:
+        assert "**Anything that gives it something that it does not hold" in texts[name]
 
 
 # --- whether an edit goes through -----------------------------------------------------------------

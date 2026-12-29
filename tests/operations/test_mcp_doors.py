@@ -188,6 +188,7 @@ ACTIONS = {
     rules.REMOVE: ("DELETE", "/{id}"),
 }
 REQUESTS = "/api/requests"
+IDENTITIES, IDENTITY = "/api/identities", "/api/identity"
 CLOSED = {rules.CREDENTIAL, rules.APPROVE, rules.TEST, rules.ENABLE, rules.REMOVE}
 """What only a person does (``docs/work/M13-17.md`` decision 1)."""
 
@@ -231,6 +232,8 @@ async def test_through_this_door_only_what_a_tool_is_for(
         needs = {ROUTES[each] for each in ("list_collections", "get_collection", "get_operator")}
         for path in ROUTES.values():  # 422 is the route's own: the door let it through
             assert (await through("GET", path))[0] == (422 if path in needs else 200), path
+        assert (await through("GET", IDENTITIES))[0] == 200  # M12-85
+        assert (await through("GET", IDENTITY))[0] == 422  # it needs a name
 
         before, borrowed = await bench.everything(), server.connections.borrows
         files = bench.files()
@@ -243,6 +246,8 @@ async def test_through_this_door_only_what_a_tool_is_for(
         opened = {each for name in ACTIONS.keys() - CLOSED for each in asked[name]}
         assert len(opened) == 1 + 1 + 4 * 2  # two of them name no source
         opened |= {("POST", REQUESTS), ("POST", f"{REQUESTS}/{number}/withdraw")}
+        opened |= {("POST", f"{IDENTITY}/disable")}
+        opened |= {("PUT", f"{IDENTITY}/sources"), ("PUT", f"{IDENTITY}/principals")}
         below = ("", "/confirm", "/reject", "/withdraw/more", "/withdraw/")
         refused += [("POST", f"{REQUESTS}/{number}{each}") for each in below]
         refused += [("POST", f"{REQUESTS}/"), ("POST", f"{REQUESTS}//withdraw/x")]
@@ -254,7 +259,8 @@ async def test_through_this_door_only_what_a_tool_is_for(
             shown = shown.replace("{number:operator_rest}", str(number))
             for method in ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE"):
                 allowed = method == "GET" and (
-                    shown.startswith((LIST, REQUESTS, "/metrics")) or shown in ROUTES.values()
+                    shown.startswith((LIST, REQUESTS, "/metrics"))
+                    or shown in (*ROUTES.values(), IDENTITIES, IDENTITY)
                 )
                 if not allowed and (method, shown) not in opened:
                     refused.append((method, shown))

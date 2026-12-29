@@ -50,9 +50,12 @@ def contract_line(method: str, path: str) -> str:
 
 def checked(method: str, path: str, status: int, body: bytes, *known: str) -> None:
     """The answer keeps to the contract, but for the problems that are ``known``."""
+    identities = "identit" in path.partition("?")[0]
+    if identities and status != 202:  # not a request (M12-85)
+        return
     if status in CHECKED:
         line = contract_line(method, path)
-        if method == "PUT" and status == 202:  # an edit that became a request (M13-25)
+        if method in ("PUT", "POST") and status == 202:  # it became a request (M13-25, M12-85)
             line, status = "POST api/requests", 201
         if status == 404 and line not in contract.REQUESTS:  # a path that is none
             line = "GET api/requests/{number}"

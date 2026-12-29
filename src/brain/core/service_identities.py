@@ -132,14 +132,18 @@ async def upsert(
     )
 
 
-async def add(conn: psycopg.AsyncConnection[Any], name: str, *, description: str = "") -> bool:
-    """Store an enabled, empty identity ``name`` only when there is none; True when it was stored.
-    An existing one, disabled or not, is left as it is."""
+async def add(
+    conn: psycopg.AsyncConnection[Any], name: str, *, description: str = "", enabled: bool = True
+) -> bool:
+    """Store an empty identity ``name`` only when there is none; True when it was stored. An
+    existing one, disabled or not, is left as it is."""
     _check_name(name)
+    if type(enabled) is not bool:
+        raise InvalidServiceIdentity("enabled must be a bool")
     cursor = await conn.execute(
-        "INSERT INTO service_identities (name, description, enabled) VALUES (%s, %s, true) "
+        "INSERT INTO service_identities (name, description, enabled) VALUES (%s, %s, %s) "
         "ON CONFLICT (name) DO NOTHING",
-        (name, description),
+        (name, description, enabled),
     )
     return cursor.rowcount == 1
 

@@ -52,13 +52,18 @@ TOO_LARGE: Final = "too_large"
 ENTRY_OFF: Final = "credential_entry_off"
 NOT_READY: Final = "not_ready"
 INVALID: Final = "invalid"
+NOT_ENDED: Final = "not_ended"
+# The fields of a change of a reading identity (M12-85), which has words of its own.
+NAME: Final = "name"
+SOURCES: Final = "sources"
+PRINCIPALS: Final = "principals"
 
 _STATUS: Final[Mapping[str, int]] = MappingProxyType(
     {
         NOT_FOUND: 404,
         **dict.fromkeys((CHANGED, REMOVED, ALREADY_WAITING, TOO_MANY), 409),
         **dict.fromkeys((EXPIRED, ALREADY_DECIDED, NOT_YOURS, ASKER_OFF), 409),
-        **dict.fromkeys((ENTRY_OFF, NOT_READY), 409),
+        **dict.fromkeys((ENTRY_OFF, NOT_READY, NOT_ENDED), 409),
         TOO_LARGE: 413,
         INVALID: 422,
     }
@@ -78,6 +83,17 @@ _TEXTS: Final[Mapping[str, str]] = MappingProxyType(
         INVALID: "The request is not one that is understood here.",
         ENTRY_OFF: "Credentials cannot be entered or read here now.",
         NOT_READY: "A credential that the steps name is not stored.",
+        NOT_ENDED: "Requests that would undo this could not be ended. Send the same change again.",
+    }
+)
+_OF_AN_IDENTITY: Final[Mapping[tuple[str, str | None], str]] = MappingProxyType(
+    {
+        (NOT_FOUND, NAME): "There is no service identity of this name.",
+        (CHANGED, DIGEST): "The identity was changed since it was read.",
+        (INVALID, NAME): "This name is an operator's, or no name of a service identity.",
+        (INVALID, SOURCES): "There is no source of one of these names.",
+        (REMOVED, SOURCES): "One of these sources is removed.",
+        (INVALID, PRINCIPALS): "One of these is no principal that a service identity may hold.",
     }
 )
 _NO_SOURCE: Final = "There is no such source."
@@ -119,6 +135,7 @@ class Refused(Exception):
             text = _STEPS_TEXT
         elif self.code == CHANGED and self.field == STEPS:
             text = _UNREADABLE_TEXT
+        text = _OF_AN_IDENTITY.get((self.code, self.field), text)
         error: dict[str, Any] = {"code": self.code, "field": self.field, "message": text}
         if asking:
             error |= {"number": self.number, "retry_after": self.retry_after}
@@ -179,6 +196,11 @@ def _keys(raw: bytes, *keys: str) -> dict[str, Any]:
     if type(found) is not dict or found.keys() != set(keys):
         raise Refused(INVALID)
     return found
+
+
+def fields(raw: bytes, *keys: str) -> dict[str, Any]:
+    """A body that is an object with exactly these keys, or :class:`Refused`."""
+    return _keys(raw, *keys)
 
 
 def asked(raw: bytes) -> Asked:
