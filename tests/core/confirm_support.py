@@ -34,10 +34,12 @@ class Calling(HookedConnector):
 
 
 class Callless(HookedConnector):
-    still_gives = None  # type: ignore[assignment]  # the connector has no such call
+    @property
+    def still_gives(self) -> Any:
+        raise AttributeError("no such call")
 
 
-class Grouping(Grouped):
+class Grouping(Calling, Grouped):
     pass
 
 
