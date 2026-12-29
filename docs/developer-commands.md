@@ -3497,6 +3497,7 @@ scripts/dev/smoke-console.sh                                             # the r
 scripts/dev/smoke-operator-mcp.sh                                        # the running stack: the operator MCP server off, on and off again (smoke-console.sh runs it)
 scripts/dev/smoke-search-index.sh                                        # the running stack: the secured index, wrong settings refused, a synced document found
 scripts/dev/smoke-console-browser.sh                                     # the running stack in Chrome: a source added, synced and removed in the console (below)
+scripts/dev/smoke-operator-journey.sh                                    # the running stack in Chrome: a source set up and removed over MCP, a hostile client (below)
 ```
 
 The job `static` runs `scripts/dev/check-pinned-actions.sh` (its test: `test-check-pinned-actions.sh`): every `uses:` under `.github/` is a local
@@ -3514,6 +3515,17 @@ that neither the entered credential nor the operator token is in an answer, a lo
 **It makes `worker` and `console` again twice**: with the entry for the tracker, and at the end with the committed configuration. It takes about a
 minute and removes its source, container and files, also when it fails or is stopped by a signal; what a killed run left, the next run removes.
 The row of the removed source stays. With `--interrupted`, as in CI, it is first stopped once and killed once in the middle.
+
+`smoke-operator-journey.sh` (M13-24) needs what `smoke-console-browser.sh` needs. A client of the MCP library asks on the operator MCP server,
+a person in Chrome confirms on the console's page, and readers with and without the right ask the readers' MCP server and the read API. A second
+client does whatever it reads: nothing that needs a person may come of it. **It refuses, changing nothing,** when the operator MCP server is set
+up, when `secrets/caller_tokens` has an entry, when a request is waiting, queued or running, or when the hour has too few requests over MCP left
+(a run asks up to 20 of the 30, `--way` 2; it says how long to wait). **It changes and takes back:** it switches the operator MCP server on,
+starts `mcp`, makes `worker`, `console`, `brain` and `mcp` again, adds an entry in `BRAIN_FETCH_ALLOW` for its synthetic tracker and tokens in
+`secrets/caller_tokens`. At its end, also after a failure or a signal, these are gone, its sources are removed, what waits is rejected and its
+identities are off. **What stays:** the rows of removed sources, of requests and of the reading identities `synthetic-journey-*`. `--way` runs
+the way alone; `--interrupted`, as in CI, stops it once and kills it once first (8 minutes at most on CI's runner). To run it often, use a stack
+of your own with a new database (`docker compose down -v`), never delete rows.
 
 `compose-config.sh` is `docker compose --profile '*' config` of the repository (set `COMPOSE_FILE` for other files): every
 profile, so a service under any of them is checked. `check-pinned-images.sh` treats a registry port as a port, not a tag: `localhost:5000/img` is unpinned, `registry.example:5000/team/img:1.2`
