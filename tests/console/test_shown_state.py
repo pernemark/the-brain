@@ -45,7 +45,7 @@ def test_the_form_sends_the_state_of_its_last_answer(
 ) -> None:
     """Added, two credentials, approved, tested, switched on, then edited and approved again: each
     request has the state that the one before it answered."""
-    fill(operator, TWO, access_token="s3cret", private_key="k3y")
+    fill(operator, TWO, access_token="s3cret", credential_1_of_2="k3y")
     for told in ("approved.", "Test passed", "new-one is on."):
         press(operator)
         page.wait_text(told)

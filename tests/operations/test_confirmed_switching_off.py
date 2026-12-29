@@ -317,7 +317,7 @@ async def test_a_held_identity_is_never_said_to_be_disabled(bench: Bench, enable
         async with await bench.connection() as conn:
             with pytest.raises(identity_commands.NotEnded):
                 await identity_commands.disable(conn, HELPER)
-        changes = {"operator_timeout_seconds": 2, "operator_identities": NAMES}
+        changes: dict[str, Any] = {"operator_timeout_seconds": 2, "operator_identities": NAMES}
         async with requests(bench, performs=False, **changes):
             number = await in_queue(bench, None, DISABLE)
         async with requests(bench, **changes) as rig:

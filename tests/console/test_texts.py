@@ -49,8 +49,11 @@ def _described(page: Page) -> dict[str, str]:
     return {
         node["name"]: node["description"]
         for node in page.tree()
-        if node["role"] == "textbox" and node["name"] in ("Access token", "Private key")
+        if node["role"] == "textbox" and node["name"] in ("Access token", "Credential 1 of 2")
     }
+
+
+CHOSEN = "Whoever wrote the settings chose this name. Never enter the token of this console."
 
 
 def test_both_hints_describe_every_credential_field(
@@ -60,28 +63,30 @@ def test_both_hints_describe_every_credential_field(
     row.settings["private_key_ref"] = "console:private_key"
     operator.edit(row)
     earlier, own = (f"{UNAPPROVED} It was stored on {at}." for at in (BEFORE_IT, NOW))
-    rest = {"Access token": f"{earlier} {ALOUD}", "Private key": f"{EMPTY} {ALOUD}"}
+    rest = {"Access token": f"{earlier} {ALOUD}", "Credential 1 of 2": f"{CHOSEN} {EMPTY} {ALOUD}"}
     assert _described(page) == rest
     hints = "#main .field:has(.secret) .hint"
-    assert page.texts(hints) == [EMPTY, ALOUD, earlier, ALOUD]
+    assert page.texts(hints) == [CHOSEN, EMPTY, ALOUD, earlier, ALOUD]
     # An error of the page at the empty field.
     press(operator)
-    assert _described(page) == rest | {"Private key": f"Enter a value. {EMPTY} {ALOUD}"}
+    assert _described(page) == rest | {
+        "Credential 1 of 2": f"Enter a value. {CHOSEN} {EMPTY} {ALOUD}"
+    }
     # A refusal of the server at the stored one.
-    page.fill("Private key", "one")
+    page.fill("Credential 1 of 2", "one")
     page.fill("Access token", "two")
     assert _described(page) == rest
     stub.once("PUT", ".*/token", refusal(422, "invalid", "Not this value.", "value"))
     press(operator)
     assert _described(page) == {
         "Access token": f"Not this value. {earlier} {ALOUD}",
-        "Private key": f"{own} {ALOUD}",
+        "Credential 1 of 2": f"{CHOSEN} {own} {ALOUD}",
     }
-    assert page.texts(hints) == [own, ALOUD, earlier, ALOUD]
+    assert page.texts(hints) == [CHOSEN, own, ALOUD, earlier, ALOUD]
     page.fill("Access token", "three")
     press(operator)  # the second value is taken now, and both are approved
     page.wait_text("approved.")
-    assert page.texts(hints) == [STORED.format(NOW), ALOUD] * 2
+    assert page.texts(hints) == [CHOSEN, *[STORED.format(NOW), ALOUD] * 2]
     for dark in (False, True):
         page.media(dark=dark)
         assert low_contrast(page) == []

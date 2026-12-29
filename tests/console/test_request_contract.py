@@ -522,7 +522,11 @@ def test_what_an_edit_proposes_has_the_contracts_form() -> None:
     review = example("waiting")["body"]["request"]["source_detail"]["review"]
     value = _waiting(actions=["edit"], steps=steps)
     value["body"]["request"]["credentials"][0]["asked"] = False
+    # Without what it proposes nobody can confirm it (M13-25 decision 4).
+    assert found(value) == ["confirmable is true for a request that is not shown whole"]
+    value["body"]["request"].update(confirmable=False, why_not="invalid")
     assert found(value) == []
+    value["body"]["request"].update(confirmable=True, why_not=None)
     change = {"where": "settings.base_url", "kind": "changed", "before": "a", "after": "b"}
     proposed = {
         "settings": {"base_url": "https://wiki.example.org", "token_ref": "console:token"},
@@ -534,6 +538,8 @@ def test_what_an_edit_proposes_has_the_contracts_form() -> None:
     }
     value["body"]["request"]["proposed"] = proposed
     assert found(value) == []
+    value["body"]["request"]["proposed"] = {**proposed, "changes_more": 1}
+    assert found(value) == ["confirmable is true for a request that is not shown whole"]
     for key, to in [
         *[(key, 1.5) for key in proposed],
         ("changes", [change] * 201),
