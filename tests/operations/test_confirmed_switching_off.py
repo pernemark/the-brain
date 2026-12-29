@@ -12,17 +12,19 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from typing import Any
+from uuid import UUID
 
 import pytest
 
 from brain.core import operator_requests
 from brain.operations import identity_commands, request_operator_steps, retire_commands
 from brain.operations.request_operator_steps import OperatorSteps
-from tests.core.operator_request_support import put
+from tests.core.operator_request_support import put, update
 from tests.operations.confirmed_support import (
     DONE,
     HELPER,
     NAMES,
+    QUEUED,
     collection,
     identity,
     in_queue,
@@ -323,3 +325,97 @@ async def test_a_held_identity_is_never_said_to_be_disabled(bench: Bench, enable
         async with requests(bench, **changes) as rig:
             found = await rig.ended(number)
             assert found["state"] != "done", found
+
+
+# --- a command that switches off who confirmed (amendment of 2026-12-25, point 2) ----------------
+
+
+def before_the_extend(monkeypatch: pytest.MonkeyPatch) -> Barrier:
+    """In the step's transaction, every row that it needs locked and the lease not yet extended."""
+    barrier, real = Barrier(), operator_requests.extend
+
+    async def held(conn: Any, number: int, performer: str) -> bool:
+        await barrier.wait()
+        return await real(conn, number, performer)
+
+    monkeypatch.setattr(request_operator_steps, "extend", held)
+    return barrier
+
+
+@pytest.mark.parametrize(
+    ("first", "queued_after"), [(DISABLE, ENABLE), (RETIRE, REINSTATE)], ids=["operator", "retire"]
+)
+async def test_no_deadlock_with_the_command_that_switches_off_who_confirmed(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, first: Json, queued_after: Json
+) -> None:
+    confirmer = "confirmer"
+    names = [*NAMES, confirmer]
+    await operator(bench.conn, confirmer)
+    collection_steps = first is RETIRE
+    await helper(bench, None if collection_steps else True)
+    async with requests(bench, performs=False, operator_identities=names):
+        source = await a_source(bench) if collection_steps else None
+        about: dict[str, Any] = {"source_id": None, "settings_digest": None}
+        if source is not None:
+            about = {
+                "source_id": UUID(source["id"]),
+                "settings_digest": source["settings_digest"],
+            }
+        # The lower number is confirmed only once the step of the higher one holds its rows.
+        queued = await put(bench.conn, "waiting", steps=[queued_after], **about)
+        working = await in_queue(bench, source, first, by=confirmer)
+    barrier = after_the_extend(monkeypatch)
+    async with requests(bench, operator_identities=names) as rig:
+        await barrier.arrived()
+        await update(bench.conn, queued, QUEUED, confirmer)
+        # A deadlock would fail the command or the step: both end well, at the first try.
+        later = asyncio.create_task(disabled_by_command(bench, confirmer))
+        await asyncio.sleep(0.2)
+        assert not later.done()
+        barrier.go.set()
+        async with asyncio.timeout(30):
+            await later
+        assert await rig.outcome(working) == DONE
+        await quiet(rig)
+        assert await identity(bench, confirmer) is False
+        assert await state(rig, queued) != "done"
+        if source is not None:
+            assert await retired(bench, source)
+
+
+# --- a step that is held past the limit of the command ----------------------------------------
+
+
+def after_the_write(monkeypatch: pytest.MonkeyPatch) -> Barrier:
+    """In the step's transaction, the identity written and nothing committed."""
+    barrier, real = Barrier(), identity_commands.enable
+
+    async def held(conn: Any, name: str, listed: Any, step: Any = None) -> Any:
+        found = await real(conn, name, listed, step)
+        if step is not None:
+            await barrier.wait()
+        return found
+
+    monkeypatch.setattr(identity_commands, "enable", held)
+    return barrier
+
+
+@pytest.mark.parametrize("held_at", [after_the_extend, after_the_write], ids=["before", "after"])
+async def test_a_step_held_past_the_limit_is_never_said_to_be_off(
+    bench: Bench,
+    monkeypatch: pytest.MonkeyPatch,
+    held_at: Callable[[pytest.MonkeyPatch], Barrier],
+) -> None:
+    await helper(bench, False)
+    async with requests(bench, performs=False, operator_identities=NAMES):
+        number = await in_queue(bench, None, ENABLE)
+    barrier = held_at(monkeypatch)
+    async with requests(bench, operator_identities=NAMES) as rig:
+        await barrier.arrived()
+        with pytest.raises(identity_commands.NotEnded):
+            await disabled_by_command(bench)
+        barrier.go.set()
+        await rig.ended(number)
+        found = await disabled_by_command(bench)
+        assert not isinstance(found, str), found
+        assert await identity(bench) is False

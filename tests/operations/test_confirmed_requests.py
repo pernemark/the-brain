@@ -521,3 +521,35 @@ async def test_the_bounds_of_asking_hold_for_an_edit(bench: Bench, state: str, c
         # Who waits for a person frees a place by no time of the clock, so none is said (M13-16).
         assert (error["retry_after"] is None) is (state == "waiting")
         assert await bench.everything() == before
+
+
+@pytest.mark.parametrize("how", ["on", "off", "unapproved"])
+async def test_what_an_edit_does_to_a_confirmed_source(bench: Bench, how: str) -> None:
+    async with requests(bench) as rig:
+        source = await bench.ready("wiki", ENTERED, on=how == "on")
+        if how == "unapproved":
+            await rig.both.one("unapprove_source", source)
+            source = await bench.detail(source)
+        # The schedules alone, and the same settings with their keys in another order: at once.
+        reordered = dict(reversed(list(ENTERED.items())))
+        for config, keys in ((reordered, {}), (ENTERED, {"schedule": "0 * * * *"})):
+            told = await rig.both.edit(source, config, **keys)
+            assert not told.error, told.text
+            assert "request" not in json.loads(told.text)
+            source = await bench.detail(source)
+        assert await rig.rows() == 0
+        number = await edit_asked(rig, source, {**ENTERED, "n": 1}, schedule="0 * * * *")
+        assert await bench.detail(source) == source
+        # What is asked for next is confirmed by itself (criterion 5).
+        await carried(rig, number)
+        now = await bench.detail(source)
+        assert now["credential_state"] != "ready"
+        step = {"action": "approve", "references": [each["name"] for each in now["references"]]}
+        asked_for = await rig.both.ok(
+            "set_up_source",
+            source=now["id"],
+            expected_digest=now["settings_digest"],
+            steps=[step],
+        )
+        found = await rig.get(asked_for["request"]["number"])
+        assert (found["state"], found["needs_person"]) == ("waiting", True)
