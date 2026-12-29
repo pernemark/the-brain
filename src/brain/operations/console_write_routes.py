@@ -116,6 +116,7 @@ class ConsoleWriteRoutes:
         parts = (settings, console.reads, console.connector_types, console.clock, console.directory)
         credentials = ConsoleCredentials(*parts)
         writes, checks = ConsoleWrites(*parts, credentials.under_way), ConsoleCheck(*parts)
+        self.writes = writes  # the steps of requests write through it, and see the same stores
         self.reads = console.reads
         self.operations: Mapping[str, Callable[[Ask], Awaitable[Answer]]] = {
             rules.ADD: writes.add,

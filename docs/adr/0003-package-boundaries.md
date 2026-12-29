@@ -250,3 +250,11 @@ The authenticator of the callers of the read API and of the reading MCP server (
 - The service takes from the core only `brain.core.http_reads.LISTENER`, `brain.core.h11_patterns` and `brain.core.log.configure`, and reads `brain.config` only for the log's defaults (`tests/test_architecture.py`). It has no database, store or secret.
 - Rule `git`: unchanged in what it allows. The service starts the same child through `extraction/docling_extractor.py` (`start_child`), which stays the only module of the package that starts a process. `office_sweep` signals processes (`os.kill`) and starts none.
 - Rule `network`: the client opens a connection with `httpx`, as `tika_extractor` does.
+
+### 2026-12-28 (M13-39)
+
+A step of a request is no person's act, although a person confirmed the request (`docs/work/M13-39.md` decision 6). The operator of a confirmed request has the door `console`, and an `Ask` with that door takes the mark `unconfirmed` away.
+
+`request-steps`: `brain.operations.request_performer` and the modules `brain.operations.request_steps*` make an `Ask` only as a call with `door=request.channel`, or use the class as a type; they give no `person=` a value but `False`, set no `door` or `person`, call no `setattr` or `replace`, and do not reach `source_confirmation`. M13-25 adds its modules.
+
+The rule reads the text of the code: it catches mistakes, not a hostile author. It does not see what a function outside these modules does with an `Ask` that they give it.

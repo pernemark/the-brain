@@ -41,6 +41,7 @@ from brain.operations.request_body_policy import (
     Shown,
 )
 from brain.operations.request_reads import RequestReads
+from brain.operations.request_steps_policy import CREDENTIALS, stored_refusal
 from brain.operations.request_writes import Changed, RequestTransactions, line_of, note, over
 
 _SOONER: Final = frozenset({ASKER_OFF, REMOVED})
@@ -110,6 +111,13 @@ class RequestDecisions(RequestTransactions):
             raise Refused(CHANGED)
         if reason is not None:
             raise Refused(INVALID)
+        # Every field that a step names is stored: what was listed under the lock of the source,
+        # which is what the person was shown.
+        for step in request.steps:
+            if step["action"] == CREDENTIALS and request.source_id is not None:
+                refusal = stored_refusal(step["fields"], files, request.source_id)
+                if refusal is not None:
+                    raise Refused(refusal)
 
     async def reject(self, operator: Operator, number: int) -> dict[str, Any]:
         """Say no to what waits; ``RequestAnswer``, or :class:`Refused`."""

@@ -26,7 +26,8 @@ from brain.core.operator_request_steps_policy import DONE, INVALID, NOT_ALLOWED,
 from brain.core.operator_requests import Request
 from brain.core.own_task import END_SECONDS
 from brain.operations.operator_read import Operator, OperatorReads
-from brain.operations.request_steps import PERFORMER, NotBegun, RequestSteps
+from brain.operations.request_steps import RequestSteps
+from brain.operations.request_steps_policy import PERFORMER, NotBegun
 
 _log: Final = logging.getLogger("brain.operations.requests")
 

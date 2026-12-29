@@ -2296,6 +2296,97 @@ def check_source_confirmed(root: Path) -> list[Violation]:
     return found
 
 
+# M13-39: a step of a request is no person's act, although a person confirmed the request. The
+# operator of a confirmed request has the door of the console, and an `Ask` with that door takes
+# the mark `unconfirmed` away. M13-25 adds its modules.
+STEP_MODULES = f"{OPERATIONS}.request_steps"
+STEP_PERFORMER = f"{OPERATIONS}.request_performer"
+
+
+def _annotated(tree: ast.AST) -> set[int]:
+    """The nodes that stand in an annotation."""
+    found: set[int] = set()
+    for node in ast.walk(tree):
+        notes: list[ast.expr | None] = []
+        if isinstance(node, ast.arg | ast.AnnAssign):
+            notes = [node.annotation]
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            notes = [node.returns]
+        for note in notes:
+            if note is not None:
+                found |= {id(each) for each in ast.walk(note)}
+    return found
+
+
+def _is_channel_of_request(value: ast.expr) -> bool:
+    return (
+        isinstance(value, ast.Attribute)
+        and value.attr == "channel"
+        and isinstance(value.value, ast.Name)
+        and value.value.id == "request"
+    )
+
+
+def _is_ask(node: ast.AST) -> bool:
+    return (isinstance(node, ast.Name) and node.id == "Ask") or (
+        isinstance(node, ast.Attribute) and node.attr == "Ask"
+    )
+
+
+def check_request_steps(root: Path) -> list[Violation]:
+    """``request_performer`` and the modules of its steps (``request_steps*``) make an ``Ask``
+    only as a call with ``door=request.channel``, give no ``person=`` a value but ``False``, set no
+    ``door``, and do not reach ``source_confirmation``."""
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        module = module_name(root, path)
+        if module != STEP_PERFORMER and not module.startswith(STEP_MODULES):
+            continue
+
+        def add(line: int, detail: str, shown: str = shown) -> None:
+            found.append(Violation(shown, line, "request-steps", detail))
+
+        for ref in imports_of(tree, package_of(root, path)):
+            if ref.name is None:
+                add(ref.line, "dynamic import without a literal name")
+            elif ref.name == "brain.core.catalog.*" or under(ref.name, SOURCE_CONFIRMATION):
+                add(ref.line, f"imports {ref.name}")
+        allowed = _annotated(tree)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                if _is_ask(node.func):
+                    allowed.add(id(node.func))
+                    given = {word.arg: word.value for word in node.keywords}
+                    door = given.get("door")
+                    spread = None in given or any(isinstance(a, ast.Starred) for a in node.args)
+                    if spread or door is None or not _is_channel_of_request(door):
+                        add(node.lineno, "an Ask whose door is not the request's channel")
+                for word in node.keywords:
+                    value = word.value
+                    if word.arg == "person" and not (
+                        isinstance(value, ast.Constant) and value.value is False
+                    ):
+                        add(node.lineno, "person= that is not False")
+                if isinstance(node.func, ast.Name) and node.func.id in ("setattr", "replace"):
+                    add(node.lineno, f"calls {node.func.id}")
+        for node in ast.walk(tree):
+            if _is_ask(node) and id(node) not in allowed:
+                add(getattr(node, "lineno", 1), "Ask used as anything but a call or a type")
+            elif isinstance(node, ast.alias) and node.name == "Ask" and node.asname is not None:
+                add(getattr(node, "lineno", 1), "Ask under another name")
+            elif isinstance(node, ast.Attribute) and node.attr == SOURCE_CONFIRMATION_NAME:
+                add(node.lineno, f"attribute {node.attr}")
+            elif isinstance(node, ast.Name) and node.id == SOURCE_CONFIRMATION_NAME:
+                add(node.lineno, f"name {node.id}")
+            elif (
+                isinstance(node, ast.Attribute)
+                and node.attr in ("door", "person")
+                and isinstance(node.ctx, ast.Store)
+            ):
+                add(node.lineno, f"sets {node.attr}")
+    return found
+
+
 def check_file_secret_reader(root: Path) -> list[Violation]:
     """The core's file readers are named (imported, called, passed or spelled in a string) only
     in the modules allowed for each."""
@@ -3731,6 +3822,7 @@ RULES: dict[str, Callable[[Path], list[Violation]]] = {
     "mcp-requests": check_mcp_requests,
     "stored-operator": check_stored_operator,
     "source-confirmed": check_source_confirmed,
+    "request-steps": check_request_steps,
     "file-secret-reader": check_file_secret_reader,
     "platform-secrets": check_platform_secrets,
     "packages": check_packages,
@@ -4293,6 +4385,52 @@ def test_scanner_never_imports_the_scanned_modules(tmp_path: Path) -> None:
     assert not marker.exists()
 
 
+_STEP = "from brain.operations.console_actions import Ask\n"
+
+
+@pytest.mark.parametrize("module", ["request_performer", "request_steps", "request_steps_x"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Ask(operator, door=operator.door)\n",
+        "Ask(operator, door='console')\n",
+        "Ask(operator, door=ask.channel)\n",
+        "Ask(operator)\n",
+        "Ask(*parts, door=request.channel)\n",
+        "Ask(operator, **more)\n",
+        "made = Ask\n",
+        "from brain.operations.console_actions import Ask as Other\n",
+        "from brain.operations import console_actions\nconsole_actions.Ask(o, door=o.door)\n",
+        "enable(conn, person=True)\n",
+        "enable(conn, person=ask.person)\n",
+        "ask.door = 'console'\n",
+        "setattr(ask, name, 'console')\n",
+        "from brain.core.catalog import source_confirmation\n",
+        "from brain.core.catalog.source_confirmation import confirm\n",
+        "import importlib\nimportlib.import_module(name)\n",
+    ],
+)
+def test_a_step_that_could_act_as_a_person_is_flagged(
+    tmp_path: Path, module: str, text: str
+) -> None:
+    root = build_tree(tmp_path, {f"operations/{module}.py": _STEP + text})
+    assert check_request_steps(root)
+
+
+def test_a_step_with_the_channel_of_its_request_passes(tmp_path: Path) -> None:
+    text = (
+        _STEP + "async def step(request, do: Callable[[Ask], None]) -> Ask:\n"
+        "    ask: Ask = Ask(operator, door=request.channel)\n"
+        "    onboard.enable(conn, person=False)\n"
+        "    return ask\n"
+    )
+    root = build_tree(
+        tmp_path,
+        {"operations/request_steps_x.py": text, "operations/console_x.py": "Ask(o, door='x')\n"},
+    )
+    assert check_request_steps(root) == []
+
+
 def test_every_rule_can_fail(tmp_path: Path) -> None:
     root = build_tree(
         tmp_path,
@@ -4320,6 +4458,7 @@ def test_every_rule_can_fail(tmp_path: Path) -> None:
             "operations/mcp_z.py": "from brain.operations import request_reads\n",
             "operations/so.py": "def f(reads):\n    return reads.stored_operator('operator')\n",
             "core/uc.py": "x = 'UPDATE sources SET unconfirmed = false'\n",
+            "operations/request_steps_z.py": "Ask(operator, door=operator.door)\n",
             "api/dr.py": "from brain.operations import database_roles\n",
             "api/op.py": "from brain.core.operator_token import OperatorTokenAuthenticator\n",
             "core/ct.py": "from brain.core.caller_tokens import CallerTokenAuthenticator\n",

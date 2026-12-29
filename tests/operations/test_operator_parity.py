@@ -164,9 +164,10 @@ SERVED = {
     *("list_sources", "get_source", "get_metrics", "list_gaps", "list_collections"),
     *("get_collection", "get_operator", "check_database_roles", "list_stalls"),
     *("check_source", *WRITING),
-    *("test_source", "list_requests", "get_request", "withdraw_request"),
+    *("test_source", "set_up_source", "list_requests", "get_request", "withdraw_request"),
 }
 ON_REQUESTS = ("test_source", "withdraw_request")
+PERSONS = ("set_up_source",)
 
 
 def test_the_tools_of_this_kind_have_no_line_to_come(found: frozenset[str]) -> None:
@@ -197,7 +198,9 @@ def test_what_is_served_now() -> None:
         "operator app: POST /api/requests/{number:operator_rest}/withdraw",
         *(ACTION + name for name in ("add", "check", "edit", "unapprove", "disable", "sync")),
     }
-    assert {name for name in served_tools() if KINDS[name] != READ} == {*WRITING, *ON_REQUESTS}
+    writing = {*WRITING, *ON_REQUESTS, *PERSONS}
+    assert {name for name in served_tools() if KINDS[name] != READ} == writing
+    assert {KINDS[name] for name in PERSONS} == {PERSON}
     assert {KINDS[name] for name in (*WRITING, *ON_REQUESTS)} == {DIRECT}
     assert set(KINDS.values()) == {READ, DIRECT, PERSON}
 

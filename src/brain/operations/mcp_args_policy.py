@@ -24,6 +24,7 @@ from brain.operations.mcp_answer_calc import Refused, families, invalid, sources
 from brain.operations.mcp_request_texts import (
     GET_REQUEST,
     LIST_REQUESTS,
+    SET_UP_SOURCE,
     TEST_SOURCE,
     WITHDRAW_REQUEST,
 )
@@ -192,6 +193,17 @@ def _test(given: Mapping[str, Any]) -> AppCall:
     return AppCall(REQUESTS, _whole, method="POST", body=body, source=source)
 
 
+def _set_up(given: Mapping[str, Any]) -> AppCall:
+    """The ask for steps. What each step may hold is the route's to say."""
+    source = _source(given)
+    values = {ASKED_SOURCE: source, DIGEST: given[DIGEST], STEPS: given[STEPS]}
+    try:
+        body = json.dumps(values).encode("ascii")
+    except (ValueError, RecursionError):  # over the limits of Python, whose text holds the value
+        raise invalid(STEPS) from None
+    return AppCall(REQUESTS, _whole, method="POST", body=body, source=source)
+
+
 def _request(name: str, given: Mapping[str, Any]) -> AppCall:
     """The request about one that was asked for."""
     number: int = given["number"]
@@ -222,6 +234,8 @@ def app_call(name: str, arguments: Mapping[str, Any] | None) -> AppCall:
         return _write(name, given)
     if name == TEST_SOURCE:
         return _test(given)
+    if name == SET_UP_SOURCE:
+        return _set_up(given)
     if name in (GET_REQUEST, WITHDRAW_REQUEST):
         return _request(name, given)
     if name == GET_METRICS:

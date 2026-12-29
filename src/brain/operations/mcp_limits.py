@@ -1,6 +1,6 @@
 """How often the tools of the operator MCP server may be called (``docs/work/M13-15.md`` decision
 9, ``docs/work/M13-17.md`` decision 5): constants for the endpoint as a whole, not for a client. The
-console's own routes, which have the same listener, are not counted and not held back.
+console's own routes, which have a listener of their own, are not counted and not held back.
 
 - :meth:`Limits.call` is around every call but those of ``disable_source``. A statement that such a
   call left in the server (``brain.core.own_task``) takes one of the places at once until it ended.
