@@ -22,6 +22,7 @@ from brain.testing.fake_connector import (
     FakeConnector,
     FakeConnectorWithoutStillGives,
     make_source,
+    revision_of,
 )
 from brain.testing.fake_scenario import standard_scenario
 
@@ -218,3 +219,17 @@ class Keeping(FakeConnectorWithoutStillGives):
 
 async def test_a_fetch_from_what_was_kept_is_red_without_the_call() -> None:
     assert "revision of before" in await fails(Keeping, "fetch-live")
+
+
+async def test_the_path_not_compared_is_red() -> None:
+    class ByRevision(FakeConnector):
+        def _gives(self, ref: ItemRef) -> bool:
+            item = self.backend.items.get(ref.external_id)
+            return (
+                item is not None
+                and not item.deleted
+                and ref.external_id not in self.backend.denied
+                and revision_of(item.content) == ref.source_revision
+            )
+
+    assert "at another path" in await fails(ByRevision, "still-gives")
