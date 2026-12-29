@@ -270,3 +270,86 @@ async def test_short_pages_of_the_lists_by_start() -> None:
     assert await read(cloud) == {user("u-ann"), user("u-cat")}
     starts = [s.url for s in cloud.sent if "membersByGroupId" in s.url]
     assert [u for u in starts if "start=1&" in u]
+
+
+def _without(body: dict[str, Any], key: str) -> dict[str, Any]:
+    return {k: v for k, v in body.items() if k != key}
+
+
+async def _refused(cloud: Cloud, suffix: str, change: Any, ident: str) -> None:
+    """``permissions`` of ``ident`` is unknown when the answers at ``suffix`` are changed."""
+    cloud.tamper = lambda path, query, body: change(body) if path.endswith(suffix) else body
+    with pytest.raises(PermissionUnknown):
+        await read(cloud, ident)
+
+
+@pytest.mark.parametrize(("ident", "suffix"), [("11", "/pages/11"), ("att30", "/pages/10")])
+@pytest.mark.parametrize("parent", ["absent", 10, "x", ""])
+async def test_a_parent_that_is_not_said(ident: str, suffix: str, parent: object) -> None:
+    """With an empty list above, as if the account could see nothing of what is there."""
+    cloud = Cloud(restricted())
+
+    def change(body: dict[str, Any]) -> Any:
+        if parent == "absent":
+            return _without(body, "parentId")
+        return {**body, "parentId": parent}
+
+    def tamper(path: str, query: dict[str, str], body: Any) -> Any:
+        if path.endswith("/ancestors"):
+            return {**body, "results": []}
+        return change(body) if path.endswith(suffix) else body
+
+    cloud.tamper = tamper
+    with pytest.raises(PermissionUnknown):
+        await read(cloud, ident)
+
+
+async def test_a_page_at_the_top_says_null() -> None:
+    model = small_model()
+    model.nodes["10"].parent = None
+    assert await read(Cloud(model), "10") == STAFF
+
+
+async def test_a_blog_post_with_a_parent() -> None:
+    await _refused(
+        Cloud(small_model()), "/blogposts/20", lambda b: {**b, "parentId": "5"}, "blog20"
+    )
+
+
+@pytest.mark.parametrize(
+    ("ident", "suffix", "other"),
+    [("11", "/pages/11", "10"), ("att30", "/pages/10", "11"), ("11", "/spaces/900", "901")],
+)
+async def test_an_answer_about_something_else(ident: str, suffix: str, other: str) -> None:
+    await _refused(Cloud(small_model()), suffix, lambda b: {**b, "id": other}, ident)
+
+
+async def test_an_attachment_held_by_two() -> None:
+    await _refused(
+        Cloud(small_model()),
+        "/attachments/att30",
+        lambda b: {**b, "blogPostId": "20"},
+        "att30",
+    )
+
+
+async def test_an_archived_attachment_of_a_live_page() -> None:
+    model = small_model()
+    model.attachments["att30"].status = "archived"
+    with pytest.raises(PermissionUnknown):
+        await read(Cloud(model), "att30")
+
+
+async def test_the_budget_is_what_ends_a_long_chain() -> None:
+    """Below the bound of the chain itself: only the budget can end this call."""
+    model = small_model()
+    parent = "11"
+    for n in range(1000, 1980):
+        node = model.add(str(n), "page", f"Deep {n}", parent=parent)
+        node.state, node.readers = "VIEW_RESTRICTED", [("user", "u-ann"), ("user", "u-bob")]
+        parent = node.id
+    cloud = Cloud(model)
+    cloud.page_size = 1
+    with pytest.raises(PermissionUnknown):
+        await read(cloud, parent)
+    assert len(cloud.sent) == 4000

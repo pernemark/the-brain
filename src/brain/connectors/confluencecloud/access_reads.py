@@ -107,6 +107,9 @@ async def _item(client: Client, config: CloudConfig, kind: str, ident: str) -> I
         held = await client.get("v2", (f"{holder_kind}s", holder_id))
         found, holder_status = _own(held, holder_id)
     space = number(found.get("spaceId"))
+    # A page says null when it has no parent: an absent field says nothing (D5).
+    if holder_kind == "page" and "parentId" not in found:
+        raise unknown("a Confluence page read does not say what its parent is")
     parent = found.get("parentId")
     if space is None or (parent is not None and number(parent) is None):
         raise unknown("a Confluence content read is not in the documented shape")

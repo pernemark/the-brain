@@ -149,4 +149,6 @@ async def fetch(
     data = await client.download(parts, (("version", str(built.version)),), limit)
     if len(data) > limit:
         raise _too_large()
+    if type(size) is int and len(data) != size:
+        raise ConfluenceCloudError("malformed")  # not the file, say a sign-in page
     return _item(config, body, built, data, media_type(body.get("mediaType")), at)

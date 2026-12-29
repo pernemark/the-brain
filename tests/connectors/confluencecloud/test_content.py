@@ -153,3 +153,38 @@ async def test_a_page_without_a_storage_body_raises() -> None:
     cloud.tamper = lambda p, q, b: {**b, "body": {"view": {"value": "x"}}} if "/10" in p else b
     with pytest.raises(ConnectorError):
         await get(cloud, "10")
+
+
+async def test_an_attachment_that_is_not_current_or_held_by_two() -> None:
+    model = small_model()
+    model.attachments["att30"].status = "archived"
+    with pytest.raises(ItemGone):
+        await get(Cloud(model), "att30")
+    found = await checked().discover(source(Cloud(model)))
+    assert "att30" not in {i.ref.external_id for i in found.items}
+    cloud = Cloud(small_model())
+    cloud.tamper = lambda p, q, b: {**b, "blogPostId": "20"} if "/attachments/" in p else b
+    with pytest.raises(ItemGone):
+        await get(cloud, "att30")
+
+
+@pytest.mark.parametrize(
+    ("suffix", "change"),
+    [
+        ("/spaces/900", {"status": "archived"}),
+        ("/spaces/900", {"type": "personal"}),
+        ("/pages/10", {"id": "11"}),
+    ],
+)
+async def test_a_space_or_holder_that_does_not_fit(suffix: str, change: dict[str, str]) -> None:
+    cloud = Cloud(small_model())
+    cloud.tamper = lambda p, q, b: {**b, **change} if p.endswith(suffix) else b
+    with pytest.raises(ItemGone):
+        await get(cloud, "att30")
+
+
+async def test_bytes_that_are_not_the_listed_file() -> None:
+    cloud = Cloud(small_model())
+    cloud.tamper = lambda p, q, b: {**b, "fileSize": 999} if "/attachments/" in p else b
+    with pytest.raises(ConnectorError):
+        await get(cloud, "att30")

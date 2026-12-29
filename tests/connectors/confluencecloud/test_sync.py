@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 
+from brain.connectors.confluencecloud import listing
 from brain.connectors.confluencecloud.errors import (
     ConfluenceCloudConfigError,
     ConfluenceCloudError,
@@ -266,3 +267,53 @@ async def test_changes_leaves_out_what_discover_would() -> None:
 async def test_a_foreign_checkpoint_is_refused(value: str) -> None:
     with pytest.raises(ConfluenceCloudError):
         await checked().changes(source(Cloud(small_model())), Checkpoint(value))
+
+
+@pytest.mark.parametrize("method", ["discover", "changes"])
+async def test_an_account_of_another_type_is_not_signed_in(method: str) -> None:
+    model = small_model()
+    cloud = Cloud(Model(spaces=model.spaces))
+    cloud.account = {"type": "anonymous", "accountId": "u-bot"}
+    run = _discover if method == "discover" else _changes
+    with pytest.raises(ConnectorError):
+        await run(cloud)
+
+
+@pytest.mark.parametrize("kind", ["pages", "blogposts", "search"])
+async def test_an_extra_id_that_may_not_be_read_ends_the_call(kind: str) -> None:
+    cloud = Cloud(small_model())
+    seen: list[str] = []
+
+    def tamper(path: str, query: dict[str, str], body: Any) -> Any:
+        if not path.endswith(kind) or kind in seen:
+            return body
+        seen.append(kind)
+        cloud.fail = {"/pages/": 403, "/blogposts/": 403, "/attachments/": 403}
+        return {"results": [], "_links": body["_links"]}
+
+    cloud.tamper = tamper
+    with pytest.raises(ConfluenceCloudError):
+        await _discover(cloud)
+
+
+@pytest.mark.parametrize("bound", ["MAX_REQUESTS", "MAX_ENTRIES"])
+async def test_a_listing_past_its_bound_raises(bound: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(listing, bound, 1)
+    with pytest.raises(ConfluenceCloudError):
+        await _discover(Cloud(many()))
+
+
+async def test_changes_leaves_out_a_space_that_is_not_configured() -> None:
+    model = small_model()
+    model.space_of("OPS", "901")
+    model.add("50", "page", "Other", space="OPS")
+    cloud = Cloud(model)
+    cloud.page_size = 100
+
+    def tamper(path: str, query: dict[str, str], body: Any) -> Any:
+        other = cloud.result("page", model.nodes["50"], True)
+        return {**body, "results": [*body["results"], other]} if "cql" in query else body
+
+    cloud.tamper = tamper
+    batch = await _changes(cloud)
+    assert {c.external_id for c in batch.changes} == ALL

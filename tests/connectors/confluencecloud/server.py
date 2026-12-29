@@ -253,6 +253,8 @@ class Cloud(ReplayTransport):
             "version": {"number": node.version},
             "_links": self._links({"webui": self._webui(node.space, f"{kind}/{node.id}")}),
         }
+        if node.type == "page":
+            found["parentId"] = node.parent  # null at the top, as the reference has it
         if node.parent is not None:
             found["parentId"] = node.parent
             found["parentType"] = self.model.nodes[node.parent].type
