@@ -218,7 +218,12 @@ async def test_a_fetch_newer_than_the_reported_revision_and_not_held_before_is_i
     rig.add("a", b"one", "g")
     await rig.sync()
     rig.backend.change("a", b"two")
-    rig.connector.lagging["a"] = b"three"  # served instead of r2: a revision never held
+
+    async def move_on(ext: str) -> None:  # the source has r3 by the time it is fetched
+        rig.connector.hooks.clear()
+        rig.backend.change("a", b"three")
+
+    rig.connector.hooks["fetch"] = move_on
     await rig.sync()
     assert await states(rig) == {"a": INDEXED}
     assert await rig.current_revision("a") == (revision_of(b"three"), "fetched")
@@ -659,14 +664,21 @@ async def test_an_observation_on_a_fetched_revision_is_not_downgraded_but_covera
     rig: Rig,
 ) -> None:
     """Amendment M01-9 4: the revision stays fetched (reason null); coverage takes the state and
-    the reason code of the observation."""
+    the reason code of the observation. A rename whose ``fetch`` failed writes nothing of the new
+    path and leaves the item ``stale`` (``docs/work/M12-100.md`` amendment, point 7)."""
     rig.add("a", b"one", "g")
     await rig.sync()
-    rig.backend.rename("a", "docs/moved.txt")  # a rename event: the same source revision
+    rig.backend.set_permissions("a", [rig.principal("g")])
+    rig.backend.change("a", b"one")  # an event at the same revision and path
     rig.connector.fail_fetch["a"] = OwnError(f"{LEAK}")
     await rig.sync()
     assert await rig.revisions("a") == [(revision_of(b"one"), "fetched", None)]  # not downgraded
     assert await state_of(rig, "a") == ("failed", "OwnError")
+    await check(rig)
+    rig.backend.rename("a", "docs/moved.txt")  # a rename event: the same source revision
+    await rig.sync()
+    assert await rig.revisions("a") == [(revision_of(b"one"), "fetched", None)]
+    assert await state_of(rig, "a") == ("stale", "newer_revision")
     await check(rig)
 
 

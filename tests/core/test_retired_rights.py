@@ -349,7 +349,7 @@ async def make_unreadable_at_rest(hold: HoldRig) -> None:
     [
         (("g", "h"), ("h",), "known", 1, ONLY_H),
         (("g", "h"), ("g", "h"), "known", 1, ALL),
-        (("h",), ("g", "h"), "known", 0, ONLY_H),
+        (("h",), ("g", "h"), "known", 1, ONLY_H),  # those in both (M12-100 decision 4 a)
         (("g",), ("h",), "error", 1, []),
         (("g", "h"), None, "unknown", 1, []),
     ],

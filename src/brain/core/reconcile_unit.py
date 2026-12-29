@@ -11,6 +11,7 @@ from brain.core.catalog.revisions import RevisionInput
 from brain.core.catalog.snapshot import AssetState, SeenTo
 from brain.core.connector_refusals import RefusedItem
 from brain.core.connector_values import DiscoveredItem
+from brain.core.content_writes import Confirmed
 from brain.core.coverage_policy import reason_ok
 from brain.core.engine_counts import Counts
 from brain.core.engine_env import Env
@@ -35,6 +36,9 @@ class Unit:
     delete: bool = False
     refused: RefusedItem | None = None
     held: bool = False  # reconcile neither fetched nor read it: its collection was retired
+    confirmed: Confirmed = None  # what the read counts for (M12-100)
+    denied: bool = False  # denied when its content was asked for again
+    waiting: bool = False  # a limit left its question open: only what its read takes away
 
 
 @dataclass

@@ -20,6 +20,10 @@ ends it with ``NoProgress``, raised after that batch committed: what was read is
 allowed, since a connector may have done work the checkpoint does not show. A batch that moves the
 checkpoint, or completes the pass, starts the count again.
 
+A **read of the permissions counts for a content only if the source still gave it after the read**
+(``docs/work/M12-100.md``). An entry with fetched content waits for that question
+(``brain.core.ingest_item.flush``), at the latest until the batch ends.
+
 A **rate limit** of the source (``RateLimited``, ``docs/work/M12-20.md`` decision 4) in ``fetch`` or
 ``permissions()`` ends the reads of the batch, not the batch: what was read, and what needs no
 read, is committed (``brain.core.ingest_item``), without the checkpoint, the partial flag or the
@@ -71,7 +75,7 @@ from brain.core.connector_refusals import RefusedChange
 from brain.core.engine_counts import Counts, log_refused
 from brain.core.engine_env import Env, job_source
 from brain.core.engine_errors import BatchTooLarge, NoProgress
-from brain.core.ingest_item import handle, handle_refused
+from brain.core.ingest_item import flush, handle, handle_refused
 from brain.core.ingest_writes import Context
 from brain.core.item_reads import FetchMeter
 from brain.core.item_writes import hide_item
@@ -159,6 +163,7 @@ async def _batch(env: Env, ctx: Context) -> tuple[bool, bool]:
             else:
                 assert type(entry) is Change
                 await handle(ctx, conn, entry)
+        await flush(ctx, conn)
         following = batch.next_checkpoint.value
         if batch.refused:
             log_refused(ctx.source_id, len(batch.refused), batch.refused_fields())

@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from brain.core import item_writes, reconcile_write
+from brain.core import content_writes, reconcile_write
 from brain.core.catalog import assets, evidence, runs, snapshot
 from brain.core.catalog.errors import InvalidInput
 from brain.core.connector_api import ConnectorError, ItemGone
@@ -202,15 +202,16 @@ async def test_reconcile_coverage_is_written_inside_the_savepoint_of_its_item(
     asset in between stays. The retried attempt is denied, so a coverage write that left the
     savepoint would make X ``denied``.
     Mutation: write the outcome after the savepoint block, whatever happened inside it."""
-    real = item_writes.record_read
 
-    async def failing_read(conn: Any, asset_id: Any, read: Any, counts: Any) -> None:
+    real = content_writes.record_confirmed
+
+    async def failing_read(*_: Any) -> None:
         raise InvalidInput("injected in the evidence write")
 
     rig.add("x", b"one", "g")
     await rig.sync()
     rig.backend.change("x", b"two")  # no sync: only the reconcile sees r2
-    monkeypatch.setattr(reconcile_write, "record_read", failing_read)
+    monkeypatch.setattr(reconcile_write, "record_confirmed", failing_read)
     inject_after_write(monkeypatch)
     with pytest.raises(RuntimeError, match="after the write"):
         await rig.reconcile("reconcile:job")  # the item is recorded failed, then the run stops
@@ -219,11 +220,11 @@ async def test_reconcile_coverage_is_written_inside_the_savepoint_of_its_item(
     assert [r for r in await rig.revisions("x") if r[1] == "fetched"] == [
         (revision_of(b"one"), "fetched", None)
     ]  # the savepoint's own fetched r2 was rolled back
-    monkeypatch.setattr(reconcile_write, "record_read", real)
+    monkeypatch.setattr(reconcile_write, "record_confirmed", real)
     rig.backend.change("x", b"three")
     await rig.sync()  # r3 fetched
     assert await state_of(rig, "x") == INDEXED
-    monkeypatch.setattr(reconcile_write, "record_read", failing_read)
+    monkeypatch.setattr(reconcile_write, "record_confirmed", failing_read)
     rig.backend.change("x", b"four")  # not synced: the retry sees r4, and X denied
     rig.backend.denied.add("x")
     await rig.reconcile("reconcile:job")  # fails in the same place; its failure record replays

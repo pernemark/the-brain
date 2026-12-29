@@ -8,11 +8,13 @@ when the clock passes its reset.
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Iterator
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
 
 from brain.connectors.github import git_path_policy as paths
+from brain.core import ingest_item
 from brain.testing import services
 from brain.testing.fake_git import Content, add_commits
 from brain.testing.postgres import temporary_database
@@ -80,13 +82,16 @@ async def before_the_budget(rig: OrgRig) -> str:
 async def test_a_hundred_changed_files(
     rig: OrgRig, reads: ItemReads, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Three attempts: half of the first Git batch, all of it, and what is behind it. Mutation:
-    the package's own class raised."""
+    """Three attempts: half of the first Git batch, all of it, and what is behind it. A file is
+    written when its group of 50 has its yes (``docs/work/M12-100.md`` decisions 3 and 8): what was
+    read after the last question before the limit is read again. Mutation: the package's own class
+    raised."""
     head = await before_the_budget(rig)
     old = {name: await rig.current_revision(file(name)) for name in FILES}
     reads.clear()
     # the inventory and the check are read before the first Git batch
-    budget = Budget(rig, size=100 * PRIVATE_FILE + 5, left=50 * PRIVATE_FILE)
+    # a replay costs what the first read did, and each group one question more
+    budget = Budget(rig, size=100 * PRIVATE_FILE + 8, left=60 * PRIVATE_FILE)
     rig.transport.limited = budget.meets
     rest = [file(name) for name in FILES[60:]]
     unread = await stored(rig, *rest)
@@ -94,9 +99,9 @@ async def test_a_hundred_changed_files(
 
     first = await limited_attempt(rig, budget, job_id)
     done = [name for method, name in reads.answered if method == "permissions"]
-    assert 45 <= len(done) <= 50
+    assert 50 < len(done) <= 60  # one group and part of the next
     assert done == [file(name) for name in FILES[: len(done)]]
-    for name in (FILES[0], FILES[len(done) - 1]):
+    for name in (FILES[0], FILES[49]):
         assert await rig.current_revision(file(name)) != old[name]
     assert await stored(rig, *rest) == unread
     for name in (FILES[0], FILES[len(done)], FILES[-1]):
@@ -135,7 +140,9 @@ async def test_more_threads_than_one_budget(rig: OrgRig, reads: ItemReads) -> No
     await rig.sync()
     rig.model.touch()
     reads.clear()
-    size = 500  # about 48 threads: issue, comments and binding, and the evidence of the repository
+    # about 68 threads: issue, comments and binding, and the evidence of the repository; a window
+    # that does not reach a question after 50 records nothing (``docs/work/M12-100.md`` decision 3)
+    size = 700
     budget = Budget(rig, size=size, left=size)
     before = len(rig.transport.sent)
     await complete(rig, budget, "sync", limited=2)
@@ -145,9 +152,13 @@ async def test_more_threads_than_one_budget(rig: OrgRig, reads: ItemReads) -> No
     assert len(listed) == 3 * 2
     read = [name for method, name in reads.answered if method == "permissions"]
     names = [f"{ITEM}/issue/{n}" for n in range(1, 131)]
-    assert [name for name in read if "/issue/" in name] == names  # in order, none of them twice
+    threads_read = [name for name in read if "/issue/" in name]
+    assert list(dict.fromkeys(threads_read)) == names  # in order
+    numbers = [int(name.rsplit("/", 1)[1]) for name in threads_read]
+    again = [b for a, b in pairwise(numbers) if b <= a]
+    assert again == [51, 101]  # each attempt begins behind the last group that was written
     fetched = [name for method, name in reads.asked if method == "fetch" and "/issue/" in name]
-    assert len(fetched) <= len(names) + 2  # the one that met the limit, once an attempt
+    assert len(fetched) <= len(threads_read) + 2  # the one that met the limit, once an attempt
 
 
 async def test_threads_that_fetch_finds_gone(rig: OrgRig, reads: ItemReads) -> None:
@@ -168,6 +179,9 @@ async def test_threads_that_fetch_finds_gone(rig: OrgRig, reads: ItemReads) -> N
         budget.now = (await limited_attempt(rig, budget, job_id)).run_after
         assert all([(await rig.asset(name))[2] for name in gone])
         assert [reads.asked.count(("fetch", name)) for name in gone] == [number] * 3
+    # fewer threads than a group, and a window too small for all of them: nothing but the
+    # deletions would ever be written (``docs/work/M12-100.md`` decision 8)
+    budget.size = 5000
     await complete_job(rig, budget, job_id)
     assert [reads.asked.count(("fetch", name)) for name in gone] == [3] * 3
     assert max(reads.requests[name] for name in gone) <= 3 * 2
@@ -175,9 +189,12 @@ async def test_threads_that_fetch_finds_gone(rig: OrgRig, reads: ItemReads) -> N
 
 
 @pytest.mark.parametrize("revoked", [False, True])
-async def test_changed_then_deleted(rig: OrgRig, reads: ItemReads, revoked: bool) -> None:
+async def test_changed_then_deleted(
+    rig: OrgRig, reads: ItemReads, monkeypatch: pytest.MonkeyPatch, revoked: bool
+) -> None:
     """A file changed before the limit and deleted by the push after it, with and without the
     team's access taken at the same time."""
+    monkeypatch.setattr(ingest_item, "MOST", 1)  # three files: each is asked and written by itself
     names = [b"many/a.md", b"many/b.md", b"many/c.md"]
     victim = file(names[0])
     await push(rig, dict.fromkeys(names, b"first\n"))
@@ -185,8 +202,8 @@ async def test_changed_then_deleted(rig: OrgRig, reads: ItemReads, revoked: bool
     first = await rig.current_revision(victim)
     await push(rig, dict.fromkeys(names, b"second\n"))
     second = ("git:" + paths.blob_id(b"second\n", 40), "fetched")
-    # one file and a half
-    budget = Budget(rig, size=5000, left=OWN + PRIVATE_FILE + 3)
+    # one file with its question, and half of the next
+    budget = Budget(rig, size=5000, left=OWN + PRIVATE_FILE + 1 + 3)
     rig.transport.limited = budget.meets
     job_id = await enqueue(rig, "sync", budget.now)
     budget.now = (await limited_attempt(rig, budget, job_id)).run_after

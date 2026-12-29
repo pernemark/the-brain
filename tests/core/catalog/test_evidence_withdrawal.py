@@ -54,32 +54,38 @@ async def current(conn: AConn, asset_id: UUID) -> tuple[str, list[str], datetime
         ([G], [], "recorded"),
         ([], [], "recorded"),
         ([PUBLIC, G], [PUBLIC], "recorded"),
+        ([PUBLIC], [G], "recorded"),  # ``public`` names everybody: nobody is new
         ([G], [H], "hidden"),
-        ([G, H], [G, K], "hidden"),
-        ([PUBLIC], [G], "hidden"),
-        ([G], [PUBLIC], "hidden"),
-        ([G], [G, H], "kept"),
-        ([G], [G, PUBLIC], "kept"),
+        ([G, H], [G, K], [G]),  # those in both, with the time of the read
+        ([G], [PUBLIC], [G]),
+        ([G], [G, H], [G]),
+        ([G], [G, PUBLIC], [G]),
         ([], [G], "kept"),
     ],
 )
 async def test_a_known_read_against_known_evidence(
-    aconn: AConn, asset_id: UUID, held: Sequence[str], read: Sequence[str], left: str
+    aconn: AConn, asset_id: UUID, held: Sequence[str], read: Sequence[str], left: str | list[str]
 ) -> None:
     """Mutations: record the read whatever it names; throw it away when it names somebody new;
-    ``error`` when nobody lost anything."""
+    ``error`` or nothing in place of those in both (M12-100 decision 4 a); ``public`` compared as
+    a string."""
     before, at, now = past(60), past(30), past(20)
     await evidence.record(aconn, asset_id, "known", held, before)
 
     recorded = await evidence_withdrawal.record_withdrawal(aconn, asset_id, "known", read, at, now)
 
-    wanted = {
-        "recorded": ("known", sorted(read), at),
-        "hidden": ("error", [], now),
-        "kept": ("known", sorted(held), before),
-    }[left]
+    if isinstance(left, list):
+        wanted = ("known", left, at)
+    else:
+        wanted = {
+            "recorded": ("known", sorted(read), at),
+            "hidden": ("error", [], now),
+            "kept": ("known", sorted(held), before),
+        }[left]
     assert await current(aconn, asset_id) == wanted
     assert (recorded is None) is (left == "kept")
+    if recorded is not None:
+        assert recorded.narrowed is (left not in ("recorded",))
     assert len(await evidence_rows(aconn, asset_id)) == (1 if left == "kept" else 2)
 
 
@@ -193,5 +199,7 @@ async def test_a_right_that_another_writer_takes_away_meanwhile_stays_away(
                 )
             )
             await until_blocked(aconn, writer, holder)
-        assert late.result() is None
+        written = late.result()
+        assert written is not None
+        assert written.narrowed  # those in both, and ``h`` is in neither
     assert (await current(aconn, asset_id))[:2] == ("known", [G])

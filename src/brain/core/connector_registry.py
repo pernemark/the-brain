@@ -216,7 +216,8 @@ class CheckedConnector:
     async def still_gives(self, source: Source, refs: tuple[ItemRef, ...]) -> frozenset[str]:
         """The ids of ``refs`` that the source still gives (``brain.core.connector_protocol``),
         checked (``brain.core.connector_still_gives``). Every error of the connector, and an answer
-        that is not one, gives nobody; only ``RateLimited`` and a cancellation come out."""
+        that is not one, gives nobody, as ``NoAnswer``; only ``RateLimited`` and a cancellation come
+        out."""
         self._check_source(source)
         call = self._gives
         if call is None:
@@ -231,7 +232,7 @@ class CheckedConnector:
         except ConnectorError:
             fields = {"source_id": str(source.id), "count": len(ids)}  # never an id or a text
         logger.warning("the call still_gives failed; nobody is given", extra={"fields": fields})
-        return frozenset()
+        return connector_still_gives.NoAnswer()
 
 
 class Registry:

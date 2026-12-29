@@ -7,6 +7,12 @@ A connector with ``permissions_of`` is asked for the items of a part in one call
 is fetched (``docs/work/M12-72.md`` decisions 6 and 7). Which of them a retired collection holds is
 asked in one statement directly before it; an item by itself is read as from every connector.
 
+**Before a unit is written** its read is confirmed (``docs/work/M12-100.md``,
+``brain.core.reconcile_confirm``): the source is asked, for up to ``content_confirm.MOST`` units at
+once and at the end of each slice, whether it still gives the content the read is to count for; a
+connector without ``still_gives`` is asked at once. A limit, there or at a later read, leaves a unit
+whose question is open as not reached: of its read only what it takes away is written.
+
 **What a limit does to the run** is decided once, by the item that met it: the first one that was
 not read, in the order of the reads. That is the first of a part without an answer, or, when all
 were answered, the next item that would have been read (one a retired collection holds would not).
@@ -36,9 +42,11 @@ from brain.core.connector_api import RateLimited, Source
 from brain.core.connector_evidence_group import MAX_EVIDENCE_GROUP
 from brain.core.connector_refusals import RefusedItem
 from brain.core.connector_values import DiscoveredItem
+from brain.core.content_confirm import MOST, Asker, resolve
 from brain.core.engine_counts import Counts
 from brain.core.engine_env import Env
 from brain.core.item_reads import (
+    DENIED,
     ERROR,
     GONE,
     KNOWN,
@@ -50,6 +58,7 @@ from brain.core.item_reads import (
 from brain.core.job_types import read_clock
 from brain.core.known_binding import BoundConnector
 from brain.core.reconcile_calc import needs_fetch, needs_ingest, only_lost, unconfirmed
+from brain.core.reconcile_confirm import claims_of, take_answer
 from brain.core.reconcile_order_calc import parts
 from brain.core.reconcile_unit import Unit, Writer
 from brain.core.store_refusals import NOT_STORED, Refusals
@@ -74,6 +83,7 @@ class Reader:
     limit: RateLimited | None = None  # once it is met, nothing is read any more
     unread: str | None = None  # how the items not read are counted: the first of them decides
     refusals: Refusals = field(default_factory=Refusals)
+    _open: list[tuple[int, Unit]] = field(default_factory=list)  # with their places
 
     @property
     def _waiting(self) -> bool:
@@ -95,6 +105,7 @@ class Reader:
         at = start
         for part in parts(items, self.before, self.covered_from - start, most):
             if self.limit is not None or (self._waiting and at >= self.covered_from):
+                await self._confirm()
                 units += await self._not_reached(items[at - start :], at)
                 break
             if len(part) == 1:
@@ -102,7 +113,37 @@ class Reader:
             else:
                 units += await self._together(part, at)
             at += len(part)
-        return units
+            if not self.connector.answers_still_gives or len(self._open) >= MOST:
+                await self._confirm()
+        await self._confirm()
+        return [unit for unit in units if unit.old is not None or not unit.not_stored]
+
+    async def _confirm(self) -> None:
+        """Ask for the units read since the last question, unless a limit was met."""
+        asker = Asker(
+            self.connector,
+            self.source,
+            self.env.store,
+            self.env.clock,
+            self.w.meter,
+            self.refusals,
+        )
+        while self._open:
+            chunk, self._open = self._open[:MOST], self._open[MOST:]
+            claims = await claims_of(self.env.connect, self.w.source_id, [u for _, u in chunk])
+            if self.limit is None and claims:
+                self.limit = await resolve(asker, list(claims.values()))
+            for place, unit in chunk:
+                claim = claims.get(unit.external_id)
+                if claim is None:
+                    continue
+                if claim.answer is None and not claim.not_stored:  # the limit
+                    unit.waiting, unit.read = True, claim.read
+                    self._missed(place)
+                    continue
+                if claim.not_stored and not unit.recheck:
+                    self.totals.add(NOT_STORED)
+                take_answer(unit, claim)
 
     def _missed(self, place: int) -> None:
         """The item at ``place`` was not read: it is not written, and never counts as missing."""
@@ -122,9 +163,13 @@ class Reader:
             unit = await self._read(item)
         except RateLimited as error:
             self.limit = error
+            await self._confirm()  # the units before it: their places come first
             self._missed(place)
             return []
-        return [] if unit is None else [unit]
+        if unit is None:
+            return []
+        self._open.append((place, unit))
+        return [unit]
 
     async def _read(self, item: DiscoveredItem) -> Unit | None:
         ext = item.ref.external_id
@@ -142,7 +187,10 @@ class Reader:
                 return await self._not_stored(item, old, recheck)
         if fetch is not None and fetch.status == GONE:  # like a missing item: no read, no evidence
             return Unit(ext, old, item, fetch, delete=True)
-        read = await read_permissions(self.connector, self.source, item.ref, self.env.clock)
+        if fetch is not None and fetch.status == DENIED:  # seen by nobody, whatever is read
+            read = Read(ERROR, read_clock(self.env.clock))
+        else:
+            read = await read_permissions(self.connector, self.source, item.ref, self.env.clock)
         return Unit(ext, old, item, fetch, read, ingest, recheck)
 
     async def _not_stored(
@@ -166,7 +214,9 @@ class Reader:
         refs = tuple(item.ref for item, hold in zip(part, held, strict=True) if not hold)
         ask = read_group if len(refs) > 1 else read_each
         reads = await ask(self.connector, self.source, refs, self.env.clock)
-        self.limit = reads.limit
+        if reads.limit is not None:
+            self.limit = reads.limit
+            await self._confirm()
         units: list[Unit] = []
         for place, (ext, item, hold) in enumerate(zip(ids, part, held, strict=True), start):
             read = reads.found.get(ext)
@@ -174,6 +224,7 @@ class Reader:
                 units.append(self._held(item))
             elif read is not None:
                 units.append(self._unit(ext, item, read))
+                self._open.append((place, units[-1]))
             elif self.limit is not None:
                 self._missed(place)
             else:  # never: an older grant would pass for a new one

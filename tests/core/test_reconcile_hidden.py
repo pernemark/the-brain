@@ -9,6 +9,7 @@ docstring.
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from functools import partial
 from typing import Any
 
@@ -28,9 +29,10 @@ from tests.core.limit_support import (
     refused,
     run_sync,
 )
-from tests.core.retired_support import NEW, HoldRig, hold_rig
+from tests.core.retired_support import NEW, Callless, HoldRig, hold_rig
 from tests.core.test_reconcile_denied import make_denied
 from tests.core.test_reconcile_unconfirmed import INDEXED, STATES, kept_part
+from tests.core.text_support import Scripted
 
 pytestmark = pytest.mark.anyio
 
@@ -41,15 +43,27 @@ HOOKS = ("discover", "discovered", "permissions_read")
 MODES = ("refreshed", "written", "changed by the sync", "created by the sync")
 
 
-@pytest.fixture
-async def hold(engine_url: str) -> AsyncIterator[HoldRig]:
+@asynccontextmanager
+async def listing_item_first(url: str, cls: type[Scripted] = Scripted) -> AsyncIterator[HoldRig]:
     """The rig, with ``ITEM`` listed first."""
-    async with hold_rig(engine_url) as made:
+    async with hold_rig(url, cls) as made:
         for item in (ITEM, MET):
             made.add(item, "B", "g")
         await made.rig.sync()
         listed_first(made, ITEM)
         made.forget_reads()
+        yield made
+
+
+@pytest.fixture
+async def hold(engine_url: str) -> AsyncIterator[HoldRig]:
+    async with listing_item_first(engine_url) as made:
+        yield made
+
+
+@pytest.fixture
+async def callless(engine_url: str) -> AsyncIterator[HoldRig]:
+    async with listing_item_first(engine_url, Callless) as made:
         yield made
 
 
@@ -85,9 +99,10 @@ async def reconcile_counts(hold: HoldRig) -> dict[str, Any]:
 @pytest.mark.parametrize("how", ["deleted", "refused"])
 @pytest.mark.parametrize("mode", MODES)
 async def test_an_item_hidden_during_a_reconcile_stays_hidden_until_the_retry(
-    hold: HoldRig, mode: str, how: str, hook: str
+    callless: HoldRig, mode: str, how: str, hook: str
 ) -> None:
     """Mutations: drop the comparison; record the read on a changed item, or on an unchanged one."""
+    hold = callless  # the entry is written before the limit (decision 8)
     item = NEW if mode == "created by the sync" else ITEM
     if item == NEW:
         hold.quietly(partial(hold.add, NEW, "B", "g"))
@@ -169,8 +184,12 @@ async def test_a_grant_of_the_retry_leaves_today_s_rule_in_force(hold: HoldRig, 
         hold.rig.backend.items[ITEM].principals = to_h
 
     await reconcile_between(hold.rig, "permissions_read" if by_sync else "discovered", between)
-    assert await hold.seen_by(ITEM) == ONLY_H
+    # Where the sync's read came after the reconcile's snapshot, the reconcile's later read only
+    # takes away (M12-100 decision 7): the next reconcile gives.
+    assert await hold.seen_by(ITEM) == (ONLY_H if by_sync else [])
     assert "left_hidden" not in await reconcile_counts(hold)
+    await hold.rig.reconcile()
+    assert await hold.seen_by(ITEM) == ONLY_H
 
 
 async def test_a_reconcile_that_starts_after_the_hide_shows_a_listed_item(hold: HoldRig) -> None:

@@ -241,11 +241,12 @@ async def test_a_denied_item_is_recorded_once_and_fetched_again_by_each_reconcil
     rig.connector.fail_fetch["a"] = ItemDenied("denied")
     await rig.reconcile()
     assert [r[1:] for r in await rig.revisions("a")] == [("denied", "denied")]
-    assert (await rig.current_evidence("a"))[0] == "known"  # its permissions are still read
+    assert await rig.current_evidence("a") == ("error", [])  # M12-100 amendment 1
     logged = await rig.changes("a")
     await rig.reconcile()
     assert rig.connector.fetched == ["a", "a"]  # M12-26: the source may answer now
     assert [r[1:] for r in await rig.revisions("a")] == [("denied", "denied")]
+    assert await rig.current_evidence("a") == ("error", [])
     assert await rig.changes("a") == logged
 
 

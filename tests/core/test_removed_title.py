@@ -38,7 +38,7 @@ from tests.core.limit_support import (
     run_reconcile,
     run_sync,
 )
-from tests.core.retired_support import B1, B2, HoldRig, hold_rig
+from tests.core.retired_support import B1, B2, Callless, HoldRig, hold_rig
 from tests.core.test_reconcile_unconfirmed import R0, STALE, make_stale, with_history
 
 pytestmark = pytest.mark.anyio
@@ -55,7 +55,9 @@ FAILURES: dict[str, Exception] = {
 @pytest.fixture
 async def hold(engine_url: str) -> AsyncIterator[HoldRig]:
     """The rig; ``B1``, seen by ``g``, has the title ``OLD``."""
-    async with hold_rig(engine_url) as made:
+    # without the call each item is written before the next is read, so a limit at a later one
+    # leaves the earlier one written (M12-100 decision 8)
+    async with hold_rig(engine_url, Callless) as made:
         titled(made, B1, OLD)
         made.edit(B1, "titled")
         await made.rig.sync()

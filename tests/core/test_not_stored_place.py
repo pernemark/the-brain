@@ -330,7 +330,11 @@ async def test_a_new_reader_does_not_see_the_old_text_after_a_reconcile_under_wa
 
     await reconcile_read(hold, B1, placed)
     await old_text_only_for_h(hold, old)
-    assert await hold.seen_by(B1) == ALL  # the redacted text, in the same run
+    # the sync read later and recorded who is in both (M12-100 decision 4 a), so this run's
+    # earlier read loses; the next run gives the redacted text to the new reader
+    assert await hold.seen_by(B1) == ONLY_H
+    await hold.rig.reconcile()
+    assert await hold.seen_by(B1) == ALL
     assert await is_current(hold, B1)
     assert await state_of(hold.rig, B1) == INDEXED
     await check(hold.rig)

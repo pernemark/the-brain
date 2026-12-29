@@ -7,10 +7,19 @@ unchanged, and its locked state takes the place of the missing one. Each item is
 once per attempt, in its own savepoint, so reconcile never compares an item against its own
 earlier write.
 
+* **A read counts for a content only if the source still gave it after the read**
+  (``docs/work/M12-100.md``; asked before the transaction, ``brain.core.reconcile_confirm``). The
+  write is held back where it would bring new content without a yes, or, without content, move a
+  held text (``brain.core.content_writes``): the collection and coverage ``stale`` are written and
+  of the read what it takes away. What is recorded for the content the asset holds after the write
+  is decided there too. A unit whose question a limit left open (``Unit.waiting``) gets only what
+  its read takes away. An item fetched over a ``skipped`` revision that is still too large gets
+  coverage ``skipped``.
 * Changed since the snapshot: no change, revision, content reference or coverage row; counted
-  ``skipped_concurrent``. If the asset is live and reconcile read its permissions, that read is
-  still recorded (a revocation is never withheld). A ``CatalogError`` other than ``UnknownAsset``
-  from that write rolls it back and ``error`` evidence is written instead; no failure record.
+  ``skipped_concurrent``. If the asset is live and reconcile read its permissions, what that read
+  takes away is still recorded (a revocation is never withheld); it gives nothing. A
+  ``CatalogError`` other than ``UnknownAsset`` from that write rolls it back and ``error`` evidence
+  is written instead; no failure record.
 * Unchanged but **placed** (``snapshot.placed``: a sync wrote its collection alone, M12-96 amendment
   3): written like any unchanged item, but in the collection it has now, not the listed one. If no
   content came with it, only what its read takes away counts: the source may have a newer text.
@@ -75,21 +84,23 @@ import psycopg
 from brain.core.catalog import assets, evidence, replays, retired_reads, snapshot
 from brain.core.catalog.errors import CatalogError, UnknownAsset
 from brain.core.catalog.snapshot import AssetState
-from brain.core.connector_refusals import RefusedItem
+from brain.core.content_writes import hold_back, record_confirmed
 from brain.core.engine_counts import Counts
-from brain.core.engine_reasons import CONTRACT_VIOLATION, reason_of
-from brain.core.item_reads import ERROR, Read
+from brain.core.engine_reasons import reason_of
+from brain.core.item_reads import DENIED, ERROR, KNOWN, Read
 from brain.core.item_writes import (
     behind_source,
     record_failure,
     record_outcome,
-    record_read,
     record_withdrawal,
     set_collection,
 )
 from brain.core.job_types import read_clock
-from brain.core.reconcile_calc import CHANGED, DELETED, FAILED, run_key
+from brain.core.principals import in_both
+from brain.core.reconcile_calc import CHANGED, FAILED, run_key
+from brain.core.reconcile_confirm import confirms, keeps, still_skipped
 from brain.core.reconcile_evidence import evidence_only, hidden_since, retired
+from brain.core.reconcile_removal import delete, refused
 from brain.core.reconcile_unit import Unit, Writer, change_of, leave_place
 
 __all__ = ["Unit", "Writer", "write_unit"]
@@ -117,64 +128,36 @@ async def write_unit(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit) 
             if await hidden_since(conn, unit.old, current):
                 w.counts.add("left_hidden")
             else:
-                await evidence_only(w, conn, unit.read, current, only_takes_away=unit.not_stored)
+                await evidence_only(w, conn, unit.read, current, only_takes_away=True)
     elif unit.delete:
-        await _delete(w, conn, unit)
+        await delete(w, conn, unit)
     elif unit.refused is not None:
-        await _refused(w, conn, unit, unit.refused)
+        await refused(w, conn, unit, unit.refused)
     elif unit.not_stored and current is not None:
         await _not_stored(w, conn, unit, current)
+    elif unit.waiting:
+        await _withdraw(w, conn, unit, current)
     else:
         hidden = await hidden_since(conn, unit.old, current)
-        await _write(w, conn, unit, placed=placed, hidden=hidden)
+        await _write(w, conn, unit, current, placed=placed, hidden=hidden)
 
 
-async def _delete(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit) -> None:
-    if unit.old is None or not unit.old.live:
-        return  # a tombstone, a deleted asset or none at all: no new ``deleted`` (M01-9 3)
-    w.identified = unit.external_id
-    async with conn.transaction():
-        applied = await assets.apply_change(
-            conn,
-            assets.Change(w.source_id, unit.external_id, "deleted", run_key(w.run_id, DELETED)),
-        )
-        if applied.applied and applied.asset_id is not None:
-            await record_outcome(
-                conn, applied.asset_id, "deleted", "gone", None, read_clock(w.env.clock)
-            )
-            w.counts.add("deleted")
-        else:
-            after = await snapshot.lock_asset(conn, w.source_id, unit.external_id)
-            if after is not None and after.live:
-                await evidence.record_unreadable(conn, after.id, "error", read_clock(w.env.clock))
-                w.counts.add("replayed_live")
-    w.identified = None
-
-
-async def _refused(
-    w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit, entry: RefusedItem
+async def _withdraw(
+    w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit, current: AssetState | None
 ) -> None:
-    """The failure record of a listed item the guard refused: its path if that passed, else the
-    stored asset's; no stored asset and no path: no asset, counted ``refused``."""
-    path = entry.path or (unit.old.path if unit.old is not None else None)
-    if path is None:
-        w.counts.add("refused")
+    """A unit whose question a limit left open: what its read takes away, and nothing else. A
+    read that takes nothing away is not recorded, so the item counts as not read for this job and
+    the next attempt asks for it among the first."""
+    if unit.read is None or current is None or not current.live:
         return
-    w.identified = unit.external_id
-    await record_failure(
-        conn,
-        w.source_id,
-        unit.external_id,
-        run_key(w.run_id, FAILED),
-        path=path,
-        reason=CONTRACT_VIOLATION,
-        collection_external_id=entry.collection_id,
-        title=None,
-        source_revision=entry.source_revision,
-        now=read_clock(w.env.clock),
-    )
-    w.identified = None
-    w.counts.add("failed")
+    held = await evidence.known_principals(conn, current.id)
+    nothing_lost = held is not None and in_both(held, unit.read.principals) == set(held)
+    if nothing_lost and unit.read.status == KNOWN:
+        return
+    if await hidden_since(conn, unit.old, current):
+        w.counts.add("left_hidden")
+    else:
+        await evidence_only(w, conn, unit.read, current, only_takes_away=True)
 
 
 async def _not_stored(
@@ -204,26 +187,54 @@ async def _written_before(w: Writer, conn: psycopg.AsyncConnection[Any], unit: U
 
 
 async def _write(
-    w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit, *, placed: bool, hidden: bool
+    w: Writer,
+    conn: psycopg.AsyncConnection[Any],
+    unit: Unit,
+    current: AssetState | None,
+    *,
+    placed: bool,
+    hidden: bool,
 ) -> None:
     assert unit.item is not None
     assert unit.read is not None
     item, read = Counts(), unit.read
     has_content = unit.fetch is not None and unit.fetch.content is not None
-    record = record_withdrawal if placed and not has_content else record_read
     try:
         async with conn.transaction():
-            if unit.recheck and not await _confirms(w, conn, unit):
-                item.add("unconfirmed")
-                if await _written_before(w, conn, unit):
+            if unit.denied or (
+                (unit.ingest or unit.recheck) and await keeps(w, conn, unit, current, read)
+            ):
+                if unit.recheck:
+                    item.add("unconfirmed")
+                    if await _written_before(w, conn, unit):
+                        read = Read(ERROR, read.now)
+                elif unit.fetch is not None and unit.fetch.status == DENIED:
+                    item.add(DENIED)
+                named = unit.item.collection_id
+                moved = current is None or named != current.collection
+                collection = w.collections.get(named or "") if moved else None
+                recorded = None if hidden else read
+                now = read_clock(w.env.clock)
+                await hold_back(conn, current, collection, recorded, now, item)
+                if hidden:
+                    item.add("left_hidden")
+            else:
+                if unit.recheck and not await confirms(w, conn, unit):
+                    item.add("unconfirmed")
+                    await still_skipped(w, conn, unit, current)
+                    if await _written_before(w, conn, unit):
+                        read = Read(ERROR, read.now)
+                elif (unit.ingest or unit.recheck) and not await _apply(w, conn, unit, item):
                     read = Read(ERROR, read.now)
-            elif (unit.ingest or unit.recheck) and not await _apply(w, conn, unit, item):
-                read = Read(ERROR, read.now)
-            after = await snapshot.lock_asset(conn, w.source_id, unit.external_id)
-            if hidden:
-                item.add("left_hidden")
-            elif after is not None and after.live:
-                await record(conn, after.id, read, item)
+                after = await snapshot.lock_asset(conn, w.source_id, unit.external_id)
+                if hidden:
+                    item.add("left_hidden")
+                elif after is None or not after.live:
+                    pass
+                elif placed and not has_content and unit.confirmed is None:
+                    await record_withdrawal(conn, after.id, read, item)
+                else:
+                    await record_confirmed(conn, current, after, unit.confirmed, read, item)
     except UnknownAsset:
         w.counts.add("skipped_concurrent")
         return
@@ -231,20 +242,6 @@ async def _write(
         await _failed(w, conn, unit, reason_of(error))
         return
     w.counts.merge(item)
-
-
-async def _confirms(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit) -> bool:
-    """Whether the new fetch of an unconfirmed item brought content that is not behind the
-    listing. Asked under the lock."""
-    item, fetch = unit.item, unit.fetch
-    assert item is not None
-    return (
-        fetch is not None
-        and fetch.content is not None
-        and not await behind_source(
-            conn, w.source_id, unit.external_id, item.source_revision, fetch
-        )
-    )
 
 
 async def _apply(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit, counts: Counts) -> bool:

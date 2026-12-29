@@ -155,15 +155,17 @@ async def test_an_error_of_the_database_is_no_refusal(
 
 # --- criterion 2: what the read of the permissions does -------------------------------------------
 
-PEOPLE = {  # what was stored, what the source says now, who sees the old content then
-    "fewer": (("g", "h"), ("h",), "recorded"),
-    "nobody": (("g",), (), "recorded"),
-    "the same": (("g",), ("g",), "recorded"),
-    "others": (("g",), ("h",), "error"),
-    "some gone, some new": (("g", "h"), ("h", "k"), "error"),
-    "more": (("h",), ("g", "h"), "kept"),
-    "public to a group": (("public",), ("g",), "error"),
-    "a group to public": (("g",), ("public",), "error"),
+PEOPLE: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...] | None]] = {
+    # what was stored, what the source says now, who is recorded (None: ``error``): the read where
+    # it names nobody new, else those in both (M12-100 decision 4 a)
+    "fewer": (("g", "h"), ("h",), ("h",)),
+    "nobody": (("g",), (), ()),
+    "the same": (("g",), ("g",), ("g",)),
+    "others": (("g",), ("h",), None),
+    "some gone, some new": (("g", "h"), ("h", "k"), ("h",)),
+    "more": (("h",), ("g", "h"), ("h",)),
+    "public to a group": (("public",), ("g",), ("g",)),
+    "a group to public": (("g",), ("public",), ("g",)),
 }
 
 
@@ -192,16 +194,13 @@ async def test_the_permissions_take_away_and_do_not_give(
 
     now = (await hold.rig.evidence_rows(B1))[-1]
     status, names = await hold.rig.current_evidence(B1)
-    if end == "recorded":
-        assert (status, sorted(names)) == ("known", sorted(principals(hold, *given)))
-        assert now[2] > before[2]
-    elif end == "error":
+    assert now[2] > before[2]
+    if end is None:
         assert (status, names) == ("error", [])
+        seen = []
     else:
-        assert now == before
-    seen = {"error": [], "kept": ONLY_H}.get(end)
-    if seen is None:
-        seen = {"fewer": ONLY_H, "nobody": [], "the same": ALL}[name]
+        assert (status, sorted(names)) == ("known", sorted(principals(hold, *end)))
+        seen = {("h",): ONLY_H, ("g",): ALL, (): []}[end]
     assert await hold.seen_by(B1) == seen
     await tries.fails()
     assert await hold.seen_by(B1) == seen
@@ -309,7 +308,8 @@ async def test_the_next_attempt_brings_everything_when_the_store_takes_it(
     store.everything = True
     for _ in range(2):
         await tries.fails()
-        assert await hold.seen_by(A2_PUBLIC) == ([] if tries.job.kind == "sync" else ONLY_H)
+        # ``public`` to ``h`` names nobody new: recorded as it is (M12-100 decision 4 a)
+        assert await hold.seen_by(A2_PUBLIC) == ONLY_H
     store.accept()
 
     counts = await tries.succeeds()
@@ -416,10 +416,9 @@ async def test_a_rate_limit_ends_the_run_as_a_limit(
     assert await hold.contents([met[1]]) == before
     assert await hold.seen_by(met[1]) == ALL
     assert counts.get("not_stored", 0) == (where != "before it")
-    assert counts["left_out"] == {
-        "before it": 6, "at the read of its permissions": 5
-    }.get(where, 4)  # fmt: skip
-    assert await is_current(hold, items[0]) is (where != "before it")
+    # the limit leaves the question of ``items[0]`` open: it is left out too (M12-100 decision 8)
+    assert counts["left_out"] == (5 if where.startswith("behind") else 6)
+    assert not await is_current(hold, items[0])
 
     limit.reset()
     store.accept()

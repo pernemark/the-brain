@@ -1,0 +1,192 @@
+"""Whether the source still gives a content after its permissions were read
+(``docs/work/M12-100.md`` decisions 1 to 3 and 5).
+
+A read of the permissions counts for a content if the source still gave that content after the
+read. The caller reads the content and then the permissions, and hands both over as a
+:class:`Claim`; :func:`resolve` asks. It writes nothing and decides nothing about who may see
+content: ``brain.core.content_writes`` takes the answers.
+
+**The question** is ``still_gives`` for up to ``MOST`` claims at once, or, for a connector without
+that call, one more ``fetch`` of each, whose content is not stored: the revision, the path and the
+hash of the content are compared, and for content that was just fetched the title and the link too
+(amendment 3, point 15; ``still_gives`` says nothing of them, and neither is asked of an item at
+rest). An error is no answer (:data:`FAILED`), which is not a
+:data:`NO`: the content has not been seen to move. ``ItemGone`` and ``ItemDenied`` of a ``fetch``
+are said as they are.
+
+**Content that was just fetched and gets a no** is read once more: ``fetch``, stored, then the
+permissions, then one question for the second content. With the call, first every ``fetch`` of the
+group, then the permissions, then one question. Once only.
+
+A rate limit ends the asking and is returned: the claims without an answer keep the last read that
+was made, and the caller records of it only what it takes away (decision 8). ``RateLimited`` is the
+one error that comes out, besides the store's and the database's.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Final
+
+from brain.core.connector_api import (
+    ConnectorError,
+    ItemDenied,
+    ItemGone,
+    ItemRef,
+    RateLimited,
+    Source,
+)
+from brain.core.connector_still_gives import MAX_STILL_GIVES, NoAnswer
+from brain.core.content_store import ContentStore
+from brain.core.item_reads import DENIED as FETCH_DENIED
+from brain.core.item_reads import GONE as FETCH_GONE
+from brain.core.item_reads import KNOWN, Fetch, FetchMeter, Read, read_permissions
+from brain.core.job_types import Clock
+from brain.core.known_binding import BoundConnector
+from brain.core.store_refusals import Refusals
+
+MOST: Final = MAX_STILL_GIVES
+
+YES = "yes"  # the source gave the content after the read
+NO = "no"  # it gives something else: the content moved
+FAILED = "failed"  # no answer
+GONE = "gone"
+DENIED = "denied"
+
+
+@dataclass
+class Claim:
+    """One item whose read waits for its question. ``ref`` names the item as the event or listing
+    did, for a second fetch; ``asked`` and ``content_hash`` are the content in question. ``fetch``
+    is None for an item at rest, whose content was not fetched."""
+
+    ref: ItemRef
+    fetch: Fetch | None
+    read: Read
+    asked: ItemRef
+    content_hash: str
+    answer: str | None = None  # None: not answered
+    not_stored: bool = False  # the store did not take the content of the second fetch
+
+    @property
+    def confirmed(self) -> tuple[str, str] | None:
+        """The revision and path the read counts for."""
+        if self.answer != YES:
+            return None
+        assert self.asked.source_revision is not None
+        assert self.asked.path is not None
+        return self.asked.source_revision, self.asked.path
+
+
+def fetched_claim(ref: ItemRef, fetch: Fetch | None, read: Read) -> Claim | None:
+    """The claim of content that was fetched; None where there is nothing to ask: no content (a
+    fetch that failed gives nobody anything), or a read that gives nobody anything."""
+    content = None if fetch is None else fetch.content
+    if content is None or read.status != KNOWN:
+        return None
+    asked = ItemRef(ref.external_id, content.path, content.source_revision)
+    return Claim(ref, fetch, read, asked, content.content_hash)
+
+
+@dataclass
+class Asker:
+    """What the questions of one batch or slice are asked with."""
+
+    connector: BoundConnector
+    source: Source
+    store: ContentStore
+    clock: Clock
+    meter: FetchMeter
+    refusals: Refusals
+
+
+async def resolve(asker: Asker, claims: Sequence[Claim]) -> RateLimited | None:
+    """Answer the claims, up to a rate limit, which is returned."""
+    size = MOST if asker.connector.answers_still_gives else 1
+    try:
+        for start in range(0, len(claims), size):
+            await _confirm(asker, claims[start : start + size])
+    except RateLimited as error:
+        return error
+    return None
+
+
+async def _confirm(asker: Asker, claims: Sequence[Claim]) -> None:
+    moved: list[Claim] = []
+    for claim, answer in zip(claims, await _ask(asker, claims), strict=True):
+        if answer == NO and claim.fetch is not None:
+            moved.append(claim)
+        else:
+            claim.answer = answer
+    again = await _fetch_again(asker, moved)
+    asked: list[Claim] = []
+    for claim, fetch in again:
+        read = await read_permissions(asker.connector, asker.source, claim.ref, asker.clock)
+        content = fetch.content
+        assert content is not None
+        # the second content and the second read are taken together, or neither
+        claim.fetch, claim.read = fetch, read
+        claim.asked = ItemRef(claim.ref.external_id, content.path, content.source_revision)
+        claim.content_hash = content.content_hash
+        if read.status == KNOWN:
+            asked.append(claim)
+        else:
+            claim.answer = NO
+    if asked:
+        for claim, answer in zip(asked, await _ask(asker, asked), strict=True):
+            claim.answer = answer
+
+
+async def _fetch_again(asker: Asker, moved: Sequence[Claim]) -> list[tuple[Claim, Fetch]]:
+    """The second fetch of each, with content. The others have their answer."""
+    again: list[tuple[Claim, Fetch]] = []
+    for claim in moved:
+        fetch = await asker.refusals.fetch(
+            asker.connector, asker.source, claim.ref, asker.store, asker.meter
+        )
+        if fetch is None:
+            claim.not_stored, claim.answer = True, NO
+        elif fetch.status == FETCH_GONE:
+            claim.answer = GONE
+        elif fetch.status == FETCH_DENIED:
+            claim.answer = DENIED
+        elif fetch.content is None:  # it failed, or is too large: there is no second content
+            claim.answer = NO
+        else:
+            again.append((claim, fetch))
+    return again
+
+
+async def _ask(asker: Asker, claims: Sequence[Claim]) -> list[str]:
+    """The answer for each claim: at most ``MOST`` of them with the call, one without it."""
+    if asker.connector.answers_still_gives:
+        refs = tuple(claim.asked for claim in claims)
+        given = await asker.connector.still_gives(asker.source, refs)
+        if type(given) is NoAnswer:
+            return [FAILED] * len(claims)
+        return [YES if claim.asked.external_id in given else NO for claim in claims]
+    return [await _fetched(asker, claim) for claim in claims]
+
+
+async def _fetched(asker: Asker, claim: Claim) -> str:
+    try:
+        item = await asker.connector.fetch(asker.source, claim.asked)
+    except RateLimited:
+        raise
+    except ItemGone:
+        return GONE
+    except ItemDenied:
+        return DENIED
+    except ConnectorError:  # also a content that is too large
+        return FAILED
+    asker.meter.fetched += len(item.content)
+    same = (item.source_revision, item.path, item.content_hash) == (
+        claim.asked.source_revision,
+        claim.asked.path,
+        claim.content_hash,
+    )
+    if claim.fetch is not None and claim.fetch.content is not None:
+        content = claim.fetch.content
+        same = same and (item.title, item.canonical_url) == (content.title, content.canonical_url)
+    return YES if same else NO

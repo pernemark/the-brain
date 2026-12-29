@@ -192,7 +192,7 @@ def scenario(site: KitSite, *, snapshot: bool = True, duplicates: bool = False) 
     ]
     seed = ["/", *(f"/{name}" for name in NAMES)]
     source = replace(site.w.source, known=no_known_items())  # the kit brings its own view
-    return Scenario(source, with_public_evidence(steps, seed), snapshot=snapshot)
+    return Scenario(source, with_public_evidence(steps, seed), snapshot=snapshot, one_answer=True)
 
 
 def with_public_evidence(steps: list[Step], first_pages: list[str]) -> list[Step]:

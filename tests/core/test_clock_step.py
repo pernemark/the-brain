@@ -200,7 +200,9 @@ async def test_the_next_reconcile_after_the_hiding_row_shows_the_new_audience(
 async def test_a_running_reconcile_does_not_take_the_item_for_hidden_by_a_failure(
     rig: Rig,
 ) -> None:
-    """Decision 3: its own, later read counts. Mutation: ``error`` for ``unknown``."""
+    """Its own, later read is for an item that a sync changed since the snapshot, so it only takes
+    away (``docs/work/M12-100.md`` decision 7); the item is not counted ``left_hidden``, and the
+    next reconcile gives it."""
     first = await granted(rig)
 
     async def between() -> None:
@@ -214,6 +216,8 @@ async def test_a_running_reconcile_does_not_take_the_item_for_hidden_by_a_failur
 
     await reconcile_between(rig, "permissions", between)
     assert not [counts for _, _, counts in await rig.runs() if "left_hidden" in counts]
+    assert await seen_by(rig, first + 120 * SECOND) == ""
+    await rig.reconcile()
     assert await seen_by(rig, first + 120 * SECOND) == "h"
 
 
@@ -273,8 +277,9 @@ async def test_a_late_report_does_not_undo_a_revocation(rig: Rig) -> None:
 
 
 async def test_an_older_read_of_an_overlapping_reconcile_hides_until_the_next(rig: Rig) -> None:
-    """The clock never steps back here: decision 5, the cost. The sync changed the item, so the
-    reconcile writes its evidence only. Mutation: leave the rule out of that write."""
+    """The clock never steps back here. The sync changed the item, so the reconcile's read only
+    takes away (``docs/work/M12-100.md`` decision 7): the two reads name nobody in common, and the
+    item is hidden until the next reconcile. Mutation: record that read as it is."""
     first = await granted(rig)
 
     async def between() -> None:
@@ -284,8 +289,9 @@ async def test_an_older_read_of_an_overlapping_reconcile_hides_until_the_next(ri
         assert await rig.current_evidence("a") == ("known", [rig.principal("h")])
 
     await reconcile_between(rig, "permissions_read", between)
-    assert [counts["skipped_concurrent"] for counts in await not_current(rig)] == [1]
-    assert await rig.current_evidence("a") == ("unknown", [])
+    runs = [counts for _, _, counts in await rig.runs()]
+    assert [c["skipped_concurrent"] for c in runs if "skipped_concurrent" in c] == [1]
+    assert await rig.current_evidence("a") == ("error", [])
     assert await seen_by(rig, first + 60 * SECOND) == ""
     await rig.reconcile()
     assert await seen_by(rig, first + 60 * SECOND) == "h"

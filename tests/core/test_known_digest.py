@@ -31,7 +31,7 @@ from brain.testing.connector_contract import Scenario, Step, run_contract
 from brain.testing.connector_contract_known import KitView
 from brain.testing.fake_connector import FakeBackend, FakeConnector, make_source
 from tests.core.engine_support import make_rig
-from tests.core.known_support import Known, view_of
+from tests.core.known_support import Known, KnownCallless, view_of
 from tests.core.maintenance_support import Db
 
 pytestmark = pytest.mark.anyio
@@ -244,7 +244,7 @@ async def test_a_sync_sees_earlier_batches_and_a_reconcile(engine_url: str) -> N
 
 
 async def test_within_a_batch_an_item_sees_what_an_earlier_one_stored(engine_url: str) -> None:
-    async with make_rig(engine_url, connector_cls=Known) as rig:
+    async with make_rig(engine_url, connector_cls=KnownCallless) as rig:
         rig.add("a", b"one", "g")
         rig.add("b", b"two", "g")
         await rig.sync()
