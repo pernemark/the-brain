@@ -15,7 +15,7 @@ from __future__ import annotations
 from dataclasses import replace
 
 from brain.core.item_reads import KNOWN, Read
-from brain.core.principals import in_both
+from brain.core.principals import PUBLIC, in_both
 
 
 def agreed(first: Read, second: Read) -> Read | None:
@@ -31,5 +31,7 @@ def agreed(first: Read, second: Read) -> Read | None:
         second,
         principals=tuple(sorted(both)),
         at_one_moment=True,  # proved: it is not to be read again
-        left_out=both != set(first.principals) or both != set(second.principals),
+        # with ``public`` in both, everybody is, also whom only one of the two names beside it
+        left_out=PUBLIC not in both
+        and not (set(first.principals) <= both and set(second.principals) <= both),
     )

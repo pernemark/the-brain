@@ -665,7 +665,8 @@ content is not stored. Its bytes cross the network all the same and count as fet
   name are recorded, unless the connector says that a read was true at one moment (the web connector, and GitHub where its items
   made it so). So a first sync costs one more read of the permissions for each item: by the figures of `docs/work/M12-104.md`
   (computed) about half as many requests again on Confluence and Jira as with M12-100, and about a quarter for a file over SMB.
-  A reconcile in which nothing was fetched and nobody is let in costs nothing more.
+  A reconcile in which nothing was fetched and nobody is let in costs nothing more. An item without content is read twice too,
+  where its read names somebody new.
 - **The content moved** (a no for content that was just fetched): the item is read once more. Without a yes then either, the new
   content is not written; the item keeps its old revision, path and title for those whom the old and the new read both name, and is
   `stale` (`newer_revision`) until the next event or reconcile.

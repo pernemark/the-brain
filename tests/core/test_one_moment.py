@@ -9,14 +9,17 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import AsyncIterator, Callable
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 
+from brain.core import second_read
 from brain.core.connector_api import ConnectorError, RateLimited
-from tests.core.confirm_support import CLEAN, SECRET, text_of
+from brain.core.item_reads import KNOWN, Read
+from tests.core.confirm_support import CLEAN, SECRET, Callless, open_to, text_of
 from tests.core.engine_support import Rig, make_rig
+from tests.core.group_support import Grouped
 from tests.core.levels_support import (
     KINDS,
     Layered,
@@ -393,3 +396,52 @@ async def test_the_read_at_is_that_of_the_second_read(engine_url: str, kind: typ
         assert len(times) == 2
         read_at = (await rig.evidence_rows("x"))[-1][2]
         assert times[0] < read_at < times[1]
+
+
+class GroupedCallless(Callless, Grouped):
+    """``permissions_of`` and no ``still_gives``."""
+
+
+async def test_a_limit_at_a_question_keeps_the_answers_before_it(engine_url: str) -> None:
+    names = [f"i{n:02}" for n in range(30)]
+    async with make_rig(engine_url, connector_cls=GroupedCallless) as rig:
+        for ext in names:
+            rig.add(ext, CLEAN)
+            open_to(rig, ext, "g")
+        await rig.sync()
+        for ext in names:
+            open_to(rig, ext, "g", "h")
+        fetched: list[str] = []
+
+        async def limited(ext: str) -> None:
+            fetched.append(ext)
+            if len(fetched) > 20:
+                raise RateLimited(1)
+
+        rig.connector.hooks["fetch"] = limited
+        for opened in (20, 30):
+            fetched.clear()
+            with contextlib.suppress(RateLimited):
+                await rig.reconcile()
+            assert sum([await rig.sees(ext, "h") for ext in names]) == opened
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "left_out"),
+    [
+        (["public"], ["public", "g"], False),
+        (["public", "g"], ["public"], False),
+        (["public"], ["g"], True),
+        (["g", "h"], ["g"], True),
+        (["g"], ["g"], False),
+    ],
+)
+def test_left_out_only_where_somebody_was(
+    first: list[str], second: list[str], left_out: bool
+) -> None:
+    then, later = datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 1, 2, tzinfo=UTC)
+    read = second_read.agreed(
+        Read(KNOWN, then, tuple(first), then), Read(KNOWN, later, tuple(second), later)
+    )
+    assert read is not None
+    assert read.left_out is left_out

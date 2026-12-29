@@ -16,7 +16,8 @@ checkpoint row is locked. What happens to a change:
   collection, ``apply_change`` with the revision and the evidence of that read (also for an
   ``ignored`` change and for a restore);
 * a permission read that does not say ``at_one_moment`` is made again before the question
-  (``docs/work/M12-104.md``); with ``permissions_of`` and ``still_gives`` the first read of the
+  (``docs/work/M12-104.md``), also one of content that was not to be had, where it names somebody
+  new; with ``permissions_of`` and ``still_gives`` the first read of the
   waiting entries is one call too, after every ``fetch``;
 * an entry whose question is open **waits** (:func:`flush`): up to ``content_confirm.MOST`` are
   asked for at once, a connector without the call is asked at once, and they are asked before a
@@ -71,12 +72,12 @@ from typing import Any
 
 import psycopg
 
-from brain.core.catalog import assets, snapshot
+from brain.core.catalog import assets, evidence, snapshot
 from brain.core.connector_api import Change, RateLimited
 from brain.core.connector_refusals import RefusedChange
 from brain.core.content_confirm import DENIED as DENIED_ANSWER
 from brain.core.content_confirm import GONE as GONE_ANSWER
-from brain.core.content_confirm import MOST, Asker, fetched_claim, resolve
+from brain.core.content_confirm import MOST, Asker, Claim, fetched_claim, resolve
 from brain.core.engine_reasons import CONTRACT_VIOLATION
 from brain.core.ingest_apply import write
 from brain.core.ingest_writes import (
@@ -90,7 +91,16 @@ from brain.core.ingest_writes import (
     retired,
     withdraw,
 )
-from brain.core.item_reads import DENIED, ERROR, GONE, Read, read_many, read_permissions
+from brain.core.item_reads import (
+    DENIED,
+    ERROR,
+    GONE,
+    KNOWN,
+    Fetch,
+    Read,
+    read_many,
+    read_permissions,
+)
 from brain.core.item_writes import record_failure
 from brain.core.job_types import read_clock
 from brain.core.known_binding import BoundConnector, in_batch
@@ -141,13 +151,28 @@ async def _read_and_apply(ctx: Context, conn: psycopg.AsyncConnection[Any], chan
         ctx.waiting.append(Waiting(change, fetch))
     else:
         read = await read_permissions(connector, ctx.source, change.ref, ctx.clock)
-        claim = fetched_claim(change.ref, fetch, read)
+        claim = await _claim(ctx, conn, change, fetch, read)
         if claim is None:
             await write(ctx, conn, change, fetch, read)
             return
         ctx.waiting.append(Waiting(change, fetch, claim))
     if not connector.answers_still_gives or len(ctx.waiting) >= MOST:
         await flush(ctx, conn)
+
+
+async def _claim(
+    ctx: Context, conn: psycopg.AsyncConnection[Any], change: Change, fetch: Fetch, read: Read
+) -> Claim | None:
+    """That of the content, or, without one, that of a read which is made again because it names
+    somebody new."""
+    if fetch.content is not None:
+        return fetched_claim(change.ref, fetch, read)
+    if read.status != KNOWN or read.at_one_moment:
+        return None
+    named = {change.external_id: read.principals}
+    if not await evidence.naming_new(conn, ctx.source_id, named):
+        return None
+    return Claim(change.ref, fetch, read, change.ref, None)
 
 
 async def _in_order(ctx: Context, conn: psycopg.AsyncConnection[Any], external_id: str) -> None:
@@ -189,7 +214,7 @@ async def _answered(ctx: Context, conn: psycopg.AsyncConnection[Any], entry: Wai
     if claim is None:  # the limit came before its permissions were read
         ctx.leave_out(ext)
         return
-    assert claim.fetch is not None  # only fetched content waits in a sync
+    assert claim.fetch is not None  # what a sync waits for was fetched, with content or not
     if claim.not_stored:  # the store refused the second content
         await not_stored(ctx, conn, change, read=claim.read)
     elif claim.answer is None:  # the limit: what the read takes away, and nothing else

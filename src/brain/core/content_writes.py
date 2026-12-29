@@ -146,8 +146,13 @@ async def record_confirmed(
     elif after.revision_status == DENIED:
         await evidence.record_unreadable(conn, after.id, ERROR, read.now)
         count_held_back(counts)
-    elif not _holds_text(after) or confirmed == (after.revision_source, after.path):
+    elif confirmed == (after.revision_source, after.path):
         await record_read(conn, after.id, read, counts)
+    elif not _holds_text(after):  # title and path: only a read that was true at one moment adds
+        if read.at_one_moment:
+            await record_read(conn, after.id, read, counts)
+        else:
+            await _withdraw(conn, after.id, read, counts)
     elif not (
         before is not None
         and before.live

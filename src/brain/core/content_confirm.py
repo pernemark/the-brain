@@ -20,9 +20,17 @@ question. With ``permissions_of`` the second read of up to ``MOST`` claims is on
 rest is not asked where nobody new is left, and nothing is asked where the second read is not
 ``known``. A second read that is a kept answer is handled as a question that got a no.
 
+**An item without content** (too large, its fetch failed, listed as skipped) has no question, but
+where its read would let somebody in it is read twice all the same: its claim has no
+``content_hash`` and its answer is a no. There is no exception to D5 for it: its title and path
+are shown.
+
 **Content that was just fetched and gets a no** is read once more: ``fetch``, stored, then the
 permissions, the permissions again, then one question for the second content. With the call, first
 every ``fetch`` of the group, then the permissions, then one question. Once only.
+
+Each answer is kept on its claim as it comes: a connector without ``still_gives`` is asked for one
+claim at a time, and the second round of a no follows it directly.
 
 A rate limit ends the asking and is returned: the claims without an answer keep the last read that
 was made, and the caller records of it only what it takes away (decision 8). ``RateLimited`` is the
@@ -67,13 +75,14 @@ DENIED = "denied"
 class Claim:
     """One item whose read waits for its question. ``ref`` names the item as the event or listing
     did, for a second fetch; ``asked`` and ``content_hash`` are the content in question. ``fetch``
-    is None for an item at rest, whose content was not fetched."""
+    is None for an item at rest, whose content was not fetched. ``content_hash`` is None for an
+    item without content: its permissions are read again and nothing is asked."""
 
     ref: ItemRef
     fetch: Fetch | None
     read: Read
     asked: ItemRef
-    content_hash: str
+    content_hash: str | None
     held: tuple[str, ...] = ()  # at rest: whom the current known evidence names
     answer: str | None = None  # None: not answered
     not_stored: bool = False  # the store did not take the content of the second fetch
@@ -124,10 +133,22 @@ async def resolve(asker: Asker, claims: Sequence[Claim]) -> RateLimited | None:
 
 async def _confirm(asker: Asker, claims: Sequence[Claim]) -> None:
     kept = await _read_again(asker, claims)
+    for claim in claims:
+        if claim.content_hash is None:  # no content to ask about
+            claim.answer = NO
     asked = [claim for claim in claims if claim.answer is None and claim not in kept]
-    answered = list(zip(asked, await _ask(asker, asked), strict=True))
+    size = MOST if asker.connector.answers_still_gives else 1
+    for start in range(0, len(asked), size):
+        part = asked[start : start + size]
+        answered = zip(part, await _ask(asker, part), strict=True)
+        await _settle(asker, list(answered))
+    await _settle(asker, [(claim, NO) for claim in kept if claim.answer is None])
+
+
+async def _settle(asker: Asker, answered: Sequence[tuple[Claim, str]]) -> None:
+    """Keep the answers, and read once more the fetched content that got a no."""
     moved: list[Claim] = []
-    for claim, answer in answered + [(claim, NO) for claim in kept]:
+    for claim, answer in answered:
         if answer == NO and claim.fetch is not None:
             moved.append(claim)
         else:
