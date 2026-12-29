@@ -4,17 +4,29 @@ The collection state is read and written only through ``brain.permissions.collec
 this module decides no access and holds no query of its own. The connection must be in
 autocommit mode: a write runs in one transaction, and its result exists only once the commit
 returned. Audit records carry ids only, never a name or an external id.
+
+``retire`` and ``reinstate`` are also steps of requests (``command_step``): each then runs in a
+savepoint of the step's transaction.
+
+**Retiring wins** (``docs/work/M13-25.md`` decision 7): ``retire`` also ends the requests that
+would reinstate the collection, before it locks its row, and waits for them for a short time only.
+When it could not, it retires all the same and says :class:`NotEnded`: a request that goes on can
+reinstate the collection.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from typing import Any
 
 import psycopg
 
+from brain.core import operator_request_stop as request_stop
 from brain.core.catalog import source_names
+from brain.core.operator_request_stop import MOST_SECONDS
+from brain.operations.command_step import Record, Step, end_requests, keep, limit_to_rest
 from brain.operations.retire_calc import Row, iso_utc
 from brain.permissions import collection_states
 from brain.permissions.collection_states import MAX_LIMIT, CollectionState
@@ -40,6 +52,17 @@ class Refused(Exception):
     def __init__(self, code: str) -> None:
         super().__init__(code)
         self.code = code
+
+
+class NotEnded(Exception):
+    """The collection is not known to be retired, for the error of this class."""
+
+    def __init__(self, error: str) -> None:
+        super().__init__("requests not ended")
+        self.error = error
+
+
+_BOUND = f"SET LOCAL statement_timeout = {int(MOST_SECONDS * 1000)}"
 
 
 @dataclass(frozen=True)
@@ -94,29 +117,55 @@ async def show(conn: Conn, source_name: str, external_id: str) -> Row:
     }
 
 
-def _audit(message: str, found: CollectionState) -> None:
+def _audit(
+    message: str, found: CollectionState, step: Step | None, level: int = logging.INFO
+) -> None:
     fields = {"source_id": str(found.source_id), "collection_id": str(found.id)}
-    logger.info(message, extra={"fields": fields})
+    keep(Record(logger, message, fields, level), step)
 
 
-async def retire(conn: Conn, source_name: str, external_id: str) -> Row:
-    async with conn.transaction():
-        found = await _find(conn, source_name, external_id)
-        stored = await collection_states.retire(conn, found.id)
-        if stored is None:
-            raise Refused(UNKNOWN_COLLECTION)
+async def retire(conn: Conn, source_name: str, external_id: str, step: Step | None = None) -> Row:
+    found = None
+    try:
+        async with conn.transaction():
+            if step is None:
+                await conn.execute(_BOUND.encode())
+            found = await _find(conn, source_name, external_id)
+            which = request_stop.of_collection(found.source_id, external_id)
+            began = asyncio.get_running_loop().time()
+            ended = await end_requests(conn, which, step)
+            await limit_to_rest(conn, began, asyncio.get_running_loop().time())
+            stored = await collection_states.retire(conn, found.id)  # locks the row first
+            if stored is None:
+                raise Refused(UNKNOWN_COLLECTION)
+    except psycopg.errors.QueryCanceled as error:
+        if found is None:
+            raise
+        _audit("collection not known to be retired", found, step, logging.WARNING)
+        raise NotEnded(type(error).__name__) from None
+    if step is None:
+        ended.record()
+    else:
+        step.ended.append(ended)
+    if ended.error is not None:
+        _audit("collection not known to be retired", found, step, logging.WARNING)
+        raise NotEnded(ended.error)
     changed = found.retired_at != stored
     if changed:
-        _audit("collection retired", found)
+        _audit("collection retired", found, step)
     return {"state": "retired", "retired_since": iso_utc(stored), "changed": changed}
 
 
-async def reinstate(conn: Conn, source_name: str, external_id: str) -> Row:
+async def reinstate(
+    conn: Conn, source_name: str, external_id: str, step: Step | None = None
+) -> Row:
     async with conn.transaction():
+        if step is not None:
+            await step.extend()
         found = await _find(conn, source_name, external_id)
         changed = await collection_states.reinstate(conn, found.id)
         if changed is None:
             raise Refused(UNKNOWN_COLLECTION)
     if changed:
-        _audit("collection reinstated", found)
+        _audit("collection reinstated", found, step)
     return {"state": "live", "changed": changed, "note": REINSTATE_NOTE}

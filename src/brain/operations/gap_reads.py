@@ -91,3 +91,16 @@ async def code_groups(conn: Connection, source_id: UUID) -> dict[UUID | None, li
     for collection_id, *group in await cursor.fetchall():
         found.setdefault(collection_id, []).append(CodeGroup(*group))
     return found
+
+
+async def collection_items(conn: Connection, collection_id: UUID) -> int:
+    """How many live items the collection has: what a person is told before it is retired or taken
+    back (``docs/work/M13-25.md`` decision 3)."""
+    cursor = await conn.execute(
+        "SELECT count(*) FROM assets WHERE collection_id = %s AND deleted_at IS NULL",
+        (collection_id,),
+    )
+    row = await cursor.fetchone()
+    if row is None:
+        raise LookupError("no row")
+    return int(row[0])

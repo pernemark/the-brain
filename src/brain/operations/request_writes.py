@@ -23,7 +23,8 @@ from brain.core.operator_requests import RequestLine
 from brain.operations import onboard_source
 from brain.operations.operator_read import Operator, OperatorReads
 from brain.operations.read_snapshot import Connection
-from brain.operations.request_answer_calc import QUEUED, WAITING, LineSource, request_answer
+from brain.operations.request_answer_calc import QUEUED, WAITING, request_answer
+from brain.operations.request_asking import Changed, as_read, stored
 from brain.operations.request_body_policy import (
     ALREADY_DECIDED,
     CHANGED,
@@ -38,14 +39,23 @@ from brain.operations.request_body_policy import (
     Refused,
 )
 from brain.operations.request_reads import line_sources, locked_source
+from brain.operations.request_shown_policy import (
+    COLLECTIONS,
+    EDIT,
+    OPERATOR_DISABLE,
+    OPERATORS,
+    REMOVE,
+    WITH_FORM,
+    locks_out,
+)
 from brain.operations.request_steps_policy import asked_refusal
+from brain.permissions import collection_states
 
-CARRIED_OUT: Final = frozenset({"credentials", "approve", "test", "enable"})
-"""The actions that a tool can ask for now."""
+CARRIED_OUT: Final = frozenset({"credentials", "approve", "test", "enable", "remove", *WITH_FORM})
+"""The actions that a tool can ask for now. ``edit`` is asked for by the route of the source
+alone (:func:`store_edit`)."""
 
 _log = logging.getLogger("brain.operations.requests")
-
-Changed = tuple[RequestLine, LineSource | None, datetime]
 
 
 def note(event: str, line: RequestLine, operator: str) -> None:
@@ -69,7 +79,7 @@ def _within_reach(asked: Asked, channel: str) -> Sequence[Mapping[str, Any]]:
         steps = plan(asked.steps, channel=channel, unconfirmed=False).steps
     except InvalidSteps:
         raise Refused(INVALID, STEPS) from None
-    if any(step["action"] not in CARRIED_OUT for step in steps):
+    if any(step["action"] not in CARRIED_OUT or step["action"] == EDIT for step in steps):
         raise Refused(INVALID, STEPS)
     return steps
 
@@ -134,44 +144,66 @@ class RequestWrites(RequestTransactions):
         """Store the request; ``RequestAnswer``, or :class:`Refused` with nothing stored."""
         channel = operator.door
         steps = _within_reach(asked, channel)
+        first = steps[0]
+        if first["action"] in OPERATORS:
+            return await self._ask_about_a_name(operator, asked, first)
         source_id = asked.source_id
         if source_id is None:
             raise Refused(INVALID, SOURCE)
-        if asked.expected_digest is None:
+        if asked.expected_digest is None and first["action"] != REMOVE:
             raise Refused(INVALID, DIGEST)
 
         async def action(conn: Connection) -> Changed:
-            row, digest = await locked_source(conn, source_id)
-            if digest != asked.expected_digest:
-                raise Refused(CHANGED)
-            refusal = asked_refusal(
-                steps,
-                row.config,
-                row.id,
-                settings_named=self._settings_named,
-                configured=self._configured,
-            )
-            if refusal is not None:
-                raise Refused(refusal, STEPS if refusal == INVALID else None)
-            source = (await line_sources(conn, [row.id]))[row.id]
-            now = self._clock()
-            try:
-                line = await operator_requests.ask(
-                    conn,
-                    channel=channel,
-                    asked_by=operator.name,
-                    steps=asked.steps,
-                    source_id=row.id,
-                    settings_digest=asked.expected_digest,
-                    unconfirmed=row.unconfirmed,
+            unconfirmed = False  # a person confirms a removal, whatever the mark says
+            if first["action"] == REMOVE:
+                await as_read(conn, source_id, asked.expected_digest)
+            else:
+                row, digest = await locked_source(conn, source_id)
+                if digest != asked.expected_digest:
+                    raise Refused(CHANGED)
+                refusal = asked_refusal(
+                    steps,
+                    row.config,
+                    row.id,
+                    settings_named=self._settings_named,
+                    configured=self._configured,
                 )
-            except operator_requests.Refused as error:
-                field = STEPS if error.code == INVALID else None
-                raise Refused(
-                    error.code, field, number=error.number, retry_after=error.retry_after
-                ) from None
+                if refusal is not None:
+                    raise Refused(refusal, STEPS if refusal == INVALID else None)
+                if first["action"] in COLLECTIONS:
+                    collection = first["collection"]
+                    if await collection_states.find(conn, row.name, collection) is None:
+                        raise Refused(INVALID, STEPS)
+                unconfirmed = row.unconfirmed
+            source = (await line_sources(conn, [source_id]))[source_id]
+            now = self._clock()
+            line = await stored(
+                conn, operator, asked.steps, source_id, asked.expected_digest, unconfirmed
+            )
             return line, source, now
 
+        return await self._asked(operator, action)
+
+    async def _ask_about_a_name(
+        self, operator: Operator, asked: Asked, step: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        """A request about an operator identity, which has no source."""
+        if asked.source_id is not None:
+            raise Refused(INVALID, SOURCE)
+        if asked.expected_digest is not None:
+            raise Refused(INVALID, DIGEST)
+        if step["action"] == OPERATOR_DISABLE and locks_out(step["name"], operator.name):
+            raise Refused(INVALID, STEPS)
+
+        async def action(conn: Connection) -> Changed:
+            now = self._clock()
+            return await stored(conn, operator, asked.steps, None, None, None), None, now
+
+        return await self._asked(operator, action)
+
+    async def _asked(
+        self, operator: Operator, action: Callable[[Connection], Any]
+    ) -> dict[str, Any]:
         found = await self._write(operator, action)
         if isinstance(found, Refused):
             raise found

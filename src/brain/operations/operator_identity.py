@@ -4,8 +4,9 @@ a service identity an operator, or locks one out (``docs/work/M13-7.md`` decisio
 
 Whoever can run it with the deployment's settings and the database password is the operator: it
 has no login of its own and serves no port. Results go to stdout, log records to stderr. Exit codes:
-0 success, 2 usage, 3 refused, 1 anything else: also a ``disable`` that is committed and could not
-end the requests that are done in that name, which it says. No error repeats what was typed.
+0 success, 2 usage, 3 refused, 1 anything else: also a ``disable`` that could not end the requests,
+or lock the identity, in time, which says that the identity is not known to be off. No error repeats
+what was typed.
 """
 
 from __future__ import annotations
@@ -28,7 +29,11 @@ from brain.operations.retire_calc import as_json
 
 OK, FAILED, USAGE, REFUSED = 0, 1, 2, 3
 FAILED_TEXT: Final = "operator_identity: the command failed"
-NOT_ENDED_TEXT: Final = "operator_identity: its requests were not ended ({}), run this again."
+NOT_ENDED_TEXT: Final = (
+    "operator_identity: Not known to be off: a request that goes on can switch it on again. "
+    "Run this again until it ends with 0. ({})"
+)
+STOPPED_ADD_TEXT: Final = "; a request to add this name was stopped"
 REFUSALS: Final[Mapping[str, str]] = {
     commands.NOT_LISTED: "BRAIN_OPERATOR_IDENTITIES does not list this name",
     commands.UNKNOWN: "there is no service identity of this name",
@@ -76,9 +81,9 @@ def _say(fields: commands.Fields, args: argparse.Namespace, out: TextIO) -> None
         print(line, file=out)
 
 
-def _refuse(code: str, args: argparse.Namespace, out: TextIO) -> None:
+def _refuse(code: str, args: argparse.Namespace, out: TextIO, *, stopped_add: bool) -> None:
     commands.logger.info("refused", extra={"fields": {"code": code}})
-    text = REFUSALS[code]
+    text = REFUSALS[code] + (STOPPED_ADD_TEXT if stopped_add else "")
     print(as_json({"refused": text, "code": code}) if args.json else f"refused: {text}", file=out)
 
 
@@ -103,13 +108,9 @@ def _run(args: argparse.Namespace, out: TextIO) -> int:
         _say(asyncio.run(_execute(args, settings)), args, out)
         return OK
     except commands.Refused as refused:
-        _refuse(refused.code, args, out)
+        _refuse(refused.code, args, out, stopped_add=refused.stopped_add)
         return REFUSED
-    except commands.NotEnded as left:  # what is written is committed: the identity is off
-        if left.written is None:
-            _refuse(commands.UNKNOWN, args, out)
-        else:
-            _say(left.written, args, out)
+    except commands.NotEnded as left:  # no answer says "disabled"
         print(NOT_ENDED_TEXT.format(left.error), file=sys.stderr)
         return FAILED
     except (Exception, KeyboardInterrupt) as error:
