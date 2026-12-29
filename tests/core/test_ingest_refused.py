@@ -190,9 +190,10 @@ def passing_fault(hold: HoldRig, tries: Tries, item: str, fault: str, at: int) -
 async def test_a_text_that_was_redacted_before_the_item_was_opened_reaches_nobody_new(
     hold: HoldRig, store: Refusing, tries: Tries, first: str, fault: str, at: int
 ) -> None:
-    """The first entry finds the source with a passing fault and is applied with the rights of now
-    on the text of before; the object of the second is refused. Mutation: the entry that was
-    applied is not remembered."""
+    """The first entry finds the source with a passing fault; the object of the second is refused.
+    The new reader never sees the text of before. The prior reader keeps it, unless the source
+    denied the item or the first entry was applied (M12-100 decision 4 a, amendment 7).
+    Mutation: the entry that was applied is not remembered."""
     backend = hold.rig.backend
     held = backend.items[B1]
     passing_fault(hold, tries, B1, fault, at)
@@ -206,7 +207,8 @@ async def test_a_text_that_was_redacted_before_the_item_was_opened_reaches_nobod
     for attempt in range(1, 6):
         await tries.fails()
         assert not await hold.rig.sees(B1, "h")
-        assert await hold.rig.sees(B1, "g") is (attempt < at)
+        hidden = fault == "denied" or (fault, first) == ("error", "the same revision")
+        assert await hold.rig.sees(B1, "g") is not (hidden and attempt >= at)
     for _ in range(2):
         await Tries(hold, "reconcile").fails()
         assert not await hold.rig.sees(B1, "h")
@@ -216,14 +218,15 @@ async def test_a_text_that_was_redacted_before_the_item_was_opened_reaches_nobod
     assert [await hold.rig.sees(B1, group) for group in ("g", "h")] == [True, True]
 
 
-async def test_an_older_text_under_rights_that_were_wide_already_is_hidden(
+async def test_an_older_text_does_not_come_back_under_rights_that_were_wide_already(
     hold: HoldRig, store: Refusing
 ) -> None:
-    """An older event with a lagging fetch puts the text of before back, and nobody is new against
-    the evidence from before the batch. Mutation: hidden only when the read names somebody new."""
+    """An older event with a lagging fetch brings the text of before; the source says that it no
+    longer gives it. Mutation: the fetched content is written without a yes."""
     old = hold.rig.backend.items[B1].content
     grant(hold, B1, "g", "h")
     hold.edit(B1)
+    held = hold.rig.backend.items[B1].content
     await hold.rig.sync()
     assert await hold.rig.sees(B1, "h")
     older = change(hold, B1, "k1", source_revision=revision_of(old))
@@ -239,8 +242,8 @@ async def test_an_older_text_under_rights_that_were_wide_already_is_hidden(
     store.contents = {hold.rig.backend.items[B1].content}
     entries = (older, change(hold, B1, "k2"))
     await refused_sync(hold, batch(*entries))
-    assert await hold.rig.current_revision(B1) == (revision_of(old), "fetched")
-    assert await hold.seen_by(B1) == []
+    assert await hold.rig.current_revision(B1) == (revision_of(held), "fetched")
+    assert await hold.seen_by(B1) == ALL
     store.accept()
     await run_sync(hold, batch(*entries))
     assert await is_current(hold, B1)
@@ -264,8 +267,10 @@ async def test_an_entry_that_is_only_replayed_hides_nothing(hold: HoldRig, store
     hold.edit(B1, "first")
     first = change(hold, B1, "k1")
     limit = SourceLimit(hold)
-    limit.reset(budget=2)
-    await refused_sync(hold, batch(first, change(hold, B2, "k2")), error=RateLimited)
+    limit.reset(("fetch", B2))
+    # the second entry of ``B1`` has the question of the first asked (M12-100 decision 3)
+    entries = batch(first, change(hold, B1, "k1b"), change(hold, B2, "k2"))
+    await refused_sync(hold, entries, error=RateLimited)
     limit.reset()
     hold.edit(B1, "second")
     store.everything = True
