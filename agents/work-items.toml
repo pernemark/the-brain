@@ -1639,6 +1639,7 @@ security_critical = true
 title = "test(mcp): leak suite extended to the MCP surface"
 
 [[item]]
+# Not beside M11-4: both change tests/evaluation/public_world.py (docs/work/M10-9.md).
 key = "M10-9"
 issue = 111
 lane = "mcp"
@@ -1755,10 +1756,10 @@ issue = 113
 lane = "evaluation"
 depends = ["M09-1", "M04-5", "M05-6", "M06-7"]
 # The owner allowed the public texts on 2026-12-29 (docs/work/M11-2.md). Nothing internal or private, ever.
-# The work files of M11-3, M11-4 and M10-9 are written when this has merged.
 title = "test(evaluation): public benchmark corpus recorded as labelled fixtures"
 
 [[item]]
+# The sources are marked by an agent in a context of its own, not by a person (docs/work/M11-3.md).
 key = "M11-3"
 issue = 114
 lane = "evaluation"
