@@ -195,7 +195,8 @@ PLAIN = sorted(set(STEPS) - set(WITH_FORM))
 @pytest.mark.parametrize("action", PLAIN)
 async def test_only_what_this_version_can_confirm_is_confirmable(bench: Bench, action: str) -> None:
     """The items that bring the other actions add them to ``CONFIRMABLE``."""
-    assert {"credentials", "approve", "test", "enable", "remove", *WITH_FORM} == CONFIRMABLE
+    plain = {"credentials", "approve", "test", "enable", "remove", "rebuild_index"}
+    assert {*plain, *WITH_FORM} == CONFIRMABLE
     source = await bench.add("wiki", ENTERED)
     changed = await bench.add("changed", ENTERED)
     step = {"action": action, **STEPS[action]}

@@ -38,6 +38,7 @@ from brain.operations.request_body_policy import (
     ASKER_OFF,
     CHANGED,
     INVALID,
+    NOT_COUNTED,
     NOT_FOUND,
     REMOVED,
     Refused,
@@ -48,7 +49,7 @@ from brain.operations.request_shown_policy import KEEPS_MARK
 from brain.operations.request_steps_policy import CREDENTIALS, stored_refusal
 from brain.operations.request_writes import RequestTransactions, line_of, note, over
 
-_SOONER: Final = frozenset({ASKER_OFF, REMOVED})
+_SOONER: Final = frozenset({ASKER_OFF, REMOVED, NOT_COUNTED})
 _NO_FILES: Final = Directory(configured=False, held=None)
 
 

@@ -20,11 +20,11 @@ from typing import Any, Final
 from brain.core import operator_requests
 from brain.core.operator_request_policy import ACTIONS, InvalidSteps, plan
 from brain.core.operator_requests import RequestLine
-from brain.operations import onboard_source, service_identity_commands
+from brain.operations import onboard_source
 from brain.operations.operator_read import Operator, OperatorReads
 from brain.operations.read_snapshot import Connection
 from brain.operations.request_answer_calc import QUEUED, WAITING, request_answer
-from brain.operations.request_asking import Changed, as_read, stored
+from brain.operations.request_asking import Changed, as_read, reader_as_read, stored, there
 from brain.operations.request_body_policy import (
     ALREADY_DECIDED,
     CHANGED,
@@ -41,12 +41,13 @@ from brain.operations.request_body_policy import (
 from brain.operations.request_reads import line_sources, locked_source
 from brain.operations.request_shown_policy import (
     COLLECTIONS,
+    DEPLOYMENT,
     EDIT,
-    IDENTITY_ENABLE,
     OPERATOR_DISABLE,
     OPERATORS,
     READER_SETS,
     READERS,
+    REINDEX,
     REMOVE,
     WITH_FORM,
     locks_out,
@@ -54,9 +55,13 @@ from brain.operations.request_shown_policy import (
 from brain.operations.request_steps_policy import asked_refusal
 from brain.permissions import collection_states
 
-CARRIED_OUT: Final = frozenset({"credentials", "approve", "test", "enable", "remove", *WITH_FORM})
-"""The actions that a tool can ask for now. ``edit`` is asked for by the route of the source
-alone (:func:`store_edit`), and a set of a reading identity by its own (``identity_routes``)."""
+CARRIED_OUT: Final = frozenset(
+    {"credentials", "approve", "test", "enable", "remove", REINDEX, *DEPLOYMENT, *WITH_FORM}
+)
+"""The actions that a tool can ask for now: each has a part in the console, the worker or the
+request runner of this version, whether or not that process runs. ``edit`` is asked for by the
+route of the source alone (:func:`store_edit`), and a set of a reading identity by its own
+(``identity_routes``)."""
 
 _log = logging.getLogger("brain.operations.requests")
 
@@ -148,8 +153,10 @@ class RequestWrites(RequestTransactions):
         channel = operator.door
         steps = _within_reach(asked, channel)
         first = steps[0]
-        if first["action"] in OPERATORS or first["action"] in READERS:
-            return await self._ask_about_a_name(operator, asked, first)
+        if first["action"] in OPERATORS | READERS | DEPLOYMENT:
+            return await self._ask_without_a_source(operator, asked, first)
+        if first["action"] == REINDEX:
+            return await self._ask_to_reindex(operator, asked)
         source_id = asked.source_id
         if source_id is None:
             raise Refused(INVALID, SOURCE)
@@ -192,10 +199,28 @@ class RequestWrites(RequestTransactions):
 
         return await self._asked(operator, action)
 
-    async def _ask_about_a_name(
+    async def _ask_to_reindex(self, operator: Operator, asked: Asked) -> dict[str, Any]:
+        """A reindex looks at no setting, so it has no digest; the source has to be there and not
+        removed. That it is switched off the worker says."""
+        source_id = asked.source_id
+        if source_id is None:
+            raise Refused(INVALID, SOURCE)
+        if asked.expected_digest is not None:
+            raise Refused(INVALID, DIGEST)
+
+        async def action(conn: Connection) -> Changed:
+            await there(conn, source_id)
+            source = (await line_sources(conn, [source_id]))[source_id]
+            now = self._clock()
+            line = await stored(conn, operator, asked.steps, source_id, None, None)
+            return line, source, now
+
+        return await self._asked(operator, action)
+
+    async def _ask_without_a_source(
         self, operator: Operator, asked: Asked, step: Mapping[str, Any]
     ) -> dict[str, Any]:
-        """A request about an identity, which has no source."""
+        """A request about an identity or about the deployment as a whole."""
         if asked.source_id is not None:
             raise Refused(INVALID, SOURCE)
         if asked.expected_digest is not None:
@@ -206,26 +231,11 @@ class RequestWrites(RequestTransactions):
 
         async def action(conn: Connection) -> Changed:
             if step["action"] in READERS:
-                await self._reader_as_read(conn, step)
+                await reader_as_read(conn, step, self._reads.operators)
             now = self._clock()
             return await stored(conn, operator, asked.steps, None, None, None), None, now
 
         return await self._asked(operator, action)
-
-    async def _reader_as_read(self, conn: Connection, step: Mapping[str, Any]) -> None:
-        """A reading identity that may be asked about: never an operator's name, and one that is
-        switched on holds what was looked at (M12-85)."""
-        name = step["name"]
-        if service_identity_commands.reserved(name, self._reads.operators):
-            raise Refused(INVALID, STEPS)
-        if step["action"] != IDENTITY_ENABLE:
-            return
-        try:
-            found = await service_identity_commands.read(conn, name)
-        except service_identity_commands.Refused:
-            raise Refused(INVALID, STEPS) from None
-        if found.digest != step["expected_digest"]:
-            raise Refused(CHANGED, DIGEST)
 
     async def _asked(
         self, operator: Operator, action: Callable[[Connection], Any]
