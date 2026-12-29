@@ -87,7 +87,7 @@ from brain.core.catalog.snapshot import AssetState
 from brain.core.content_writes import hold_back, record_confirmed
 from brain.core.engine_counts import Counts
 from brain.core.engine_reasons import reason_of
-from brain.core.item_reads import DENIED, ERROR, Read
+from brain.core.item_reads import DENIED, ERROR, KNOWN, Read
 from brain.core.item_writes import (
     behind_source,
     record_failure,
@@ -96,6 +96,7 @@ from brain.core.item_writes import (
     set_collection,
 )
 from brain.core.job_types import read_clock
+from brain.core.principals import in_both
 from brain.core.reconcile_calc import CHANGED, FAILED, run_key
 from brain.core.reconcile_confirm import confirms, keeps, still_skipped
 from brain.core.reconcile_evidence import evidence_only, hidden_since, retired
@@ -144,8 +145,14 @@ async def write_unit(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit) 
 async def _withdraw(
     w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit, current: AssetState | None
 ) -> None:
-    """A unit whose question a limit left open: what its read takes away, and nothing else."""
+    """A unit whose question a limit left open: what its read takes away, and nothing else. A
+    read that takes nothing away is not recorded, so the item counts as not read for this job and
+    the next attempt asks for it among the first."""
     if unit.read is None or current is None or not current.live:
+        return
+    held = await evidence.known_principals(conn, current.id)
+    nothing_lost = held is not None and in_both(held, unit.read.principals) == set(held)
+    if nothing_lost and unit.read.status == KNOWN:
         return
     if await hidden_since(conn, unit.old, current):
         w.counts.add("left_hidden")
