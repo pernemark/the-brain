@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Callable
 from typing import Any
 
@@ -10,7 +11,7 @@ import pytest
 
 
 def before_permissions(
-    monkeypatch: pytest.MonkeyPatch, connector: type, act: Callable[[], None]
+    monkeypatch: pytest.MonkeyPatch, connector: type, act: Callable[[], object]
 ) -> list[bool]:
     """``act`` happens once, before the first ``permissions`` or ``permissions_of`` call. The list
     holds one entry when it has happened."""
@@ -20,7 +21,9 @@ def before_permissions(
         async def call(self: Any, *args: Any) -> Any:
             if not done:
                 done.append(True)
-                act()
+                result = act()
+                if inspect.isawaitable(result):
+                    await result
             return await real(self, *args)
 
         return call
