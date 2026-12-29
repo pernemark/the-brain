@@ -40,6 +40,7 @@ from .site import LiveTransport, SiteReads, live, small_site
 
 _running: list[tuple[SiteReads, Callable[[], datetime]]] = []
 _registered: list[bool] = []
+USERNAME = "JIRA-CANARY-200-bot"
 
 
 def _factory() -> JiraConnector:
@@ -96,14 +97,17 @@ async def site_rig(
     secrets_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
     content: Callable[[Callable[[], datetime]], Model] = small_site,
+    password: bool = False,
 ) -> AsyncIterator[SiteRig]:
-    """``content`` builds the site from the rig's clock."""
+    """``content`` builds the site from the rig's clock. With ``password`` the source signs in with
+    a user name and a password (M06-17)."""
     register_once()
     clock = StepClock()
     site = content(clock)
     reads = SiteReads(site, clock)
     transport = live(site)
-    (secrets_dir / "jira_token").write_text(TOKEN)
+    secret = "jira_password" if password else "jira_token"
+    (secrets_dir / secret).write_text(TOKEN)
     monkeypatch.setattr(
         engine_source,
         "fetcher_factory",
@@ -121,18 +125,22 @@ async def site_rig(
     _running.append((reads, clock))
     try:
         async with await psycopg.AsyncConnection.connect(url, autocommit=True) as conn:
+            raw = config(*site.configured)
+            if password:
+                del raw["token_ref"]
+                raw.update(username=USERNAME, password_ref=secret)
             created = await sources.upsert(
                 conn,
                 name=f"tracker-{uuid4().hex[:8]}",
                 connector_type="jira",
-                config=config(*site.configured),
+                config=raw,
                 schedule="*/5 * * * *",
                 reconcile_schedule="0 3 * * *",
             )
             await secret_bindings.bind(
                 conn,
                 created.id,
-                ["jira_token"],
+                [secret],
                 expected_config_digest=config_digest(created.connector_type, created.config),
                 settings_named=None,
             )
