@@ -11,10 +11,11 @@ from console_stack import STARTED, TRACKER, Stack, need
 
 
 def places_of_the_stack(
-    stack: Stack, source_id: bytes
+    stack: Stack, source_id: bytes, worker_mark: bytes | None = None
 ) -> tuple[list[dict[str, Any]], dict[str, bytes]]:
     """The containers, and each place by its name. ``source_id``: of a source that the run has used,
-    which shows that a log is the run's and that the dump holds its rows."""
+    which shows that a log is the run's and that the dump holds its rows. ``worker_mark``: what the
+    worker's log holds instead, for a run in which the worker logs no source."""
     places: dict[str, bytes] = {}
     containers = stack.inspect_all()
     logs = [(f"{each.name} before", each.name, each.log) for each in stack.saved]
@@ -25,7 +26,8 @@ def places_of_the_stack(
         if service in STARTED:
             need(STARTED[service].encode() in log, f"no start record in the log of {what}")
             handled = what != "worker before"
-            need(source_id in log or not handled, f"the log of {what} has not the source's id")
+            mark = worker_mark if worker_mark and service == "worker" else source_id
+            need(mark in log or not handled, f"the log of {what} has no mark of this run")
         places[f"the log of {what}"] = log
 
     for each in containers:
