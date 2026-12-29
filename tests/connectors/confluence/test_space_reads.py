@@ -83,9 +83,20 @@ async def test_each_group_is_asked_for_by_its_name() -> None:
         [viewer("devs", operation="administer")],
         [viewer("devs", operation="export")],
         [permission("BETA", "devs")],
+        [viewer("others")],
+        [viewer("devs", kind="user")],
         404,
     ],
-    ids=["nothing", "page", "administer", "export", "another space", "404"],
+    ids=[
+        "nothing",
+        "page",
+        "administer",
+        "export",
+        "another space",
+        "another group",
+        "not a group",
+        "404",
+    ],
 )
 async def test_the_list_alone_is_no_grant(answer: Any) -> None:
     url = of_group("devs")
@@ -255,3 +266,42 @@ async def test_201_groups_and_every_other_bound(caplog: pytest.LogCaptureFixture
     reasons = next(f["reasons"] for f in fields if "reasons" in f)
     assert reasons["listing_incomplete"] >= 1
     assert len(transport.asked) == 3707
+
+
+async def reasons(
+    given: FakeSite, caplog: pytest.LogCaptureFixture, *extra: Exchange
+) -> tuple[set[str], dict[str, int]]:
+    """The principals, and why the factory's connector says they are not exact."""
+    caplog.clear()
+    caplog.set_level("DEBUG")
+    found, _ = await evidence(given, *extra)
+    fields = [getattr(r, "fields", {}) for r in caplog.records]
+    return values(found), next(f["reasons"] for f in fields if "reasons" in f)
+
+
+async def test_a_whole_listing_is_exact(caplog: pytest.LogCaptureFixture) -> None:
+    assert await reasons(site(["staff"]), caplog) == ({group("staff")}, {})
+
+
+async def test_a_201st_group_marks_the_listing(caplog: pytest.LogCaptureFixture) -> None:
+    names = [f"g{n:03}" for n in range(201)]
+    found, why = await reasons(site(names), caplog)
+    assert found == {group(name) for name in names[:200]}
+    assert why == {"listing_incomplete": 1}
+
+
+async def test_a_name_left_out_marks_the_listing(caplog: pytest.LogCaptureFixture) -> None:
+    listed = reply(LIST, [viewer("staff"), viewer(".")])
+    found = await reasons(site(), caplog, listed)
+    assert found == ({group("staff")}, {"listing_incomplete": 1})
+
+
+async def test_nothing_but_a_name_left_out_is_unknown() -> None:
+    with pytest.raises(PermissionUnknown):
+        await evidence(site(), reply(LIST, [viewer(".")]))
+
+
+async def test_a_user_left_out_marks_the_listing(caplog: pytest.LogCaptureFixture) -> None:
+    listed = reply(LIST, [viewer("staff"), viewer("Ann Example", kind="user")])
+    found = await reasons(site(), caplog, listed)
+    assert found == ({group("staff")}, {"entry_unknown": 1})

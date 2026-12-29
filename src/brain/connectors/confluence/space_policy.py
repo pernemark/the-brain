@@ -78,6 +78,16 @@ def views(entries: tuple[Entry, ...]) -> bool:
     return any(entry.views for entry in entries)
 
 
+def views_as_group(entries: tuple[Entry, ...], asked: str) -> bool:
+    """Whether the answer for the group ``asked`` views the space: only an entry that names a
+    group of the same folded name counts."""
+    wanted = fold_group_name(asked)
+    return any(
+        e.views and e.kind == GROUP and e.name is not None and fold_group_name(e.name) == wanted
+        for e in entries
+    )
+
+
 def candidates(entries: tuple[Entry, ...]) -> Candidates:
     """The groups of the whole listing that may view the space."""
     shown = sorted({e.name for e in entries if e.views and e.kind == GROUP and e.name is not None})

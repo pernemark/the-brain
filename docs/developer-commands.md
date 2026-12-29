@@ -563,7 +563,8 @@ space see its content, narrowed by page view restrictions. Before 9.1 everything
 named by a restriction, get nothing (the state of users has no documented source); anonymous access makes nothing public.
 The token's account must be allowed to see the permissions of each configured space, or the space stays hidden.
 **Check the identity mapping before you upgrade:** `confluence:group/<instance>/<escaped lower-cased name>` counts from the
-first reconcile after the upgrade on. At most 200 groups of a space are read, in the order of their names.
+first reconcile after the upgrade on. A group principal covers every holder: check that the mapping gives no `confluence`
+group principal to an account that Confluence has deactivated or that lacks the global "can use" permission. At most 200 groups of a space are read, in the order of their names.
 
 `BRAIN_PERMISSION_FRESHNESS__github` must not exceed the reconcile interval of any `github` source: a permission-only change
 is observed by the `permissions()` reads of reconcile, not by `changes`.
