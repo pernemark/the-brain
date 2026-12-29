@@ -63,8 +63,8 @@ class LayeredGroups(Levelled, Grouping):
 KINDS = [Layered, LayeredCallless, LayeredGroups]
 
 
-def principals(rig: Rig, names: str) -> set[str]:
-    """``"gh"`` is the groups ``g`` and ``h``; ``*`` is everybody."""
+def principals(rig: Rig, names: str | list[str]) -> set[str]:
+    """``"gh"`` is the groups ``g`` and ``h``, as is ``["g", "h"]``; ``*`` is everybody."""
     return {"public"} if names == "*" else {rig.principal(name) for name in names}
 
 
@@ -79,12 +79,12 @@ def publish(rig: Rig, ext: str) -> None:
     rig.backend.set_permissions(ext, sorted(in_all(levels_of(rig)[ext])))
 
 
-def set_levels(rig: Rig, ext: str, *levels: str) -> None:
+def set_levels(rig: Rig, ext: str, *levels: str | list[str]) -> None:
     levels_of(rig)[ext] = [principals(rig, names) for names in levels]
     publish(rig, ext)
 
 
-def set_level(rig: Rig, ext: str, number: int, names: str) -> None:
+def set_level(rig: Rig, ext: str, number: int, names: str | list[str]) -> None:
     levels_of(rig)[ext][number] = principals(rig, names)
     publish(rig, ext)
 
