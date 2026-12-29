@@ -6,6 +6,7 @@ when the test moves it, so no test races against it. Synthetic data only.
 
 from __future__ import annotations
 
+import ast
 import asyncio
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
@@ -147,6 +148,7 @@ async def test_every_outcome_after_the_rate_limit_waits_for_its_step(
         assert answer.content == NOT_FOUND_BODY
     if outcome == "unavailable":
         assert answer.content == UNAVAILABLE_BODY
+    assert held.turns._lines == {}  # no identity is kept once its step has passed
 
 
 @pytest.mark.parametrize("refusal", ["query", "path", "token"])
@@ -209,6 +211,67 @@ async def test_one_identity_has_one_walk_whomever_it_acts_for(held: Held) -> Non
     await until(lambda: len(held.turns.holding) == 2)
     assert held.walks == [0.0, STEP]
     assert (await held.at_step(second, 2)).status_code == 200
+
+
+async def test_the_turns_hold_the_identity_and_nothing_else(held: Held) -> None:
+    """``docs/work/M10-21.md`` criterion 6 (a): one at work, two waiting, two people behind."""
+    people = ["alice-person", "bob-person", "alice-person"]
+    sent = [held.send(headers=[("X-Brain-Identity", person)]) for person in people[:1]]
+    await until(lambda: bool(held.turns.holding))
+    for queued, person in enumerate(people[1:], 1):
+        sent.append(held.send(headers=[("X-Brain-Identity", person)]))
+        await until(lambda n=queued: held.turns.queued == n)  # type: ignore[misc]
+
+    assert set(vars(Turns())) == {"_step", "_timer", "_lines"}
+    assert set(vars(held.turns)) == {"_step", "_timer", "_lines", "holding"}  # the test's own
+    lines = held.turns._lines
+    assert list(lines) == [("service", "gateway")]
+    waiting = list(lines["service", "gateway"])
+    assert len(waiting) == 2
+    assert all(type(one) is asyncio.Future for one in waiting)
+    shown = repr(lines)
+    for asset in held.world.docs.values():
+        assert str(asset.id) not in shown
+        assert str(asset.id).replace("-", "") not in shown
+    assert not any(person in shown for person in people)
+
+    await held.clock.move_to(STEP)
+    assert type(waiting[0].result()) is float
+    for step, one in enumerate(sent, 1):
+        await until(lambda n=step: len(held.turns.holding) >= n)  # type: ignore[misc]
+        await held.clock.move_to(step * STEP)
+        assert (await held.at_once(one)).status_code == 200
+    assert held.turns._lines == {}
+
+
+def test_the_route_reads_only_the_kind_and_the_name_of_the_caller() -> None:
+    """``docs/work/M10-21.md`` criterion 6 (c)."""
+    tree = ast.parse(Path(related_route.__file__).read_text(encoding="utf-8"))
+    imported = {
+        alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module == "brain.core.identity"
+        for alias in node.names
+    }
+    assert imported == {"Caller"}
+    typed = {
+        node.arg
+        for node in ast.walk(tree)
+        if isinstance(node, ast.arg)
+        and node.annotation is not None
+        and "Caller" in ast.unparse(node.annotation)
+    }
+    assert typed == {"caller"}
+    names = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id in typed]
+    read = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute)
+        and isinstance(node.value, ast.Name)
+        and node.value.id in typed
+    ]
+    assert {node.attr for node in read} == {"kind", "identity"}
+    assert len(names) == len(read)  # the caller is never passed on whole
 
 
 async def test_another_identity_does_not_wait(held: Held) -> None:

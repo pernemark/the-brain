@@ -34,12 +34,17 @@ KEPT: dict[str, str] = {
 
 
 def test_no_module_of_the_api_keeps_anything() -> None:
-    """Nothing but the decision cache lives longer than a request: the rate limiter and the
-    metrics hold no item, and ``app.state`` holds what the app was built with."""
+    """Nothing but the decision cache lives longer than a request: the rate limiter, the metrics
+    and the turns of ``related`` (M10-21) hold no item, and ``app.state`` holds what the app was
+    built with."""
     assert len(MODULES) > 20
     assert [found for path in MODULES for found in storage(path.name, path.read_text())] == []
     assert {"run_identity", "run_reads"} == INSTALLED
-    assert {name for name, _ in STATEFUL} == {"rate_limiter.py", "request_metrics.py"}
+    assert {name for name, _ in STATEFUL} == {
+        "rate_limiter.py",
+        "request_metrics.py",
+        "walk_turns.py",
+    }
 
 
 @pytest.mark.parametrize("name", KEPT)

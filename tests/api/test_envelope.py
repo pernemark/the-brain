@@ -393,8 +393,11 @@ ALLOWED: dict[str, frozenset[str]] = {
             "brain.permissions.source_notes",
             "brain.relationships.traversal",
             "brain.relationships.related_types",
+            "brain.api.walk_turns",
+            "brain.core.identity",
         }
     ),
+    "walk_turns": frozenset(),
 }
 
 
