@@ -1,7 +1,7 @@
 # Running The Brain on Kubernetes or OpenShift
 
 Manifests for every process of the image, the service for Office files among them, for Zoekt and its indexer, and for
-Apache Tika (`docs/work/M12-11.md`). They use Kustomize and need nothing else.
+Apache Tika with OCR (`docs/work/M12-11.md`, M07-6). They use Kustomize and need nothing else.
 
 | Directory | What it is |
 |---|---|
@@ -50,6 +50,22 @@ A run on a real cluster is the integration gate, which the owner marks.
 A network policy does nothing without a CNI that enforces it:
 check yours.
 
+## The image of Tika
+
+Tika reads the scanned pages of PDFs and images with Tesseract, so its image is not the upstream one but the stage `tika` of
+the repository's `Dockerfile`: `apache/tika:4.3.0` by digest with Tesseract and the language data of English, Swedish,
+Norwegian, Danish and Finnish at exact versions (`scripts/dev/tika-image/`). Build it and push it beside the platform's image,
+and name both in your overlay:
+
+```bash
+docker build --target tika -t registry.example.org/platform/brain-tika:2026-12-29 .
+docker push registry.example.org/platform/brain-tika:2026-12-29
+```
+
+The build downloads Ubuntu packages. If the distribution has taken one of the versions away, it fails and takes no other.
+**The upstream image does not start with `tika-config.json`** (tried: the server ends with exit 255 and says that the engine
+`tesseract` advertises no media types), so the pod never becomes ready, and documents that need Tika are set aside until it is.
+
 ## Your overlay
 
 Keep an overlay of your own beside this directory. It sets the image, the hosts, the addresses of the network rules and the
@@ -66,6 +82,9 @@ images:
   - name: brain
     newName: registry.example.org/platform/brain
     newTag: "2026-12-24"
+  - name: brain-tika
+    newName: registry.example.org/platform/brain-tika
+    newTag: "2026-12-29"
 patches:
   - target: {kind: ConfigMap, name: brain-database}
     patch: |-
@@ -241,6 +260,10 @@ Run the lines one at a time. The first upgrade to a release with the request run
 `migrate` fails, stop: the worker and the request runner are at 0 and the schedules are suspended, and all stay so.
 Read `kubectl logs -n brain job/migrate --all-containers`, mend the cause, then delete the job and apply it again. Do not
 apply the processes before it has succeeded.
+
+**An installation whose own settings do not set `BRAIN_OFFICE_EXTRACTOR_ENDPOINT`** (an overlay that sets all of the worker's
+settings, or a deployment without these manifests): set it before the worker of this version starts. While it is unset, `docx` and
+`pptx` go to Tika where you run it and `xlsx` is not read, and once it is set the worker walks the stored Office documents again.
 
 The other processes go on meanwhile. Suspend both CronJobs and bring the request runner to 0 also **before a restore** of the database or the bucket, and keep
 them suspended until it is complete. Suspending does not stop a job that already runs: look with `kubectl get jobs -n brain`
@@ -470,6 +493,9 @@ and no manifest does either. The commands of the identity run in the operator po
 
    This refuses the tool calls. It does not stop the reading of bodies: a client that floods goes on taking some of the page's time.
 
+   It also ends what the client asked for and nobody had to confirm: the worker and the request runner do not carry that out either. What a
+   person has confirmed goes on. Taking the name off `BRAIN_OPERATOR_IDENTITIES` alone does not stop those two processes.
+
    **What the client asked for before** (a connection test, `test_source`): one that is at work ends within about two minutes. One in the queue
    is ended by the command itself: nobody carries it out, also when you enable the identity again. One that waits for a person cannot be confirmed while the client is off. Taking the token away alone, as below, stops no request: disable the identity as well.
    A connection test that a client asked for goes on when its source is edited, removed or switched off, or its approval is taken away,
@@ -578,8 +604,7 @@ own two places. The console page goes on working. Whether a change was stored wh
 
 The process that carries out what an operator asked for over MCP, or on the console, and that needs the rights of the purge: the purge and its
 count, the check and the repair of the bucket (`docs/developer-commands.md`, "The request runner"). **It deletes stored content for good, once a
-person has confirmed that on the console.** For now nobody can ask for one of these actions (M13-33 brings that), so there is no reason yet to
-switch it on.
+person has confirmed that on the console.** A client asks for these over MCP; while the runner is off such a request only waits.
 
 **It is off after an installation and after an upgrade.** While it is off, a request stays in the queue and is shown as `expired` after 24 hours.
 To switch it on:
@@ -604,7 +629,7 @@ kubectl apply -n brain -k overlay -l brain.example/phase=schedules
 ## How to stop a confirmed request
 
 A connection test, the steps that set a source up, and the confirmed changes (an edit, the removal of a source, a collection, an operator
-identity) are what the console carries out. The purge, the repair of the bucket and the rebuild of the index come with M13-33.
+identity) are what the console carries out; a purge and a repair of the bucket the request runner; a rebuild of the index the worker.
 
 Switching off the client that asked does not stop a request that a person has confirmed: it is carried out in the name of that person. To stop
 it, do one of these:
@@ -620,6 +645,11 @@ it, do one of these:
   - taking a collection back: "Retire the collection."
   - adding or allowing an operator: "Disable that identity."
   - removing a source, blocking an operator: only the sentence for every request. It is done in one moment.
+  - a purge: "Stop the process `request-runner`. What was deleted by then cannot be brought back."
+  - a repair of the bucket: "Stop the process `request-runner`. What was changed by then stays changed."
+  - a rebuild of the index: only the sentence for every request. The search goes on with the index that is in use.
+- **A purge or a repair:** disable the operator that confirmed it, and enable it again (as below) before `request-runner` is started, so
+  that nothing of it is left in the queue. That alone is enough as well; stopping the process is only faster.
 - For every request, whatever it does, or when you are in doubt: disable the operator that confirmed it. The page of the request names it.
   First look with `operator_identity show NAME`: `listed` must be true, `principals` and `sources` 0, else it cannot be enabled again with this
   command. Then `operator_identity disable NAME`, then `operator_identity enable NAME`. This ends everything that is under way or in the queue in
@@ -636,8 +666,9 @@ right (`database_roles apply`). Run the same line again until it ends with 0: on
 `unavailable`. The page then shows the source as off, and its switch can only switch it on: repeat it with
 `python -m brain.worker.onboard disable NAME`.
 
-**The request runner's own.** A purge, or a repair of the bucket: stop the process `request-runner`. It ends within 30 seconds. A rebuild of the index: disable the operator that
-confirmed it; it ends within about two minutes, and the search goes on with the index that is in use.
+**The request runner's own.** A purge, or a repair of the bucket: stop the process `request-runner`. It ends within 30 seconds. A rebuild of
+the index is the worker's: disable the operator that confirmed it; it ends within about two minutes, and the search goes on with the index
+that is in use.
 
 Before you start `request-runner` again, make sure that nothing of it is left in the queue: else it goes on with the next request.
 
@@ -896,6 +927,9 @@ and no stored content should be lost (expected from the code, not tried).
   reads one file at a time; a second waits 10 s and then gets `503`, and the worker's job is tried again later. The worker's
   client does not queue, so run **one extract job beside one service**: with `BRAIN_WORKER_CONCURRENCY=1`, as given, that
   holds. It ends itself when it cannot clean up after a file, and the cluster starts it again.
+- **Tika:** one replica, 1536 MiB (request 1024 MiB) and 2 CPUs, `/tmp` in memory up to 128 MiB, one file at a time. Measured
+  peak with OCR: 933 MiB for 50 densely written scanned pages, 1054 MiB for one PDF page close to 40 million pixels
+  (`docs/developer-commands.md`, "OCR").
 - **Worker:** one replica. 1536 MiB at least with `BRAIN_WORKER_CONCURRENCY=1`, and 1400 MiB more for each further handler;
   `BRAIN_DATABASE_POOL_MAX` at least `2 * (concurrency + 1)`. It has 10 minutes to stop; a job still running is killed and
   runs again when its lease has expired.
@@ -919,15 +953,19 @@ container of an internal network reaches every server that the host listens with
 and in the default one. No port of either service is published.
 
 - **Docker Engine 28.0 or later.** 27 refuses to create the network; 26 and older create it and ignore the option, which
-  leaves the way to the host open. Check `docker version` before you bring the stack up.
+  leaves the way to the host open. Check `docker version` before you bring the stack up, and once it is up run
+  `scripts/dev/smoke-extraction-network.sh` (it adds a synthetic source, which it disables again). A network that exists keeps
+  what it was made with: after an upgrade of the engine make it again (`docker compose down`, without `-v`, then `up`).
+- **One extract job beside one service for Office files.** The service reads one file at a time, a second one waits 10 s and is
+  then answered `503`, and the worker's client does not queue. `BRAIN_WORKER_CONCURRENCY=1`, the default, with one worker holds
+  that; with more, a file that waits too long is tried again later.
 - **IPv6 is off** in that network. Whoever turns it on sets `gateway_mode_ipv6: isolated` too.
-- **Memory:** the limits of the long-running services of `compose.yaml` add up to 9344 MiB; the service for Office files is
+- **Memory:** the limits of the long-running services of `compose.yaml` add up to 9856 MiB; the service for Office files is
   768 MiB of it.
 - **To reach Tika for a test,** run `scripts/dev/test-services.sh`, which starts one of its own with a port on
   `127.0.0.1`, or ask from inside the stack: `docker compose exec worker python` and `http://tika:9998`.
 - **Without these manifests or this stack,** set `BRAIN_OFFICE_EXTRACTOR_ENDPOINT` to the service's address. While it is
   unset the worker reads no Office file itself: `docx`, `pptx` and `xlsx` go to Tika where it takes them, or are not read.
-- **Checked by** `scripts/dev/smoke-extraction-network.sh` on the running stack.
 
 ### What remains
 

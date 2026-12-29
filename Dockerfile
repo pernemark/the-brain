@@ -7,6 +7,8 @@
 # written to: bytecode writing is off, and /tmp is the only scratch directory a platform mounts.
 
 ARG PYTHON_IMAGE=python:3.12-slim-bookworm
+# Apache Tika's image by digest (the index), for the stage `tika` below.
+ARG TIKA_IMAGE=apache/tika:4.3.0@sha256:12c38d08541b5cfc5b2da7c1da8f561444fefed96a34ced42d3241c98f073864
 
 FROM ${PYTHON_IMAGE} AS builder
 # Same uv version as .github/workflows/ci.yml.
@@ -22,6 +24,28 @@ COPY pyproject.toml uv.lock README.md ./
 RUN uv sync --locked --no-dev --no-install-project --no-editable
 COPY src ./src
 RUN uv sync --locked --no-dev --no-editable
+
+# Tika with OCR (M07-6): `docker build --target tika`, which is what Compose builds. It is never the
+# last stage, so that a build without a target stays the platform's. Tesseract and the language data
+# of eng, swe, nor, dan and fin (osd comes with tesseract) at exact versions, the list of
+# scripts/dev/tika-image/ and a test holds them equal. A version that the distribution has taken away
+# fails the build; no other is taken. Tika, Tesseract and the language data are Apache-2.0.
+FROM ${TIKA_IMAGE} AS tika
+USER 0:0
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends \
+        tesseract-ocr=5.5.0-1build1 \
+        tesseract-ocr-dan=1:4.1.0-2build1 \
+        tesseract-ocr-eng=1:4.1.0-2build1 \
+        tesseract-ocr-fin=1:4.1.0-2build1 \
+        tesseract-ocr-nor=1:4.1.0-2build1 \
+        tesseract-ocr-osd=1:4.1.0-2build1 \
+        tesseract-ocr-swe=1:4.1.0-2build1 \
+    && rm -rf /var/lib/apt/lists/*
+# One thread for Tesseract: the container has two CPUs and Tika waits for one page at a time.
+ENV OMP_THREAD_LIMIT=1
+# The upstream image's user.
+USER 35002:35002
 
 FROM ${PYTHON_IMAGE} AS runtime
 # 10001 is a numeric user with primary group 0. A platform may run the image as another UID in group 0.

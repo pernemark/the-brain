@@ -14,10 +14,14 @@
 //   source    true when it is about a source, so that a request without one makes no sense;
 //   does      what a confirmation lets happen, as a part of the sentence "This ...", from the
 //             actions before it;
+//   besides   what is said of it beside how it is stopped, or nothing;
 //   confirm   how a person confirms it: by a "click", or by a "hold" for what cannot be undone;
+//             nothing for what nobody has to confirm;
 //   keeps     true when a confirmation does not confirm the settings of the source;
 //   stop      how it is stopped once a person has confirmed it, by the state of its source, or
 //             null on purpose: `{ text, link }`, `link` for a link to the source.
+
+import { JOBS } from "./request_jobs.js";
 
 /** Names, each once. */
 const isNames = (value) => Array.isArray(value) && value.length > 0
@@ -220,6 +224,9 @@ for (const [action, entry] of [
     does: () => "changes which principals the identity holds",
   }],
 ]) ACTIONS.set(action, reading(entry));
+
+// The index, the purge and the bucket (`docs/work/M13-33.md`).
+for (const [action, entry] of JOBS) ACTIONS.set(action, entry);
 
 /** The entry of a step whose action and values are known, else undefined. */
 export function entryOf(step) {

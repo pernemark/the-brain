@@ -11,10 +11,15 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from brain.config import Settings
 from brain.core import operator_request_policy as steps_policy
 from brain.core.connector_api import ConnectorError, Source
+from brain.operations import runner_steps
 from brain.operations.operator_access import MCP_NAME
+from brain.operations.request_steps import RequestSteps
 from brain.operations.request_writes import CARRIED_OUT
+from brain.operations.test_place import Place
+from brain.worker import request_steps
 from tests.core.operator_request_support import TEST, insert, one, put
 from tests.mcp.support import LEGACY, MODERN
 from tests.operations.console_write_support import VALUE
@@ -152,12 +157,16 @@ STEPS: dict[str, Json] = {
 
 
 def test_every_action_of_the_table_is_tried() -> None:
-    assert set(STEPS) == set(steps_policy.ACTIONS)
-    assert {
-        *("credentials", "approve", "test", "enable", "edit", "remove", "retire", "reinstate"),
-        *("operator_add", "operator_enable", "operator_disable"),
-        *("identity_add", "identity_enable", "identity_set_sources", "identity_set_principals"),
-    } == CARRIED_OUT
+    assert set(STEPS) == set(steps_policy.ACTIONS) == CARRIED_OUT
+
+
+def test_what_can_be_asked_for_has_a_part_in_a_process() -> None:
+    """The console's part, the worker's and the request runner's together: nothing is stored that
+    none of them carries out."""
+    console = RequestSteps(Settings(), None, None, Place(), None).actions  # type: ignore[arg-type]
+    parts = [set(console), set(request_steps.ACTIONS), set(runner_steps.ACTIONS)]
+    assert set().union(*parts) == CARRIED_OUT
+    assert sum(len(each) for each in parts) == len(CARRIED_OUT)
 
 
 async def test_what_nobody_carries_out_is_refused(bench: Bench) -> None:

@@ -372,3 +372,16 @@ async def test_no_repr_log_or_error_holds_text_a_sheet_name_or_a_hash(
     said = f"{found!r} {found.excerpt!r} {refused.value!r} {logged}"
     for secret in ("TextCanary", "SheetCanary", record.result_hash):
         assert secret not in said
+
+
+@pytest.mark.parametrize(
+    "media_type", ["text/plain", "text/markdown", "text/html", "text/x-python"]
+)
+async def test_the_extracted_text_is_never_the_source(world: World, media_type: str) -> None:
+    """M10-20: without an extraction there is none; no source byte is asked of the store."""
+    source = await world.source()
+    _, revision = await world.add(source, "item", SOURCE, media_type=media_type)
+    world.store.gets.clear()
+    for anchor in (None, LineAnchor(1, 1)):
+        assert await whole(world, revision, anchor, extracted=True) == NoExcerpt("not_extracted")
+    assert world.store.gets == []

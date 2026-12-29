@@ -225,24 +225,17 @@ async def test_the_console_does_not_ask(bench: Bench) -> None:
 # --- criterion 12: what a person reads ------------------------------------------------------------
 
 
-def test_what_can_be_confirmed_is_what_somebody_carries_out(bench_steps: Any) -> None:
+def test_what_can_be_confirmed_is_what_somebody_carries_out() -> None:
     """Of an action that this version stores and that can need a person, a person can say yes; and
     whatever is stored has somebody who carries it out."""
-    assert set(bench_steps) >= CARRIED_OUT
-    assert CARRIED_OUT <= CONFIRMABLE <= set(ACTIONS)
-
-
-@pytest.fixture
-def bench_steps() -> Any:
-    from brain.config import Settings
-    from brain.operations.request_steps import RequestSteps
-    from brain.operations.test_place import Place
-
-    return RequestSteps(Settings(), None, None, Place(), None).actions  # type: ignore[arg-type]
+    direct = {"reindex", "check_index", "count_purge", "check_content_store", "ensure_bucket"}
+    assert CONFIRMABLE <= CARRIED_OUT <= set(ACTIONS)
+    assert direct == CARRIED_OUT - CONFIRMABLE
+    assert not any(ACTIONS[action].person for action in direct)
 
 
 @pytest.mark.parametrize("action", sorted(set(STEPS) - CONFIRMABLE))
-async def test_what_a_later_version_confirms_stays_waiting(bench: Bench, action: str) -> None:
+async def test_what_nobody_has_to_confirm_cannot_be_confirmed(bench: Bench, action: str) -> None:
     async with requests(bench) as rig:
         source = await draft(rig, config={**A, **ENTERED})
         step = await step_of(action)

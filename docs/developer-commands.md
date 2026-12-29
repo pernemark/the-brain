@@ -273,7 +273,7 @@ one list of these rights, with the rows of the tables and their columns in `data
 | `brain_console` | the console, and what its process answers over MCP. Since M13-20 it also reads what the gap report, the collections and the extraction stalls need: names of collections, states and reasons of items, no title, path or hash. Since M13-29 it adds and carries out requests (`operator_requests`), and cannot write who confirmed one. Run `apply` with the upgrade: without these rights those routes are 503, and the tool `check_database_roles` says which are missing |
 | `brain_metrics` | the metrics listener (`python -m brain.operations`): reads only |
 | `brain_operator` | the commands a person runs: `brain.worker.onboard`, `reindex` and `rebuild_index`, `brain.operations.retire`, `gaps` and `operator_identity` |
-| `brain_purge` | the purge and the bucket check, by their commands and by the request runner. Since M13-22 it reads the requests of an operator and the service identities' names and states, and writes how a request goes on: run `apply` with the upgrade |
+| `brain_purge` | the purge and the bucket check, by their commands and by the request runner. Since M13-22 it reads the requests of an operator and the service identities' names and states, and writes how a request goes on: run `apply` with the upgrade. Whoever holds its login (the two scheduled jobs and the runner) can write a false result of `count_purge`, take queued requests out and withdraw a waiting one; he cannot confirm one, nor bring a waiting one to `queued` |
 
 Once, as a user who may create roles (PostgreSQL 16 or later). The prefix `brain` can be another one, `[a-z][a-z0-9_]{0,30}`, for
 several deployments on one server:
@@ -497,7 +497,7 @@ minutes (`deploy/base/worker.yaml`); a second signal ends it after about 14 seco
 - The locks and the open transaction of the killed worker go as soon as PostgreSQL goes on.
 - What an operator asked for is not carried out a second time; it has to be asked for again.
 
-**What an operator asked for** (M13-21; nobody can ask for it before M13-33). Beside its jobs the worker looks every 30 seconds for a queued
+**What an operator asked for** (M13-21; over MCP since M13-33, "Operator MCP server"). Beside its jobs the worker looks every 30 seconds for a queued
 request to reindex a source, or to check or rebuild the index. Its records:
 
 - `operator request`, with `event` `started`, `ended` or `lost`, the number, the actions, the source id and the code; never a source's name.
@@ -1027,7 +1027,8 @@ with an error of the database or with `IndexUnavailable`, run `rebuild` again.
 **An unused index on a full disk.** A purge or a rebuild deletes an unused index in a request that names the live one too. While
 OpenSearch blocks changes to the live index because its disk is nearly full (`cluster_block_exception`; from 95 % by default), it refuses
 that request: the command ends with `IndexBlocked` and deletes nothing. If you can free space in another way, do that and run the command
-again. If not, delete the unused index by hand, when no `rebuild` or purge runs (suspend their schedule) and none ended in
+again. If not, delete the unused index by hand, when no `rebuild` or purge runs (suspend their schedule), no request `rebuild_index` or
+`purge` is queued or running (a suspended schedule holds back neither), and none ended in
 the last minutes with `IndexUnavailable` or an error of the database, or was killed: its switch can still arrive.
 As the user with the role `brain_index`, with the names of the example above:
 
@@ -1203,24 +1204,49 @@ than 20 000 distinct trigrams. The tests need `BRAIN_TEST_ZOEKT_URL` and `BRAIN_
 |---|---|---|
 | `BRAIN_TIKA_ENDPOINT` | unset | Base URL of the Apache Tika server (`http` or `https`, no credentials, query or fragment). Unset: there is no `tika` adapter. Compose sets `http://tika:9998` on the worker; Tika publishes no port (M07-17, `deploy/README.md`, "The extraction services") |
 
-The adapter is the last candidate for PDF, Word, PowerPoint, OpenDocument text and presentations, RTF, EPUB and e-mail. It reads
-`GET /version` (it must answer the pinned version) and sends `PUT /tika/xml`. A Tika that is down, busy or of another version sets the
+The adapter is the last candidate for PDF, Word, PowerPoint, OpenDocument text and presentations, RTF, EPUB and e-mail, and the
+one for PNG and JPEG images. It reads `GET /version` (it must answer the pinned version) and sends `PUT /tika/xml`; the OCR
+preset is `PUT /tika/preset/ocr/xml` ("OCR" below). A Tika that is down, busy or of another version sets the
 revision aside (see "Extraction stalls" below): no extraction record is written, the job goes on, and it is retried while the outage is
 young. The settings of `scripts/dev/tika/tika-config.json` and of the `tika` service are
 part of the adapter's record key: after changing one, follow the rule at `TIKA_SETTINGS_DIGEST` in `src/brain/extraction/tika_policy.py`.
 
-**Pages without text (M07-15).** A page of a PDF from which no text was read is the part failure `no_text` ("the page gave no
-text"): `read` lists it under `missing`, pages in a row as one entry (`page=2-5`), and the record counts the pages
-(`extractions.pages_without_text`; NULL: not counted). There is no OCR. **It does not say that the page is a scan:** Tika answers
-the same for a scanned page, a blank page, a white picture and a drawing, so all of them are counted. **A page that has a page
-number or a stamp beside a scan is not noticed.** A PDF without any text is `extracted`, with no text and one `no_text` over all
-its pages, and is found by its title and path.
+**OCR (M07-6).** Tika runs Tesseract 5 with the languages English, Swedish, Norwegian, Danish and Finnish. Its image is the
+stage `tika` of the `Dockerfile` (Compose builds it; `deploy/README.md`, "The image of Tika", for a cluster). The upstream
+image does not start with `tika-config.json`. Only two requests use OCR, through the preset `ocr`; every other request, a
+picture in a Word file, a mail or a web page among them, is answered as before and starts no engine.
 
-**Upgrading to this version.** The Tika adapter's version went to `2`, so each current revision that Tika reads (**every type, not
-only PDF**) is extracted once more with its source's next run, one at a time in the background, and then indexed and embedded again,
-although its text may be the same. Nothing is asked of the source, and until the new record is there the old one is served. A large
-installation can expect a busy job queue. As with every upgrade that brings a migration, migrate before the new worker starts, and run
-`database_roles apply`: the console needs the new column for the gap report. The old records stay until the purge removes them, where a purge window is set.
+- **A PDF** is read the ordinary way first. If a page then has fewer than ten characters that are not white space, the whole
+  file is sent to the preset too, and its answer is taken for those pages only; every other page keeps its text. So a PDF with
+  text on every page is read once. The text of bookmarks is not counted as text of a page.
+- **A PNG or JPEG image** goes to the preset alone and is one page, `page=1`. One smaller than 200 by 100 pixels is not given to
+  the engine. One of more than 40 million pixels, or more than 20,000 along a side, is not either: the worker reads the size from
+  the first bytes of the file and never decodes a picture.
+- **Bounds.** At most 50 pages of a document are read by OCR. The preset has a task limit of 200 s and is asked only if the
+  ordinary request took under 60 s, so that the job's 300 s hold. No setting.
+- **A failed OCR costs no text** that the ordinary request gave. A service that does not answer or is busy sets the revision
+  aside as before, and it is tried again.
+- **What OCR reads can be wrong.** A letter or a digit of a scan can be misread, so **check a number against the original**
+  before you rely on it. A text that a person put beside a scan and that is shorter than ten characters is replaced by what OCR
+  read of the whole page.
+- **Time and memory,** measured in the container as Compose runs it (2 CPUs, 1536 MiB), on 4 shared cores under a load of 1.7 to
+  6: 50 densely written pages take about 170 s, about 3.4 s a page, with a peak of 933 MiB; one image or page close to 40
+  million pixels takes about 30 s with a peak of 800 MiB (image) or 1050 MiB (PDF page). Twenty single scans one after another
+  took 65 s. A picture inside a page of a PDF that is far larger than the page is drawn can still run the parsing heap of
+  512 MiB out: that document's scanned pages are then `ocr_unreadable`.
+
+**Pages without text (M07-15, M07-6).** A page of a PDF, or an image, from which no text was read is a part failure: `no_text`
+("the page gave no text") if it was read and there was none, as on a blank page or a drawing, and `ocr_unreadable` if it was not
+read (after the 50th page that needed OCR, or the preset did not answer in time or failed on the document). `read` lists them
+under `missing`, pages in a row of one reason as one entry (`page=2-5`), and the record counts the pages of both reasons
+(`extractions.pages_without_text`; NULL: not counted). A PDF without any text is `extracted` and is found by its title and path.
+
+**Upgrading to this version.** The Tika adapter's version went to `3`, so each current revision that Tika reads (**every type,
+not only PDF**) is extracted once more with its source's next run, one at a time in the background, and then indexed again as
+after the last upgrade; a text that is the same keeps its anchors. A scanned document takes its OCR time then (above), and images that were unsupported before are read
+for the first time. Nothing is asked of the source, and until the new record is there the old one is served. A large
+installation can expect a busy job queue. Build the new image of Tika with the platform's, and raise the memory limit of Tika to
+1536 MiB where you keep your own manifests.
 The tests against the server need `BRAIN_TEST_TIKA_URL` (see the stand-ins below).
 
 ## The service for Office files (M07-16)
@@ -1527,6 +1553,7 @@ longer than `BRAIN_EMBEDDINGS_TIMEOUT_SECONDS`; without an answer the search goe
 | `range` | A place: `lines=10-20`, `page=2-3`, `slide=4`, `slide=4/notes`, `section=2.1`, `sheet=Data!A1:C9`. Default: the whole item |
 | `start` | Offset in characters at which to go on, default 0. Above 0 it needs `revision` |
 | `limit` | At most this many characters, 1 to 100000, default 20000 |
+| `form` | Only `extracted`: the text of the stored extraction, never the source (M10-20, below). Default: as below |
 
 Any other or repeated parameter, or a value that is not exactly of its form, is a `400`. **`range` must be percent-encoded** (as
 `revision` must): a sheet name can hold `&`, `#`, `+` and `%`, and `%` in an anchor is itself written `%25` in the address.
@@ -1556,7 +1583,16 @@ An item that does not exist, that the caller may not see, or that cannot be cite
 - **Lines are source text.** `lines=` gives the exact lines of the source, line ends included. For an HTML page that is everything
   the extracted text leaves out too: tags and their attribute values, comments, scripts, styles and the head. Without a range an
   HTML page gives its extracted text; plain text, source code and Markdown give the whole source text.
-- **Long texts.** While `next` is a number, ask again with `start` = `next` and the `revision` of the citation. If the file is
+- **A passage of `search`** (M10-20). A passage of a document is its extracted text, so ask with the citation's `revision` and
+  `anchor` and `form=extracted` and it stands there word for word; the source at `lines=` of a Markdown or HTML item does not hold
+  it. Matching lines of code are the source: ask those without `form`. With `form=extracted`, `lines=` gives every element that
+  overlaps the lines, whole, so `citation.anchor` can be wider than the range asked for, and without a range it gives the whole
+  extracted text, of a text, code or Markdown file too. The states are those of the extraction (`not_ready`, `unreadable` also
+  for a file searched as code only that has no extractor, `too_large`, `no_such_range`); it never falls back to the source. It
+  changes nothing of who may read what. A file that a newer extractor reads differently can differ from its passage until the
+  index has followed.
+- **Long texts.** While `next` is a number, ask again with `start` = `next`, the `revision` of the citation and, if you gave it,
+  `form` again. If the file is
   extracted again by a newer extractor in between, an offset can point elsewhere in an extracted text; the citation stays right.
 - **`missing`** names the parts at that place that could not be read (at most 100), each with its anchor and a fixed reason.
 - **Untrusted.** `title`, `path`, `content`, a citation's `link` and `revision`, and the sheet name in an anchor are text of the
@@ -1613,7 +1649,7 @@ tools works with any well-formed token, because the list is a constant.
 | Tool | Arguments (the first is required) | The route |
 |---|---|---|
 | `search` | `query`, `limit`, `sources` | `GET /search` |
-| `read` | `asset`, `revision`, `range`, `start`, `limit`, `sources` | `GET /read/{asset}` |
+| `read` | `asset`, `revision`, `range`, `start`, `limit`, `form`, `sources` | `GET /read/{asset}` |
 | `related` | `asset`, `types` (a list), `depth`, `limit`, `sources` | `GET /related/{asset}` |
 
 - **Connecting.** Streamable HTTP, `POST` only, JSON answers, no session: the protocol version `2026-07-28` and the older ones
@@ -2018,11 +2054,36 @@ request that a person confirms in the console; then the console carries it out i
   64 KiB are `too_large` already when they are asked for.
 - **Removing and retiring confirm no settings:** a source that was `unconfirmed` stays so.
 - **What stays with the commands, or the page:** blocking the identity `operator` or your own (`operator_identity disable`); a collection of a
-  source whose settings cannot be read (`python -m brain.operations.retire`); the purge and the rest of the deployment's commands.
+  source whose settings cannot be read (`python -m brain.operations.retire`); and the deployment's commands that no tool above names.
 - **Switching off wins.** `operator_identity disable` and `retire retire`, and the same confirmed requests, also end what is queued or under way
   that would switch the identity on or show the collection again ("How to stop a confirmed request").
 - **A client that does not read its answers** holds places of `/mcp`, with no time limit, and nothing of the console. Switch `operator-mcp` off,
   and start the console again.
+
+These eight are for the index, the purge and the bucket (M13-33). Each asks for one request with one step, which the worker or the request
+runner carries out ("The request runner"): the answer is the number of the request, never a result, and `get_request` says how it went. The
+first five need no person:
+
+| Tool | Arguments | Asks for | Carried out by |
+|---|---|---|---|
+| `reindex_source` | `source` (required) | the source indexed anew from what is stored; `done` once the job is queued, `busy` while an earlier one has not ended | worker |
+| `check_index` | none | the search index compared with what is stored | worker |
+| `count_purge` | none | what a purge would remove now | runner |
+| `check_content_store` | none | the records of the stored files compared with the bucket | runner |
+| `ensure_bucket` | none | the bucket made when it is not there | runner |
+
+A person confirms these three in the console, and nothing is done until then:
+
+| Tool | Arguments | Asks for | Carried out by |
+|---|---|---|---|
+| `rebuild_index` | `lock_wait_seconds` (1 to 86400, default 600), `grace_seconds` (0 to 3600 or null) | the whole search index built anew | worker |
+| `purge` | none | what is due removed for good. It can be confirmed only while a count of the last 24 hours says what it would remove: `count_purge` first | runner |
+| `repair_content_store` | `allow_missing`, `allow_unknown`, both required | the records changed to match the bucket | runner |
+
+**A request that stays `queued`:** nobody is carrying it out. For `reindex_source`, `check_index` and `rebuild_index` look whether a worker
+runs, and at its log for `operator request loop` or `worker_requests_crashed`; for the other five whether `request-runner` runs ("The request
+runner"; in a cluster it is off until somebody switches it on). After 24 hours it is `expired`: nothing was done, and it has to be asked for
+again. A second ask for the same direct action meanwhile is `already_waiting` with the number of the first.
 
 These three ask for something that is done a moment later, or take it back ("Testing a source" and "Setting up a source" below):
 
@@ -2212,7 +2273,10 @@ connection" does. The console's process carries it out, one after the other, by 
   - one that waits for a person stays, and nobody can confirm it while the client is off;
   - one that a person has confirmed goes on ("How to stop a confirmed request");
   - with its name taken off `BRAIN_OPERATOR_IDENTITIES` instead, which needs a restart, one in the queue ends with `not_allowed` at its turn;
-  - **taking the token away alone stops no request.** Disable the identity as well.
+  - **taking the token away alone stops no request.** Disable the identity as well;
+  - **for what the worker and the runner carry out** (the eight above) disabling is the way too: what a client asked for, and nobody had to
+    confirm, is not carried out once the client is disabled, and what a person has confirmed goes on. Taking its name off
+    `BRAIN_OPERATOR_IDENTITIES` alone does not stop these two processes.
 - **After a restore of the database** the queue of the backup is there again: `python -m brain.operations.decisions sources-off` empties it before
   anything is started ("After a restore of the database" in [deploy/README.md](../deploy/README.md)).
 - **Without the rights** of the role `brain_console` for `operator_requests` (an upgrade without `database_roles apply`) these five tools are
@@ -2289,6 +2353,10 @@ commands of the identity; on one that is not, they end with an error and change 
    out, also when you enable the identity again. One that waits for a person cannot be confirmed while the client is off; one that a
    person has confirmed goes on ("How to stop a confirmed request").
 
+   It is the same for what the worker and the request runner carry out: what the client asked for and nobody had to confirm is not carried
+   out either, and what a person has confirmed goes on. Taking the name off `BRAIN_OPERATOR_IDENTITIES` alone does not stop those two
+   processes.
+
    For good, and against a client that floods: empty the file as well, in place. Everything is `401` then, `initialize` too, and no body is read
    any more, from the next request on. This alone stops no request that was asked for before, so disable the identity too:
 
@@ -2323,6 +2391,8 @@ Tests: `uv run pytest tests/operations/test_mcp_*.py tests/operations/test_draft
 `uv run pytest tests/operations/test_request_tools.py tests/operations/test_request_answers.py tests/operations/test_request_performer.py tests/operations/test_request_quiet.py tests/operations/test_request_confirm.py tests/operations/test_request_decisions.py tests/operations/test_request_place.py tests/operations/test_off_ends_requests.py tests/operations/test_off_ends_requests_commands.py tests/worker/test_off_ends_requests.py tests/worker/test_console_requests.py tests/worker/test_console_confirm.py`
 are those of the requests, and need PostgreSQL; the last two need the `BRAIN_TEST_S3_*` variables too, and the last one Chrome.
 `uv run pytest tests/operations/test_manifests_operator_mcp.py` needs nothing; it holds the commands above to those of the script.
+`uv run pytest tests/operations/test_mcp_jobs.py tests/operations/test_request_jobs.py` are those of the eight tools, and need PostgreSQL,
+the object store and OpenSearch.
 
 ## Console API (M13-5, M13-6)
 
@@ -2414,12 +2484,12 @@ The console process ("Operator console", above) serves these routes: `create_ope
 - **It takes in which credential is stored** (M13-41): it is another one after each credential that somebody stores, also when the text is
   the same, and `references` says in `stored_at` since when each is stored. So a value that somebody else has entered since you looked is
   neither approved nor sent to an address that you typed: 409 `changed`. The directory is listed for this while the source is locked, for at
-  most a second; when it cannot be read then, approving a credential that was entered in the console is 409 `credential_entry_off`, and
-  other requests are `changed` once, until the source is read again. Switching off and removing are committed without a look. An answer whose state is not the last one
+  most a second; when it cannot be read then, storing a credential and approving one that was entered in the console are 409
+  `credential_entry_off`, and other requests are `changed` once, until the source is read again. Switching off and removing are committed without a look. An answer whose state is not the last one
   that you got means that somebody else was there: read the source again before you go on.
-- **`changed` each time, also after you read the source again,** with nobody else at work: the secrets volume needs more than a second to
-  list the directory, and less than the five that reading a source has. Each edit, store and switch-on is refused then, for a source without a
-  credential too. The log of the console says `credential directory not readable` with `TimeoutError` for each. Reading it again does not
+- **`credential_entry_off` for a store and an approval, `changed` for an edit and a switch-on, each time,** also after you read the source
+  again, with nobody else at work: the secrets volume needs more than a second to list the directory, and less than the five that reading a
+  source has. A source without a credential is refused too, and an approval of references to files only is `changed`. The log of the console says `credential directory not readable` with `TimeoutError` for each. Reading it again does not
   help; make the volume faster (its server, the network, a full disk), then send the request again. Switching off goes through meanwhile.
 - **"Switch off" while a secrets volume hangs.** The switch itself waits for no volume. The answer reads the directory after it is
   committed, so it can take up to five seconds more. It can also be 503: the second is for one request; requests for one source wait for
@@ -2942,8 +3012,8 @@ uv run python -m brain.core.content_check [--json]
 ## The request runner
 
 `python -m brain.operations.request_runner` (M13-22) carries out what an operator asked for and that needs the rights of the purge. It
-takes no arguments and has no listener: it looks into the queue twice a minute, one request at a time. **Until M13-33 nobody can ask for
-one of these actions**, so for now it finds nothing to do.
+takes no arguments and has no listener: it looks into the queue twice a minute, one request at a time. A client asks for these over MCP
+("Operator MCP server").
 
 | Action | The same as | Needs a person's confirmation |
 |---|---|---|
@@ -2972,7 +3042,7 @@ one of these actions**, so for now it finds nothing to do.
 ### How to stop a confirmed request
 
 A connection test, the steps that set a source up, and the confirmed changes (an edit, the removal of a source, a collection, an operator
-identity) are what the console carries out. The purge, the repair of the bucket and the rebuild of the index come with M13-33.
+identity) are what the console carries out; a purge and a repair of the bucket the request runner; a rebuild of the index the worker.
 
 Switching off the client that asked does not stop a request that a person has confirmed: it is carried out in the name of that person. To stop
 it, do one of these:
@@ -2988,6 +3058,11 @@ it, do one of these:
   - taking a collection back: "Retire the collection."
   - adding or allowing an operator: "Disable that identity."
   - removing a source, blocking an operator: only the sentence for every request. It is done in one moment.
+  - a purge: "Stop the process `request-runner`. What was deleted by then cannot be brought back."
+  - a repair of the bucket: "Stop the process `request-runner`. What was changed by then stays changed."
+  - a rebuild of the index: only the sentence for every request. The search goes on with the index that is in use.
+- **A purge or a repair:** disable the operator that confirmed it, and enable it again (as below) before `request-runner` is started, so
+  that nothing of it is left in the queue. That alone is enough as well; stopping the process is only faster.
 - For every request, whatever it does, or when you are in doubt: disable the operator that confirmed it. The page of the request names it.
   First look with `operator_identity show NAME`: `listed` must be true, `principals` and `sources` 0, else it cannot be enabled again with this
   command. Then `operator_identity disable NAME`, then `operator_identity enable NAME`. This ends everything that is under way or in the queue in
@@ -3004,8 +3079,9 @@ right (`database_roles apply`). Run the same line again until it ends with 0: on
 `unavailable`. The page then shows the source as off, and its switch can only switch it on: repeat it with
 `python -m brain.worker.onboard disable NAME`.
 
-**The request runner's own.** A purge, or a repair of the bucket: stop the process `request-runner`. It ends within 30 seconds. A rebuild of the index: disable the operator that
-confirmed it; it ends within about two minutes, and the search goes on with the index that is in use.
+**The request runner's own.** A purge, or a repair of the bucket: stop the process `request-runner`. It ends within 30 seconds. A rebuild of
+the index is the worker's: disable the operator that confirmed it; it ends within about two minutes, and the search goes on with the index
+that is in use.
 
 Before you start `request-runner` again, make sure that nothing of it is left in the queue: else it goes on with the next request.
 
@@ -3169,7 +3245,7 @@ uv run python -m brain.operations.gaps [SOURCE] [--only-gaps] [--json] [--timeou
 | `extraction_failed` | The extraction failed; `code` says how |
 | `not_indexed` | The index holds nothing of the item, or another revision. It also counts items that nobody may see (without known permission evidence): the index leaves them out on purpose. Not shown for a retired collection, whose items leave the index on purpose |
 | `index_incomplete` | Vectors or chunks are missing; `code` says why |
-| `pages_without_text` | Documents (not pages) of which the extraction read no text from at least one page ("Pages without text" below). The item is indexed and in no other state for it; no page or document is named |
+| `pages_without_text` | Documents (not pages) of which the extraction read no text from at least one page, whether there was none or OCR did not read it ("Pages without text" below). The item is indexed and in no other state for it; no page or document is named |
 | `code_not_indexed` | Only for a source of GitHub: files that code search does not have (M08-31). The document index can have them all the same. Not shown for a retired collection. `code` says why |
 | `permission_unknown` | The connector could not establish the permissions from what the source says, or a late read contradicts the current one. Nobody sees the item (M12-50) |
 | `permission_error` | The read of the permissions failed, or a change of the item could not be applied and the platform hid it. Nobody sees the item |
@@ -3464,7 +3540,7 @@ HTTP request) and `ghcr.io/sourcegraph/zoekt:0.0.0-20261211025200-273b279f1963` 
 tags, this tag is one build's timestamp and commit and does not move). Docker Hub is anonymous and rate-limited per address: a `429` on a pull means wait, not that the image is gone.
 
 **Resource limits.** Every long-running service has `mem_limit` and `cpus`, for a 4-CPU, 16 GB machine shared by several agents' stacks: `brain` 512 MiB (and so has `mcp`, profile `mcp`, which is not in the sum below), `postgres` 512 MiB, `opensearch` 1.5 GiB (512 MiB heap),
-`s3` 512 MiB, `samba` 512 MiB, `tika` 1 GiB, `zoekt` 512 MiB, `worker` 1536 MiB (one answer of an extraction service being decoded at a time, as with the default `BRAIN_WORKER_CONCURRENCY` of 1, so raise the limit with it, M07-5), `office-extractor` 768 MiB (it parses Office files in a child process, M07-17), `console` 384 MiB, `zoekt-indexer` 1 GiB; the long-running services of the default stack add up to 9344 MiB (the one-shots: `s3-init` 128 MiB, `migrate`, `operator-identity` and `operator-mcp-identity`, which only a person starts, 256 MiB each, `spool-init`, `git-mirrors-init` and `source-credentials-init` 32 MiB each); no service has more than 2 CPUs. A service above its memory limit is killed by the kernel.
+`s3` 512 MiB, `samba` 512 MiB, `tika` 1536 MiB, `zoekt` 512 MiB, `worker` 1536 MiB (one answer of an extraction service being decoded at a time, as with the default `BRAIN_WORKER_CONCURRENCY` of 1, so raise the limit with it, M07-5), `office-extractor` 768 MiB (it parses Office files in a child process, M07-17), `console` 384 MiB, `zoekt-indexer` 1 GiB; the long-running services of the default stack add up to 9856 MiB (the one-shots: `s3-init` 128 MiB, `migrate`, `operator-identity` and `operator-mcp-identity`, which only a person starts, 256 MiB each, `spool-init`, `git-mirrors-init` and `source-credentials-init` 32 MiB each); no service has more than 2 CPUs. A service above its memory limit is killed by the kernel.
 `docker stats --no-stream` after a run shows the peak against each limit. `check-compose-services.sh` (needs `jq`; `test-check-compose-services.sh` runs it on synthetic JSON without Docker) fails, naming the service and the rule
 and never a value, when any service has an image without an exact version tag or digest (`latest`, `main`, `3` and `3.2` are floating; `postgres`, `chrislusf/seaweedfs` and `quay.io/samba.org/samba-server` are exact at two numbers,
 listed in the script), a published port not on `127.0.0.1`, `privileged`, `volumes_from`, `devices`, a `host`, `service:` or `container:` value of `pid`, `ipc`, `network_mode`, `userns_mode`, `uts` or `cgroup`, a `container_name` or a variable whose name looks like a secret (`PASSWORD`, `PASSWD`, `PASSPHRASE`, a `PASS` word or word end such as `SMB_PASS`, `SECRET`, `TOKEN`, `ACCESS_KEY`, `API_KEY`, `PRIVATE_KEY`; a `*_FILE` under

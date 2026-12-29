@@ -169,20 +169,26 @@ SERVED = {
     "change_operator",
     *("list_service_identities", "get_service_identity", "disable_service_identity"),
     *("set_identity_sources", "set_identity_principals", "change_service_identity"),
+    *("reindex_source", "check_index", "count_purge", "check_content_store", "ensure_bucket"),
+    *("rebuild_index", "purge", "repair_content_store"),
 }
 IDENTITY_WRITES = ("disable_service_identity", "set_identity_sources", "set_identity_principals")
-ON_REQUESTS = ("test_source", "withdraw_request")
+ON_REQUESTS = (
+    *("test_source", "withdraw_request"),
+    *("reindex_source", "check_index", "count_purge", "check_content_store", "ensure_bucket"),
+)
 PERSONS = (
     "set_up_source",
     *("remove_source", "retire_collection", "reinstate_collection", "change_operator"),
     "change_service_identity",
+    *("rebuild_index", "purge", "repair_content_store"),
 )
 
 
 def test_the_tools_of_this_kind_have_no_line_to_come(found: frozenset[str]) -> None:
     """``docs/work/M13-17.md`` criterion 7, ``docs/work/M13-25.md`` criterion 16."""
     planned = {use.planned for line in LINES.values() for use in line.uses}
-    assert not {"M13-17", "M13-25"} & planned
+    assert not {"M13-17", "M13-25", "M13-33"} & planned
     for name in (ACTION + "edit", "brain.worker.onboard update"):
         now, later = LINES[name].uses
         assert (now.tool, now.planned, now.by_request) == ("edit_source", "", False)
@@ -470,8 +476,8 @@ def test_a_tool_that_is_served_without_a_line_is_red(found: frozenset[str]) -> N
     assert differ(found, tools=more, kinds={**KINDS, "wipe": DIRECT}) == [
         "wipe: served without a line"
     ]
-    planned = {**TOOLS, "purge": frozenset[str]()}  # its line says that it is still to come
-    assert differ(found, tools=planned) == ["purge: served without a line"]
+    later = with_line("brain.operations.purge", Line((Use("purge", (), "M99-1"),)))
+    assert differ(found, lines=later) == ["purge: served without a line"]  # it is still to come
 
 
 def test_a_line_whose_tool_or_argument_is_not_served_is_red(found: frozenset[str]) -> None:

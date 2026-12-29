@@ -60,15 +60,17 @@ class ExtractionResult:
 
     @property
     def pages_without_text(self) -> int | None:
-        """How many pages of a paged document of the ``tika`` adapter gave no text; ``None`` where
-        nobody counts them (another adapter, another layout, a failure)."""
+        """How many pages of a paged document of the ``tika`` adapter gave no text, the ones that
+        OCR did not read among them; ``None`` where nobody counts them (another adapter, another
+        layout, a failure)."""
         document = self.outcome
         if self.extractor != TIKA or type(document) is not Document or document.layout != "paged":
             return None
         return sum(
             failure.anchor.last - failure.anchor.first + 1
             for failure in document.part_failures
-            if failure.reason == "no_text" and isinstance(failure.anchor, PageAnchor)
+            if failure.reason in ("no_text", "ocr_unreadable")
+            and isinstance(failure.anchor, PageAnchor)
         )
 
     @property

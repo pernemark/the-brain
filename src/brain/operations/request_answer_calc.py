@@ -25,13 +25,15 @@ from brain.operations.console_settings_policy import (
     shown_name,
     source_state,
 )
-from brain.operations.request_shown_policy import WITH_FORM, whole
+from brain.operations.request_shown_policy import PURGE, REBUILD, WITH_FORM, whole
 
 WAITING: Final = "waiting"
 QUEUED: Final = "queued"
 MAX_CREDENTIALS: Final = 64
 
-CONFIRMABLE: Final = frozenset({"credentials", "approve", "test", "enable", "remove", *WITH_FORM})
+CONFIRMABLE: Final = frozenset(
+    {"credentials", "approve", "test", "enable", "remove", REBUILD, *WITH_FORM}
+)
 """The actions that a person can confirm in this version. The item that brings another one adds it
 here; until then a request with it is ``invalid`` to confirm (``docs/work/M13-29.md``)."""
 
@@ -80,7 +82,8 @@ class Found:
     """One request as a snapshot has it. ``facts`` and ``binding`` are those of its source while it
     waits; ``facts`` is None then when the settings cannot be read. ``approved_at``, of
     ``source_state``, is that of its approval in both cases. ``reader`` is who looks, and
-    ``proposed`` what ``request_proposed`` worked out."""
+    ``proposed`` what ``request_proposed`` worked out; ``counted``, whether the count in it lets a
+    purge be confirmed."""
 
     request: Request
     source: LineSource | None
@@ -90,6 +93,7 @@ class Found:
     approved_at: datetime | None = None
     reader: str | None = None
     proposed: dict[str, Any] | None = None
+    counted: bool = False
 
     def __repr__(self) -> str:
         return f"<Found {self.request.number}>"
@@ -186,6 +190,8 @@ def why_not(found: Found, digest: str | None) -> str | None:
         return "unreadable" if digest is None else "changed"
     if not (_known(request) and whole(request.steps, found.proposed, found.reader)):
         return "invalid"
+    if not found.counted and any(step["action"] == PURGE for step in request.steps):
+        return "not_counted"
     return None
 
 

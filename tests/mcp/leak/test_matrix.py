@@ -70,7 +70,9 @@ def cases(world: ApiLeakWorld, mcp: McpSurface) -> list[Case]:
     wide = by(mcp, "narrowed", wide=f",{disabled},{outside},{NEVER}")
     one = alice.over(main)
     every = visible_questions(world)
-    some = [every[3], every[6], every[13], every[-1]]  # one of each tool, and an unknown revision
+    # One of each tool, the extracted text, and an unknown revision.
+    extracted = [one for one in every if ("form", "extracted") in one.params][:2]
+    some = [every[3], every[6], every[13], every[-1], *extracted]
     # Which source an item is in is what these cases turn on.
     scoped = frozenset({"disabled", "outside", "revoked"})
     return [
@@ -101,11 +103,14 @@ def cases(world: ApiLeakWorld, mcp: McpSurface) -> list[Case]:
 
 def shows_the_visible(world: ApiLeakWorld, case: Case, answers: Sequence[Seen]) -> None:
     """No comparison is of two empty answers."""
-    if len(answers) > 4:
+    if len(answers) > 6:
         check_before(world, answers, case.warned)
         return
-    found, around, item, unknown = (json.loads(seen.answer.body) for seen in answers)
     ids = [str(asset) for asset in world.visible]
+    found, around, item, unknown, *extracted = (json.loads(seen.answer.body) for seen in answers)
+    for body in extracted:
+        assert (body["status"], body["results"][0]["asset"] in ids) == ("ok", True)
+        assert body["warnings"] == list(case.warned)
     assert [result["asset"] for result in found["results"]] == ids
     assert len(around["edges"]) == 2 * len(CONDITIONS) + 2
     assert item["results"][0]["asset"] in ids
@@ -125,6 +130,9 @@ async def controls(world: ApiLeakWorld, watch: Watch) -> dict[str, str]:
         assert leaks(found[run], shown) == shown, each.name
         whole = (await watch.ask(run, read(each.asset, range=each.place))).answer
         assert leaks(whole.text, shown) == shown, each.name
+        asked = read(each.asset, range=each.place, form="extracted")
+        extracted = (await watch.ask(run, asked)).answer
+        assert leaks(extracted.text, shown) == shown, each.name
         revisions[each.name] = json.loads(whole.body)["results"][0]["citation"]["revision"]
         around = (await watch.ask(run, related(each.asset))).answer
         edge: list[Mark] = [each.item.marks["title"], *each.links[1:2]]
@@ -161,6 +169,7 @@ async def test_a_hidden_item_changes_no_answer(leak: ApiLeakWorld, app: McpApp) 
     asked = cases(leak, app.mcp)
     planned = leak.planned()
     absent = [read(asset) for asset in planned]
+    absent += [read(asset, form="extracted") for asset in planned]
     with every_log() as log:
         watches = {case.name: Watch(case.surface, log) for case in asked}
         before = {
@@ -202,14 +211,17 @@ async def test_a_hidden_item_changes_no_answer(leak: ApiLeakWorld, app: McpApp) 
                     continue
                 named = f"{case.name}, {each.name}"
                 spent = app.spent()[1:]
-                gone = await watch.all(case.after, [read(each.asset), related(each.asset)], named)
+                questions = [read(each.asset), related(each.asset)]
+                questions.append(read(each.asset, form="extracted"))
+                gone = await watch.all(case.after, questions, named)
                 assert {seen.answer for seen in gone} == {refused[case.surface.mode]}, named
-                pin = read(each.asset, revision=revisions[each.name])
-                pinned = await watch.ask(case.after, pin, named)
                 expected = refused[case.surface.mode]
                 if each.condition in UNREADABLE:
                     expected = unknown.answer
-                assert pinned.answer == expected, named
+                for form in ({}, {"form": "extracted"}):
+                    pin = read(each.asset, revision=revisions[each.name], **form)
+                    pinned = await watch.ask(case.after, pin, named)
+                    assert pinned.answer == expected, (named, form)
                 assert app.spent()[1:] == spent, named
     assert set(refused) == set(MODES)
     assert len(app.peers) == 1

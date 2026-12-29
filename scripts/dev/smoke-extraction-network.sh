@@ -8,7 +8,7 @@
 # 2. From inside `tika` and `office-extractor` no connection opens to a service of the default network,
 #    by name and by address, nor to a server that this script starts on the host's 0.0.0.0, tried at
 #    the gateway's address of each network and at the host's own addresses. The controls: the worker
-#    opens all of them, and a network that is `internal` without the gateway option reaches the host.
+#    opens all of them and resolves the names that the two must not, and a network that is `internal` without the gateway option reaches the host.
 # The source it adds is disabled at the end; the server, the network and the containers it starts are
 # removed.
 set -euo pipefail
@@ -284,6 +284,13 @@ opened="$(docker compose exec -T worker bash -c "$probe" <<<"$service_targets")"
 [ -n "$(docker compose exec -T worker bash -c "$probe" <<<"$host_targets")" ] ||
   die "the worker does not reach the host's server, so the test would show nothing"
 
+# Control: the worker resolves each name that the two services must not.
+names=(example.com postgres opensearch)
+for name in "${names[@]}"; do
+  docker compose exec -T worker bash -c "getent hosts $name" >/dev/null ||
+    die "the worker does not resolve $name, so the test would show nothing"
+done
+
 for service in "${closed[@]}"; do
   opened="$(docker compose exec -T "$service" bash -c "$probe" <<<"$service_targets")"
   [ -z "$opened" ] || die "$service opens a connection to: $opened"
@@ -292,7 +299,7 @@ for service in "${closed[@]}"; do
   # No way out: no default route, so no address outside, and no name outside is answered.
   docker compose exec -T "$service" bash -c '
     awk "NR > 1 && \$2 == \"00000000\" { exit 1 }" /proc/net/route' || die "$service has a default route"
-  for name in example.com postgres opensearch; do
+  for name in "${names[@]}"; do
     ! docker compose exec -T "$service" bash -c "getent hosts $name" >/dev/null || die "$service resolves $name"
   done
   docker compose exec -T "$service" bash -c \

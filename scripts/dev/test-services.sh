@@ -248,6 +248,9 @@ YAML
   local services=(samba tika zoekt zoekt-indexer opensearch-secure) options
   # The images first, with three tries (M12-88); the start below has one.
   compose_options "$project" "$dir"
+  # `tika` is built (M07-6): its base image first, with the same tries, then the build, which is not tried again.
+  "$root/scripts/dev/pull-images.sh" --image "$(sed -n 's/^ARG TIKA_IMAGE=//p' "$root/Dockerfile")"
+  compose "$project" "$dir" build tika >&2
   "$root/scripts/dev/pull-images.sh" "${options[@]}" "${services[@]}"
   compose "$project" "$dir" up -d --wait --wait-timeout 300 "${services[@]}" >&2
 

@@ -158,4 +158,5 @@ class RequestReads:
                 approved = facts.overview.approved_at
         name = None if source is None else source.name
         proposed = await self._proposals.of(conn, request, name, facts, person)
-        return Found(request, source, off, facts, binding, approved, reader, proposed)
+        counted = await self._proposals.counted(conn, proposed)
+        return Found(request, source, off, facts, binding, approved, reader, proposed, counted)

@@ -18,10 +18,9 @@ from brain.extraction.document_codec import encode
 from brain.extraction.extractor import ExtractionRequest, Extractors
 from brain.extraction.extractor_guard import run
 from brain.extraction.result import ExtractionFailure, ExtractionResult
-from brain.extraction.tika_xhtml import read_xhtml
 from tests.extraction.adapter_support import SliceClock
 from tests.extraction.tika_inputs import DOCX, PDF, PPTX, inputs
-from tests.extraction.tika_support import RECORDED, FakeTika, recorded, xhtml
+from tests.extraction.tika_support import RECORDED, FakeTika, read_xhtml, recorded, xhtml
 
 pytestmark = pytest.mark.anyio
 
@@ -122,7 +121,11 @@ async def test_a_run_outside_pages_is_one_failure_per_place() -> None:
     document = await read(
         '<div class="page"><p>one</p></div><p>x</p><div class="page"/><p>y</p>', essence=PDF
     )
-    assert lost(document) == [("page=1", "unsupported"), ("page=2", "unsupported")]
+    assert lost(document) == [
+        ("page=1", "unsupported"),
+        ("page=2", "unsupported"),
+        ("page=2", "no_text"),  # read by OCR: what stands after it does not hide that (M07-6)
+    ]
 
 
 async def test_a_deck_with_marked_notes() -> None:
@@ -343,7 +346,9 @@ SCRIPT = """
 import asyncio, hashlib, pathlib, sys
 from brain.extraction.document_codec import encode
 from brain.extraction.result import ExtractionResult
-from brain.extraction.tika_xhtml import read_xhtml
+from brain.extraction.tika_xhtml import document_of, parse_xhtml
+async def read_xhtml(body, essence):
+    return await document_of(await parse_xhtml(body, essence))
 for path in sorted(pathlib.Path(sys.argv[1]).glob("*.xhtml")):
     essence = {"pdf": "application/pdf", "ppt": "application/vnd.ms-powerpoint"}.get(path.stem)
     essence = essence or "application/vnd.openxmlformats-officedocument.presentationml.presentation"

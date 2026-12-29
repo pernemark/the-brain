@@ -35,7 +35,8 @@ TABLES = """
     keys: Object.fromEntries([...ACTIONS].map(([name, entry]) => [name, Object.keys(entry.keys)])),
     unstopped: keys(ACTIONS).filter(name => ACTIONS.get(name).stop === null),
     missing: keys(ACTIONS).filter(name => { const e = ACTIONS.get(name);
-      return e.stop === undefined || !['console', 'worker'].includes(e.by) || !e.name; }) }; })()
+      return e.stop === undefined || !e.name
+        || !['console', 'worker', 'runner'].includes(e.by); }) }; })()
 """
 SENTENCES = {
     "credentials": "Enter credentialsUse the credentials that you enter below.",
@@ -67,12 +68,20 @@ SENTENCES = {
     "read the sources below, and no others.",
     "identity_set_principals": "Change the principals of a service identityLet this service "
     "identity act as the principals below, and no others.",
+    "reindex": "Index a source againIndex the source anew from what is stored. Nothing is fetched.",
+    "check_index": "Check the search indexCompare the search index with what is stored. Nothing is "
+    "changed.",
+    "rebuild_index": "Build the search index anewBuild the search index anew from what is stored.",
+    "count_purge": "Count what the purge would deleteCount what a purge would remove for good now. "
+    "Nothing is removed.",
+    "purge": "Purge deleted contentRemove for good the stored copies of what was deleted, retired "
+    "or removed longer ago than",
+    "check_content_store": "Check the content storeCompare the records with the bucket. Nothing is "
+    "changed.",
+    "ensure_bucket": "Make the bucketMake the bucket of the content store, if it is not there.",
+    "repair_content_store": "Repair the content storeCompare the records with the bucket, and "
+    "change the records.",
 }
-# Built by M13-33: until then the page does not know them.
-LATER = {
-    "rebuild_index", "purge", "repair_content_store", "reindex", "check_index", "count_purge",
-    "check_content_store", "ensure_bucket",
-}  # fmt: skip
 SERIES = (
     "These steps are done one after the other. The first that does not work ends the request, and "
     "what was done before it stays done."
@@ -122,12 +131,14 @@ def test_the_tables_have_the_names_of_the_contract(reader: Reader, page: Page) -
     assert set(found["why"]) == set(contract.WHY_NOT) - {"state"}
     assert set(found["outcomes"]) == set(contract.OUTCOMES)
     assert set(found["since"]) == set(contract.SINCE)
-    assert set(found["actions"]) == set(SENTENCES)
-    assert set(found["actions"]) | LATER == set(contract.STEPS)
+    assert set(found["actions"]) == set(SENTENCES) == set(contract.STEPS)
     for name, keys in found["keys"].items():
         assert set(keys) == set(contract.STEPS[name]), name
     # How it is stopped may be left out only on purpose, and each says who carries it out.
-    assert found["unstopped"] == ["credentials", "test", "remove", "operator_disable"]
+    assert found["unstopped"] == [
+        "credentials", "test", "remove", "operator_disable", "reindex", "check_index",
+        "rebuild_index", "count_purge", "check_content_store", "ensure_bucket",
+    ]  # fmt: skip
     assert found["missing"] == []
 
 

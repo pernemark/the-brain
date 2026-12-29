@@ -2,8 +2,9 @@
 
 ``revision`` and ``range`` are the ``revision`` and ``anchor`` of a citation, as sent there; absent
 they mean the current revision and the whole item. ``start`` (an offset in characters, default 0)
-and ``limit`` (characters, 1 to 100,000, default 20,000) cut the text. Each at most once. A number
-is ASCII digits without a leading zero. An unknown name is refused.
+and ``limit`` (characters, 1 to 100,000, default 20,000) cut the text. ``form`` has the one value
+``extracted``: the text of the stored extraction, never the source (``docs/work/M10-20.md``). Each
+at most once. A number is ASCII digits without a leading zero. An unknown name is refused.
 
 ``start`` above 0 needs ``revision``: the pieces of one text must come from one revision, and the
 current one can change between two requests.
@@ -23,7 +24,8 @@ from brain.extraction.errors import InvalidAnchor
 
 DEFAULT_LIMIT: Final = 20_000
 MAX_LIMIT: Final = 100_000
-_NAMES: Final = ("revision", "range", "start", "limit")
+_NAMES: Final = ("revision", "range", "start", "limit", "form")
+_EXTRACTED: Final = "extracted"
 # At most 18 digits: longer ones are not a place in any text, and ``int`` stays cheap.
 _NUMBER: Final = re.compile(r"0|[1-9][0-9]{0,17}")
 _INVALID: Final = "the query parameters are not valid"
@@ -39,6 +41,7 @@ class ReadQuery:
     anchor: Anchor | None
     start: int
     limit: int
+    extracted: bool
 
     def __repr__(self) -> str:
         return "<ReadQuery>"
@@ -66,6 +69,7 @@ def parse(items: Sequence[tuple[str, str]]) -> ReadQuery:
     if revision is not None and not (text_ok(revision, MAX_STORED_KEY_BYTES) and revision.strip()):
         raise InvalidQuery(_INVALID)
     anchor = None if asked is None else _anchor(asked)
+    form = given.get("form")
     start, limit = _number(given.get("start"), 0), _number(given.get("limit"), DEFAULT_LIMIT)
     if (
         (asked is not None and anchor is None)
@@ -73,6 +77,7 @@ def parse(items: Sequence[tuple[str, str]]) -> ReadQuery:
         or limit is None
         or not 1 <= limit <= MAX_LIMIT
         or (start > 0 and revision is None)
+        or form not in (None, _EXTRACTED)
     ):
         raise InvalidQuery(_INVALID)
-    return ReadQuery(revision, anchor, start, limit)
+    return ReadQuery(revision, anchor, start, limit, form == _EXTRACTED)

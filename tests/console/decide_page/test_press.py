@@ -300,9 +300,6 @@ CLICKED = {"credentials", "approve", "test", "enable", "edit", "reinstate", "ope
            "operator_enable", "rebuild_index", "identity_add", "identity_enable",
            "identity_set_sources", "identity_set_principals"}  # fmt: skip
 HELD = {"remove", "retire", "purge", "repair_content_store", "operator_disable"}
-# The page does not have these yet. An item that builds one takes it out: the list only gets
-# shorter.
-NOT_BUILT = {"rebuild_index", "purge", "repair_content_store"}
 WAYS = (
     "[...(await import('./static/request_actions.js')).ACTIONS]"
     ".map(([action, entry]) => [action, entry.confirm ?? null])"
@@ -316,8 +313,7 @@ def test_every_action_that_needs_a_person_has_a_way(person: Decider, page: Page)
     assert plan([{"action": "test"}], channel=MCP, unconfirmed=True).needs_person
     needs.add("test")
     assert needs == CLICKED | HELD
-    assert needs - NOT_BUILT <= set(ways)
-    assert not NOT_BUILT & set(ways)
+    assert needs <= set(ways)
     for action, way in ways.items():
         expected = "click" if action in CLICKED else "hold" if action in HELD else None
         assert way == expected, action

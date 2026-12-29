@@ -1,8 +1,7 @@
 """``python -m brain.evaluation TASKS CONFIG OUT_DIR``: the tasks against a running read API.
 
-It writes into ``OUT_DIR`` the recorded run, the scorecard (JSON and Markdown) and the queries with
-a hit that did not open (``unopened.json``, always, so that a run can be scored again). Exit 0 when
-a scorecard was written, 1 when a query could not be run (the scorecard names it), 2 on a usage,
+It writes the recorded run and the scorecard (JSON and Markdown) into ``OUT_DIR``. Exit 0 when a
+scorecard was written, 1 when a query could not be run (the scorecard names it), 2 on a usage,
 task, configuration or corpus error. It gives no exit code for good or bad results. Every message
 is fixed text: never an exception's text, the address or a token.
 """
@@ -10,9 +9,9 @@ is fixed text: never an exception's text, the address or a token.
 from __future__ import annotations
 
 import asyncio
-import json
 import sys
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 
 from brain.evaluation.command_config import (
@@ -32,16 +31,11 @@ from brain.evaluation.tasks import TaskSet, load_tasks
 
 __all__ = ["main"]
 
-OUTPUTS = ("run.json", "scorecard.json", "scorecard.md", "unopened.json")
+OUTPUTS = ("run.json", "scorecard.json", "scorecard.md")
 
 
 def _say(message: str) -> None:
     print(message, file=sys.stderr)
-
-
-def _dump_unopened(unopened: Sequence[tuple[str, int, str]]) -> bytes:
-    queries = [{"task": task, "index": index, "error": error} for task, index, error in unopened]
-    return json.dumps({"format": 1, "queries": queries}, separators=(",", ":")).encode("utf-8")
 
 
 async def _evaluate(tasks: TaskSet, config: Config, manifest: Manifest, out: Path) -> int:
@@ -53,12 +47,8 @@ async def _evaluate(tasks: TaskSet, config: Config, manifest: Manifest, out: Pat
     finally:
         await retriever.aclose()
     card = score(tasks, run, origin=manifest.origin, failures=unopened)
-    bodies = (
-        dump_run(run),
-        render_json(card),
-        render_markdown(card).encode("utf-8"),
-        _dump_unopened(unopened),
-    )
+    run = replace(run, unopened=tuple(unopened))  # so that run.json scores the same again
+    bodies = (dump_run(run), render_json(card), render_markdown(card).encode("utf-8"))
     try:
         for name, body in zip(OUTPUTS, bodies, strict=True):
             with (out / name).open("xb") as handle:

@@ -64,8 +64,9 @@ def score(
     failures: Sequence[tuple[str, int, str]] = (),
 ) -> Scorecard:
     """``origin`` is that of the corpus manifest; a synthetic task or corpus is never judged.
-    ``failures`` are queries that failed after the run (a hit that did not open): they count as
-    failed queries, and their recorded links still count as disclosures."""
+    ``failures`` and the run's ``unopened`` are queries that failed after the run (a hit that did
+    not open): they count as failed queries, and their recorded links still count as
+    disclosures."""
     check_run_belongs(tasks, run)
     if suite_disclosures is not None and (
         not is_exactly(suite_disclosures, int) or suite_disclosures < 0
@@ -76,7 +77,7 @@ def score(
     if origin is not None and origin not in ORIGINS:
         raise InvalidRun("the origin is unknown")
     synthetic = origin == "synthetic" or any(t.origin == "synthetic" for t in tasks.tasks)
-    after = {(task, index): error_name(error) for task, index, error in failures}
+    after = {(t, i): error_name(e) for t, i, e in (*run.unopened, *failures)}
     if not set(after) <= {(q.task, q.index) for q in run.queries}:
         raise InvalidRun("a failure names a query that the run does not hold")
     counted = replace(

@@ -53,6 +53,7 @@ ENTRY_OFF: Final = "credential_entry_off"
 NOT_READY: Final = "not_ready"
 INVALID: Final = "invalid"
 NOT_ENDED: Final = "not_ended"
+NOT_COUNTED: Final = "not_counted"
 # The fields of a change of a reading identity (M12-85), which has words of its own.
 NAME: Final = "name"
 SOURCES: Final = "sources"
@@ -63,7 +64,7 @@ _STATUS: Final[Mapping[str, int]] = MappingProxyType(
         NOT_FOUND: 404,
         **dict.fromkeys((CHANGED, REMOVED, ALREADY_WAITING, TOO_MANY), 409),
         **dict.fromkeys((EXPIRED, ALREADY_DECIDED, NOT_YOURS, ASKER_OFF), 409),
-        **dict.fromkeys((ENTRY_OFF, NOT_READY, NOT_ENDED), 409),
+        **dict.fromkeys((ENTRY_OFF, NOT_READY, NOT_ENDED, NOT_COUNTED), 409),
         TOO_LARGE: 413,
         INVALID: 422,
     }
@@ -84,6 +85,9 @@ _TEXTS: Final[Mapping[str, str]] = MappingProxyType(
         ENTRY_OFF: "Credentials cannot be entered or read here now.",
         NOT_READY: "A credential that the steps name is not stored.",
         NOT_ENDED: "Requests that would undo this could not be ended. Send the same change again.",
+        NOT_COUNTED: (
+            "Nobody has counted in the last 24 hours what this would remove. Ask for a count first."
+        ),
     }
 )
 _OF_AN_IDENTITY: Final[Mapping[tuple[str, str | None], str]] = MappingProxyType(

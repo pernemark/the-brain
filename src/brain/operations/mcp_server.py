@@ -55,6 +55,7 @@ from brain.operations.mcp_identity_texts import (
     SET_IDENTITY_PRINCIPALS,
     SET_IDENTITY_SOURCES,
 )
+from brain.operations.mcp_job_texts import JOB_TOOLS
 from brain.operations.mcp_limits import Limits, RateLimited
 from brain.operations.mcp_request_texts import SET_UP_SOURCE, TEST_SOURCE
 from brain.operations.mcp_texts import LIST_GAPS
@@ -74,6 +75,7 @@ _ERRORS: Final = frozenset({404, 409, 413, 422})
 ASKING: Final = (
     *(TEST_SOURCE, SET_UP_SOURCE, REMOVE_SOURCE, CHANGE_OPERATOR, *COLLECTION_TOOLS),
     CHANGE_IDENTITY,
+    *JOB_TOOLS,
 )
 """The tools whose answer is a request; that of :data:`SOMETIMES` can be one."""
 SOMETIMES: Final = (EDIT_SOURCE, SET_IDENTITY_SOURCES, SET_IDENTITY_PRINCIPALS)

@@ -35,9 +35,12 @@
 #           samba-in-kubernetes team; build files MIT, Samba GPL-3.0 as installed). Fedora base, 4.24;
 #           ships smbd, smbclient, smbcacls and smbcontrol, so one image is server and test client.
 #           About 770 MB. Pulled for development and tests only; it never enters the `brain` image.
-#   tika    apache/tika:4.3.0  upstream Apache Tika server (Apache-2.0; build files Apache-2.0), the
-#           plain image, not `-full` (no OCR or GIS extras). Ubuntu base, JRE only; it has no curl or
-#           wget, so the healthcheck is a shell-only HTTP request through /dev/tcp.
+#   tika    brain-tika:4.3.0  built here, the stage `tika` of the Dockerfile (M07-6): upstream
+#           apache/tika:4.3.0 by digest (plain, not `-full`; Ubuntu base, JRE only; it has no curl or
+#           wget, so the healthcheck is a shell-only HTTP request through /dev/tcp) with Tesseract and
+#           the language data of eng, swe, nor, dan and fin. Tika, Tesseract and the language data
+#           are Apache-2.0 by their own files. The owner accepted the use of third-party OCR and PDF
+#           models and their licences on 29 December; the repository's licence is not chosen here.
 #   zoekt   ghcr.io/sourcegraph/zoekt:0.0.0-20261211025200-273b279f1963  upstream Zoekt (Apache-2.0;
 #           build files Apache-2.0), Alpine base, non-root. One image holds zoekt-webserver and
 #           zoekt-git-index, so the web server and the indexing tool cannot drift. Zoekt publishes
@@ -80,7 +83,7 @@
 # runner", and how to stop it, "How to stop a confirmed request".
 # Resource limits (every long-running service) are sized for a 4-CPU, 16 GB machine shared by several
 # agents' stacks: the memory limits of the long-running services of the default stack add up to
-# 9344 MiB, no service has more than 2 CPUs. A service over its memory limit is killed by the kernel,
+# 9856 MiB, no service has more than 2 CPUs. A service over its memory limit is killed by the kernel,
 # not slowed down.
 
 name: brain
@@ -884,7 +887,7 @@ services:
       start_period: 5s
 
   # Apache Tika server: the extraction fallback (spec section 4, used by the worker's `tika`
-  # adapter). Its configuration and the settings below are part of that adapter's record key
+  # adapter), with OCR for the preset `ocr` alone (M07-6). Its configuration and the settings below are part of that adapter's record key
   # (brain.extraction.tika_policy.TIKA_SETTINGS_DIGEST; its network is not). The server has no
   # authentication; it is in the closed network `extraction` alone and publishes no port (M07-17).
   # A test that needs it on the host takes scripts/dev/test-services.sh. Configuration is the committed
@@ -895,7 +898,10 @@ services:
   # (fileUrl, fetcherName, fetchKey) is honoured. There is no -enableUnsecureFeatures in Tika 4.
   # Runs as the image's own non-root user 35002 on a read-only root file system with a 128 MiB /tmp.
   tika:
-    image: apache/tika:4.3.0
+    build:
+      context: .
+      target: tika
+    image: brain-tika:4.3.0
     command: ["-c", "/etc/tika/tika-config.json"]
     read_only: true
     tmpfs:
@@ -905,7 +911,8 @@ services:
       - no-new-privileges:true
     environment:
       JDK_JAVA_OPTIONS: "-Xmx256m"
-    mem_limit: 1024m
+      OMP_THREAD_LIMIT: "1"
+    mem_limit: 1536m
     cpus: 2
     networks: [extraction]
     volumes:
