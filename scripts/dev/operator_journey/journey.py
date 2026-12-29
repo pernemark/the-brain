@@ -66,6 +66,24 @@ SNAPSHOT = {
 }
 
 
+# The index that the alias points at, as the search engine says it.
+ALIAS_TARGETS = """
+import asyncio, json
+from brain.config import Settings
+from brain.search.opensearch_client import OpenSearchClient
+
+async def main():
+    settings = Settings()
+    client = OpenSearchClient(settings)
+    try:
+        print(json.dumps(await client.alias_targets(settings.search_index)))
+    finally:
+        await client.aclose()
+
+asyncio.run(main())
+"""
+
+
 def passed(text: str) -> None:
     print(f"ok: {text}", flush=True)
 
@@ -286,8 +304,14 @@ class Journey:
 
     def snapshot(self) -> dict[str, Any]:
         found: dict[str, Any] = {name: self.stack.sql(query) for name, query in SNAPSHOT.items()}
-        listed = self.stack.compose("exec", "-T", "console", "ls", "-A", VOLUME)
-        found["credential files"] = sorted(listed.decode().split())
+        # The names of the stored credentials and their times, never a value.
+        listing = ("find", VOLUME, "-type", "f", "-printf", "%P %T@\\n")
+        files = self.stack.compose("exec", "-T", "console", *listing)
+        found["credential files"] = sorted(files.decode().splitlines())
+        alias = self.stack.compose("exec", "-T", "worker", "python", "-c", ALIAS_TARGETS)
+        found["index behind the alias"] = json.loads(alias.decode().splitlines()[-1])
+        for part in ("credential files", "index behind the alias"):
+            need(found[part], f"nothing to compare: {part}")
         return found
 
     def jobs(self) -> set[tuple[str, ...]]:
