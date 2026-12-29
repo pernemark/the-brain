@@ -166,6 +166,66 @@ async def test_add_over_one_that_is_there(stand: Stand, state: str, answer: str)
         assert await stand.ok("add", NAME) == {"state": "disabled", "changed": False}
 
 
+# Criterion 1: each command against each state. state -> (enabled, filled); None: not stored.
+STATES: dict[str, tuple[bool, bool] | None] = {
+    "absent": None,
+    "off_empty": (False, False),
+    "off_filled": (False, True),
+    "on_empty": (True, False),
+    "on_filled": (True, True),
+    "listed": (False, False),
+}
+# The answer of each command, in the order of STATES: "ok", or the code of the refusal.
+TABLE: dict[str, tuple[str, str, str, str, str, str]] = {
+    "list": ("ok", "ok", "ok", "ok", "ok", "ok"),
+    "show": ("unknown", "ok", "ok", "ok", "ok", "ok"),
+    "add": ("ok", "ok", "exists", "exists", "exists", "operator"),
+    "disable": ("unknown", "ok", "ok", "ok", "ok", "operator"),
+    "enable": ("unknown", "ok", "ok", "ok", "ok", "operator"),
+    "set-sources": ("unknown", "ok", "ok", "ok", "ok", "operator"),
+    "set-principals": ("unknown", "ok", "ok", "ok", "ok", "operator"),
+}
+
+
+@pytest.mark.parametrize("state", STATES)
+@pytest.mark.parametrize("command", TABLE)
+async def test_each_command_against_each_state(stand: Stand, command: str, state: str) -> None:
+    wiki, docs = await stand.source("wiki"), await stand.source("docs")
+    name = LISTED if state == "listed" else NAME
+    made = STATES[state]
+    enabled, principals, sources = False, set[str](), set[UUID]()
+    if made is not None:
+        enabled = made[0]
+        await si.upsert(stand.owner, name, enabled=enabled)
+        if made[1]:
+            principals, sources = {ENG}, {wiki}
+            await si.set_principals(stand.owner, name, sorted(principals))
+            await si.set_sources(stand.owner, name, sorted(sources))
+    argv = [command] if command == "list" else [command, name]
+    if command == "enable":
+        argv += ["--expected", "0" * 64 if made is None else await stand.digest(name)]
+    argv += {"set-sources": ["--source", "docs"], "set-principals": ["--principal", OPS]}.get(
+        command, []
+    )
+    answer = TABLE[command][list(STATES).index(state)]
+    if answer != "ok":
+        await stand.refused(answer, *argv)
+        return
+    await stand.ok(*argv)
+    stored = made is not None or command == "add"
+    enabled = {"enable": True, "disable": False}.get(command, enabled)
+    sources = {docs} if command == "set-sources" else sources
+    principals = {OPS} if command == "set-principals" else principals
+    found = await held(stand.owner, name)
+    assert (found is not None) == stored
+    if found is not None:
+        assert (found.enabled, set(found.principals), set(found.sources)) == (
+            enabled,
+            principals,
+            sources,
+        )
+
+
 async def test_what_is_refused(stand: Stand) -> None:
     wiki = await stand.source("wiki")
     await stand.source("gone")
