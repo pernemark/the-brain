@@ -2,8 +2,7 @@
 the source changes between any two calls, and any call can fail or meet the rate limit.
 
 SYNTHETIC FIXTURES. Three connectors: without ``still_gives``, with it, and with it whose ``fetch``
-answers from a copy. ``tests.core.confirm_walk`` holds the source and the ledger. The reading of an
-older revision by its name is not asked here: it has no rule of its own before M10-17.
+answers from a copy. ``tests.core.confirm_walk`` holds the source and the ledger.
 """
 
 from __future__ import annotations

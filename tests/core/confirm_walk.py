@@ -3,7 +3,8 @@ path (``docs/work/M12-100.md`` criterion 12). SYNTHETIC FIXTURES.
 
 The ledger is written after every step of the source: whoever may read an item then has been given
 its text and its path. :meth:`Walk.after_write` holds the platform to it, at every call of a run and
-after it. :meth:`Walk.after_run` holds the run to its own reads, and :meth:`Walk.at_rest` to the
+after it, an older revision asked by its name included. :meth:`Walk.after_run` holds the run to its
+own reads, and :meth:`Walk.at_rest` to the
 source once it is quiet.
 """
 
@@ -23,7 +24,7 @@ from brain.core.connector_api import (
     ItemTooLarge,
     RateLimited,
 )
-from brain.permissions import evaluator
+from brain.permissions import evaluator, revision_facts
 from brain.permissions.permission_policy import Freshness
 from tests.core.confirm_support import Callless
 from tests.core.engine_support import Rig
@@ -292,7 +293,33 @@ class Walk:
                 continue  # no text: the row of an item that was never fetched
             assert (name, digest, u) in self.given, f"{u} sees a text of {name} never given to him"
             assert (name, path, u) in self.given_paths, f"{u} sees a path never given: {path}"
+        await self.by_name()
         self.checked = state
+
+    async def by_name(self) -> None:
+        """An older revision is read by its name by nobody who was never given its text (M10-17)."""
+        older = await self.rig.rows(
+            "SELECT a.external_id, a.id, r.source_revision, r.content_hash FROM assets a "
+            "JOIN asset_revisions r ON r.asset_id = a.id AND r.id <> a.current_revision_id "
+            "WHERE a.source_id = %s AND a.deleted_at IS NULL AND r.crawl_status = 'fetched'",
+            self.rig.source_id,
+        )
+        async with await psycopg.AsyncConnection.connect(self.rig.url, autocommit=True) as conn:
+            for name, asset_id, revision, digest in older:
+                for u in USERS:
+                    subject = user(u, self.rig.principal(u))
+                    found = await revision_facts.pinned(
+                        conn,
+                        subject,
+                        scope(self.rig.source_id, principals=subject),
+                        asset_id,
+                        revision,
+                        freshness=Freshness(30 * 86_400),
+                    )
+                    if isinstance(found, revision_facts.RevisionFacts):
+                        assert (name, digest, u) in self.given, (
+                            f"{u} reads by its name a text of {name} never given to him"
+                        )
 
     async def after_run(self, before: dict[tuple[str, str], tuple[str, str | None]]) -> None:
         now = await self.seen()
