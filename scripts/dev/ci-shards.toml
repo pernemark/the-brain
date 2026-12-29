@@ -212,6 +212,7 @@ paths = [
   "tests/connectors/confluence",
   "tests/connectors/files",
   "tests/connectors/jira",
+  "tests/connectors/jiracloud",
   "tests/connectors/web",
   "tests/console/test_review_dialog.py",  # from `pgfree`, which had no room (M13-19)
   # A store that refuses writes (M12-95): `core`, where they would land, had no room.
