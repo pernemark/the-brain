@@ -4,8 +4,8 @@ between them (``docs/work/M12-104.md`` criterion 6). SYNTHETIC FIXTURES.
 The source takes a step before any call and between any two levels of a read: one level is changed,
 or the content. Between two levels it also does what an administrator does who keeps a secret: a
 level that was read is closed first, and then one that is not yet read is opened. The ledger holds
-what every level said after every step, so it knows who had an item at some moment of a run. After a run nobody else sees it, but in the two accepted cases, which
-are checked one by one and counted:
+what every level said after every step, so it knows who had an item at some moment of a run. After
+a run nobody else sees it, but in the two accepted cases, which are checked one by one and counted:
 
 * **reopened:** two reads in a row name him, and a level was closed to him after the first read of
   that level and opened again before the second (decision 1; no item moves here);
