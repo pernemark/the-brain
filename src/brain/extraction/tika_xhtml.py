@@ -38,7 +38,8 @@ from brain.extraction.document_policy import (
 from brain.extraction.line_blocks_calc import SLICE_BYTES
 from brain.extraction.slices import breathe
 from brain.extraction.textless_pages_calc import with_textless_pages
-from brain.extraction.tika_blocks_calc import Block, Reader
+from brain.extraction.tika_block_calc import Block
+from brain.extraction.tika_blocks_calc import Reader
 from brain.extraction.tika_policy import numbered_layout
 
 _YIELD_BLOCKS = 500
