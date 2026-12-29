@@ -21,7 +21,7 @@ from brain.core.catalog.evidence_values import (
     RecordedEvidence,
     validated_principals,
 )
-from brain.core.principals import in_both
+from brain.core.principals import PUBLIC, in_both
 
 
 async def record_withdrawal(
@@ -53,11 +53,11 @@ async def record_withdrawal(
             return None
         if status != "known":
             return await evidence.record_unreadable(conn, asset_id, status, now)
-        both = in_both(held, stored)
-        if set(stored) == both:  # nobody new
+        if PUBLIC in held or set(stored) <= set(held):  # nobody new
             if read_at is None:
                 raise InvalidInput("a known read needs its time")
             return await evidence.record_known(conn, asset_id, stored, read_at, now)
+        both = in_both(held, stored)
         if both:
             if read_at is None:
                 raise InvalidInput("a known read needs its time")
