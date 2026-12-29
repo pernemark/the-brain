@@ -52,6 +52,12 @@ _ERRORS: Final = (
     "(try again later)"
 )
 
+_PASSAGE: Final = (
+    "A passage of a document is its extracted text: `read` with the citation's `revision` and "
+    "`anchor` and `form` = `extracted` gives it word for word. Matching lines of code are the "
+    "source, which `read` gives without `form`."
+)
+
 _SEARCH: Final = f"""\
 Search documents and code. Gives at most `limit` items, best first, each with the passage that \
 matched and its citation. `more` is true when there are more. No result means that nothing \
@@ -59,6 +65,8 @@ matched that you may see.
 
 {_CITE} To read around a passage, give `read` the result's `asset` with the citation's `revision` \
 and `anchor`.
+
+{_PASSAGE}
 
 {_UNTRUSTED}
 
@@ -70,8 +78,10 @@ _READ: Final = f"""\
 Read the text of one item, whole or at a place. Pass a citation's `revision` as `revision` and its \
 `anchor` as `range` to read exactly what was cited. Without `revision` it is the current one.
 
+{_PASSAGE}
+
 A long text comes in pieces: when `next` is a number, call again with `start` = `next` and with \
-the `revision` of the citation.
+the `revision` of the citation, and with `form` again if you gave it.
 
 `status`: `ok`; `revision_unavailable` (this revision cannot be read; nothing else is given in its \
 place: without `revision` you get the current text, if you may see it); `not_ready` (not extracted \
@@ -149,6 +159,10 @@ SCHEMAS: Final[dict[str, dict[str, Any]]] = {
                 "range": _text("The `anchor` of a citation. Default: the whole item."),
                 "start": _whole("Where to go on, from `next`. Needs `revision`. Default 0.", 0),
                 "limit": _whole("How many characters. Default 20000.", 1, 100_000),
+                "form": _text(
+                    "`extracted`: the extracted text, at whole elements. Default: the source "
+                    "for `lines=` and for a whole text or code file."
+                ),
             },
         ),
         (

@@ -45,6 +45,7 @@ class Api:
     silent: bool = False
     limited: int = 0
     redirect: str | None = None
+    extracted: tuple[int, Any] | None = None  # what /read answers with ``form``, if not ``read``
     whole: tuple[int, Any] | None = None  # what /read answers without a range, if not ``read``
     seen: list[tuple[str, dict[str, str], str]] = field(default_factory=list)
 
@@ -70,6 +71,8 @@ def serving(api: Api) -> Iterator[str]:
                 self.end_headers()
                 return
             status, body = api.search if parts.path == "/search" else api.read
+            if parts.path != "/search" and api.extracted and params.get("form") == "extracted":
+                status, body = api.extracted
             if parts.path != "/search" and api.whole and "range" not in params:
                 status, body = api.whole
             if api.limited:
@@ -130,15 +133,64 @@ def test_a_whole_answer_that_opens_is_not_failed(tmp_path: Path) -> None:
     assert {auth for _, _, auth in api.seen} == {f"Bearer {CANARY}"}
 
 
-def test_a_passage_of_marked_up_source_is_looked_for_in_the_whole_text(tmp_path: Path) -> None:
+AT = {"revision": "r1", "range": "lines=1"}
+EXTRACTED = AT | {"form": "extracted"}
+
+
+def text(content: str) -> tuple[int, Any]:
+    return 200, envelope(result(content), status="ok", next=None)
+
+
+def reads_of(api: Api) -> list[dict[str, str]]:
+    return [params for path, params, _ in api.seen if path.startswith("/read/")]
+
+
+def test_a_passage_of_the_extracted_text_stands_at_the_anchor(tmp_path: Path) -> None:
     """``lines=`` of an HTML page gives its source; the passage is of its extracted text."""
-    markup = envelope(result("<b>alpha</b> text"), status="ok", next=None)
-    whole = envelope(result("alpha text"), status="ok", next=None)
-    api = Api(read=(200, markup), whole=(200, whole))
+    api = Api(read=text("<b>alpha</b> text"), extracted=text("alpha text"))
     with serving(api) as address:
         assert main(files(tmp_path, address)) == 0
-    reads = [params for path, params, _ in api.seen if path.startswith("/read/")]
-    assert reads == [{"revision": "r1", "range": "lines=1"}, {"revision": "r1"}]
+    assert card(tmp_path)["failed_queries"]["count"] == 0
+    assert reads_of(api) == [AT, EXTRACTED]
+
+
+@pytest.mark.parametrize(
+    ("extracted", "error"),
+    [
+        (text("other words"), "ExcerptNotInText"),
+        ((404, {}), "HitNotOpened"),
+        ((200, envelope(result("x"), status="unreadable", next=None)), "HitNotOpened"),
+    ],
+)
+def test_a_passage_is_looked_for_nowhere_else(
+    extracted: tuple[int, Any], error: str, tmp_path: Path
+) -> None:
+    """It stands elsewhere in the item (the whole of it holds it), which is not asked for."""
+    api = Api(read=text("<b>alpha</b> text"), extracted=extracted, whole=text("alpha text"))
+    with serving(api) as address:
+        assert main(files(tmp_path, address)) == 1
+    assert card(tmp_path)["failed_queries"]["queries"] == [
+        {"task": "t1", "index": 0, "error": error}
+    ]
+    assert reads_of(api) == [AT, EXTRACTED]
+
+
+def test_the_pieces_of_the_extracted_text_are_asked_with_the_form(tmp_path: Path) -> None:
+    first = (200, envelope(result("alpha "), status="ok", next=6))
+
+    class Pieces(Api):
+        @property
+        def extracted(self) -> tuple[int, Any]:
+            return first if "start" not in self.seen[-1][1] else text("text")
+
+        @extracted.setter
+        def extracted(self, value: object) -> None:
+            pass
+
+    api = Pieces(read=text("<b>alpha</b> text"))
+    with serving(api) as address:
+        assert main(files(tmp_path, address)) == 0
+    assert reads_of(api) == [AT, EXTRACTED, EXTRACTED | {"start": "6"}]
 
 
 def uncited() -> dict[str, Any]:

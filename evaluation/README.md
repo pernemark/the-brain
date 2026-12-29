@@ -51,9 +51,11 @@ file that gives each document and query a language: see `evaluation/embeddings/R
 read API and writes `run.json` (the recorded run), `scorecard.json` and `scorecard.md` into
 `OUT_DIR`. It overwrites none. Every hit is opened through `read` with its citation; a hit that
 does not open or does not hold the passage that search showed, an incomplete or failed answer is a
-failed task. The passage is looked for in what `read` gives at the citation's anchor and, if it is
-not there (the lines of an HTML page are its source, with the markup), in the whole text of that
-revision. Exit codes: 0 a scorecard was written, 1 a task could not be run, 2 usage or
+failed task. The hit is read at its revision and anchor, which has to work. The passage is looked
+for there and, if it is not there (the lines of a Markdown or HTML item are its source, with the
+markup), in the extracted text of the same revision at the same anchor (`form=extracted`). It is
+looked for nowhere else, so it has to stand where it is cited, character for character (but for
+blanks at its ends). Exit codes: 0 a scorecard was written, 1 a task could not be run, 2 usage or
 configuration. A good or bad result changes no exit code.
 
 `CONFIG` is TOML; paths are relative to its directory:

@@ -49,6 +49,10 @@ def visible_questions(world: ApiLeakWorld) -> list[Question]:
         read(one, range="lines=1"),
         read(one, revision="old"),
         read(one, revision="skipped"),
+        read(one, form="extracted"),
+        read(one, range="lines=1", form="extracted"),
+        read(one, revision="old", form="extracted"),
+        read(one, revision="skipped", form="extracted"),
         read(one, revision="never"),
     ]
 
@@ -60,6 +64,9 @@ def hidden_questions(each: Hidden) -> list[Question]:
         read(each.asset, start="0", limit="1"),
         related(each.asset),
         related(each.asset, depth="3", types="links_to"),
+        read(each.asset, form="extracted"),
+        read(each.asset, range=each.place, form="extracted"),
+        read(each.asset, start="0", limit="1", form="extracted"),
     ]
 
 
@@ -67,7 +74,12 @@ def pinned_questions(each: Hidden, current: str) -> list[Question]:
     return [
         read(each.asset, revision=revision, **given)
         for revision in (current, "old", "skipped", "never")
-        for given in ({}, {"range": each.place})
+        for given in (
+            {},
+            {"range": each.place},
+            {"form": "extracted"},
+            {"range": each.place, "form": "extracted"},
+        )
     ]
 
 
@@ -93,6 +105,11 @@ async def controls(world: ApiLeakWorld, watch: Watch) -> dict[str, str]:
         body = json.loads(whole.body)
         assert (whole.status, body["status"]) == (200, "ok"), each.name
         assert leaks(there.text, each.shown) == each.shown, each.name
+        # So does its extracted text: the comparisons with ``form`` are not of empty answers.
+        asked = read(each.asset, range=each.place, form="extracted")
+        extracted = (await watch.ask(run, asked)).answer
+        assert json.loads(extracted.body)["status"] == "ok", each.name
+        assert leaks(extracted.text, each.shown) == each.shown, each.name
         revisions[each.name] = revision = body["results"][0]["citation"]["revision"]
         for named, status in ((revision, "ok"), ("old", "ok"), ("skipped", "revision_unavailable")):
             pinned = (await watch.ask(run, read(each.asset, revision=named))).answer
@@ -151,6 +168,7 @@ async def test_a_hidden_item_changes_no_answer(leak: ApiLeakWorld, app: App) -> 
         planned = leak.planned()
         absent = [question(asset) for asset in planned for question in (read, related)]
         absent += [read(asset, revision="old") for asset in planned]
+        absent += [read(asset, form="extracted") for asset in planned]
         before = {case.name: await watch.all(case.before, visible) for case in cases(leak)}
         whole = await watch.all(everything, visible)
         never = await watch.all(leak.alice(), absent)
@@ -179,7 +197,7 @@ async def test_a_hidden_item_changes_no_answer(leak: ApiLeakWorld, app: App) -> 
                 store, engines = app.spent()[1:]
                 forms, pins = hidden_questions(each), pinned_questions(each, revisions[each.name])
                 if case.name != ALL_FORMS:
-                    forms, pins = forms[2:4], pins[1:2]
+                    forms, pins = [*forms[2:4], forms[-1]], [pins[1], pins[3]]
                 asked = await watch.all(case.after, forms, f"{case}, {each.name}")
                 assert [seen.answer for seen in asked] == [refused] * len(asked), each.name
                 pinned = await watch.all(case.after, pins, f"{case}, {each.name}")

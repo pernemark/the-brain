@@ -154,6 +154,7 @@ async def text_for(
     revision_id: UUID,
     anchor: Anchor | None,
     *,
+    extracted: bool = False,
     start: int = 0,
     limit: int,
     max_failures: int,
@@ -166,7 +167,8 @@ async def text_for(
 
     Lines, and the whole of a plain text, source code or Markdown item, are its source text, exactly
     as decoded: for an HTML page the lines hold its markup. They need no extraction. Everything else
-    is the excerpt of the stored extraction. ``work`` decodes and cuts, off the event loop.
+    is the excerpt of the stored extraction. With ``extracted`` everything is that excerpt, and the
+    source is never given in its place. ``work`` decodes and cuts, off the event loop.
 
     Two bounds, since a stored result costs many times the memory of a source text of its size: no
     source over ``max_source_bytes`` and no result over ``max_result_bytes``, by the ledger, is
@@ -177,10 +179,10 @@ async def text_for(
     if source is None:
         return NoExcerpt("not_extracted")
     kind = essence_of(source.media_type) or ""
-    if isinstance(anchor, LineAnchor):
-        if not (kind.startswith("text/") or kind in _LINED):
-            return NoExcerpt("nothing_there")
-    elif anchor is not None or kind not in _WHOLE:
+    lines = anchor if isinstance(anchor, LineAnchor) else None
+    if lines is not None and not extracted and not (kind.startswith("text/") or kind in _LINED):
+        return NoExcerpt("nothing_there")
+    if extracted or (lines is None and (anchor is not None or kind not in _WHOLE)):
         found = await excerpt_for(
             conn,
             store,
@@ -202,6 +204,6 @@ async def text_for(
     if content is None:
         return NoExcerpt("source_lost")
     made: Excerpt | NoExcerpt = await work(
-        partial(_source_excerpt, lines=anchor, start=start, limit=limit), content
+        partial(_source_excerpt, lines=lines, start=start, limit=limit), content
     )
     return made

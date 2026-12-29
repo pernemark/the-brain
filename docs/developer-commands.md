@@ -1553,6 +1553,7 @@ longer than `BRAIN_EMBEDDINGS_TIMEOUT_SECONDS`; without an answer the search goe
 | `range` | A place: `lines=10-20`, `page=2-3`, `slide=4`, `slide=4/notes`, `section=2.1`, `sheet=Data!A1:C9`. Default: the whole item |
 | `start` | Offset in characters at which to go on, default 0. Above 0 it needs `revision` |
 | `limit` | At most this many characters, 1 to 100000, default 20000 |
+| `form` | Only `extracted`: the text of the stored extraction, never the source (M10-20, below). Default: as below |
 
 Any other or repeated parameter, or a value that is not exactly of its form, is a `400`. **`range` must be percent-encoded** (as
 `revision` must): a sheet name can hold `&`, `#`, `+` and `%`, and `%` in an anchor is itself written `%25` in the address.
@@ -1582,7 +1583,16 @@ An item that does not exist, that the caller may not see, or that cannot be cite
 - **Lines are source text.** `lines=` gives the exact lines of the source, line ends included. For an HTML page that is everything
   the extracted text leaves out too: tags and their attribute values, comments, scripts, styles and the head. Without a range an
   HTML page gives its extracted text; plain text, source code and Markdown give the whole source text.
-- **Long texts.** While `next` is a number, ask again with `start` = `next` and the `revision` of the citation. If the file is
+- **A passage of `search`** (M10-20). A passage of a document is its extracted text, so ask with the citation's `revision` and
+  `anchor` and `form=extracted` and it stands there word for word; the source at `lines=` of a Markdown or HTML item does not hold
+  it. Matching lines of code are the source: ask those without `form`. With `form=extracted`, `lines=` gives every element that
+  overlaps the lines, whole, so `citation.anchor` can be wider than the range asked for, and without a range it gives the whole
+  extracted text, of a text, code or Markdown file too. The states are those of the extraction (`not_ready`, `unreadable` also
+  for a file searched as code only that has no extractor, `too_large`, `no_such_range`); it never falls back to the source. It
+  changes nothing of who may read what. A file that a newer extractor reads differently can differ from its passage until the
+  index has followed.
+- **Long texts.** While `next` is a number, ask again with `start` = `next`, the `revision` of the citation and, if you gave it,
+  `form` again. If the file is
   extracted again by a newer extractor in between, an offset can point elsewhere in an extracted text; the citation stays right.
 - **`missing`** names the parts at that place that could not be read (at most 100), each with its anchor and a fixed reason.
 - **Untrusted.** `title`, `path`, `content`, a citation's `link` and `revision`, and the sheet name in an anchor are text of the
@@ -1639,7 +1649,7 @@ tools works with any well-formed token, because the list is a constant.
 | Tool | Arguments (the first is required) | The route |
 |---|---|---|
 | `search` | `query`, `limit`, `sources` | `GET /search` |
-| `read` | `asset`, `revision`, `range`, `start`, `limit`, `sources` | `GET /read/{asset}` |
+| `read` | `asset`, `revision`, `range`, `start`, `limit`, `form`, `sources` | `GET /read/{asset}` |
 | `related` | `asset`, `types` (a list), `depth`, `limit`, `sources` | `GET /related/{asset}` |
 
 - **Connecting.** Streamable HTTP, `POST` only, JSON answers, no session: the protocol version `2026-07-28` and the older ones

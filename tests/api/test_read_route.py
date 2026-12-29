@@ -109,6 +109,11 @@ async def test_the_parameters_are_applied(w: ItemWorld) -> None:
         "revision=v&revision=v",
         "range=page%3D1&range=page%3D1",
         "ref=v",
+        "form=",
+        "form=source",
+        "form=Extracted",
+        "form=extracted&form=extracted",
+        "form=extracted&limit=0",
     ],
 )
 async def test_a_malformed_request_is_the_fixed_400_and_reads_nothing(
