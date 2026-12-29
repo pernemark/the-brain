@@ -34,6 +34,8 @@ TOOLS = [
     *("remove_source", "retire_collection", "reinstate_collection", "change_operator"),
     *("list_service_identities", "get_service_identity", "disable_service_identity"),
     *("set_identity_sources", "set_identity_principals", "change_service_identity"),
+    *("reindex_source", "check_index", "count_purge", "check_content_store", "ensure_bucket"),
+    *("rebuild_index", "purge", "repair_content_store"),
 ]
 
 
