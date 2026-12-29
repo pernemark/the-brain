@@ -8,7 +8,7 @@ directory = "github/maven-resolver"
 address = "https://github.com/apache/maven-resolver"
 version = "commit 16fcbb6b27772a8ef520620d2c8d3c2ad5525365; the removed file as of commit 76ee5e307734e4b864dc241b0a7ae4538c244880"
 rule = "the files under: maven-resolver-connector-basic/src/, maven-resolver-named-locks/src/, src/site/markdown/, README.md, LICENSE, NOTICE (binary files left out)"
-recorded = "2026-12-29T08:37:17Z"
+recorded = "2026-12-29T09:38:27Z"
 licence = "Apache-2.0"
 attribution = "Apache maven-resolver, The Apache Software Foundation"
 changed = "Names, logins and addresses of people replaced by made-up ones, copyright lines kept; commit authors and history not recorded."
@@ -19,10 +19,10 @@ directory = "github/maven-resolver/threads"
 address = "https://lists.apache.org/api/mbox.lua?list=issues&domain=maven.apache.org"
 version = "the months 2025-09 to 2025-12"
 rule = "the first 40 threads by number opened in those months, without those of bots and dependency bumps"
-recorded = "2026-12-29T08:38:15Z"
+recorded = "2026-12-29T09:38:27Z"
 licence = "public contributions to an Apache project; no licence is stated for each text"
 attribution = "contributors to Apache maven-resolver"
-changed = "Read from the ASF's public mail archive (lists.apache.org), which carries the tracker's notices, not from GitHub's API: the recording session was refused that API. Titles, first descriptions and comments only; comments of automated accounts, review comments on lines of code, attachments and links between issues are not there. Every person's name, login and address is replaced by a made-up one."
+changed = "Read from the ASF's public mail archive (lists.apache.org), which carries the tracker's notices, not from GitHub's API: the recording session was refused that API. Titles, first descriptions and comments only; comments of automated accounts, review comments on lines of code, attachments and links between issues are not there. Every person's name, login, address and chat account id is replaced by a made-up one."
 
 [[part]]
 name = "commons-csv code"
@@ -30,7 +30,7 @@ directory = "github/commons-csv"
 address = "https://github.com/apache/commons-csv"
 version = "commit 9b5eaf2acd645cd24d5a7cfa509cc3b87b76832b"
 rule = "the files under: src/main/java/, src/test/java/org/apache/commons/csv/*, README.md, LICENSE.txt, NOTICE.txt, CONTRIBUTING.md, SECURITY.md (binary files left out)"
-recorded = "2026-12-29T08:37:17Z"
+recorded = "2026-12-29T09:38:27Z"
 licence = "Apache-2.0"
 attribution = "Apache commons-csv, The Apache Software Foundation"
 changed = "Names, logins and addresses of people replaced by made-up ones, copyright lines kept; commit authors and history not recorded."
@@ -41,10 +41,10 @@ directory = "github/commons-csv/threads"
 address = "https://lists.apache.org/api/mbox.lua?list=issues&domain=commons.apache.org"
 version = "the months 2024-01 to 2025-12"
 rule = "the first 20 threads by number opened in those months, without those of bots and dependency bumps"
-recorded = "2026-12-29T08:38:15Z"
+recorded = "2026-12-29T09:38:27Z"
 licence = "public contributions to an Apache project; no licence is stated for each text"
 attribution = "contributors to Apache commons-csv"
-changed = "Read from the ASF's public mail archive (lists.apache.org), which carries the tracker's notices, not from GitHub's API: the recording session was refused that API. Titles, first descriptions and comments only; comments of automated accounts, review comments on lines of code, attachments and links between issues are not there. Every person's name, login and address is replaced by a made-up one."
+changed = "Read from the ASF's public mail archive (lists.apache.org), which carries the tracker's notices, not from GitHub's API: the recording session was refused that API. Titles, first descriptions and comments only; comments of automated accounts, review comments on lines of code, attachments and links between issues are not there. Every person's name, login, address and chat account id is replaced by a made-up one."
 
 [[part]]
 name = "tracker"
@@ -52,10 +52,10 @@ directory = "jira"
 address = "https://lists.apache.org/api/mbox.lua?list=issues&domain=maven.apache.org"
 version = "the months 2022-11 to 2024-03"
 rule = "the issues MRESOLVER-300 to -331 whose creation is in those months"
-recorded = "2026-12-29T08:37:17Z"
+recorded = "2026-12-29T09:38:27Z"
 licence = "public contributions to an Apache project; no licence is stated for each text"
 attribution = "contributors to Apache Maven Resolver"
-changed = "Read from the ASF's public mail archive (lists.apache.org), which carries the tracker's notices, not from the ASF's Jira: its robots.txt disallows automated readers. Titles, first descriptions and comments only; comments of automated accounts, review comments on lines of code, attachments and links between issues are not there. Every person's name, login and address is replaced by a made-up one."
+changed = "Read from the ASF's public mail archive (lists.apache.org), which carries the tracker's notices, not from the ASF's Jira: its robots.txt disallows automated readers. Titles, first descriptions and comments only; comments of automated accounts, review comments on lines of code, attachments and links between issues are not there. Every person's name, login, address and chat account id is replaced by a made-up one."
 
 [[part]]
 name = "design documents"
@@ -63,7 +63,7 @@ directory = "confluence"
 address = "https://cwiki.apache.org/confluence/rest/api/content/search"
 version = "page@version 5964917@3 14057809@6 18153538@34 26120691@17 27822708@10 27823062@11 27829540@23 27843943@4 30148949@8 30149294@10 39620533@4 57902003@71 57903747@1 57903751@4 62692896@51 65872749@11 65872751@24 65875258@3 65875544@21 74682318@177 74685249@1 75974828@28 134745223@3 148648083@6 155749857@6 181305684@75 186877056@12 191332822@9 199532934@6 199533313@2 199539909@6 278464971@11 305170884@10 305170900@5 406622132@15"
 rule = "the pages of the space MAVEN where ancestor = 5964567 or title ~ \"resolver\""
-recorded = "2026-12-29T08:47:51Z"
+recorded = "2026-12-29T09:38:27Z"
 licence = "public contributions to an Apache project; no licence is stated for each text"
 attribution = "contributors to the Apache Maven wiki"
 changed = "Title, storage body, ancestors and version kept of each page; every person's name, login, address and user key replaced; attachments and comments not recorded."
@@ -99,8 +99,8 @@ sha256 = "8e3f46a26455c8c259c1c84fc448e9dbfd5dbfca1c7bf523f59e237e7b7b15ea"
 [[file]]
 path = "confluence/14057809.json"
 part = "design documents"
-bytes = 6878
-sha256 = "d1fb9e78b3f82959fe79ba99679442073ccfd5e29167d0953e961b91596e20ae"
+bytes = 6890
+sha256 = "98873abccf602d47b392a2b6e070b4a72ddb7e10dbe4156122de6c569f39a0d0"
 
 [[file]]
 path = "confluence/148648083.json"
@@ -117,14 +117,14 @@ sha256 = "7abc8835cde19080cb019846c743d779a571fba434194fea33b2ee9a3a6bd307"
 [[file]]
 path = "confluence/181305684.json"
 part = "design documents"
-bytes = 17781
-sha256 = "5201b2f52cd3cf6bda78fb51b603b9c7a786bf709ddfa1a0473856ebd77d5037"
+bytes = 17782
+sha256 = "ca074e402b815e806508517dbb322a9a5f3cd2c68c0ff38e84fdff5997760a6a"
 
 [[file]]
 path = "confluence/18153538.json"
 part = "design documents"
-bytes = 8792
-sha256 = "bc6e713d349708ab5942d9326956373b9c0d135cad8a9cd08dceda33568b2c97"
+bytes = 8796
+sha256 = "54f4cc6aa67e4ff7969f636df0f5d45b06a9a663ca9f3608fc7f2299c3e8b6c5"
 
 [[file]]
 path = "confluence/186877056.json"
@@ -147,8 +147,8 @@ sha256 = "0b1525a7b158837f979b389bc1c078c0aaa784d3c28c20cc1561bf7dd1f15727"
 [[file]]
 path = "confluence/199533313.json"
 part = "design documents"
-bytes = 774
-sha256 = "3b1387d4d4ef46329fce9f904abb8684fcfd8eb623ea07c5552e00ff707d0833"
+bytes = 778
+sha256 = "0e4e4cf24f2a080b818a94dc760ca181e92d5a9fc84ea12a356ba811a1882ac7"
 
 [[file]]
 path = "confluence/199539909.json"
@@ -159,8 +159,8 @@ sha256 = "2151248d9f02b05e6799271ad322646af0e0603ce894dc039c65793dfbbdf362"
 [[file]]
 path = "confluence/26120691.json"
 part = "design documents"
-bytes = 22366
-sha256 = "f556f0528c7d9c8822890841f4fdcbc568c4421af01c94a82f64ad819210c5c7"
+bytes = 22379
+sha256 = "302fdbe3ee57c3ccf0db6e1298a971974010f5b961834fe811ba4f57702a407c"
 
 [[file]]
 path = "confluence/27822708.json"
@@ -177,8 +177,8 @@ sha256 = "f19d5385ec2374eaab757bd31bc05d55a41e1d973c7e9ac392f0cc5eb47cd1a2"
 [[file]]
 path = "confluence/27829540.json"
 part = "design documents"
-bytes = 8993
-sha256 = "89b3676cac1ca2d2570491b3578e2994405f36335e6b72e1a0019ed47f6c13f2"
+bytes = 9001
+sha256 = "1b1d75b975c53dd6b587e3ed982c5acedd801bbbdaff555eb9e053f76fb734c4"
 
 [[file]]
 path = "confluence/27843943.json"
@@ -225,8 +225,8 @@ sha256 = "cde35d4fc1cc0e0fabffd10e6c1cb358dd0f6a2c2ca1110532a3c5405dd9701e"
 [[file]]
 path = "confluence/406622132.json"
 part = "design documents"
-bytes = 5498
-sha256 = "18ddeaa342129f4b8a450afe5f8f60d5a27cd7f525f05cab14060a11b991f6a3"
+bytes = 5504
+sha256 = "c88ad63646ec1cc0ab92c87e9336c5fbe37306267d3211468da73bec405a1c44"
 
 [[file]]
 path = "confluence/57902003.json"
@@ -255,14 +255,14 @@ sha256 = "e680b0c7732b66e4e85217b95b3fd04120ada5b4ef10493ba2616c31bdb2aa50"
 [[file]]
 path = "confluence/62692896.json"
 part = "design documents"
-bytes = 14291
-sha256 = "e08f34e3ede00e0680df13875440abecf798f8f4c40e1bc9363d4a9248a96c7a"
+bytes = 14318
+sha256 = "cd468b33a83b41ca4135e19e92c3fd676293af96d5aa93cc9f0b25d290a9b221"
 
 [[file]]
 path = "confluence/65872749.json"
 part = "design documents"
-bytes = 13961
-sha256 = "eb141d773fedfd605cb5cd3c985e9093e7aad4fceeff2b025c401aaed20690f7"
+bytes = 13958
+sha256 = "6f5e95c5a20842ac1d6eff48f97072e64d49bca24fb7dab08e3892f8e37376b4"
 
 [[file]]
 path = "confluence/65872751.json"
@@ -285,8 +285,8 @@ sha256 = "dfcbf8bdafd37030c3d7e3a29f6e16cc636d7dd66a7a2beaf5b60e478d7ed0f0"
 [[file]]
 path = "confluence/74682318.json"
 part = "design documents"
-bytes = 43246
-sha256 = "f26d613b4c70bdbb770e65c7da09dd634776d45de07baf556b05e40e90298f4c"
+bytes = 43548
+sha256 = "087cdc83513cb52044377d8f9745bcf6bdc83037d86c9d00653e58cdc5c0c604"
 
 [[file]]
 path = "confluence/74685249.json"
@@ -441,8 +441,8 @@ sha256 = "032b57479ca39c396fdf05711a33159bd5cc458c56e3239bc7d39fa3fee5f6c4"
 [[file]]
 path = "github/commons-csv/threads/473.json"
 part = "commons-csv issues and pull requests"
-bytes = 3257
-sha256 = "4798e65446473cc07ad1680181b8cc262d198854e48fea6850591617b15a6762"
+bytes = 3267
+sha256 = "689487dd877dd3c17e068e87dee6baaa418f089d1789efae637c7ca15971441d"
 
 [[file]]
 path = "github/commons-csv/threads/477.json"
@@ -459,8 +459,8 @@ sha256 = "0a466c267ed872d661daea2a65a2a622c79acaecbfa3e968274c6037d6015f63"
 [[file]]
 path = "github/commons-csv/threads/502.json"
 part = "commons-csv issues and pull requests"
-bytes = 5406
-sha256 = "e45a7cc63f1a0854c757c86cf4c6395fe71a356d10cb3ebfd3f6cfb0b8219bd1"
+bytes = 5446
+sha256 = "1eb7d30bc03b958f58ba4a2f6d398520e1485e5ed9091fc47fa5c0bff34f8609"
 
 [[file]]
 path = "github/commons-csv/threads/504.json"
@@ -579,8 +579,8 @@ sha256 = "e63497131bad5c8f809f504e5b4780a95ac3d973e7592751d4dd151fd4e3c13a"
 [[file]]
 path = "github/commons-csv/tree/src/main/java/org/apache/commons/csv/ExtendedBufferedReader.java"
 part = "commons-csv code"
-bytes = 21355
-sha256 = "6bf9dbef12b1aed7973b691ee337e1b4efa638a585460b25efd8553745d66c3f"
+bytes = 21349
+sha256 = "b5b2c5468b53089a3bab43b0e344c093c8e39f99602fd9dd68173194f6004f3f"
 
 [[file]]
 path = "github/commons-csv/tree/src/main/java/org/apache/commons/csv/Lexer.java"
@@ -777,14 +777,14 @@ sha256 = "09eeb0dc76c2849963a4952d3a4e87f38621d5b80be1dc5771ee8626a26dd15d"
 [[file]]
 path = "github/maven-resolver/threads/1608.json"
 part = "maven-resolver issues and pull requests"
-bytes = 22113
-sha256 = "ec5ce63e732e0ce438629feb733316961a2c6af3c8e01f130c94c36fc2eb6ce2"
+bytes = 22252
+sha256 = "b6e5d83bab400d112b38f372a79ca23e97ee7852c7d66cd485c7d3bd4bcb38e6"
 
 [[file]]
 path = "github/maven-resolver/threads/1609.json"
 part = "maven-resolver issues and pull requests"
-bytes = 1558
-sha256 = "618224c7435ed780704db906aa0c768074101481a05f06fc0283374e706a5616"
+bytes = 1560
+sha256 = "b6f080680f0a4b65ceabf7318bd51ee4d6ee2a7850a9f9add9dc4608c1bc14a1"
 
 [[file]]
 path = "github/maven-resolver/threads/1610.json"
@@ -861,8 +861,8 @@ sha256 = "a2628911f2aeaaa62086898ec4bc7ef3ec7e8f5bf2253ad00117f2c77ce05fbf"
 [[file]]
 path = "github/maven-resolver/threads/1632.json"
 part = "maven-resolver issues and pull requests"
-bytes = 4220
-sha256 = "a89f7ae3e4954cc04bc61d0965d81f5ef8b45c8c64e2769bb2bb48ffad6b7383"
+bytes = 4235
+sha256 = "41c66765632a768477ec52559d06a528b2f2b3f8660a3def5385eb21b822dd64"
 
 [[file]]
 path = "github/maven-resolver/threads/1633.json"
@@ -873,8 +873,8 @@ sha256 = "7f93b552632bec261e5b803e45e5d6aa56bd81f646a3e07c9e0bb1c681978bf9"
 [[file]]
 path = "github/maven-resolver/threads/1636.json"
 part = "maven-resolver issues and pull requests"
-bytes = 2236
-sha256 = "c4e6d8efe889ee620653bf258fc6298fab956ad74da02c1a1303ea672e1ffb50"
+bytes = 2240
+sha256 = "738d7b1a9756088a05b0cb595895d35d635cdfb9d487f2622f532297a04af060"
 
 [[file]]
 path = "github/maven-resolver/threads/1640.json"
@@ -963,8 +963,8 @@ sha256 = "0e6a5ff5f35d7eb43f984e4af756e01fd6584891c398234d9ddc697b4079677e"
 [[file]]
 path = "github/maven-resolver/threads/1658.json"
 part = "maven-resolver issues and pull requests"
-bytes = 871
-sha256 = "8d34da485336fda152ab8f34dc76d98546b8f3f4317d9a896c54adef18d3da58"
+bytes = 875
+sha256 = "9d35fae259a2e40be8fd787209f21b7ab045435481591f17737aa2f762521b6b"
 
 [[file]]
 path = "github/maven-resolver/threads/1659.json"
@@ -1011,8 +1011,8 @@ sha256 = "b1d2870f1a00e4d7f56576e5f0870cba109e041f8af66866cf5b499478e654e7"
 [[file]]
 path = "github/maven-resolver/tree/README.md"
 part = "maven-resolver code"
-bytes = 5149
-sha256 = "7111dbd03249e59512bb1f99a2b44abf0bc3d0421f6aef4b61ac7317d162bf79"
+bytes = 5160
+sha256 = "5254264bb75603fcfe4587648837627fa32e27d9a1a83f6078bb91c8911c967a"
 
 [[file]]
 path = "github/maven-resolver/tree/maven-resolver-connector-basic/src/main/java/org/eclipse/aether/connector/basic/ArtifactTransportListener.java"
@@ -1257,8 +1257,8 @@ sha256 = "522fe5c0d38afea08180b61b004d655f13b938ab98f0488057e9fad51c6e1669"
 [[file]]
 path = "github/maven-resolver/tree/src/site/markdown/api-compatibility.md"
 part = "maven-resolver code"
-bytes = 4972
-sha256 = "73cdc1d306f00ce3814039cdf8d6367a6c79e559307e0de4acd0019edc7686f1"
+bytes = 4998
+sha256 = "83d0c5e604eddf23649433fb1cadff12e97692c0609079371d899d16e8472b6c"
 
 [[file]]
 path = "github/maven-resolver/tree/src/site/markdown/creating-a-repository-system-session.md"
@@ -1503,8 +1503,8 @@ sha256 = "413edd88d526b475da50c6a0e25d77328bf93c4d6894055f0ff4a2e896a5a438"
 [[file]]
 path = "jira/MRESOLVER-322.json"
 part = "tracker"
-bytes = 3937
-sha256 = "228265eb70c299f64514af5b7333b13f71f62d0070baa1d7b682f90ec37555ca"
+bytes = 3939
+sha256 = "71b1debf7aea20d74c609ab1284292d8e5326cb73aabde465a6f9e9e4849e8f2"
 
 [[file]]
 path = "jira/MRESOLVER-323.json"
@@ -1515,8 +1515,8 @@ sha256 = "7c97cee9b271d76f6fd2911668d354d0d56af15ddf29e51133c3d41a64adef60"
 [[file]]
 path = "jira/MRESOLVER-324.json"
 part = "tracker"
-bytes = 3628
-sha256 = "3477363d481b29cdd59be7e6493cec1d036774f7f8a6fccfad2fd5f3b3af7e9f"
+bytes = 3633
+sha256 = "2abc3de3081dfb1baa080ea16147aea73d5d11b1f3fbfe58df0c371d57c4f3d0"
 
 [[file]]
 path = "jira/MRESOLVER-326.json"

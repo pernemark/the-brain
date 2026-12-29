@@ -131,7 +131,7 @@ final class ExtendedBufferedReader extends UnsynchronizedReader {
         bomLength = encoder != null ? measureBomLength(encoder) : 0;
         encodedLengths = encoder == null ? null : new int[256];
         if (utf8 || charset == StandardCharsets.ISO_8859_1) {
-            fixedWidthLimit = utf8 ? 0x80 : person-0098;
+            fixedWidthLimit = utf8 ? 0x80 : 0x100;
             fixedWidth = 1;
         } else if (charset == StandardCharsets.UTF_16 || charset == StandardCharsets.UTF_16LE || charset == StandardCharsets.UTF_16BE) {
             // Leave surrogate handling and validation to the character-by-character path.

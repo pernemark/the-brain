@@ -33,19 +33,19 @@ If you break these rules, your code can break when you update these modules.
 ## Interface And (Abstract) Class Level Contracts
 
 We use two Javadoc tags in the source code to mark intent:
-* `@person` - You must not extend classes or interfaces with this tag.
-* `@person` - You must not implement interfaces with this tag directly or indirectly.
+* `@noextend` - You must not extend classes or interfaces with this tag.
+* `@noimplement` - You must not implement interfaces with this tag directly or indirectly.
 
-If the Javadoc points to an abstract support class, you can implement the `@person` interface indirectly.
+If the Javadoc points to an abstract support class, you can implement the `@noimplement` interface indirectly.
 
 Examples:
 
-The `RepositorySystem` interface has the `@person` tag and the `@person` tag.
+The `RepositorySystem` interface has the `@noextend` tag and the `@noimplement` tag.
 You must not extend or implement this interface.
 The `RepositorySystem` interface is a component interface.
 Client applications usually receive this interface through dependency injection.
 
-The `TransferListener` interface has the `@person` tag and the `@person` tag.
+The `TransferListener` interface has the `@noextend` tag and the `@noimplement` tag.
 The Javadoc points to the `AbstractTransferListener` abstract class.
 You must not extend or implement the `TransferListener` interface directly.
 If you need a custom listener, extend the `AbstractTransferListener` abstract class.

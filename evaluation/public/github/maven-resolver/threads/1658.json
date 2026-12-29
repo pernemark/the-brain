@@ -4,7 +4,7 @@
  "title": "Update GH CI",
  "body": "Update GH CI and pull in Java 25 as well.",
  "comments": [
-  "Cool, _same UT failure_ as on 1.9 reported:\n```\n[INFO] Results:\n[INFO] \nError:  Errors: \nError:    DefaultArtifactResolverTest.teardown:131 » IO Failed to delete [/Users/user/work/maven-resolver/maven-resolver/maven-resolver-impl]\nError:    DefaultArtifactResolverTest.teardown:131 » IO Failed to delete [/Users/user/work/maven-resolver/maven-resolver/maven-resolver-impl]\n[INFO] \nError:  Tests run: 382, Failures: 0, Errors: 2, Skipped: 1\n```",
+  "Cool, _same UT failure_ as on 1.9 reported:\n```\n[INFO] Results:\n[INFO] \nError:  Errors: \nError:    DefaultArtifactResolverTest.teardown:131 » IO Failed to delete [/Users/runner/work/maven-resolver/maven-resolver/maven-resolver-impl]\nError:    DefaultArtifactResolverTest.teardown:131 » IO Failed to delete [/Users/runner/work/maven-resolver/maven-resolver/maven-resolver-impl]\n[INFO] \nError:  Tests run: 382, Failures: 0, Errors: 2, Skipped: 1\n```",
   "- look at #1659",
   "@person-0224 let's merge the two PRs with \"simple\" fix **and GH workflow change** (to align two branches as much possible) and later we can fix UTs w/ your PR",
   "@person-0147 Please assign appropriate label to PR according to the type of change."

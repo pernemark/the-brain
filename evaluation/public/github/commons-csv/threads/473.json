@@ -2,7 +2,7 @@
  "number": 473,
  "kind": "pull",
  "title": "Replaced BufferedReader without synchronization blocks",
- "body": "Replaced the BufferedReader from java.io package by a modified BufferedReader from the Apache Harmany project.\n\nAll synchronized blocks are removed from the BufferedReader in order to reach a better performance since in Java 15 the synchronisation optimization is deprecated and in Java 18 the optimization is removed.\n\nI added a jmh file for performance test results.\n\n[jmh-result.json](https://github.com/person/files/16940825/jmh-result.json)",
+ "body": "Replaced the BufferedReader from java.io package by a modified BufferedReader from the Apache Harmany project.\n\nAll synchronized blocks are removed from the BufferedReader in order to reach a better performance since in Java 15 the synchronisation optimization is deprecated and in Java 18 the optimization is removed.\n\nI added a jmh file for performance test results.\n\n[jmh-result.json](https://github.com/user-attachments/files/16940825/jmh-result.json)",
  "comments": [
   "This PR should be put in the \"draft\" state for now IMO.",
   "@person-0192 @person-0215 \n\nI checked the proposal without BufferedReader and I extended the ExtendedBufferedReader from Reader.\nUnfortunately this solution is still slower as before in my use case.\nAnd the UT failed because mark() and reset() are not implemented in ExtendedBufferedReader and Reader.",

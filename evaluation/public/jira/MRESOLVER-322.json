@@ -5,7 +5,7 @@
  "type": "Bug",
  "resolution": "Not A Problem",
  "comments": {
-  "17689671": "This is not a resolver but at all sadly, but accumulated legacy and deprecated code usage in flatten plugin sadly. Created PR [https://github.com/person/flatten-maven-plugin/pull/336] as proof, by myself have no time to finish it right now.",
+  "17689671": "This is not a resolver but at all sadly, but accumulated legacy and deprecated code usage in flatten plugin sadly. Created PR [https://github.com/mojohaus/flatten-maven-plugin/pull/336] as proof, by myself have no time to finish it right now.",
   "17689694": "Regarding \"the changes the enhanced LRM is doing should be transparent to the plugins\" I fully agree, but just to explain: flatten-maven-plugin used a deprecated component that was built on top of another deprecated component that in turn *re-implements* (instead to delegate to) the LRM...  All the plugins that use up to date APIs do get the benefit of new features transparently, but there is a huge legacy trail that is in process of cleaning up (some dates even from Maven2 era).",
   "17689695": "Thank you for taking a look into that this quickly. Can this bug then be closed?"
  }

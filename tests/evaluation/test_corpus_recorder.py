@@ -23,6 +23,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "dev"))
 
 import corpus_mail  # noqa: E402
 import corpus_record  # noqa: E402
+import corpus_robots  # noqa: E402
 import corpus_rules  # noqa: E402
 import corpus_sources  # noqa: E402
 from corpus_fetch import Fetcher, Refused  # noqa: E402
@@ -107,6 +108,59 @@ def test_names_in_every_field_and_in_running_text_come_out(
     assert findings(FORMS)
 
 
+def test_only_people_are_replaced_in_the_files_of_a_repository() -> None:
+    people = _people()
+    people.know(login="0x100")
+    code = "int b = utf8 ? 0x80 : 0x100; // @unlisted\n"
+    page = "Has the `@noextend` tag and the @unlisted one; dir /home/runner/work, 0x100.\n"
+    assert people.scrub(code, prose=False, mentions=False) == code
+    assert people.scrub(page, prose=True, mentions=False) == page
+    # What people write to each other loses a handle nobody states, and the login after its "@".
+    said = corpus_record.prose(people, "thanks @unlisted and @0x100, see 0x100")
+    assert said.startswith("thanks @person and @person-")
+    assert said.endswith(", see 0x100")
+
+
+def test_chat_account_ids_and_unknown_owners_come_out() -> None:
+    people = People()
+    text = (
+        "[a](https://x.slack.com/team/U0AAAAAAA) [b](https://x.slack.com/team/U0BBBBBBB) "
+        "<@U0AAAAAAA> https://github.com/someone/fork https://github.com/google/guava"
+    )
+    assert findings(text)
+    said = corpus_record.prose(people, text)
+    assert findings(said) == []
+    assert "U0AAAAAAA" not in said
+    assert "U0BBBBBBB" not in said
+    assert said.count("synthetic-user-0001") == 2  # the same account, the same made-up one
+    assert "github.com/person/fork" in said
+    assert "github.com/google/guava" in said
+
+
+@pytest.mark.parametrize(
+    ("robots", "path", "may"),
+    [
+        ("Allow: /\nDisallow: /private", "/private/x", False),
+        ("Disallow: /\nAllow: /open", "/open/x", True),
+        ("Disallow: /*.pdf$", "/a/b.pdf", False),
+        ("Disallow: /*.pdf$", "/a/b.pdf?x=1", True),
+        ("Disallow: /a*/c", "/abc/c", False),
+        ("Disallow: /x\nAllow: /x", "/x", True),
+        ("Disallow:", "/x", True),
+    ],
+)
+def test_robots_rules_are_read_with_wildcards(robots: str, path: str, may: bool) -> None:
+    text = f"User-agent: *\n{robots}\n"
+    assert corpus_robots.allowed(text, "corpus-recorder", f"https://h.test{path}") is may
+
+
+def test_robots_rules_for_this_client_go_before_those_for_all() -> None:
+    text = "User-agent: *\nDisallow: /\n\nUser-agent: corpus-recorder\nDisallow: /no\n"
+    assert corpus_robots.allowed(text, "corpus-recorder", "https://h.test/yes")
+    assert not corpus_robots.allowed(text, "corpus-recorder", "https://h.test/no")
+    assert not corpus_robots.allowed(text, "another", "https://h.test/yes")
+
+
 @dataclass
 class _Server:
     answers: dict[str, list[tuple[int, dict[str, str], bytes]]]
@@ -169,19 +223,30 @@ def test_it_pauses_names_itself_and_waits_as_long_as_it_is_told(tmp_path: Path) 
         assert not {"Authorization", "Cookie", "From", "Referer"} & set(headers)
 
 
+# A 200 behind the guard under test: without the guard, the page is read.
+_PAGE: tuple[int, dict[str, str], bytes] = (200, {}, b"text")
+_Answers = dict[str, list[tuple[int, dict[str, str], bytes]]]
+
+
 @pytest.mark.parametrize(
-    "answers",
+    ("answers", "why"),
     [
-        {"/page": [(302, {"Location": "http://localhost:1/page"}, b"")]},
-        {"/page": [(200, {}, b"x" * 101)]},
-        {"/page": [(429, {"Retry-After": "3600"}, b"")]},
-        {"/page": [(503, {"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"}, b"")]},
-        {"/page": [(503, {"Retry-After": "1"}, b"")]},
-        {"/page": [(200, {}, b"<title>Just a moment...</title>")]},
-        {"/page": [(202, {}, b"")]},
-        {"/page": [(401, {}, b"")]},
-        {"/robots.txt": [(200, {}, b"User-agent: *\nDisallow: /\n")]},
-        {"/robots.txt": [(500, {}, b"")]},
+        ({"/page": [(302, {"Location": "http://localhost:1/page"}, b"")]}, "another host"),
+        ({"/page": [(200, {}, b"x" * 101)]}, "over the bound"),
+        ({"/page": [(429, {"Retry-After": "3600"}, b""), _PAGE]}, "wait longer"),
+        (
+            {"/page": [(503, {"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"}, b""), _PAGE]},
+            "wait longer",
+        ),
+        ({"/page": [(503, {"Retry-After": "1"}, b"")]}, "stays busy"),
+        ({"/page": [(200, {}, b"<title>Just a moment...</title>")]}, "asks for a browser"),
+        ({"/page": [(202, {}, b"")]}, "did not answer"),
+        ({"/page": [(401, {}, b"")]}, "status 401"),
+        (
+            {"/robots.txt": [(200, {}, b"User-agent: *\nDisallow: /\n")], "/page": [_PAGE]},
+            "disallows",
+        ),
+        ({"/robots.txt": [(500, {}, b"")], "/page": [_PAGE]}, "robots.txt of .* answered 500"),
     ],
     ids=[
         "other-host",
@@ -196,13 +261,11 @@ def test_it_pauses_names_itself_and_waits_as_long_as_it_is_told(tmp_path: Path) 
         "robots-fails",
     ],
 )
-def test_it_stops(
-    tmp_path: Path, answers: dict[str, list[tuple[int, dict[str, str], bytes]]]
-) -> None:
+def test_it_stops(tmp_path: Path, answers: _Answers, why: str) -> None:
     with (
         _serving(answers) as server,
         _fetcher(tmp_path, {server.host}, []) as fetcher,
-        pytest.raises(Refused),
+        pytest.raises(Refused, match=why),
     ):
         fetcher.get(f"http://{server.host}/page")
     assert list(tmp_path.iterdir()) == []

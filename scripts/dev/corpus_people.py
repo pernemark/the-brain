@@ -20,6 +20,13 @@ EMAIL = re.compile(r"(?:[\w+-]+ dot )*[\w.+-]+(?:@| at )(?:[\w-]+(?:\.| dot ))+[
 MENTION = re.compile(r"(?<![\w@./-])@([A-Za-z][A-Za-z0-9-]{2,38})(?![\w-])(?![.(])")
 WIKI_MENTION = re.compile(r"\[~[^\]]{1,80}\]")
 HOME = re.compile(r"(/home/|/Users/|\\Users\\)([\w.-]+)")
+SLACK = re.compile(r"(slack\.com/team/|<@)([UW][A-Z0-9]{8,})")
+NUMBER = re.compile(r"0[xX][0-9a-fA-F_]+|0[bB][01_]+|[0-9][0-9_]*[lLfFdD]?")
+# Addresses of a project and the home directories of services: nobody's.
+PROJECT_ADDRESSES = frozenset({"asfmavenproject@fosstodon.org"})
+SERVICE_ACCOUNTS = frozenset(
+    {"runner", "repository", "jenkins", "travis", "ubuntu", "vagrant", "root", "build"}
+)
 COPYRIGHT = re.compile(r"copyright|\(c\)|©", re.IGNORECASE)
 # Java and Javadoc words after "@", and names that are no person.
 TAGS = frozenset(
@@ -66,6 +73,16 @@ TAGS = frozenset(
         "target",
         "interface",
         "parameterizedtest",
+        "noextend",
+        "noimplement",
+        "noinstantiate",
+        "noreference",
+        "nooverride",
+        "execute",
+        "requirement",
+        "reproducesplexusbug",
+        "threadsafe",
+        "person",
         "valuesource",
         "methodsource",
         "csvsource",
@@ -204,6 +221,7 @@ class People:
     def __init__(self) -> None:
         self._parent: dict[tuple[str, str], tuple[str, str]] = {}
         self._numbers: dict[tuple[str, str], int] | None = None
+        self._accounts: dict[str, int] = {}  # chat account id -> number, as first seen
         self._patterns: dict[bool, tuple[re.Pattern[str] | None, dict[str, tuple[str, str]]]] = {}
 
     # --- what is known --------------------------------------------------------------------------
@@ -263,6 +281,7 @@ class People:
         if prose in self._patterns:
             return self._patterns[prose]
         words: dict[str, tuple[str, str]] = {}  # spelling -> identity
+        numbers: set[str] = set()  # logins that read as a number: only after "@", never in code
         parts: dict[str, tuple[str, str]] = {}
         for kind, value in sorted(self._parent):
             if kind == "name":
@@ -273,34 +292,40 @@ class People:
                     if len(part) >= 3 and part[0].isupper() and part.casefold() not in COMMON:
                         for spelling in _spellings(part):
                             parts.setdefault(spelling, (kind, value))
+            elif kind == "login" and NUMBER.fullmatch(value):
+                if prose:
+                    words.setdefault(value.casefold(), (kind, value))
+                    numbers.add(value.casefold())
             elif kind in ("login", "key") and (prose or len(value) >= 5):
                 for spelling in _spellings(value):
                     words.setdefault(spelling.casefold(), (kind, value))
-        choices = [f"(?i:{re.escape(w)})" for w in words]
+        choices = [("(?<=@)" if w in numbers else "") + f"(?i:{re.escape(w)})" for w in words]
         if prose:  # a single part counts only as it is written: capital first
             for part, identity in parts.items():
                 if part.casefold() not in words:
                     words[part] = identity
                     choices.append(re.escape(part))
-        choices.sort(key=lambda c: (-len(c), c))
+        choices.sort(key=lambda c: (-len(c.removeprefix("(?<=@)")), c))
         pattern = None
         if choices:
             pattern = re.compile(r"(?<![^\W_])(?:" + "|".join(choices) + r")(?![^\W_])")
         self._patterns[prose] = (pattern, words)
         return pattern, words
 
-    def scrub(self, text: str, *, prose: bool) -> str:
+    def scrub(self, text: str, *, prose: bool, mentions: bool = True) -> str:
+        """``mentions``: whether an unknown ``@`` handle is taken for a person. It is in what
+        people write to each other, not in the files of a repository, where it is a tag."""
         if prose:
-            return self._line(text, prose)
+            return self._line(text, prose, mentions)
         return "".join(
-            line if COPYRIGHT.search(line) else self._line(line, prose)
+            line if COPYRIGHT.search(line) else self._line(line, prose, mentions)
             for line in text.splitlines(keepends=True)
         )
 
-    def _line(self, text: str, prose: bool) -> str:
+    def _line(self, text: str, prose: bool, mentions: bool) -> str:
         def address(match: re.Match[str]) -> str:
             value = match[0].lower().replace(" at ", "@").replace(" dot ", ".")
-            if value.endswith("@example.org"):
+            if value.endswith("@example.org") or value in PROJECT_ADDRESSES:
                 return match[0]
             known = ("email", value)
             return self.made_up(known, "email") if known in self._parent else "person@example.org"
@@ -311,16 +336,24 @@ class People:
             return self.made_up(found, found[0])
 
         text = EMAIL.sub(address, text)
-        text = HOME.sub(lambda m: m[1] + "user", text)
+
+        def account(match: re.Match[str]) -> str:
+            number = self._accounts.setdefault(match[2], len(self._accounts) + 1)
+            return f"{match[1]}synthetic-user-{number:04d}"
+
+        text = SLACK.sub(account, text)
+        text = HOME.sub(lambda m: m[0] if m[2] in SERVICE_ACCOUNTS else m[1] + "user", text)
         if prose:
             text = WIKI_MENTION.sub("[~person]", text)
         pattern, words = self._words(prose)
         if pattern is not None:
             text = pattern.sub(word, text)
-        if prose:
+        if prose and mentions:
             text = MENTION.sub(
                 lambda m: (
-                    m[0] if m[1].casefold() in TAGS or m[1].startswith("person-") else "@person"
+                    m[0]
+                    if m[1].casefold() in TAGS or m[1].startswith(("person-", "synthetic-user-"))
+                    else "@person"
                 ),
                 text,
             )

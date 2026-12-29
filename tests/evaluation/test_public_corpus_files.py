@@ -181,6 +181,8 @@ def test_no_person_and_no_secret_in_a_file() -> None:
         'password = "hunter2hunter2"',
         "https://user:pass@host.test/x",
         "Authorization: Bearer abcdefghijklmnopqrstuvwx",
+        "[x](https://team.slack.com/team/U0AAAAAAA)",
+        "hello <@U0AAAAAAA>",
     ],
 )
 def test_the_scan_finds_what_is_left_in(text: str) -> None:

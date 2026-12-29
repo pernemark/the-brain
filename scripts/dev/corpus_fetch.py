@@ -17,8 +17,8 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
-from urllib.robotparser import RobotFileParser
 
+import corpus_robots
 import httpx
 
 CLIENT_NAME = "corpus-recorder"
@@ -44,7 +44,7 @@ class Fetcher:
     scheme: str = "https"  # "http" only for the test's loopback server
     sleep: Callable[[float], None] = time.sleep
     client: httpx.Client | None = None
-    _robots: dict[str, RobotFileParser] = field(default_factory=dict)
+    _robots: dict[str, str] = field(default_factory=dict)
     _asked: bool = False
 
     def __post_init__(self) -> None:
@@ -76,17 +76,15 @@ class Fetcher:
     def _allowed(self, url: str) -> None:
         host = self._host(url)
         if host not in self._robots:
-            parser = RobotFileParser()
             crossing = {host, ROBOTS_ELSEWHERE.get(host, host)}
             status, body = self._follow(f"{self.scheme}://{host}/robots.txt", {}, crossing)
             if status == 200 and not body.lstrip().startswith(b"<"):
-                parser.parse(body.decode("utf-8", "replace").splitlines())
+                self._robots[host] = body.decode("utf-8", "replace")
             elif status in (200, 404):  # no robots file: an error page is not one
-                parser.parse([])
+                self._robots[host] = ""
             else:
                 raise Refused(f"robots.txt of {host} answered {status}")
-            self._robots[host] = parser
-        if not self._robots[host].can_fetch(CLIENT_NAME, url):
+        if not corpus_robots.allowed(self._robots[host], CLIENT_NAME, url):
             raise Refused(f"robots.txt of {host} disallows this address")
 
     def _follow(self, url: str, headers: dict[str, str], hosts: set[str]) -> tuple[int, bytes]:

@@ -34,7 +34,7 @@ from corpus_people import People
 from corpus_write import Part, write
 
 REPOSITORY = Path(__file__).resolve().parents[2]
-FORK = re.compile(r"github\.com/(?!apache\b)(?!person-)[\w-]+")
+FORK = re.compile(r"github\.com/([\w-]+)")
 HOME_PAGE = re.compile(r"people\.apache\.org/~[\w-]+")
 GIST = re.compile(r"gist\.github\.com/[\w./-]+")
 USER_KEY = re.compile(r'(ri:(?:userkey|username|account-id)=")(?!synthetic-key-|person-)[^"]*"')
@@ -43,7 +43,8 @@ MAIL_NOTE = (
     "Read from the ASF's public mail archive (lists.apache.org), which carries the tracker's "
     "notices, not from {from_}: {why}. Titles, first descriptions and comments only; comments "
     "of automated accounts, review comments on lines of code, attachments and links between "
-    "issues are not there. Every person's name, login and address is replaced by a made-up one."
+    "issues are not there. Every person's name, login, address and chat account id is replaced "
+    "by a made-up one."
 )
 NO_LICENCE = "public contributions to an Apache project; no licence is stated for each text"
 EU = (
@@ -56,10 +57,18 @@ EFTA = (
 )
 
 
+def _owner(match: re.Match[str]) -> str:
+    """An owner on GitHub that is no known organisation is taken for a person."""
+    owner = match[1]
+    if owner.startswith("person-") or owner.casefold() in rules.ORGANISATIONS:
+        return match[0]
+    return "github.com/person"
+
+
 def prose(people: People, text: str) -> str:
     text = USER_KEY.sub(r'\1synthetic-key-unknown"', people.scrub(text, prose=True))
     text = GIST.sub("gist.github.com/person/gist", text)
-    return HOME_PAGE.sub("people.apache.org/~person", FORK.sub("github.com/person", text))
+    return HOME_PAGE.sub("people.apache.org/~person", FORK.sub(_owner, text))
 
 
 def as_json(value: Any) -> bytes:
@@ -89,7 +98,7 @@ def _github(
         where = f"github/{repo.name}"
         files = {}
         for path, text in corpus_sources.files_at(clone, repo.commit, repo.prefixes).items():
-            cleaned = people.scrub(text, prose=path.endswith(".md"))
+            cleaned = people.scrub(text, prose=path.endswith(".md"), mentions=False)
             files[f"{where}/tree/{path}"] = cleaned.encode()
         version = f"commit {repo.commit}"
         rule = "the files under: " + ", ".join(repo.prefixes) + " (binary files left out)"

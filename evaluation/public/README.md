@@ -10,9 +10,10 @@ and nothing here was tuned for one.
 
 ## People
 
-Names, logins, e-mail addresses and user keys are replaced by made-up ones (`Person 0001`,
+Names, logins, e-mail addresses, user keys and chat account ids are replaced by made-up ones (`Person 0001`,
 `person-0001`, `person-0001@example.org`), the same person by the same ones throughout. Commit
-authors are not recorded. Copyright lines in source files are kept, because the licence asks for it.
+authors are not recorded. An owner on GitHub that is no organisation of the list in
+`scripts/dev/corpus_rules.py` is taken for a person. Copyright lines in source files are kept, because the licence asks for it.
 
 **This does not make anybody anonymous. People can still be found through the public issue keys:**
 `MRESOLVER-...`, the issue and pull request numbers of the two repositories and the page ids of the

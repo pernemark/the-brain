@@ -69,3 +69,36 @@ WIKI_SEARCHES = ("ancestor = 5964567", 'title ~ "resolver"')
 LANGUAGES = {"en": "eng", "sv": "swe", "da": "dan", "fi": "fin"}
 ARTICLES = range(12, 32)
 NORWEGIAN_PAGES = (45, 57)  # of EEA Supplement No 46: the same articles, 12 to 31
+
+# Owners on GitHub that the texts link to and that are organisations (or GitHub's own path), in
+# lower case. Every other owner is taken for a person and replaced.
+ORGANISATIONS = frozenset(
+    {
+        "apache",
+        "bndtools",
+        "codehaus-plexus",
+        "eclipse",
+        "eclipse-ecf",
+        "eclipse-m2e",
+        "google",
+        "groovy",
+        "javaee",
+        "jbangdev",
+        "jfrogdev",
+        "jitpack",
+        "jnr",
+        "jpmml",
+        "jvm-repo-rebuild",
+        "kordamp",
+        "maveniverse",
+        "moditect",
+        "mojohaus",
+        "openapitools",
+        "quarkusio",
+        "smallrye",
+        "spring-projects",
+        "takari",
+        "user-attachments",
+        "wildfly",
+    }
+)

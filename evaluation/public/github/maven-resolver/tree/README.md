@@ -73,7 +73,7 @@ Additional Resources
 + [GitHub pull request documentation](https://help.github.com/send-pull-requests/)
 + [Apache Maven X Account](https://x.com/ASFMavenProject)
 + [Apache Maven Bluesky Account](https://bsky.app/profile/maven.apache.org)
-+ [Apache Maven Mastodon Account](https://mastodon.social/deck/@person@example.org)
++ [Apache Maven Mastodon Account](https://mastodon.social/deck/@ASFMavenProject@fosstodon.org)
 
 [license]: https://www.apache.org/licenses/LICENSE-2.0
 [ml-list]: https://maven.apache.org/mailing-lists.html
