@@ -17,7 +17,6 @@ from brain.testing.connector_contract import (
     Step,
     run_contract,
 )
-from brain.testing.connector_contract_still import FETCH_LIVE_EXCEPTION
 from brain.testing.fake_connector import (
     FakeBackend,
     FakeConnector,
@@ -219,13 +218,3 @@ class Keeping(FakeConnectorWithoutStillGives):
 
 async def test_a_fetch_from_what_was_kept_is_red_without_the_call() -> None:
     assert "revision of before" in await fails(Keeping, "fetch-live")
-
-
-async def test_the_one_named_exception_is_not_asked_to_fetch_live() -> None:
-    assert FETCH_LIVE_EXCEPTION == "github"  # M05-24 takes it out, with this test
-    backend = FakeBackend()
-    scenario = standard_scenario(backend, make_source(FETCH_LIVE_EXCEPTION))
-    report = await run_contract(
-        lambda: Keeping(backend, connector_type=FETCH_LIVE_EXCEPTION, page_size=2), scenario
-    )
-    assert report.fetched_again == 0

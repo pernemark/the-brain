@@ -1,5 +1,6 @@
 # Everything is denied, then one rule for each pair that needs it (M12-11 decision 7). The rule of the
-# operator pod is in deploy/tools/operator-pod.yaml.
+# operator pod is in deploy/tools/operator-pod.yaml. `tika` and `office-extractor`, which parse what a
+# stranger wrote, have no rule out at all, DNS included (M07-17).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -196,6 +197,38 @@ spec:
             matchLabels: {app.kubernetes.io/component: worker}
       ports:
         - {protocol: TCP, port: 9998}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: to-office-extractor
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: setup}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/component: worker}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/component: office-extractor}
+      ports:
+        - {protocol: TCP, port: 8000}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: from-callers-of-office-extractor
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: setup}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/component: office-extractor}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/component: worker}
+      ports:
+        - {protocol: TCP, port: 8000}
 ---
 # From the namespace of the ingress, which the operator labels brain.example/ingress: "true".
 apiVersion: networking.k8s.io/v1

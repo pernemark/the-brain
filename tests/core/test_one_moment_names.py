@@ -25,7 +25,7 @@ def naming(directory: Path, word: str) -> set[str]:
 
 
 def test_the_connector_types_that_say_at_one_moment() -> None:
-    assert naming(ROOT / "src/brain/connectors", "at_one_moment") == set()
+    assert naming(ROOT / "src/brain/connectors", "at_one_moment") == {"github"}
 
 
 def test_the_connector_types_that_declare_one_answer() -> None:

@@ -38,7 +38,8 @@ FETCH = {"repo": 1, "file": 1, "commit": 1, "issue": 3, "pull": 3}
 PERMISSIONS = {
     "public": {"repo": 1, "file": 1, "commit": 1, "issue": 2, "pull": 2},
     "private": {"repo": 3, "file": 3, "commit": 3, "issue": 4, "pull": 4},
-    "private with teams": {"repo": 5, "file": 5, "commit": 5, "issue": 6, "pull": 6},
+    # team 10 has a team below it: the tree and the teams are read twice (M05-24 decision 7)
+    "private with teams": {"repo": 7, "file": 7, "commit": 7, "issue": 8, "pull": 8},
 }
 # after another item of the repository, within a minute (M05-22 decision 7); ``repo`` as above
 SHARED = {"file": 0, "commit": 0, "issue": 1, "pull": 1}
@@ -135,11 +136,11 @@ async def test_the_cost_of_an_idle_pass_and_a_reconcile(rig: OrgRig, app: bool) 
     threads = {item for item in items if "/issue/" in item or "/pull/" in item}
     # what one read of each repository's evidence costs: for its ``repo`` item, and once more for
     # all its other items, whose threads cost 1 each (M05-22; the whole was 127)
-    rates = {1001: 5, 1002: 1, 1003: 3, 1004: 3, 1005: 1, 1006: 1, 2001: 5}
+    rates = {1001: 7, 1002: 1, 1003: 3, 1004: 3, 1005: 1, 1006: 1, 2001: 5}
     evidence = 2 * sum(rates.values()) + len(threads)
     assert len(threads) == 4
     assert split(rig.transport, before) == (inventory + 6 + listings + evidence, token)
-    assert inventory + 6 + listings + evidence == 64
+    assert inventory + 6 + listings + evidence == 68
 
 
 @pytest.mark.parametrize("access", list(PERMISSIONS))
@@ -181,7 +182,7 @@ async def test_the_cost_of_a_new_attempt(
         reads.clear()
         rig.transport.limited = None
         await rig.sync()
-        cost = {"public": 2, "private": 4, "private with teams": 6}[access]
+        cost = {"public": 2, "private": 4, "private with teams": 8}[access]
         assert {name: reads.requests[name] for name in again} == dict.fromkeys(again, cost)
         assert 0 < reads.requests[gone] <= 2
         assert not set(states + deleted) & {name for _, name in reads.asked}

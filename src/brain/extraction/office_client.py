@@ -1,6 +1,6 @@
 """The ``docling`` adapter over the service for Office files (M07-16 decisions 4 and 5; I/O).
 
-The same name, version and media types as ``docling_extractor``: what is read, and how, is the same.
+What it gives is what the child of ``docling_extractor`` reads in the service (``office_service``).
 One ``POST {endpoint}/extract`` per extraction, the file as the body and the essence as its
 ``Content-Type``; no file name, no credential, no proxy and no redirect. The answer is something a
 stranger wrote: it is read up to ``MAX_ENCODED_BYTES`` and checked by ``docling_wire``.

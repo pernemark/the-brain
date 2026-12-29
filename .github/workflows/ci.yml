@@ -187,6 +187,11 @@ jobs:
       # worker and found in `brain` for the granted subject only, also after a restart of the node.
       - name: Search index over https
         run: scripts/dev/smoke-search-index.sh
+      # The closed network of the two extraction services (M07-17 criteria 1 and 3): an Office file and
+      # a PDF are read and found, and from inside `tika` and `office-extractor` nothing else opens, the
+      # host included; the controls are the worker and a network without the gateway option.
+      - name: Extraction services and their network
+        run: scripts/dev/smoke-extraction-network.sh
       # Every container of the stack: published ports on 127.0.0.1 only, no environment variable that
       # looks like a secret (a *_FILE variable under /run/secrets is allowed), a memory and a CPU
       # limit. The services below have a read-only root file system; `ps -a` includes the exited
@@ -195,7 +200,7 @@ jobs:
         run: |
           set -euo pipefail
           docker inspect $(docker compose ps -q) | scripts/dev/check-containers.sh --limits
-          for service in brain tika zoekt worker console zoekt-indexer migrate operator-identity spool-init git-mirrors-init source-credentials-init; do
+          for service in brain tika office-extractor zoekt worker console zoekt-indexer migrate operator-identity spool-init git-mirrors-init source-credentials-init; do
             docker inspect "$(docker compose ps -aq "$service")" | scripts/dev/check-containers.sh --read-only --limits
           done
       # The generated Samba and OpenSearch passwords and the operator token are in no tracked file,

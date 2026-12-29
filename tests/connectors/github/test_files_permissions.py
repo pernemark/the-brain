@@ -60,6 +60,9 @@ M05_3_SEQUENCE = [
     f"{API}/repositories/1001/teams?per_page=100",
     f"{API}/orgs/synthetic-org",
     f"{API}/orgs/synthetic-org/teams?per_page=100",
+    # team 10 has teams below it: the tree and the teams once more (M05-24 decision 7)
+    f"{API}/orgs/synthetic-org/teams?per_page=100",
+    f"{API}/repositories/1001/teams?per_page=100",
 ]
 LONG = b"long-" + b"x" * 2100 + b".txt"  # over the id bound: a ``file-sha256`` item
 NESTED = b"dir/%weird name"  # escaped as ``dir/%25weird%20name``

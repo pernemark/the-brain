@@ -258,3 +258,7 @@ A step of a request is no person's act, although a person confirmed the request 
 `request-steps`: `brain.operations.request_performer` and the modules `brain.operations.request_steps*` make an `Ask` only as a call with `door=request.channel`, or use the class as a type; they give no `person=` a value but `False`, set no `door` or `person`, call no `setattr` or `replace`, and do not reach `source_confirmation`. M13-25 adds its modules.
 
 The rule reads the text of the code: it catches mistakes, not a hostile author. It does not see what a function outside these modules does with an `Ask` that they give it.
+
+### 2026-12-29 (M07-17)
+
+The worker starts no child any more (`docs/work/M07-17.md` decision 4): only `brain.extraction.office_service` does, through `extraction/docling_extractor.py`, which keeps the rule `git`'s second path as it was. Rule `docling`: under `src/brain` only `extraction/docling_child.py` and `extraction/docling_word.py` import `docling` or `docling_core`, only the child imports `docling_word`, nothing imports `docling_child`, and only the service imports `docling_extractor`. So nothing that the worker runs in its own process group parses an Office file.

@@ -94,4 +94,5 @@ async def build(
                 "final": final,
                 "final_big": final_big,
             }
+    model.git = paths
     return Remotes(urls, paths, heads, alpha)

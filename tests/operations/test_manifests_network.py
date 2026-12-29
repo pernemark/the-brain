@@ -45,6 +45,7 @@ OUTGOING: dict[str, set[tuple[str, int]]] = {
     "content-check": {DATABASE, STORE},
     "operator": {DATABASE, STORE, SEARCH, EMBEDDINGS, SOURCES},
     "tika": set(),
+    "office-extractor": set(),
     "zoekt": set(),
 }
 # Inside the namespace: from, to, port.
@@ -55,6 +56,7 @@ BETWEEN = {
     ("purge", "zoekt", 6070),  # the purge asks Zoekt what it still serves
     ("request-runner", "zoekt", 6070),  # as the purge
     ("worker", "tika", 9998),
+    ("worker", "office-extractor", 8000),
 }
 INTO = {
     ("namespace:ingress", "api", 8000),
@@ -130,7 +132,7 @@ def test_the_pairs_are_those_of_the_table(name: str) -> None:
     objects = installed(name)
     names = set(pods(objects))
     assert names == set(OUTGOING)
-    dns = dict.fromkeys(names - {"tika", "zoekt"}, DNS[name])
+    dns = dict.fromkeys(names - {"tika", "office-extractor", "zoekt"}, DNS[name])
     dns["operator"] = DNS["kubernetes"]  # its own file, which an OpenShift operator changes
     outgoing = {(pod, peer, port) for pod, each in OUTGOING.items() for peer, port in each}
     outgoing |= {(pod, peer, port) for pod, (peer, port) in dns.items()}

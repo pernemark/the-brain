@@ -38,7 +38,7 @@ from made-up values (organisations `synthetic-org` 500 and `synthetic-org-2` 600
 | File | Shape of |
 | --- | --- |
 | `two_organisations.json` | the organisation checks and repository listings of two configured organisations, two pages each |
-| `private_repository.json` | `GET /repositories/1001` (private), its collaborators (two pages; 40 without pull), its teams (10 with read, 20 without) and the organisation's team tree (1 > 10 > 11 > 12, 1 > 15, 20 > 21) |
+| `private_repository.json` | `GET /repositories/1001` (private), its collaborators (two pages; 40 without pull), its teams (10 with read, 20 without) and the organisation's team tree (1 > 10 > 11 > 12, 1 > 15, 20 > 21), then the tree and the teams once more, as team 10 has teams below it (M05-24) |
 
 ## `app/` (M05-5)
 

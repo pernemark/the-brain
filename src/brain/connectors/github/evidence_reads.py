@@ -18,7 +18,9 @@ order is fixed:
 5. only when ``private`` is exactly ``True`` and ``disabled`` exactly ``False``:
    ``GET /repositories/{id}/collaborators?affiliation=all`` and ``GET /repositories/{id}/teams``,
    every page; when the teams listing has an entry, the organisation check by id
-   (``inventory.check_organisation``) and then ``GET /orgs/{login}/teams`` as the team tree;
+   (``inventory.check_organisation``) and then ``GET /orgs/{login}/teams`` as the team tree; when a
+   repository team with read has a team below it, that tree and then the repository's teams once
+   more (``docs/work/M05-24.md`` decision 7);
 6. every ``Listing`` goes to M05-1's :func:`repository_evidence` exactly as the client returned it.
 
 Gone, denied and ``ApiError`` after the record, a scope mismatch and a ``NotModified`` are
@@ -39,7 +41,7 @@ from datetime import datetime
 
 from brain.connectors.github import repository_policy as repos
 from brain.connectors.github import unknown_policy as fail
-from brain.connectors.github.evidence_policy import repository_evidence
+from brain.connectors.github.evidence_policy import Again, repository_evidence
 from brain.connectors.github.inventory import RestApi, check_organisation
 from brain.connectors.github.kept_evidence import KeptEvidence, Observed
 from brain.connectors.github.presence_reads import Presence, check_presence
@@ -49,6 +51,7 @@ from brain.connectors.github.rest_errors import ApiError
 from brain.connectors.github.rest_values import ApiObject
 from brain.connectors.github.sync_config_policy import Organisation, SyncSettings
 from brain.connectors.github.sync_errors import ScopeMismatch
+from brain.connectors.github.team_tree_policy import inherits
 from brain.core.connector_api import ItemDenied, ItemGone, ItemRef, PermissionEvidence, Source
 
 AFFILIATION_ALL = (("affiliation", "all"),)
@@ -82,19 +85,24 @@ def _owner(record: object, repository_id: int, settings: SyncSettings) -> Organi
 
 async def _listings(
     client: RestApi, repository_id: int, organisation: Organisation
-) -> tuple[Listing, Listing, TeamTree | None]:
+) -> tuple[Listing, Listing, TeamTree | None, Again | None]:
     collaborators = await client.get_listing(
         ("repositories", repository_id, "collaborators"), AFFILIATION_ALL
     )
     teams = await client.get_listing(("repositories", repository_id, "teams"))
     tree: TeamTree | None = None
+    again: Again | None = None
     entries = teams.entries
     if (type(entries) is tuple or type(entries) is list) and len(entries) > 0:
         await check_organisation(client, organisation)
-        tree = TeamTree(
-            organisation.id, await client.get_listing(("orgs", organisation.login, "teams"))
-        )
-    return collaborators, teams, tree
+        path = ("orgs", organisation.login, "teams")
+        tree = TeamTree(organisation.id, await client.get_listing(path))
+        if inherits(teams, tree, organisation.id):
+            second = TeamTree(organisation.id, await client.get_listing(path))
+            again = Again(
+                second, await client.get_listing(("repositories", repository_id, "teams"))
+            )
+    return collaborators, teams, tree, again
 
 
 async def read_repository(
@@ -115,6 +123,7 @@ async def read_repository(
     collaborators: Listing | None = None
     teams: Listing | None = None
     tree: TeamTree | None = None
+    again: Again | None = None
     assert type(record) is dict  # for the type checker: _owner refused anything else
     if presence is not None:
         await check_presence(presence, record, settings.web_origin)
@@ -123,7 +132,7 @@ async def read_repository(
     if record.get("private") is True and record.get("disabled") is False:
         unreadable = False
         try:
-            collaborators, teams, tree = await _listings(client, repository_id, organisation)
+            collaborators, teams, tree, again = await _listings(client, repository_id, organisation)
         except (ItemGone, ItemDenied, ApiError, ScopeMismatch):
             unreadable = True
         if unreadable:
@@ -137,6 +146,7 @@ async def read_repository(
         teams=teams,
         team_tree=tree,
         read_at=read_at,
+        again=again,
     )
     return Observed(record, evidence)
 

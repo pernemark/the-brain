@@ -160,7 +160,7 @@ class Settings(
     purge_retention_seconds: Count | None = Field(default=None, ge=86_400, le=315_360_000)
 
     # The base URLs, without credentials, query or fragment, of the Tika server (M07-4; unset: no
-    # Tika adapter) and of the Office service (M07-16; unset: the worker reads Office files itself).
+    # Tika adapter) and of the Office service (M07-16; unset: no Office adapter, M07-17).
     tika_endpoint: str | None = Field(default=None, repr=False)
     office_extractor_endpoint: str | None = Field(default=None, repr=False)
 

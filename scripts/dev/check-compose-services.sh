@@ -47,8 +47,13 @@
 #       confirm a purge by another window than the one it uses;
 #   the configuration
 #     - a top-level key other than name, networks, secrets, services and volumes;
-#     - a top-level `networks` other than absent or exactly the default network
-#       {"default": {"name": "<project>_default", "ipam": {}}} (no external, driver or other name);
+#     - a top-level `networks` other than exactly the default network and `extraction`, the closed
+#       network of M07-17: `internal`, `enable_ipv6: false` and the one driver option
+#       com.docker.network.bridge.gateway_mode_ipv4: isolated (no external, driver or other name);
+#     - a service in another set of networks than its row of `service_networks`: `tika` and
+#       `office-extractor` in `extraction` alone, `worker` in both, every other in the default one;
+#     - `office-extractor` without `restart: unless-stopped` (it ends itself when it cannot clean up),
+#       or with any variable;
 #     - a service named in the mount table but not in the key table or the secrets table, or the
 #       reverse (the tables themselves; M08-12, M08-17);
 #     - a top-level volume not in `mounts`, or one that is anything but {name: <project>_<key>}
@@ -81,10 +86,10 @@ short_version='{"postgres":2,"chrislusf/seaweedfs":2,"quay.io/samba.org/samba-se
 # The hardened services, by name. cap_drop ALL and no-new-privileges: every service that has them in
 # compose.yaml. The image of postgres and s3 needs root or its own capabilities; opensearch-plain keeps
 # the settings the backend tests always used.
-hardened='["opensearch","brain","mcp","s3-init","migrate","worker","request-runner","console","operator-identity","operator-mcp-identity","source-credentials-init","git-mirrors-init","spool-init","samba","tika","zoekt","zoekt-index","zoekt-indexer","opensearch-secure"]'
+hardened='["opensearch","brain","mcp","s3-init","migrate","worker","request-runner","console","operator-identity","operator-mcp-identity","source-credentials-init","git-mirrors-init","spool-init","samba","office-extractor","tika","zoekt","zoekt-index","zoekt-indexer","opensearch-secure"]'
 # Of those, the ones whose root file system is read-only (samba's, opensearch's and
 # opensearch-secure's must stay writable: they write their configuration at start-up).
-read_only='["brain","mcp","s3-init","migrate","worker","request-runner","console","operator-identity","operator-mcp-identity","source-credentials-init","git-mirrors-init","spool-init","tika","zoekt","zoekt-index","zoekt-indexer"]'
+read_only='["brain","mcp","s3-init","migrate","worker","request-runner","console","operator-identity","operator-mcp-identity","source-credentials-init","git-mirrors-init","spool-init","office-extractor","tika","zoekt","zoekt-index","zoekt-indexer"]'
 # Capabilities a service may add; a service not listed adds none. Each is commented in compose.yaml.
 cap_allowed='{"samba":["CHOWN","FOWNER","SETUID","SETGID","DAC_OVERRIDE"],"git-mirrors-init":["CHOWN","FOWNER"],"source-credentials-init":["CHOWN","FOWNER"]}'
 
@@ -119,6 +124,7 @@ mounts='{
   "s3":            {"volumes": [["volume", "s3-data", "/data", false]], "tmpfs": ["/tmp"]},
   "samba":         {"volumes": [["bind", "scripts/dev/samba", "/etc/samba-dev", true],
                                 ["volume", "samba-share", "/share", false]], "tmpfs": []},
+  "office-extractor": {"volumes": [], "tmpfs": ["/tmp:size=64m"]},
   "tika":          {"volumes": [["bind", "scripts/dev/tika", "/etc/tika", true]], "tmpfs": ["/tmp:size=128m"]},
   "zoekt":         {"volumes": [["volume", "zoekt-index", "/data/index", true]], "tmpfs": ["/tmp"]},
   "zoekt-index":   {"volumes": [["volume", "zoekt-index", "/data/index", false]], "tmpfs": ["/tmp"]},
@@ -165,6 +171,7 @@ secrets='{
   "opensearch-secure": [],
   "s3":            [["s3_config", "/run/secrets/s3_config"]],
   "samba":         [["smb_password", "/run/secrets/smb_password"]],
+  "office-extractor": [],
   "tika":          [],
   "zoekt":         [],
   "zoekt-index":   [],
@@ -229,8 +236,10 @@ keys='{
             "volumes"],
   "samba": ["cap_add","cap_drop","command","cpus","entrypoint","healthcheck","image","mem_limit","networks","ports",
             "secrets","security_opt","volumes"],
+  "office-extractor": ["build","cap_drop","command","cpus","entrypoint","healthcheck","image","mem_limit",
+                       "networks","read_only","restart","security_opt","tmpfs","user"],
   "tika":  ["cap_drop","command","cpus","entrypoint","environment","healthcheck","image","mem_limit","networks",
-            "ports","read_only","security_opt","tmpfs","volumes"],
+            "read_only","security_opt","tmpfs","volumes"],
   "zoekt": ["cap_drop","command","cpus","entrypoint","healthcheck","image","mem_limit","networks","ports",
             "read_only","security_opt","tmpfs","volumes"],
   "zoekt-index":   ["cap_drop","command","cpus","entrypoint","environment","image","mem_limit","networks","profiles",
@@ -238,6 +247,8 @@ keys='{
   "zoekt-indexer": ["cap_drop","command","cpus","depends_on","entrypoint","group_add","healthcheck","image",
                     "mem_limit","networks","read_only","security_opt","tmpfs","volumes"]
 }'
+# The networks of the services that are not in the default network alone (M07-17).
+service_networks='{"tika":["extraction"],"office-extractor":["extraction"],"worker":["default","extraction"]}'
 # group_add: the one permitted value, by service (M08-10 decision 4: the indexer reads the group-0 spool).
 group_add_allowed='{"zoekt-indexer":["0"]}'
 # What only a person starts, by service: its profiles, exactly, and no service may wait for it (M13-23).
@@ -247,11 +258,13 @@ on_request='{"operator-mcp-identity":["operator-mcp"]}'
 # gives a deletion that it has cancelled 20 seconds (M13-22, amendment, point 4).
 ends='{"console":{"init":true,"stop_grace_period":"15s"},"request-runner":{"stop_grace_period":"30s"}}'
 # The environment of the service that deletes stored content (M13-22 decision 5): `must` are its variables,
-# and `may` those that an operator can add. No other name, whatever its value.
+# and `may` those that an operator can add. No other name, whatever its value. The service for Office
+# files (M07-17) has none at all.
 variables='{"request-runner":{
   "must":["BRAIN_CONTENT_STORE_ENDPOINT","BRAIN_DATABASE_HOST","BRAIN_GIT_MIRROR_DIR","BRAIN_SEARCH_CA_FILE",
           "BRAIN_SEARCH_URL","BRAIN_SEARCH_USERNAME","BRAIN_ZOEKT_SPOOL_DIR","BRAIN_ZOEKT_URL"],
-  "may":["BRAIN_PURGE_RETENTION_SECONDS"]}}'
+  "may":["BRAIN_PURGE_RETENTION_SECONDS"]},
+  "office-extractor":{"must":[],"may":[]}}'
 # What `worker` and `console` must have equal (M13-8 decision 8). Settings names have no case. The last
 # three are the SMB library's own: the file share connector refuses its calls on some of their values
 # (src/brain/connectors/files/smb_env_policy.py), so a test would not tell what a sync does.
@@ -259,7 +272,7 @@ shared_setting='^(BRAIN_(SOURCE_SECRETS_DIR|LOCAL_ROOTS|EMBEDDINGS_CREDENTIAL_RE
 
 violations="$(jq -rs --argjson short "$short_version" --argjson hard "$hardened" --argjson ro "$read_only" \
   --argjson capok "$cap_allowed" --argjson mounts "$mounts" --argjson keys "$keys" \
-  --argjson secrets "$secrets" --argjson files "$secret_files" \
+  --argjson secrets "$secrets" --argjson nets "$service_networks" --argjson files "$secret_files" \
   --argjson groupok "$group_add_allowed" --argjson ends "$ends" --argjson vars "$variables" --argjson asked "$on_request" --arg shared "$shared_setting" --arg root "$root" '
   def secretish: test("PASSWORD|PASSWD|PASSPHRASE|PASS($|_)|SECRET|TOKEN|ACCESS_KEY|API_KEY|PRIVATE_KEY"; "i");
   def file_secret($k; $v): ($k | endswith("_FILE")) and ($v | test("^/run/secrets/[^/]")) and ($v | contains("..") or test("[\\n\\r]") | not);
@@ -290,7 +303,7 @@ violations="$(jq -rs --argjson short "$short_version" --argjson hard "$hardened"
     else
       {"type": "bind", "source": ($root + "/" + .[1]), "target": .[2], "read_only": true, "bind": {}}
     end;
-  def default_network_only: . == null or . == {"default": null};
+  def only_networks($n): (. // {"default": null}) == (($nets[$n] // ["default"]) | map({(.): null}) | add);
   def shared_ns: type == "string" and (. == "host" or startswith("service:") or startswith("container:"));
   if length != 1 or (.[0] | type) != "object" or ((.[0].services // {}) | length) == 0 then "no services to check"
   else
@@ -300,8 +313,10 @@ violations="$(jq -rs --argjson short "$short_version" --argjson hard "$hardened"
         [ $cfg | keys[] | select(IN("name", "networks", "secrets", "services", "volumes") | not)
           | "configuration: top-level key \(.) is not allowed" ]
       + [ if ($project | type) != "string" or $project == "" then "configuration: no project name" else empty end ]
-      + [ if $cfg.networks == null or $cfg.networks == {"default": {"name": "\($project)_default", "ipam": {}}}
-          then empty else "configuration: top-level networks must be only the default network" end ]
+      + [ if $cfg.networks == {"default": {"name": "\($project)_default", "ipam": {}},
+              "extraction": {"name": "\($project)_extraction", "ipam": {}, "internal": true, "enable_ipv6": false,
+                             "driver_opts": {"com.docker.network.bridge.gateway_mode_ipv4": "isolated"}}}
+          then empty else "configuration: top-level networks must be exactly the default network and the closed network extraction" end ]
       + [ (($mounts | keys) - ($keys | keys))[] | "\(.): in the mount table with no key set" ]
       + [ (($keys | keys) - ($mounts | keys))[] | "\(.): has a key set but is not in the mount table" ]
       + [ (($mounts | keys) - ($secrets | keys))[] | "\(.): in the mount table with no row of secrets" ]
@@ -342,7 +357,9 @@ violations="$(jq -rs --argjson short "$short_version" --argjson hard "$hardened"
             + [ if ($s.build == null) and (($s.image // "") | pinned | not) then "\($n): image is not pinned to a version tag or digest" else empty end ]
             + [ if $s.build != null and $s.build != {"context": $root, "dockerfile": "Dockerfile"}
                 then "\($n): build is not exactly the repository root and Dockerfile" else empty end ]
-            + [ if $s.networks | default_network_only then empty else "\($n): networks is not only the default network" end ]
+            + [ if $s.networks | only_networks($n) then empty else "\($n): networks are not those of its row" end ]
+            + [ if $n == "office-extractor" and $s.restart != "unless-stopped"
+                then "\($n): restart is not unless-stopped" else empty end ]
             + [ ($s.ports // [])[] | select((.host_ip // "") != "127.0.0.1")
                 | "\($n): port \(.target) is not published on 127.0.0.1" ]
             + [ if ($s.image // "") | (split("/") | last) | test(":[^:@]*-full(@|$)") then "\($n): image is a -full variant" else empty end ]

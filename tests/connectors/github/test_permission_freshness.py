@@ -19,6 +19,7 @@ from tests.connectors.github.sync_support import (
     StubClient,
     collaborator,
     collaborators_url,
+    inherited,
     link,
     ok,
     org_exchanges,
@@ -65,6 +66,8 @@ def _paged(where: str, headers: tuple[tuple[str, str], ...]) -> list[Exchange]:
         rest = TREE[2:] if name == "tree" else first[name]
         found.append(ok(page(1001), first[name], (link(page(1001, page=2)),)))
         found.append(ok(page(1001, page=2), rest, headers))
+    if where == "collaborators":  # the other two are whole, so both are read again (M05-24)
+        found += [ok(tree_url(), TREE), ok(teams_url(1001), first["teams"])]
     return found
 
 
@@ -164,6 +167,8 @@ def _state(
     found.append(ok(teams_url(1001), teams, etag))
     if teams:
         found += [ok(org_url(), org_object(), etag), ok(tree_url(), tree, etag)]
+        if inherited(teams, tree):  # read twice (M05-24 decision 7)
+            found += [ok(tree_url(), tree, etag), ok(teams_url(1001), teams, etag)]
     return found
 
 

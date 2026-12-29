@@ -71,6 +71,7 @@ data:
   BRAIN_ZOEKT_URL: http://zoekt:6070
   BRAIN_ZOEKT_SPOOL_DIR: /data/spool/requests
   BRAIN_TIKA_ENDPOINT: http://tika:9998
+  BRAIN_OFFICE_EXTRACTOR_ENDPOINT: http://office-extractor:8000
 ---
 apiVersion: v1
 kind: ConfigMap

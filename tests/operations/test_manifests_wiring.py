@@ -28,11 +28,13 @@ from tests.operations.manifest_support import (
 README = (DEPLOY / "README.md").read_text()
 # Service -> the component behind it.
 SERVICES = {name: name for name in ("api", "mcp", "console", "metrics", "tika", "zoekt")}
+SERVICES |= {"office-extractor": "office-extractor"}
 ADDRESSES = {"BRAIN_ZOEKT_URL": "zoekt", "BRAIN_TIKA_ENDPOINT": "tika"}
+ADDRESSES |= {"BRAIN_OFFICE_EXTRACTOR_ENDPOINT": "office-extractor"}
 
 
 PORTS = {name: [8000 if name in ("api", "mcp") else 8081] for name in ("api", "mcp", "metrics")}
-PORTS |= {"console": [8081, 8082], "tika": [9998], "zoekt": [6070]}
+PORTS |= {"console": [8081, 8082], "tika": [9998], "zoekt": [6070], "office-extractor": [8000]}
 
 
 def test_each_service_selects_its_pods_on_the_ports_they_open() -> None:

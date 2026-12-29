@@ -30,12 +30,12 @@ from brain.extraction import (
 )
 from brain.extraction import docling_extractor as parent
 from brain.extraction import docling_wire as wire
-from brain.extraction.docling_extractor import DoclingExtractor
 from brain.extraction.errors import ExtractorUnavailable
 from brain.extraction.extractor import Extractor
 from brain.extraction.office_client import OfficeServiceExtractor
 from tests.extraction import docling_inputs as inputs
 from tests.extraction.adapter_support import result_of
+from tests.extraction.child_adapter import DoclingExtractor
 from tests.extraction.office_support import (
     Sweep,
     answers,
@@ -173,16 +173,15 @@ def test_the_client_is_the_docling_adapter_by_name_and_version() -> None:
 def test_the_setting_chooses_the_client_and_unset_warns_once(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    def chosen(settings: Settings) -> Extractor:
-        [only] = adapters.production_extractors(settings).candidates(wire.XLSX)
-        return only.adapter
-
+    """Unset is a missing extractor (M07-17): nothing takes an Office file in the worker."""
     with caplog.at_level(logging.WARNING, logger=adapters.__name__):
-        assert type(chosen(Settings(office_extractor_endpoint="http://o:1"))) is (
-            OfficeServiceExtractor
-        )
+        chosen = adapters.production_extractors(
+            Settings(office_extractor_endpoint="http://o:1")
+        ).candidates(wire.XLSX)
+        assert [type(only.adapter) for only in chosen] == [OfficeServiceExtractor]
         assert caplog.records == []
-        assert type(chosen(Settings())) is DoclingExtractor
+        unset = adapters.production_extractors(Settings())
+        assert [unset.candidates(essence) for essence in wire.MEDIA_TYPES] == [(), (), ()]
     assert len(caplog.records) == 1
 
 
