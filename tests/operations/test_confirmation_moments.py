@@ -203,30 +203,64 @@ async def test_there_and_back_before_the_test(bench: Bench) -> None:
     assert (await state_of(bench, source))[0] is False
 
 
-# At work before ``credentials``, ``approve`` and ``enable`` the code gives ``changed_since``, where
-# the table says ``stopped``. Those three cells are with the Architect and are not written here.
-@pytest.mark.parametrize("work", ["queued", "at work before the test"])
-async def test_switched_off_after_the_confirmation_ends_the_request(
-    bench: Bench, work: str
-) -> None:
-    async with requests(bench, performs=work != "queued") as rig:
-        source = await bench.ready("wiki", A, on=True)
+STEPS = ("credentials", "approve", "test", "enable")
+JOBS = "SELECT id, kind FROM jobs WHERE payload->>'source_id' = %s ORDER BY id"
+APPROVALS = "SELECT config_digest, secret_names FROM source_secret_bindings WHERE source_id = %s"
+
+
+async def since(bench: Bench, source: Json) -> tuple[list[Any], list[Any], int]:
+    """What a step after the switch could have made: a job, an approval, a connection."""
+    return (
+        await bench.rows(JOBS, source["id"]),
+        await bench.rows(APPROVALS, source["id"]),
+        len(bench.connector.sources),
+    )
+
+
+@pytest.mark.parametrize("was", ["on", "off", "draft"])
+@pytest.mark.parametrize("at", ["queued", *STEPS])
+async def test_switched_off_after_the_confirmation(bench: Bench, at: str, was: str) -> None:
+    async with requests(bench, performs=at != "queued") as rig:
+        if was == "draft":
+            source = await draft(rig, config=A)
+        else:
+            source = await bench.ready("wiki", A, on=was == "on")
+        then: list[tuple[list[Any], list[Any], int]] = []
 
         async def off() -> None:
             await switch(rig, "disable route", source)
+            then.append(await since(bench, source))
 
-        if work != "queued":
-            before(rig, "test", off)
+        if at != "queued":
+            before(rig, at, off)
         number = await confirmed(rig, source)
-        if work == "queued":
+        if at == "queued":
             await off()
         else:
             await ending(rig, number)
             await rig.idle()  # who was at work has written its end
+    async with requests(bench) as rig:
+        await rig.idle()  # a performer that starts now takes nothing of it
         found = await rig.get(number)
-    wanted = ("lost", None) if work == "queued" else ("failed", "stopped")
+    if at == "queued":
+        wanted: tuple[str, str | None] = ("lost", None)
+    elif was == "on" and at != "test":
+        wanted = ("failed", "changed_since")
+    else:
+        wanted = ("failed", "stopped")
     assert (found["state"], found["failed_code"]) == wanted
+    steps = (
+        [] if found["result"] is None else [each["outcome"] for each in found["result"]["steps"]]
+    )
+    if at == "queued":
+        assert set(steps) <= {"not_started"}
+    else:
+        index = STEPS.index(at)
+        assert steps[:index] == ["done"] * index
+        assert steps[index] in ("failed", "not_started")
+        assert steps[index + 1 :] == ["not_started"] * (len(STEPS) - index - 1)
     assert (await state_of(bench, source))[0] is False
+    assert [await since(bench, source)] == then
 
 
 # --- during the test ------------------------------------------------------------------------------
