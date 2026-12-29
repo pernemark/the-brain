@@ -60,7 +60,7 @@ SIGN_IN_TEXT: Final = (
 
 HELPS: Final = {
     "list": "every service identity: state and numbers",
-    "show": "what one holds, and the digest that `enable` needs: a new one after every change",
+    "show": "what one holds, and the digest that `enable` needs",
     "add": "add it, switched off and empty",
     "disable": "switch it off",
     "enable": "switch it on, holding what `show` said",

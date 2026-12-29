@@ -54,7 +54,7 @@ async def stored(rig: Rig, name: str = NAME) -> tuple[bool, set[str], set[UUID]]
 async def digest(rig: Rig) -> str:
     found = await held(rig.bench.conn, NAME)
     assert found is not None
-    return found.version
+    return found.digest
 
 
 async def filled(rig: Rig, *, enabled: bool = True) -> tuple[UUID, UUID]:

@@ -79,7 +79,7 @@ class Stand:
     async def digest(self, name: str = NAME) -> str:
         found = await held(self.owner, name)
         assert found is not None
-        return found.version
+        return found.digest
 
     async def run_reads(self, name: str = NAME) -> tuple[int, set[str]]:
         """A request with its token to the read API's run identity: the status, and the sources."""

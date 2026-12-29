@@ -224,7 +224,7 @@ class RequestWrites(RequestTransactions):
             found = await service_identity_commands.read(conn, name)
         except service_identity_commands.Refused:
             raise Refused(INVALID, STEPS) from None
-        if found.version != step["expected_digest"]:
+        if found.digest != step["expected_digest"]:
             raise Refused(CHANGED, DIGEST)
 
     async def _asked(

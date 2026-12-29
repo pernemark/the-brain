@@ -150,13 +150,13 @@ class IdentityRoutes(RequestTransactions):
                 if commands.reserved(name, self._reads.operators):
                     raise commands.Refused(commands.OPERATOR)
                 found = await commands.read(conn, name)
-                if found.version != expected:  # which way the set goes hangs on this
+                if found.digest != expected:  # which way the set goes hangs on this
                     raise commands.Refused(commands.CHANGED)
                 new = await commands.wanted(conn, kind, values)
                 if not commands.difference(found, kind, new).added:
                     return OK, await self._taken(conn, kind, checked, step)
                 locked = await commands.read(conn, name, lock=True)
-                if locked.version != expected:
+                if locked.digest != expected:
                     raise commands.Refused(commands.CHANGED)
             except commands.Refused as refused:
                 raise _refusal(refused, kind) from None
@@ -193,7 +193,7 @@ class IdentityRoutes(RequestTransactions):
         removed: Any = written["removed"]
         return {
             **commands.summary(after),
-            "digest": after.version,
+            "digest": after.digest,
             "changed": written["changed"],
             "removed": len(removed),
         }

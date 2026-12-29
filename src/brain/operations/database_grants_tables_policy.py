@@ -58,8 +58,8 @@ _CARRIES_OUT: Final[Rights] = {**_on(SELECT), UPDATE: _ENDS}
 
 
 def _held(column: str) -> dict[Role, Rights]:  # a reading identity's set; the console: M12-85
-    read, add = _read("name", column), {INSERT: ("name", column), DELETE: EVERY}
-    return {API: read, METRICS: read, CONSOLE: {**read, **add}, OPERATOR: {**read, **add}}
+    seen = {**_read("name", column, "token"), INSERT: ("name", column), DELETE: EVERY}  # 0033
+    return {**dict.fromkeys((API, METRICS), _read("name", column)), CONSOLE: seen, OPERATOR: seen}
 
 
 TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
@@ -152,7 +152,7 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
     "service_identities": {
         **dict.fromkeys((API, METRICS), _read("name", "enabled")),
         CONSOLE: {  # for a confirmed request (M13-25); never a DELETE
-            **{SELECT: ("name", "enabled", "version"), INSERT: ("name", "description", "enabled")},
+            **{SELECT: ("name", "enabled"), INSERT: ("name", "description", "enabled")},
             UPDATE: ("enabled",),
         },
         # Whether the one for whom they do something still may.

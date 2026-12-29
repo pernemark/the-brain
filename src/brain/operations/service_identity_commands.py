@@ -12,7 +12,7 @@ takes away and what it gives. An empty set means none, never all.
 **What was taken away stays away:** ``disable`` and each set that takes something away end the
 queued and taken requests that would give it again (``operator_request_stop.stopping``). Lock
 order: the requests, then the identity. Every change that a request makes is bound to the digest of
-the identity as it was read, an opaque value of the database, so it also fails after any change
+the identity as it was read, which says nothing of what is held, so it also fails after any change
 since.
 
 The rows are written through ``brain.core.service_identities`` alone. The connection of a command
@@ -154,7 +154,7 @@ async def show(conn: Conn, name: str, listed: Collection[str]) -> Fields:
         "operator": reserved(name, listed),
         "principals": sorted(found.principals),
         "sources": shown_sources(await known_sources(conn), found.sources),
-        "digest": found.version,
+        "digest": found.digest,
     }
 
 
@@ -187,7 +187,7 @@ async def enable(
         if step is not None:
             await step.extend()
         found = await read(conn, name, lock=True)
-        if found.version != expected:
+        if found.digest != expected:
             raise Refused(CHANGED)
         changed = await service_identities.set_enabled(conn, name, True)
     if changed:
@@ -247,7 +247,7 @@ async def change(
         if step is not None:
             await step.extend()
         found = await read(conn, name, lock=True)
-        if expected is not None and found.version != expected:
+        if expected is not None and found.digest != expected:
             raise Refused(CHANGED)
         new = await wanted(conn, kind, values)
         found_difference = difference(found, kind, new)

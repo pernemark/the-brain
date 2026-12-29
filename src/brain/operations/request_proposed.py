@@ -150,7 +150,7 @@ async def _reading_now(
         return None, action == IDENTITY_ADD, frozenset(), frozenset()
     if action == IDENTITY_ADD:  # nothing to add to what is there
         return held, not (held.enabled or held.principals or held.sources), frozenset(), frozenset()
-    current = held.version == step["expected_digest"]
+    current = held.digest == step["expected_digest"]
     if action == IDENTITY_ENABLE:
         return held, current, frozenset(), frozenset()
     kind = readers.SOURCES if action == IDENTITY_SET_SOURCES else readers.PRINCIPALS

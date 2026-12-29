@@ -61,8 +61,7 @@ FUNCTIONS: Final[Mapping[str, tuple[Role, ...]]] = {
     "permission_evidence_refuse_update()": (),
     "operator_requests_guard()": (),
     "sources_refuse_unconfirmed()": (),
-    "service_identities_new_version()": (),
-    "service_identities_touch()": (),
+    "service_identity_rows_new_token()": (),
 }
 NAMES: Final[Mapping[str, frozenset[str]]] = {
     "table": frozenset(TABLES),

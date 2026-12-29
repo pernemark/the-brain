@@ -84,7 +84,7 @@ class HeldIdentity:
     enabled: bool
     principals: frozenset[str]
     sources: frozenset[UUID]
-    version: str = ""  # only ``service_identity_held.held`` reads it; "" is no version's value
+    digest: str = ""  # only ``service_identity_held.held`` makes it; "" is no identity's digest
 
 
 def _check_name(name: object) -> str:
