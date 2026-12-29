@@ -17,6 +17,7 @@ import pytest
 from brain.core.asgi_call import request
 from brain.core.connector_api import ConnectorError, Source
 from brain.operations import console_actions
+from brain.operations.console_credentials import ConsoleCredentials
 from brain.operations.database_grants_policy import Role
 from brain.operations.operator_access import MCP_NAME
 from tests.operations.console_write_support import VALUE, make_bench, shown
@@ -47,7 +48,7 @@ from tests.operations.test_console_write_leaks import Records, capture
 from tests.operations.test_leaks import canary
 from tests.operations.test_request_confirm import draft, refused, says, used
 from tests.operations.test_request_performer import confirmed as confirmed_row
-from tests.operations.unconfirmed_support import Held, marked
+from tests.operations.unconfirmed_support import Held, marked, until_a_lock
 
 pytestmark = pytest.mark.anyio
 __all__ = ["capture"]
@@ -262,15 +263,17 @@ async def test_the_answer_of_the_store_is_of_the_locked_row(
 ) -> None:
     source = await bench.add("wiki", A)
     read = await bench.detail(source)
-    held = Held(monkeypatch, console_actions, "state_of")
+    # In the transaction that puts the file in place; the one before it has committed.
+    held = Held(monkeypatch, ConsoleCredentials, "done")
     storing = asyncio.create_task(bench.store(read))
     await held.wait(storing)
-    editing = asyncio.create_task(bench.edited(read, B))  # it waits for the row, or is refused
+    editing = asyncio.create_task(bench.edited(read, B))
+    await until_a_lock(bench.conn)  # it waits for the row
     held.release()
     answer = await storing
     assert (answer["id"], answer["settings_digest"]) == (source["id"], read["settings_digest"])
-    await asyncio.wait({editing})
-    assert editing.exception() is None or isinstance(editing.exception(), AssertionError)
+    with pytest.raises(AssertionError, match='"changed"'):  # it read what was before the store
+        await editing
 
 
 async def test_an_answer_that_is_lost_after_the_store(
