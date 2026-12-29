@@ -272,7 +272,7 @@ Added 2026-12-24 (first reviews of PR #660): what an operator does today with ot
 
 ### No action
 
-A closed list of what the test finds and an operator does not do: the page and its files (`GET /`, `GET /static/{name}`), `/healthz` of the operator app, `/healthz` and `/readyz` of the read API, `POST /mcp` itself, `brain.extraction.docling_child`, which the worker and the service for Office files (M07-16) start and never a person, and the option `--json` of every command, since every answer here is JSON. `scripts/` is for building the product, not for running it.
+A closed list of what the test finds and an operator does not do: the page and its files (`GET /`, `GET /static/{name}`), `/healthz` of the operator app, `/healthz` and `/readyz` of the read API, `POST /mcp` itself, `brain.extraction.docling_child`, which the service for Office files (M07-16) starts and never a person, and the option `--json` of every command, since every answer here is JSON. `scripts/` is for building the product, not for running it.
 
 ### Reading content
 

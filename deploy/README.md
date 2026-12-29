@@ -1,7 +1,7 @@
 # Running The Brain on Kubernetes or OpenShift
 
-Manifests for every process of the image, for Zoekt and its indexer, and for Apache Tika
-(`docs/work/M12-11.md`). They use Kustomize and need nothing else.
+Manifests for every process of the image, the service for Office files among them, for Zoekt and its indexer, and for
+Apache Tika (`docs/work/M12-11.md`). They use Kustomize and need nothing else.
 
 | Directory | What it is |
 |---|---|
@@ -163,8 +163,12 @@ says: `brain-api` with `brain_search` (`brain-search-reader`), and `brain-worker
 
 ## Network
 
-`base/network.yaml` denies all traffic of the namespace and then allows each pair that needs it. Zoekt and Tika have no
-authentication: these rules are what keeps others out, so **the cluster's network plugin must enforce NetworkPolicy**.
+`base/network.yaml` denies all traffic of the namespace and then allows each pair that needs it. Zoekt, Tika and the service
+for Office files have no authentication: these rules are what keeps others out, so **the cluster's network plugin must
+enforce NetworkPolicy**.
+
+`tika` and `office-extractor` parse what a stranger wrote. The worker reaches each on its one port, and **neither has a rule
+out, DNS included** (M07-17). "What remains" under "The extraction services" says what that does not stop.
 
 - Set the addresses of `to-database`, `to-store`, `to-search` and `to-embeddings` (and the same in `tools/operator-pod.yaml`).
   A rule takes addresses, not names. For a service inside the cluster use a `namespaceSelector` and `podSelector`.
@@ -405,8 +409,8 @@ Every entry point of the image:
 | `python -m brain.mcp` | deployment `mcp` |
 | `python -m brain.evaluation` | the benchmark tasks against a running read API, not part of a deployment |
 | `python -m brain.evaluation.embedding_main` | the embeddings evaluation, not part of a deployment |
-| `python -m brain.extraction.docling_child` | started by the worker and by the service for Office files; never by hand |
-| `python -m brain.extraction.office_service` | the service for Office files; no manifest starts it yet (M07-17) |
+| `python -m brain.extraction.docling_child` | started by the service for Office files; never by hand |
+| `python -m brain.extraction.office_service` | deployment `office-extractor` |
 
 ## The operator MCP server
 
@@ -859,8 +863,9 @@ and no stored content should be lost (expected from the code, not tried).
 
 - **Not here:** PostgreSQL, the object store, OpenSearch and the sources are yours. `operator-identity` is a step of a
   person, and so is `operator-mcp-identity`, which is one in Compose too. And the three `*-init` services are replaced by init containers and `fsGroup`.
-- **Probes:** the API and the MCP server have HTTP probes (`/healthz` for liveness, `/readyz` for readiness), and every liveness probe waits for
-  a startup probe.
+- **Probes:** the API and the MCP server have HTTP probes (`/healthz` for liveness, `/readyz` for readiness), the service for
+  Office files has HTTP probes of `/healthz` (in Compose it asks from inside), and every liveness probe waits for a startup
+  probe.
 - **Indexer:** its command names the subdirectory `requests` of the spool.
 - **CPU:** the Python processes have a request and no limit (Compose limits them to 1); set one in your overlay if you want
   it. Tika (2), Zoekt and its indexer (1 each) have Compose's limits, because Java and Go size themselves by the CPUs they see.
@@ -871,6 +876,10 @@ and no stored content should be lost (expected from the code, not tried).
 
 ## Processes
 
+- **Service for Office files:** one replica, 768 MiB and 1 CPU, `/tmp` in memory up to 64 MiB, no secret and no setting. It
+  reads one file at a time; a second waits 10 s and then gets `503`, and the worker's job is tried again later. The worker's
+  client does not queue, so run **one extract job beside one service**: with `BRAIN_WORKER_CONCURRENCY=1`, as given, that
+  holds. It ends itself when it cannot clean up after a file, and the cluster starts it again.
 - **Worker:** one replica. 1536 MiB at least with `BRAIN_WORKER_CONCURRENCY=1`, and 1400 MiB more for each further handler;
   `BRAIN_DATABASE_POOL_MAX` at least `2 * (concurrency + 1)`. It has 10 minutes to stop; a job still running is killed and
   runs again when its lease has expired.
@@ -885,3 +894,26 @@ and no stored content should be lost (expected from the code, not tried).
 - **Request runner:** off (0 replicas) until you switch it on, and never more than one ("The request runner"). It has the settings, the
   Secrets, the volumes and the limits of the purge, and no listener. It has 30 seconds to stop.
 - **Bucket check:** weekly. A refusal leaves a failed job (`docs/developer-commands.md`, "Checking the bucket").
+
+## The extraction services
+
+In the Compose stack `tika` and `office-extractor` are in the network `extraction` alone, which is `internal` and has
+`com.docker.network.bridge.gateway_mode_ipv4: isolated`, so that the host has no address in it: without that option a
+container of an internal network reaches every server that the host listens with on `0.0.0.0`. The worker is in that network
+and in the default one. No port of either service is published.
+
+- **Docker Engine 28.0 or later.** 27 refuses to create the network; 26 and older create it and ignore the option, which
+  leaves the way to the host open. Check `docker version` before you bring the stack up.
+- **IPv6 is off** in that network. Whoever turns it on sets `gateway_mode_ipv6: isolated` too.
+- **Memory:** the limits of the long-running services of `compose.yaml` add up to 9344 MiB; the service for Office files is
+  768 MiB of it.
+- **To reach Tika for a test,** run `scripts/dev/test-services.sh`, which starts one of its own with a port on
+  `127.0.0.1`, or ask from inside the stack: `docker compose exec worker python` and `http://tika:9998`.
+- **Without these manifests or this stack,** set `BRAIN_OFFICE_EXTRACTOR_ENDPOINT` to the service's address. While it is
+  unset the worker reads no Office file itself: `docx`, `pptx` and `xlsx` go to Tika where it takes them, or are not read.
+- **Checked by** `scripts/dev/smoke-extraction-network.sh` on the running stack.
+
+### What remains
+
+Code that survives in one of the two services can read later files: each serves every file of its kind. In the Compose stack
+the two can also reach each other, as they share the network; in the manifests no rule lets them.

@@ -25,7 +25,6 @@ from brain.extraction import (
     Excerpt,
     PageAnchor,
     SheetAnchor,
-    adapters,
     anchor_text,
     excerpt_at,
     extract_job,
@@ -46,6 +45,7 @@ from tests.api.parts_support import (
 from tests.core.conftest import S3Env
 from tests.core.content_store_support import provider
 from tests.extraction import tika_inputs
+from tests.extraction.child_adapter import production_extractors as with_child
 from tests.extraction.codec_memory import WIDE
 from tests.extraction.job_support import job
 from tests.extraction.parts_memory import _cells
@@ -68,7 +68,7 @@ async def extracted(w: ItemWorld, media_type: str, content: bytes) -> tuple[Item
     item = await w.item("large", content, media_type, revision="v1")
     settings = Settings(tika_endpoint=services.require(services.TIKA_URL))
     env = replace(w.extraction.env, settings=settings)
-    await extract_job.build_handler(env, adapters.production_extractors(settings))(job(w.source))
+    await extract_job.build_handler(env, with_child(settings))(job(w.source))
     whole = await result_hash(w, item)
     result = await w.extraction.store.get(whole)
     assert len(result) > MIB

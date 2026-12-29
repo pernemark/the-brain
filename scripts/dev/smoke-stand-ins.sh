@@ -72,26 +72,38 @@ smoke_samba() {
 }
 
 # --- Tika --------------------------------------------------------------------------------------
+# Tika publishes no port and is in a closed network (M07-17): it is asked from the worker, which is
+# in that network too.
 smoke_tika() {
-  local port expect version out
-  port="$(docker compose port tika 9998 | head -n 1 | sed 's/.*://')"
+  local expect
   expect="Apache Tika $(docker compose config --format json | jq -r '.services.tika.image | split(":")[-1]')"
-  version="$(curl -fsS -m 10 "http://127.0.0.1:$port/version")"
-  [ "$version" = "$expect" ] || die "Tika /version is not '$expect'"
-  pass "Tika /version answers $expect (the pinned version)"
-  out="$(printf '<html><body><p>synthetic tika check 4242</p></body></html>' |
-    curl -fsS -m 30 -X PUT -H 'Content-Type: text/html' -H 'Accept: text/plain' --data-binary @- "http://127.0.0.1:$port/tika")"
-  case "$out" in *"synthetic tika check 4242"*) ;; *) die "PUT /tika did not return the text" ;; esac
-  pass "PUT /tika returns the text of a synthetic document"
-  # Nothing that makes Tika fetch a URL or read a path is on: no /pipes endpoint, no fetch headers.
-  local code header
-  code="$(curl -s -m 10 -o /dev/null -w '%{http_code}' -X PUT --data-binary '' "http://127.0.0.1:$port/pipes")"
-  [ "$code" = 404 ] || die "/pipes answers $code, not 404"
-  for header in 'fileUrl: file:///etc/hostname' 'fetcherName: fsf' 'fetchKey: /etc/hostname'; do
-    code="$(curl -s -m 10 -o /dev/null -w '%{http_code}' -X PUT -H "$header" -H 'Accept: text/plain' --data-binary '' "http://127.0.0.1:$port/tika")"
-    [ "$code" != 200 ] || die "Tika honoured the ${header%%:*} header"
-  done
-  pass "Tika has no /pipes and honours no fetch header"
+  docker compose exec -T -e "EXPECT=$expect" worker python - <<'PY' || die "Tika does not behave as it must"
+import os
+import httpx
+
+client = httpx.Client(base_url="http://tika:9998", trust_env=False, timeout=30)
+expect = os.environ["EXPECT"]
+assert client.get("/version").text == expect, "Tika /version is not the pinned version"
+print(f"ok: Tika /version answers {expect} (the pinned version)")
+text = client.put(
+    "/tika",
+    content=b"<html><body><p>synthetic tika check 4242</p></body></html>",
+    headers={"Content-Type": "text/html", "Accept": "text/plain"},
+)
+assert "synthetic tika check 4242" in text.text, "PUT /tika did not return the text"
+print("ok: PUT /tika returns the text of a synthetic document")
+# Nothing that makes Tika fetch a URL or read a path is on: no /pipes endpoint, no fetch headers.
+code = client.put("/pipes", content=b"").status_code
+assert code == 404, f"/pipes answers {code}, not 404"
+for header, value in (
+    ("fileUrl", "file:///etc/hostname"),
+    ("fetcherName", "fsf"),
+    ("fetchKey", "/etc/hostname"),
+):
+    code = client.put("/tika", content=b"", headers={header: value, "Accept": "text/plain"}).status_code
+    assert code != 200, f"Tika honoured the {header} header"
+print("ok: Tika has no /pipes and honours no fetch header")
+PY
   # The forked parsing JVM has exactly -Xmx512m (tika/check-jvm-heaps.sh looks only at processes whose
   # first argument is a path to java, fails if there are none, and cannot match its own shell); the
   # server process (PID 1) has the 256 MiB heap from JDK_JAVA_OPTIONS.

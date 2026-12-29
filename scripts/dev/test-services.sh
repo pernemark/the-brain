@@ -199,6 +199,9 @@ services:
     labels:
       $label_dir: "$dir"
   tika:
+    # The stack's Tika is in a closed network and publishes nothing (M07-17). Tests ask it from the
+    # host, so this one is in the default network of the test project, with a loopback port.
+    networks: !override [default]
     ports: !override ["127.0.0.1::9998"]
   zoekt:
     user: "$(id -u):$(id -g)"

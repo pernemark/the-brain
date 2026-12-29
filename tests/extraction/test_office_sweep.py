@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 import signal
+import stat
 from pathlib import Path
 
 import pytest
@@ -77,6 +78,7 @@ def test_the_directories_are_emptied_and_no_link_is_followed(tmp_path: Path) -> 
     kept = tmp_path / "kept"
     kept.mkdir()
     (kept / "file").write_text("x")
+    kept.chmod(0o750)  # not the mode that the sweep gives a directory of its own
     writable = tmp_path / "writable"
     writable.mkdir()
     (writable / "file").write_text("x")
@@ -93,6 +95,7 @@ def test_the_directories_are_emptied_and_no_link_is_followed(tmp_path: Path) -> 
 
     assert list(writable.iterdir()) == []
     assert (kept / "file").read_text() == "x"
+    assert stat.S_IMODE(kept.stat().st_mode) == 0o750
 
 
 def test_what_cannot_be_removed_is_said(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

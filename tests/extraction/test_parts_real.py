@@ -15,7 +15,7 @@ import pytest
 
 from brain.config import Settings
 from brain.core.s3_content_store import S3ContentStore
-from brain.extraction import adapters, extract_job, parts_calc
+from brain.extraction import extract_job, parts_calc
 from brain.extraction.anchors import Anchor, PageAnchor, SheetAnchor
 from brain.extraction.document import Document
 from brain.extraction.excerpt_calc import Excerpt, excerpt_at
@@ -29,6 +29,7 @@ from brain.extraction.text_calc import element_text
 from brain.testing import services
 from tests.core.conftest import S3Env, s3_env
 from tests.extraction import docling_inputs, tika_inputs
+from tests.extraction.child_adapter import production_extractors as with_child
 from tests.extraction.job_support import World, job
 from tests.extraction.parts_support import make, read, rows
 
@@ -58,7 +59,7 @@ async def extracted(world: World, media_type: str, content: bytes) -> Large:
     """One item through the ``extract`` job with the production adapters, its parts included."""
     source = await world.source()
     _, revision = await world.add(source, "item", content, media_type=media_type)
-    extractors = adapters.production_extractors(world.settings)
+    extractors = with_child(world.settings)
     await extract_job.build_handler(world.env, extractors)(job(source))
     async with world.connect() as conn:
         record = await extraction_for(conn, revision)
