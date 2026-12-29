@@ -14,6 +14,9 @@ is read once and confirmed once; nothing is kept for the next call.
   change after its read keeps the earlier ones, under the earlier time, as with ``permissions``.
 * **Nothing leaves before the group is confirmed.** The answers of a try that was not confirmed are
   dropped, whatever they are, before every file is read again with its whole chain.
+* **``at_one_moment`` only where it was proved** (``docs/work/M12-105.md`` decision 5): over SMB
+  for the answers of a confirmed group, never for those of the second try; on a local share as
+  each file's ``access`` says.
 * **What fails for one file is ``unknown`` for that file,** never ``gone``. But when a file of a try
   gave no facts, the share root is asked for once after the last one: if that fails in any way (a
   lost connection, a root that is gone or replaced), the call ends in an error and answers for
@@ -22,7 +25,7 @@ is read once and confirmed once; nothing is kept for the next call.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
 from brain.connectors.files import evidence_read, fetching, groups, known_ref, permission_read
@@ -55,13 +58,20 @@ async def _read(
     read = await evidence_read.principals_of(backend, config, file.names, file.file_id)
     evidence = None
     if read.principals is not None:
-        evidence = permission_read.evidence_of(read.principals, read_at)
+        evidence = permission_read.evidence_of(read.principals, read_at, read.at_one_moment)
     if evidence is None:
         return not (read.vanished or read.failed), _unknown(file.external_id)
     return True, EvidenceAnswer(file.external_id, evidence)
 
 
-async def _root_answers(backend: ShareBackend) -> None:
+def _proved(answer: EvidenceAnswer) -> EvidenceAnswer:
+    """The answer of a confirmed group: its directories were as read before and after its file."""
+    if answer.evidence is None:
+        return answer
+    return replace(answer, evidence=replace(answer.evidence, at_one_moment=True))
+
+
+async def root_answers(backend: ShareBackend) -> None:
     """Raise unless the share root is there: without it, that a file is not says nothing."""
     try:
         await backend.root_access()
@@ -81,7 +91,7 @@ async def _attempt(
         every = every and observed
         answers.append(answer)
     if not every:
-        await _root_answers(backend)
+        await root_answers(backend)
     return answers
 
 
@@ -100,5 +110,10 @@ async def permissions_of(source: Source, refs: tuple[ItemRef, ...]) -> EvidenceB
     files.sort(key=lambda file: (file.names[:-1], file.names[-1]))
     if files:
         async with open_backend(source) as backend:
-            answers += await groups.run(backend, lambda: _attempt(backend, config, files))
+            found, confirmed = await groups.run_confirmed(
+                backend, lambda: _attempt(backend, config, files)
+            )
+            if confirmed and backend.group_confirms:
+                found = [_proved(answer) for answer in found]
+            answers += found
     return EvidenceBatch(answers)

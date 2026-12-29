@@ -63,6 +63,10 @@ class LocalBackend:
     def clock_margin_ns(self) -> int:
         return CLOCK_MARGIN_NS
 
+    @property
+    def group_confirms(self) -> bool:
+        return False  # a group is nothing here: ``access`` says for itself (``local_access``)
+
     async def now_ns(self) -> int:
         return time.time_ns()
 

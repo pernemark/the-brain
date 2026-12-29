@@ -9,7 +9,7 @@ Descriptors written over SMB, synthetic SIDs.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -110,6 +110,12 @@ def groups(monkeypatch: pytest.MonkeyPatch, wires: Wires) -> Groups:
     return Groups(monkeypatch, wires)
 
 
+def _first_look(groups: Groups) -> Callable[[], bool]:
+    """Moves for the read itself and not for the confirmation after it: ``permissions`` is a
+    confirmed group of one (``docs/work/M12-105.md`` decision 5)."""
+    return lambda: groups.phase != CONFIRM
+
+
 # A move in some reads (criteria 1 and 2) ----------------------------------------------------
 
 
@@ -163,15 +169,17 @@ async def test_a_change_on_the_server_during_a_read(tree: Tree, wires: Wires, ch
     assert found == (await tree.access()).nodes[3]
 
 
-async def test_the_first_read_without_a_move_counts(tree: Tree, wires: Wires) -> None:
+async def test_the_first_read_without_a_move_counts(
+    tree: Tree, wires: Wires, groups: Groups
+) -> None:
     """Seven reads move, each with another descriptor; the result is the one of the eighth."""
     moves = in_reads(READS - 1, 3)
     actions = {request: tree.narrow if request % 2 else tree.widen for request in moves}
-    moving = Moving(wires, tree.d, moves, actions)
+    moving = Moving(wires, tree.d, moves, actions, handles=1)
     found = (await tree.access()).nodes[3]
     assert moving.asked == [3 * READS]
     assert found.descriptor == tree.area.writer.descriptor("in/d")
-    moving = Moving(wires, tree.d, in_reads(READS - 1, 3))
+    moving = Moving(wires, tree.d, in_reads(READS - 1, 3), when=_first_look(groups))
     assert await tree.permissions() == tree.narrowed
     assert moving.asked == [3 * READS]
 
@@ -230,23 +238,28 @@ async def test_a_directory_narrowed_during_its_read(
 
 @pytest.mark.parametrize("what", ["change", "attributes"])
 async def test_a_swap_undone_inside_a_read_never_counts(
-    tree: Tree, wires: Wires, what: str
+    tree: Tree, wires: Wires, groups: Groups, what: str
 ) -> None:
     """A narrow directory is wide only while each of three reads takes its descriptor. They look
     the same, so equal facts prove nothing; the fourth stands still."""
     wide = await tree.permissions()
     tree.narrow()
     actions = dict.fromkeys(in_reads(3, 2), tree.widen) | dict.fromkeys(in_reads(3, 3), tree.narrow)
-    moving = Moving(wires, tree.d, in_reads(3), actions, what=what)
+    moving = Moving(wires, tree.d, in_reads(3), actions, what=what, when=_first_look(groups))
     assert wide != tree.narrowed
     assert await tree.permissions() == tree.narrowed
-    assert moving.asked == [12]
+    # With ``attributes`` this seam holds a handle's first ``ChangeTime``, which is not the one the
+    # confirmation then reads, so there is a second try.
+    assert moving.asked == ([12] if what == "change" else [12, 12])
 
 
-async def test_a_narrow_moment_inside_a_read_never_counts(tree: Tree, wires: Wires) -> None:
+async def test_a_narrow_moment_inside_a_read_never_counts(
+    tree: Tree, wires: Wires, groups: Groups
+) -> None:
     """Wide, narrow, wide: the descriptor of the read that moved is the narrow one."""
     wide = await tree.permissions()
-    moving = Moving(wires, tree.d, [2, 3], {2: tree.narrow, 3: tree.widen})
+    actions = {2: tree.narrow, 3: tree.widen}
+    moving = Moving(wires, tree.d, [2, 3], actions, when=_first_look(groups))
     assert await tree.permissions() == wide
     assert moving.asked == [6]
 
