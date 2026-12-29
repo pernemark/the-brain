@@ -470,6 +470,9 @@ and no manifest does either. The commands of the identity run in the operator po
 
    This refuses the tool calls. It does not stop the reading of bodies: a client that floods goes on taking some of the page's time.
 
+   It also ends what the client asked for and nobody had to confirm: the worker and the request runner do not carry that out either. What a
+   person has confirmed goes on. Taking the name off `BRAIN_OPERATOR_IDENTITIES` alone does not stop those two processes.
+
    **What the client asked for before** (a connection test, `test_source`): one that is at work ends within about two minutes. One in the queue
    is ended by the command itself: nobody carries it out, also when you enable the identity again. One that waits for a person cannot be confirmed while the client is off. Taking the token away alone, as below, stops no request: disable the identity as well.
    A connection test that a client asked for goes on when its source is edited, removed or switched off, or its approval is taken away,
@@ -578,8 +581,7 @@ own two places. The console page goes on working. Whether a change was stored wh
 
 The process that carries out what an operator asked for over MCP, or on the console, and that needs the rights of the purge: the purge and its
 count, the check and the repair of the bucket (`docs/developer-commands.md`, "The request runner"). **It deletes stored content for good, once a
-person has confirmed that on the console.** For now nobody can ask for one of these actions (M13-33 brings that), so there is no reason yet to
-switch it on.
+person has confirmed that on the console.** A client asks for these over MCP; while the runner is off such a request only waits.
 
 **It is off after an installation and after an upgrade.** While it is off, a request stays in the queue and is shown as `expired` after 24 hours.
 To switch it on:
@@ -604,7 +606,7 @@ kubectl apply -n brain -k overlay -l brain.example/phase=schedules
 ## How to stop a confirmed request
 
 A connection test, the steps that set a source up, and the confirmed changes (an edit, the removal of a source, a collection, an operator
-identity) are what the console carries out. The purge, the repair of the bucket and the rebuild of the index come with M13-33.
+identity) are what the console carries out; a purge and a repair of the bucket the request runner; a rebuild of the index the worker.
 
 Switching off the client that asked does not stop a request that a person has confirmed: it is carried out in the name of that person. To stop
 it, do one of these:
@@ -620,6 +622,11 @@ it, do one of these:
   - taking a collection back: "Retire the collection."
   - adding or allowing an operator: "Disable that identity."
   - removing a source, blocking an operator: only the sentence for every request. It is done in one moment.
+  - a purge: "Stop the process `request-runner`. What was deleted by then cannot be brought back."
+  - a repair of the bucket: "Stop the process `request-runner`. What was changed by then stays changed."
+  - a rebuild of the index: only the sentence for every request. The search goes on with the index that is in use.
+- **A purge or a repair:** disable the operator that confirmed it, and enable it again (as below) before `request-runner` is started, so
+  that nothing of it is left in the queue. That alone is enough as well; stopping the process is only faster.
 - For every request, whatever it does, or when you are in doubt: disable the operator that confirmed it. The page of the request names it.
   First look with `operator_identity show NAME`: `listed` must be true, `principals` and `sources` 0, else it cannot be enabled again with this
   command. Then `operator_identity disable NAME`, then `operator_identity enable NAME`. This ends everything that is under way or in the queue in
@@ -636,8 +643,9 @@ right (`database_roles apply`). Run the same line again until it ends with 0: on
 `unavailable`. The page then shows the source as off, and its switch can only switch it on: repeat it with
 `python -m brain.worker.onboard disable NAME`.
 
-**The request runner's own.** A purge, or a repair of the bucket: stop the process `request-runner`. It ends within 30 seconds. A rebuild of the index: disable the operator that
-confirmed it; it ends within about two minutes, and the search goes on with the index that is in use.
+**The request runner's own.** A purge, or a repair of the bucket: stop the process `request-runner`. It ends within 30 seconds. A rebuild of
+the index is the worker's: disable the operator that confirmed it; it ends within about two minutes, and the search goes on with the index
+that is in use.
 
 Before you start `request-runner` again, make sure that nothing of it is left in the queue: else it goes on with the next request.
 
