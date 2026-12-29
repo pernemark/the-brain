@@ -53,9 +53,9 @@ from tests.core.retired_support import (
     FRESHNESS,
     LOOSE,
     HoldRig,
-    Scripted,
     hold_rig,
 )
+from tests.core.text_support import Scripted
 from tests.permissions.support import scope
 
 pytestmark = pytest.mark.anyio
@@ -464,7 +464,7 @@ class Callless(Scripted):
     decision 8)."""
 
     @property
-    def still_gives(self) -> Any:  # type: ignore[override]
+    def still_gives(self) -> Any:
         raise AttributeError("no such call")
 
 

@@ -74,7 +74,7 @@ async def holds_back(
         not before.live or (named_path is not None and named_path != before.path)
     ):
         return True
-    if named_current:
+    if named_current or named_revision is None:
         return False
     return await revisions.is_fetched(conn, source_id, external_id, named_revision)
 
