@@ -50,6 +50,7 @@ X = paths.file_id(1001, b"x.md")
 A = paths.file_id(1001, b"a.md")
 Z = paths.file_id(1001, b"z.md")
 DIGEST = paths.digest_id(1001, LONG)
+COMMITS = f"https://api.github.com/repos/synthetic-org/{name_of(1001)}/commits"
 
 
 def api(step: int, head: str) -> list[Exchange]:
@@ -59,7 +60,11 @@ def api(step: int, head: str) -> list[Exchange]:
         *served(value, times=500),
         ok(collaborators_url(1001), [collaborator(7)], times=500),
         ok(teams_url(1001), [], times=500),
-        ok(repo_url(1001) + "/commits?per_page=1", [{"sha": head}], times=500),  # still_gives
+        ok(  # still_gives
+            repo_url(1001) + "/commits?per_page=1",
+            [{"sha": head, "url": f"{COMMITS}/{head}"}],
+            times=500,
+        ),
     ]
 
 

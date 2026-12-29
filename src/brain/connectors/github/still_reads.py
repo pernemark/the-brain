@@ -11,7 +11,9 @@ whatever cannot be told is a no.
   ``GET /repositories/{id}/compare/{head}...{tip}`` says ``identical`` or ``ahead``
   (``per_page=1&page=2``: the changed files are only on the first page). No branch is named. The
   repository's record is not read: that a repository is denied or disabled is GitHub's answer to
-  these two requests.
+  these two requests. That the repository still has the ``<login>/<name>`` of the ref's path is
+  stated by the same first entry: its ``url`` is exactly the commit's under that name. A renamed
+  or transferred repository is a no, also at the same blob.
 - **The repository's item and the tree marker** are given when the record, read now (one request),
   is in scope and has the ref's complete revision. The kept record is not used.
 - **An issue or a pull request** is given when its record, read now (one request), has the ref's
@@ -19,8 +21,7 @@ whatever cannot be told is a no.
   the record itself has to state: a renamed or transferred repository is a no. A pull request's
   ``base.repo`` states its owner and that it is not disabled too.
 
-The path of a ref is compared in every case. For a file or commit that is the path inside the
-repository: its ``<login>/<name>`` are not asked for.
+The path of a ref is compared in every case, its ``<login>/<name>`` too.
 
 A 403, 404 or 410, or a record that does not bind, says less than the evidence ``kept_evidence``
 may hold, so the repository's kept pair is dropped. Nothing else here uses or drops it. An error of
@@ -87,7 +88,7 @@ async def still_given(
             else:
                 history.append((ref, item))
         if history:
-            work = _history(mirrors, client, repository_id, history)
+            work = _history(kept, mirrors, client, settings.api.base, repository_id, history)
             given |= await _answer(kept, repository_id, work)
         if records:
             work = _records(kept, client, settings, repository_id, records)
@@ -122,14 +123,19 @@ def _repository_name(path: str | None) -> tuple[str, str] | None:
     return f"{parts[0]}/{parts[1]}", parts[2]
 
 
-async def _part_of_branch(client: RestApi, repository_id: int, head: str) -> bool:
-    """``head`` and all behind it are part of the default branch at GitHub now."""
+async def _tip(client: RestApi, repository_id: int) -> dict[str, object] | None:
+    """The first commit of the default branch at GitHub now, or None."""
     answer = await client.get_object(("repositories", repository_id, "commits"), (("per_page", 1),))
     data = answer.data if type(answer) is ApiObject else None
     first = data[0] if type(data) is list and data else None
-    tip = first.get("sha") if type(first) is dict else None
-    if type(tip) is not str or not paths.sha_ok(tip):
-        return False
+    if type(first) is not dict:
+        return None
+    sha = first.get("sha")
+    return first if type(sha) is str and paths.sha_ok(sha) else None
+
+
+async def _part_of_branch(client: RestApi, repository_id: int, head: str, tip: str) -> bool:
+    """``head`` and all behind it are part of the default branch, whose head is ``tip``."""
     if tip == head:
         return True
     compared = await client.get_object(
@@ -141,8 +147,9 @@ async def _part_of_branch(client: RestApi, repository_id: int, head: str) -> boo
     return type(status) is str and status in STILL_PART
 
 
-async def _held(mirror: Mirror, head: str, repository_id: int, asked: Asked) -> set[str]:
-    """The ids of those files and commits that the mirror's ``head`` holds as the ref says."""
+async def _held(mirror: Mirror, head: str, repository_id: int, asked: Asked) -> dict[str, str]:
+    """The ids of those files and commits that the mirror's ``head`` holds as the ref says, each
+    with the ``<login>/<name>`` of its path."""
     forms = {item.form for _, item in asked}
     entries = await mirror.tree(head) if forms & {"file", "digest"} else ()
     by_path = {entry.path: entry for entry in entries}
@@ -154,7 +161,7 @@ async def _held(mirror: Mirror, head: str, repository_id: int, asked: Asked) -> 
     commits: set[str] = set()
     if "commit" in forms:
         commits = {info.sha for info in await mirror.log(head, limit=COMMIT_WINDOW)}
-    held: set[str] = set()
+    held: dict[str, str] = {}
     for ref, item in asked:
         named = _repository_name(ref.path)
         if named is None:
@@ -172,12 +179,17 @@ async def _held(mirror: Mirror, head: str, repository_id: int, asked: Asked) -> 
             if entry is not None and entry.kind == "blob":
                 sha, rest = entry.sha, paths.digest_path("", entry.path)[1:]
         if sha is not None and ref.source_revision == paths.revision(sha) and named[1] == rest:
-            held.add(ref.external_id)
+            held[ref.external_id] = named[0]
     return held
 
 
 async def _history(
-    mirrors: MirrorStore, client: RestApi, repository_id: int, asked: Asked
+    kept: KeptEvidence,
+    mirrors: MirrorStore,
+    client: RestApi,
+    api_base: str,
+    repository_id: int,
+    asked: Asked,
 ) -> set[str]:
     mirror = await mirrors.open(mirror_key(repository_id))
     if mirror is None:
@@ -186,9 +198,19 @@ async def _history(
     if head is None:
         return set()
     held = await _held(mirror, head, repository_id, asked)
-    if not held or not await _part_of_branch(client, repository_id, head):
+    tip = await _tip(client, repository_id) if held else None
+    if tip is None:
         return set()
-    return held
+    sha, url = tip["sha"], tip.get("url")
+    named: set[str] = set()
+    for external_id, full in held.items():
+        if type(url) is str and url == f"{api_base}/repos/{full}/commits/{sha}":
+            named.add(external_id)
+    if len(named) < len(held):  # a record that does not bind says less than the kept pair
+        kept.drop(repository_id)
+    if not named or not await _part_of_branch(client, repository_id, head, str(sha)):
+        return set()
+    return named
 
 
 async def _records(
