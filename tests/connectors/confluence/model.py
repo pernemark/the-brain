@@ -18,6 +18,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 from brain.connectors.confluence.access_model import Grants, UserGrant, UserState
 from brain.connectors.confluence.access_reads import SpaceGrants
+from brain.connectors.confluence.client import Client
 from brain.core.connector_api import Source
 from brain.core.fetch_adapters import Hop
 from brain.core.fetch_policy import parse_url
@@ -75,6 +76,7 @@ class Model:
         default_factory=dict
     )
     groups: dict[str, list[str]] = field(default_factory=dict)
+    viewers: dict[str, list[str]] = field(default_factory=dict)  # as ``FakeSite.viewers``
     bodies: dict[str, str] = field(default_factory=dict)  # ident -> storage body, if not made up
     cut: set[str] = field(default_factory=set)  # groups whose member listing is cut short
     no_chain: set[str] = field(default_factory=set)  # reads of these pages omit ``ancestors``
@@ -230,6 +232,7 @@ class Model:
             contents=[self.body(n.ident) for n in self.nodes.values() if not n.trashed],
             restrictions=rules,
             groups=self.groups,
+            viewers=self.viewers,
             extra=extra,
         )
         served = site.exchanges()
@@ -298,7 +301,7 @@ class SiteReads:
     def granted(self, space_key: str) -> list[str]:
         return self.groups.get(space_key, ["staff", "devs", "leads"])
 
-    async def space_grants(self, source: Source, space_key: str) -> SpaceGrants:
+    async def space_grants(self, client: Client, source: Source, space_key: str) -> SpaceGrants:
         at = self.clock()
         if space_key in self.broken:
             raise RuntimeError("synthetic space grants failure")

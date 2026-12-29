@@ -46,8 +46,10 @@ from tests.connectors.github.org_engine_support import MAX_MIRROR_BYTES
 from tests.connectors.github.org_fake import OrgTransport
 from tests.connectors.github.rest_support import SECRET_NAME
 from tests.connectors.github.sync_support import config as github_config
+from tests.connectors.jira import model as jira_model
 from tests.connectors.jira import server as jira_server
 from tests.connectors.jira import site as jira_site
+from tests.connectors.web.crawl_support import SiteTransport
 from tests.evaluation import public_fakes, synthetic_world
 from tests.extraction import child_adapter
 from tests.mcp.support import listening
@@ -68,10 +70,15 @@ class World:
     settings: Settings
     app: FastAPI
     authenticator: FakeAuthenticator
+    # The source systems, for a test that changes them after the corpus is synced (M11-4).
+    share: Path
+    wiki: confluence_model.Model
+    tracker: jira_model.Model
+    web: SiteTransport
     tokens: dict[str, str] = field(default_factory=dict)
 
-    async def sync(self, *kinds: str) -> None:
-        """One pass of each source, and every job that follows."""
+    async def sync(self, *kinds: str, job: str = "sync") -> None:
+        """One pass of each source (a ``sync`` or a ``reconcile``), and every job that follows."""
         stop = asyncio.Event()
         async with contextlib.AsyncExitStack() as resources:
             with child_adapter.child_in_place_of_the_service():
@@ -88,9 +95,9 @@ class World:
                         payload = {"source_id": str(source)}
                         await jobs.enqueue(
                             conn,
-                            "sync",
+                            job,
                             payload,
-                            f"sync:{source}:{uuid4().hex}",  # one job for each pass
+                            f"{job}:{source}:{uuid4().hex}",  # one job for each pass
                             max_attempts=1,
                             clock=synthetic_world.now,
                         )
@@ -171,8 +178,9 @@ async def public_world(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[World]:
             | WIDE_LIMITS
         )
 
+        site = public_fakes.web()
         transports: dict[str, ReplayTransport] = {
-            "web": public_fakes.web(),
+            "web": site,
             "github": OrgTransport(git.model),
             "confluence": confluence_model.live(wiki),
             "jira": jira_site.live(tracker),
@@ -281,7 +289,20 @@ async def public_world(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[World]:
                 mapping_provider=FakeMappingProvider(direct=synthetic_world._principals(root)),
             )
             async with app.router.lifespan_context(app), listening(app) as address:
-                world = World(url, address, env, ids, git, settings, app, authenticator)
+                world = World(
+                    url,
+                    address,
+                    env,
+                    ids,
+                    git,
+                    settings,
+                    app,
+                    authenticator,
+                    root,
+                    wiki,
+                    tracker,
+                    site,
+                )
                 for caller in ("planner", "intern"):
                     world.tokens[caller] = authenticator.issue("user", caller, timedelta(hours=1))
                 yield world

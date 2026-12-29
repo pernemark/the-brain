@@ -91,10 +91,10 @@ def make_the_changes_within_one_read(
 
     real = rig.reads.space_grants
 
-    async def space_grants(source: Source, key: str) -> Any:
+    async def space_grants(client: Any, source: Source, key: str) -> Any:
         if not done and scene.at == "grants" and reading and scene.item in reading[-1]:
             act()
-        return await real(source, key)
+        return await real(client, source, key)
 
     rig.transport.hook = request
     monkeypatch.setattr(rig.reads, "space_grants", space_grants)

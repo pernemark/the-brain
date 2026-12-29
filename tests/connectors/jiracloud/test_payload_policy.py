@@ -80,6 +80,55 @@ def test_documented_holders() -> None:
     assert browse(named) == {U(ACC)}
 
 
+UNREAD: tuple[object, ...] = (
+    {},
+    {"key": None},
+    {"name": "Synthetic application", "defaultGroups": []},
+    None,
+)
+
+
+@pytest.mark.parametrize("found", UNREAD, ids=range(len(UNREAD)))
+@pytest.mark.parametrize("value", [None, "app-key"])
+def test_an_application_object_without_a_key_names_nobody(found: object, value: str | None) -> None:
+    """M06-12 decision 11: never "every signed-in user", and never the named application."""
+    holder: dict[str, Any] = {"type": "applicationRole", "applicationRole": found}
+    if value is not None:
+        holder |= {"value": value, "parameter": value}
+    parsed = parse_browse_grants(scheme(holder))
+    result = map_access(request(project(*parsed), kind="project"))
+    assert not result.evidence.principals
+    assert not result.exact
+
+
+def test_an_application_object_with_the_key_of_the_value_is_that_application() -> None:
+    holder = {"type": "applicationRole", "value": "app-key", "applicationRole": {"key": "app-key"}}
+    assert browse(holder) == {A("app-key")}
+
+
+@pytest.mark.parametrize("found", [[], "app-key", 1])
+def test_an_application_object_of_another_shape_raises(found: object) -> None:
+    with pytest.raises(PermissionUnknown):
+        parse_browse_grants(scheme({"type": "applicationRole", "applicationRole": found}))
+
+
+@pytest.mark.parametrize(
+    "holder",
+    [
+        {"type": "group", "group": {"name": "Synthetic team"}},
+        {"type": "projectRole", "projectRole": {}},
+        {"type": "userCustomField", "field": {}},
+        {"type": "groupCustomField", "field": {}},
+        {"type": "user", "user": {}},
+    ],
+    ids=range(5),
+)
+def test_another_object_without_its_field_never_widens(holder: dict[str, Any]) -> None:
+    parsed = parse_browse_grants(scheme(holder))
+    result = map_access(request(project(*parsed), kind="project"))
+    assert not result.evidence.principals
+
+
 def test_only_browse_projects_is_kept() -> None:
     for permission in ("ADMINISTER_PROJECTS", "ADMINISTER", "BROWSE", "browse_projects"):
         assert parse_browse_grants(scheme(group(), permission=permission)) == ()

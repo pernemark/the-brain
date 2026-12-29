@@ -15,5 +15,7 @@ credentials.
 - Shapes follow the public documentation, named here by title and version only:
   - "Confluence Data Center REST API", version 9.0.0 (content, content search, restrictions
     `byOperation`, spaces, groups and group members);
+  - "Confluence Data Center REST API", version 9.1.1 (space permissions: the whole list,
+    `anonymous` and `group/{groupName}`);
   - "Advanced searching using CQL" (fields `space`, `type`, `created`, `lastmodified`, the date
     format and `ORDER BY`).

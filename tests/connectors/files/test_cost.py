@@ -23,6 +23,10 @@ included; here 5), so a full re-listing for each file turns the test red:
   and size, and its content (24), and its own open in the listing (6); the listings; and each
   directory of a group once more and confirmed, as for the walk (without its descriptor, so
   ``12 G``);
+- ``permissions`` itself is a group of one file, so over SMB ``16 D + 9``
+  (``docs/work/M12-105.md`` decision 5);
+- a first sync, per file, connections counted: at most 230 at ``D`` = 5 and 300 at ``D`` = 7
+  (criterion 1), on the real engine;
 - ``permissions_of`` (``docs/work/M12-73.md``), per file: the file's part of ``access`` (9); each
   directory of the group with its facts and once more (``16 G``); one connection and one login;
 - each call opens its own connection and checks the root: at most ``ROOT_COST`` requests a page.
@@ -37,6 +41,7 @@ trusted to a coarse timestamp) is set to 0, so the pass measured is one over an 
 from __future__ import annotations
 
 import time
+import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -54,15 +59,21 @@ from brain.connectors.files import (
 from brain.connectors.files.smb_paths import READ
 from brain.connectors.files.smb_wire import FILE_DIRECTORY_FILE
 from brain.core.connector_api import ItemRef, Source
+from tests.connectors.files import measure_first_sync as first_sync
 from tests.connectors.files import smb_support, support
 from tests.connectors.files.recorder import OsRecorder
+from tests.connectors.files.smb_nt import nt_area
 from tests.connectors.files.smb_support import HostWriter
+from tests.connectors.files.test_access_race_engine import engine_url
+
+__all__ = ["engine_url"]
 
 pytestmark = pytest.mark.anyio
 FILES, LEAVES, DIRECTORIES = 200, 20, 1 + 2 + 4 + 20
 DEPTH = 5  # D: the share root, share_path, and three directories
 LISTING = 10 * DEPTH + 9
 ACCESS = 13 * DEPTH + 9
+CONFIRMED = 16 * DEPTH + 9  # ``permissions`` over SMB
 ROOT_COST = 80
 PER_FILE = 15
 READ_FILE = 24
@@ -142,7 +153,18 @@ async def test_smb_requests_are_bounded_by_the_depth(monkeypatch: pytest.MonkeyP
         walk, swept, permissions, pages = await measured.run(src, "smb")
         assert walk <= FILES * PER_FILE + DIRECTORIES * LISTING + GROUP + pages * ROOT_COST
         assert swept <= FILES * PER_FILE + GROUP
-        assert permissions == ACCESS
+        assert permissions == CONFIRMED
+
+
+@pytest.mark.parametrize(("depth", "bound"), [(3, 230), (5, 300)], ids=["D=5", "D=7"])
+async def test_smb_requests_of_a_first_sync(
+    engine_url: str, monkeypatch: pytest.MonkeyPatch, depth: int, bound: int
+) -> None:
+    with nt_area(smb_support.stand_in(), f"c-{uuid.uuid4().hex[:12]}") as area:
+        found = await first_sync.costs(engine_url, area, FILES, depth, monkeypatch)
+    for label, (requests, content) in found.items():
+        print(f"\ncost smb D={depth + 2}: {label} {requests / FILES:.1f} per file, {content} bytes")
+    assert found[first_sync.FIRST][0] <= bound * FILES
 
 
 async def test_smb_requests_of_a_reconcile_listing(monkeypatch: pytest.MonkeyPatch) -> None:

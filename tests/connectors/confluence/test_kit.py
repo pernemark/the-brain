@@ -5,10 +5,13 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Sequence
+from dataclasses import dataclass, replace
 from datetime import datetime
 
 import pytest
 
+from brain.connectors.confluence.connector import UNDOCUMENTED, ConfluenceConnector
+from brain.connectors.confluence.space_reads import DocumentedReads
 from brain.core.connector_api import (
     MAX_TITLE_BYTES,
     PUBLIC,
@@ -32,8 +35,8 @@ from .kit_scenario import (
     stamp_of,
     t,
 )
-from .model import ALL_ITEMS, live, small_site
-from .server import factory, source
+from .model import ALL_ITEMS, live, never_sleep, small_site
+from .server import INSTANCE, factory, source
 
 pytestmark = pytest.mark.anyio
 
@@ -171,7 +174,7 @@ def _strings(value: object) -> str:
 
 
 async def test_factory_reads_hide_everything(caplog: pytest.LogCaptureFixture) -> None:
-    """Criterion 3: the factory's connector (``UNDOCUMENTED`` reads) on the synthetic site."""
+    """Criterion 3: the factory's connector on the synthetic site of a Confluence before 9.1."""
     model = small_site()
     model.restrict("1002", users=["u-dan"], groups=["devs"])
     transport = live(model)
@@ -193,3 +196,44 @@ async def test_factory_reads_hide_everything(caplog: pytest.LogCaptureFixture) -
     text = " ".join(seen)
     principal_marks: Sequence[str] = ("confluence:user/", "u-dan", "u-ann", PUBLIC + "'")
     assert not [mark for mark in principal_marks if mark in text]
+
+
+@dataclass
+class _NineOne(World):
+    """The kit's world with the factory's own reads: what the scenario changes in ``reads`` is
+    put on the synthetic 9.1 site before each request."""
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+
+        async def follow(url: str) -> None:
+            self.model.viewers = {key: self.reads.granted(key) for key in self.model.spaces}
+            self.transport.fail = {f"/space/{k}/permissions": 403 for k in self.reads.broken}
+
+        self.transport.hook = follow
+
+    def make_connector(self) -> ConfluenceConnector:
+        return ConfluenceConnector(DocumentedReads(UNDOCUMENTED), self.ticks, never_sleep)
+
+
+async def test_kit_with_the_factory_s_own_reads() -> None:
+    """No user has a state, so the scenario's users are in no evidence."""
+    world = _NineOne()
+    given = scenario(world)
+    people = f"confluence:user/{INSTANCE}/"
+    steps = [
+        replace(
+            step,
+            principals={
+                item: frozenset(p for p in found if not p.startswith(people))
+                for item, found in step.principals.items()
+            },
+        )
+        for step in given.steps
+    ]
+    report = await run_contract(world.make_connector, replace(given, steps=steps))
+    assert report.steps == len(ACTIONS)
+    assert report.evidence > 0
+    assert report.permission_unknown >= 1
+    assert report.rate_limited == 4
+    assert any("/permissions/group/" in url for url in world.transport.urls_asked())

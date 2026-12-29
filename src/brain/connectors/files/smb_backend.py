@@ -68,6 +68,10 @@ class SmbBackend:
     def clock_margin_ns(self) -> int:
         return CLOCK_MARGIN_NS
 
+    @property
+    def group_confirms(self) -> bool:
+        return True  # ``smb_facts.Facts.confirm``: every directory is as before the file's read
+
     async def now_ns(self) -> int:
         return self._server_ns + time.monotonic_ns() - self._since
 

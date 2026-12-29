@@ -28,7 +28,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
 from brain.connectors.files import config_policy, roots_policy
@@ -106,6 +106,8 @@ class NodeAccess:
     acl: bytes | None
     other_mechanism: bool
     mount_id: int | None
+    # Whether ``ctime`` stood still during the read that counted (``docs/work/M12-105.md``).
+    quiet: bool = field(default=True, compare=False)
 
 
 @dataclass(frozen=True)
@@ -120,6 +122,8 @@ class ItemAccess:
     overflow_uid: int | None
     overflow_gid: int | None
     nodes: tuple[NodeAccess, ...]
+    # Whether every node was, by the backend's own look, as read at one moment (``access`` only).
+    at_one_moment: bool = field(default=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -148,6 +152,11 @@ class ShareBackend(Protocol):
     @property
     def clock_margin_ns(self) -> int:
         """How far the backend's clock may lag the clock that sets ``ctime`` (nanoseconds)."""
+        ...
+
+    @property
+    def group_confirms(self) -> bool:
+        """Whether a confirmed group proves that what ``access`` gave in it held at one moment."""
         ...
 
     async def now_ns(self) -> int:

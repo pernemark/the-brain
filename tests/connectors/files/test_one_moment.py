@@ -39,6 +39,7 @@ class Once:
     ) -> None:
         self.inode, self.action = inode, action
         self.done = self.asked = False
+        self.words: list[bool] = []  # ``at_one_moment`` of the call in which ``action`` ran
         for name in ("permissions", "permissions_of"):
             monkeypatch.setattr(FileShareConnector, name, self._watched(name))
 
@@ -47,10 +48,16 @@ class Once:
 
         async def watched(connector: FileShareConnector, *args: Any) -> Any:
             self.asked = True
+            before = self.done
             try:
-                return await real(connector, *args)
+                found = await real(connector, *args)
             finally:
                 self.asked = False
+            if self.done and not before:  # ``docs/work/M12-105.md`` criterion 5
+                answers = getattr(found, "answers", None)
+                evidence = [found] if answers is None else [a.evidence for a in answers]
+                self.words += [e.at_one_moment for e in evidence if e is not None]
+            return found
 
         return watched
 
@@ -94,6 +101,7 @@ async def test_a_local_share(
         monkeypatch.setattr(local_access, "read_node", read_node)
         await (rig.sync() if handler == "sync" else rig.reconcile())
         assert step.done
+        assert step.words == [False]
         assert not await _stranger_sees(rig, ext)
         await rig.sync()
         await rig.reconcile()
@@ -141,6 +149,7 @@ async def test_an_smb_share(
         monkeypatch.setattr(smb_facts, "_described", described)
         await (rig.sync() if handler == "sync" else rig.reconcile())
         assert step.done
+        assert step.words == [False]
         assert not await _sees(rig, ext, EVERYONE)
         await rig.sync()
         await rig.reconcile()

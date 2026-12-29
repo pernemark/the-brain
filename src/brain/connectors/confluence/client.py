@@ -62,6 +62,7 @@ Method = Literal["discover", "changes", "fetch", "permissions"]
 API = "/rest/api/"
 API_MAX_BYTES = 16 * 1024 * 1024
 HEADERS = (("Accept", "application/json"),)
+ABSENT = object()  # what ``get(..., absent=True)`` gives for a 404
 Query = tuple[tuple[str, str], ...]
 
 
@@ -106,6 +107,9 @@ class Client:
 
     def __repr__(self) -> str:
         return f"<Client {self._method} {self.requests} requests>"
+
+    def read_time(self) -> datetime:
+        return self._clock()
 
     def url(self, parts: tuple[str, ...], query: Query = ()) -> str:
         for value in (*parts, *(v for _, v in query)):
@@ -195,15 +199,20 @@ class Client:
         *,
         item: bool = False,
         space: bool = False,
+        absent: bool = False,
     ) -> object:
         """The decoded body of a 200 to ``GET`` the API path ``parts`` with ``query``.
 
         ``item``: this is the read of the item itself (404, 410, 401 and 403 map to ``ItemGone``
         and ``ItemDenied``). ``space``: the read of a configured space outside ``permissions``,
-        whose 404 or 410 is a config error.
+        whose 404 or 410 is a config error. ``absent``: a 404, and no other status, gives
+        :data:`ABSENT`.
         """
         url = self.url(parts, query)
         response = await self._answer(url, API_MAX_BYTES, True)
+        if absent and response.status == 404:
+            logger.info("confluence answered", extra={"fields": {"status": 404}})
+            return ABSENT
         self._checked(response, item, space)
         if response.media_type != "application/json":
             raise self.fail("malformed") from None

@@ -287,3 +287,17 @@ Decided by the owner in chat on 2026-12-29 (UTC): both forms are supported, the 
 Atlassian Cloud is an external service that the operator adds as a source; nothing is sent there but the requests that read it. No component, dependency, contract change or setting of the platform is added.
 
 The design is in `docs/work/M06-11.md` to `docs/work/M06-20.md`.
+
+### 2026-12-29: evidence counts for the name it was read with
+
+Taken by the Architect. The sections above stand; this amendment adds to "evidence counts for the content it was read with" of 2026-12-26.
+
+An item can be without text here: it is larger than the limit, or it could not be fetched. Its path, title and link are shown to those who may read it (D9). They come from the source before the permissions are read. If the item is renamed and then opened to more people in between, those people would see a name that the source never gave them.
+
+- **D5, added: for an item without text, a permission read lets somebody in only if the source still gave the shown path, title and link after that read.** Evidence that was true at one moment is no exception, since it says nothing about the name. Where the source is asked by path and revision alone, these two must settle the title and the link: such a connector gives another title or link only with another path or revision.
+- **Without that answer** nobody new sees the item, and nobody at all where the name that is shown has changed. A withdrawal counts at once (D13).
+- **Accepted:** an item that cannot be asked for opens to nobody new. It stays in the counts of coverage (D9), which the operator sees.
+
+**Section 5, the connector interface:** the refusal of an item's size may say which path, title, link and revision the source gave with it. It grants nothing; without it less is recorded. A connector with `still_gives` keeps to the rule above on the title and the link, and the contract test kit holds it to it, but for a connector that gives the name and the permissions in one and the same answer. No component, external service, dependency or setting is added.
+
+The design is in `docs/work/M12-117.md` and `docs/work/M12-118.md`.

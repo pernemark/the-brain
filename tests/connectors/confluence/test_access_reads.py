@@ -200,7 +200,7 @@ async def test_bounds_and_budget(monkeypatch: pytest.MonkeyPatch) -> None:
     found = await connector(Reads()).permissions(source(transport, "ALPHA"), ItemRef("9999", "x"))
     assert values(found) == {group("staff")}
     assert len(transport.asked) == 1003
-    assert access_reads.BUDGET == 4_000
+    assert access_reads.BUDGET == 4_210
     from brain.connectors.confluence import connector as module
 
     pages = _tree(4)
@@ -446,10 +446,10 @@ class _Raising(Reads):
         self.error = error
         self.where = where
 
-    async def space_grants(self, source: Any, space_key: str) -> SpaceGrants:
+    async def space_grants(self, client: Any, source: Any, space_key: str) -> SpaceGrants:
         if self.where == "space":
             raise self.error
-        return await super().space_grants(source, space_key)
+        return await super().space_grants(client, source, space_key)
 
     async def user_states(self, source: Any, user_keys: Any) -> Any:
         if self.where == "states":

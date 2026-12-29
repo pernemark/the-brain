@@ -246,6 +246,27 @@ def _principals(given: Checked, levels: list[Level], reasons: Counter[str]) -> s
     return emitted
 
 
+def _named_levels(value: AccessInput) -> list[Level]:
+    given = checked(value)
+    reasons: Counter[str] = Counter()
+    restrictions = _restriction_levels(given.chain, reasons)
+    return [_space_level(given.space, reasons), *restrictions]
+
+
+def named_groups(value: AccessInput) -> tuple[str, ...]:
+    """The groups that some level names and not every level does, sorted: those whose members
+    decide which users are let in (M06-15 reads them)."""
+    levels = _named_levels(value)
+    sound = frozenset.intersection(*(level.groups for level in levels))
+    return tuple(sorted(frozenset[str]().union(*(level.groups for level in levels)) - sound))
+
+
+def named_users(value: AccessInput) -> tuple[str, ...]:
+    """The accounts that some level names directly, sorted."""
+    levels = _named_levels(value)
+    return tuple(sorted(frozenset[str]().union(*(level.users for level in levels))))
+
+
 def map_access(value: AccessInput) -> AccessResult:
     """The permission evidence of one Confluence Cloud item (see the module docstring)."""
     given = checked(value)

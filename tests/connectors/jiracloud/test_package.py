@@ -1,4 +1,4 @@
-"""Package boundaries of ``brain.connectors.jiracloud`` (M06-11 criterion 1).
+"""Package boundaries of ``brain.connectors.jiracloud`` (M06-11 criterion 1, M06-12).
 
 Synthetic: no fixture data; the tests parse the package's own source, independently of
 ``tests/test_architecture.py`` (which also runs).
@@ -34,7 +34,8 @@ IO_MODULES = {
     "aiobotocore",
     "logging",
 }
-MODULES = {
+# The pure mapping of M06-11: no logging and no clock at all.
+MAPPING = {
     "__init__.py",
     "access_check.py",
     "access_model.py",
@@ -47,6 +48,30 @@ MODULES = {
     "soundness_policy.py",
     "value_check.py",
 }
+# The reads, listings and contract methods of M06-12.
+MODULES = MAPPING | {
+    "access_reads.py",
+    "changes.py",
+    "checkpoint_policy.py",
+    "client.py",
+    "config.py",
+    "connector.py",
+    "content.py",
+    "content_policy.py",
+    "errors.py",
+    "items.py",
+    "items_policy.py",
+    "json_policy.py",
+    "listing.py",
+    "listing_reads.py",
+    "paging_policy.py",
+    "reads_policy.py",
+    "retry_after_policy.py",
+    "session.py",
+    "sync.py",
+}
+# Only the contract methods and the request client log, and only counts and reason codes.
+LOGGING = {"client.py", "connector.py"}
 MAX_LINES = 300
 
 
@@ -132,7 +157,8 @@ def test_no_module_state() -> None:
 
 def test_no_logging_no_clock() -> None:
     for name, tree in _trees().items():
-        assert not any(m.split(".")[0] in ("logging", "time") for m in _imports(tree)), name
+        banned = ("time",) if name in LOGGING else ("logging", "time")
+        assert not any(m.split(".")[0] in banned for m in _imports(tree)), name
         calls = _calls(tree)
         assert "print" not in calls, name
         assert not {"now", "utcnow", "today", "time", "monotonic"} & calls, name
