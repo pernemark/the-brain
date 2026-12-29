@@ -113,6 +113,21 @@ def pod_labels(obj: Obj) -> dict[str, str]:
     return dict(spec["template"]["metadata"]["labels"])
 
 
+WINDOW = {
+    "name": "BRAIN_PURGE_RETENTION_SECONDS",
+    "valueFrom": {
+        "configMapKeyRef": {
+            "name": "brain-purge",
+            "key": "BRAIN_PURGE_RETENTION_SECONDS",
+            "optional": True,
+        }
+    },
+}
+"""The one setting that a process takes by itself from a ConfigMap of another: the purge's window,
+which the console and the gauge of the metrics show (``docs/work/M13-25.md``
+decision 3). The rest of that ConfigMap, its database user among it, is none of theirs."""
+
+
 def pods(objects: list[Obj]) -> dict[str, Obj]:
     """The pod of each process, by its component."""
     found: dict[str, Obj] = {}

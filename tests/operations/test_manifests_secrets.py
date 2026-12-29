@@ -15,6 +15,7 @@ from tests.operations.manifest_support import (
     DEPLOY,
     OVERLAYS,
     REPO,
+    WINDOW,
     containers,
     environment,
     installed,
@@ -114,7 +115,10 @@ def test_the_settings_and_the_secrets_agree() -> None:
             assert settings["PGSSLMODE"] == "verify-full"
             assert settings["PGSSLROOTCERT"] == "/run/secrets/database_ca.pem"
         for each in containers(pod_spec(obj)):
-            assert not any(v["name"].startswith(("BRAIN_", "PG")) for v in each.get("env", []))
+            own = [v for v in each.get("env", []) if v["name"].startswith(("BRAIN_", "PG"))]
+            # The purge's window alone, for the two that show it (M13-25).
+            shows = component in ("console", "metrics") and each["name"] == component
+            assert own == ([WINDOW] if shows else []), component
             assert not any("secretKeyRef" in v.get("valueFrom", {}) for v in each.get("env", []))
     assert set().union(*READS.values()) >= PLATFORM_SECRET_NAMES
 

@@ -52,6 +52,8 @@ def checked(method: str, path: str, status: int, body: bytes, *known: str) -> No
     """The answer keeps to the contract, but for the problems that are ``known``."""
     if status in CHECKED:
         line = contract_line(method, path)
+        if method == "PUT" and status == 202:  # an edit that became a request (M13-25)
+            line, status = "POST api/requests", 201
         if status == 404 and line not in contract.REQUESTS:  # a path that is none
             line = "GET api/requests/{number}"
         found = contract.problems(line, status, json.loads(body))

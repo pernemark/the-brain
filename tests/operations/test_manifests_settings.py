@@ -12,10 +12,14 @@ from brain.config import Settings
 from brain.core import engine
 from tests.operations.manifest_support import (
     OVERLAYS,
+    WINDOW,
     config_maps,
+    container,
+    containers,
     environment,
     installed,
     overlay,
+    pod_spec,
     pods,
 )
 
@@ -75,6 +79,18 @@ def test_the_purge_can_remove_what_zoekt_still_serves() -> None:
     values = environment(overlay("kubernetes"), "purge")
     for name in ("BRAIN_ZOEKT_URL", "BRAIN_ZOEKT_SPOOL_DIR", "BRAIN_GIT_MIRROR_DIR"):
         assert values.get(name), name
+
+
+def test_console_and_metrics_read_the_window_that_the_purge_reads() -> None:
+    """``docs/work/M13-25.md`` decision 3: one key of one ConfigMap, so that they cannot differ."""
+    objects = installed("kubernetes")
+    for component in ("console", "metrics"):
+        assert container(objects, component).get("env") == [WINDOW], component
+    assert {"configMapRef": {"name": "brain-purge"}} in [
+        source
+        for each in containers(pod_spec(pods(objects)["purge"]))
+        for source in each.get("envFrom", [])
+    ]
 
 
 def test_who_runs_a_connector_has_the_same_settings_for_it() -> None:

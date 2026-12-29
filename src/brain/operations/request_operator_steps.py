@@ -11,6 +11,7 @@ function's own. **A switching off that is not known to hold is never ``done``.**
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
+from datetime import datetime
 from typing import Any
 
 from fastapi import HTTPException
@@ -27,6 +28,7 @@ from brain.core.operator_request_steps_policy import (
 from brain.core.operator_requests import Request, extend
 from brain.operations import identity_commands, onboard_source, retire_commands
 from brain.operations.command_step import Step, Stopped
+from brain.operations.console_answer_calc import shown_time
 from brain.operations.console_body_policy import CHANGED
 from brain.operations.onboard_source import REMOVED
 from brain.operations.operator_read import Operator, OperatorReads
@@ -147,7 +149,8 @@ class OperatorSteps:
                 return Outcome(FAILED, INVALID)
             except retire_commands.NotEnded:
                 return Outcome(UNKNOWN, UNAVAILABLE)
-            since = written.get("retired_since")
+            stored = written.get("retired_since")  # as every time of a request is said
+            since = None if stored is None else shown_time(datetime.fromisoformat(stored))
             return Outcome(DONE, None, {"changed": written["changed"], "retired_since": since})
 
         return await self._carried(operator, request, begun, do)

@@ -2345,12 +2345,10 @@ def _sets_confirmed(tree: ast.AST, module: str) -> Iterator[int]:
     """The lines that give the field a value that they may not: any but ``console_actions``'s
     False and, in the step ``edit``, a value that is no literal."""
     for node in ast.walk(tree):
-        value: ast.expr | None = None
-        targets: list[ast.expr] = []
-        if isinstance(node, ast.Assign):
-            targets, value = node.targets, node.value
-        elif isinstance(node, ast.AugAssign | ast.AnnAssign):
-            targets, value = [node.target], node.value
+        if not isinstance(node, ast.Assign | ast.AugAssign | ast.AnnAssign):
+            continue
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        value = node.value
         if not any(isinstance(t, ast.Attribute) and t.attr == CONFIRMED_FIELD for t in targets):
             continue
         literal = isinstance(value, ast.Constant)
