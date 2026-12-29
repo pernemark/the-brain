@@ -1,32 +1,23 @@
 """A rate limit at each call a run makes (``docs/work/M12-100.md`` decision 8 and criterion 7), over
 the real ``sync`` and ``reconcile`` handlers and real PostgreSQL.
 
-SYNTHETIC FIXTURES. ``a`` is written again between its permissions and the question, so it is read
-a second time; ``b`` and ``c`` are later items of the same run. The limit comes at the first call,
-then at the second, and so on until a run ends without one.
+Each kind of connector has a test file of its own (``test_confirmed_limits_*.py``), so that CI
+can share them out. SYNTHETIC FIXTURES. ``a`` is written again between its permissions and the
+question, so it is read a second time; ``b`` and ``c`` are later items of the same run. The limit
+comes at the first call, then at the second, and so on until a run ends without one.
 """
 
 from __future__ import annotations
 
 import contextlib
-from collections.abc import AsyncIterator
 from typing import Any
 
-import pytest
+from brain.core.connector_api import RateLimited
+from tests.core.confirm_support import open_to, text_of
+from tests.core.engine_support import Rig
 
-from brain.core.connector_api import ItemDenied, ItemGone, RateLimited
-from tests.core.confirm_support import KINDS, open_to, text_of
-from tests.core.engine_support import Rig, make_rig
-
-pytestmark = pytest.mark.anyio
 NAMES = ("a", "b", "c")
 WHO = {"withdrawn": ("g",), "let in": ("g", "x", "h"), "both": ("g", "h")}
-
-
-@pytest.fixture(params=KINDS, ids=lambda kind: kind.__name__.lower())
-async def rig(request: pytest.FixtureRequest, engine_url: str) -> AsyncIterator[Rig]:
-    async with make_rig(engine_url, connector_cls=request.param) as made:
-        yield made
 
 
 async def start(rig: Rig, who: str) -> None:
@@ -121,18 +112,12 @@ async def sweep(rig: Rig, handler: str, who: str, second: type[Exception] | None
     raise AssertionError("the run did not end")
 
 
-@pytest.mark.parametrize("handler", ["sync", "reconcile"])
-@pytest.mark.parametrize("who", list(WHO))
-async def test_a_limit_at_each_call(rig: Rig, handler: str, who: str) -> None:
+async def limit_at_each_call(rig: Rig, handler: str, who: str) -> None:
     """Mutation: nothing written of an item that waits when a limit comes."""
     assert await sweep(rig, handler, who, None) > 6
 
 
-@pytest.mark.parametrize("answer", [ItemGone, ItemDenied])
-@pytest.mark.parametrize("handler", ["sync", "reconcile"])
-async def test_a_limit_after_gone_or_denied(
-    rig: Rig, handler: str, answer: type[Exception]
-) -> None:
+async def limit_after_gone_or_denied(rig: Rig, handler: str, answer: type[Exception]) -> None:
     """The deletion and the denial are written, whenever the limit comes after the answer."""
     await start(rig, "both")
     run = rig.sync if handler == "sync" else rig.reconcile

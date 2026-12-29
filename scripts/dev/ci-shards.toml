@@ -136,6 +136,8 @@ paths = [
   "tests/core/test_state_pieces_loop.py",
   "tests/search/test_lost_locks.py",
   "tests/worker/test_console_mcp.py",
+  # The confirmed reads of M12-100, shared out: `core` had no room for them.
+  "tests/core/test_confirmed_walks_callless.py",
 ]
 
 # The rest of the GitHub connector and most of the worker, whose tests start real processes. A new
@@ -147,6 +149,8 @@ paths = [
   "tests/worker",
   # Back from `exfree` (M12-83): its processor time must not be shared with a neighbour.
   "tests/extraction/test_adapter_runtime.py",
+  # The confirmed reads of M12-100, shared out: `core` had no room for them.
+  "tests/core/test_confirmed_walks_call.py",
 ]
 ignore = [
   "tests/worker/test_console_end.py",
@@ -220,6 +224,8 @@ paths = [
   "tests/operations/test_request_tools.py",
   # From `core` (M12-115).
   "tests/core/test_operator_request_loop.py",
+  # The confirmed reads of M12-100, shared out: `core` had no room for them.
+  "tests/core/test_confirmed_places.py",
 ]
 ignore = [
   # Three SMB files that `office` runs (M12-43).
@@ -258,6 +264,8 @@ paths = [
   # From `github` (M12-115).
   "tests/worker/test_console_review.py",
   "tests/worker/test_onboard.py",
+  # The confirmed reads of M12-100, shared out: `core` had no room for them.
+  "tests/core/test_confirmed_walks_copy.py",
 ]
 ignore = [
   "tests/search/test_combined_evidence.py",
@@ -341,6 +349,8 @@ paths = [
   "tests/core/test_retired_rights.py",  # from `core` (M12-96), about 20 s
   # From `purge` (M12-115).
   "tests/connectors/files/test_cost.py",
+  # The confirmed reads of M12-100, shared out: `core` had no room for them.
+  "tests/core/test_confirmed_beside.py",
 ]
 ignore = [
   # `exfree` runs the Docling files (M12-83), `office` the one test of the extractor's file that
@@ -430,6 +440,19 @@ ignore = [
   "tests/core/test_reconcile_denied.py",
   "tests/core/test_operator_request_loop.py",  # `conn` runs it (M12-115)
   "tests/core/test_secret_hang.py",  # `office` runs it (M12-115)
+  # M12-100: run by the shards with room.
+  "tests/core/test_confirmed_asking.py",
+  "tests/core/test_confirmed_beside.py",
+  "tests/core/test_confirmed_evidence.py",
+  "tests/core/test_confirmed_limits_call.py",
+  "tests/core/test_confirmed_limits_callless.py",
+  "tests/core/test_confirmed_limits_groups.py",
+  "tests/core/test_confirmed_moved.py",
+  "tests/core/test_confirmed_ordinary.py",
+  "tests/core/test_confirmed_places.py",
+  "tests/core/test_confirmed_walks_call.py",
+  "tests/core/test_confirmed_walks_callless.py",
+  "tests/core/test_confirmed_walks_copy.py",
 ]
 
 # Files that other shards had no room for: SMB files of `conn`, a web file, two search files and
@@ -467,6 +490,9 @@ paths = [
   "tests/core/test_secret_hang.py",
   # From `rest` (M12-115).
   "tests/core/test_removed_title.py",
+  # The confirmed reads of M12-100, shared out: `core` had no room for them.
+  "tests/core/test_confirmed_moved.py",
+  "tests/core/test_confirmed_ordinary.py",
 ]
 
 # Relationships but one file, the leak suite of the MCP server (M10-8) but one file, and two files
@@ -505,6 +531,8 @@ paths = [
   "tests/operations",
   # From `github` (M12-115).
   "tests/worker/test_console_ports_end.py",
+  # The confirmed reads of M12-100, shared out: `core` had no room for them.
+  "tests/core/test_confirmed_limits_callless.py",
 ]
 ignore = [
   "tests/operations/test_decisions.py",  # `rest` runs these four (M12-84)
@@ -576,6 +604,8 @@ paths = [
   "tests/operations/test_request_answers.py",
   "tests/relationships/test_related_across_sources.py",
   "tests/worker/test_onboard_disable.py",
+  # The confirmed reads of M12-100, shared out: `core` had no room for them.
+  "tests/core/test_confirmed_limits_groups.py",
 ]
 
 # Everything else and one search file. tests/search/leak must not join tests/api in one
@@ -610,6 +640,8 @@ paths = [
   "tests/console/test_form_hold.py",
   # The listeners as real processes (M12-98), about 12 s: `github`, where they would land, had no room.
   "tests/worker/test_listeners.py",
+  # The confirmed reads of M12-100, shared out: `core` had no room for them.
+  "tests/core/test_confirmed_asking.py",
 ]
 ignore = [
   "tests/api/leak",
@@ -641,6 +673,8 @@ paths = [
   "tests/core/test_listing_turns_worker.py",
   # From `github` (M12-115).
   "tests/core/test_reconcile_groups_same.py",
+  # The confirmed reads of M12-100, shared out: `core` had no room for them.
+  "tests/core/test_confirmed_evidence.py",
 ]
 
 # Single files of the core, the database roles, the gap report, search, the connectors and the MCP
@@ -675,6 +709,8 @@ paths = [
   "tests/extraction/test_office_service.py",
   # From `purge` (M12-115).
   "tests/search/test_code_index_job.py",
+  # The confirmed reads of M12-100, shared out: `core` had no room for them.
+  "tests/core/test_confirmed_limits_call.py",
 ]
 
 # The shards below use no service (M12-83). `ghfree` and `pgfree` run side by side in the job

@@ -16,7 +16,9 @@ import random
 from typing import Any
 
 import psycopg
+import pytest
 
+from brain.core import content_confirm, ingest_item, reconcile_read
 from brain.core.connector_api import (
     ConnectorError,
     ItemDenied,
@@ -26,8 +28,9 @@ from brain.core.connector_api import (
 )
 from brain.permissions import evaluator, revision_facts
 from brain.permissions.permission_policy import Freshness
-from tests.core.confirm_support import Callless
-from tests.core.engine_support import Rig
+from brain.testing import fake_backend, fake_connector
+from tests.core.confirm_support import Calling, Callless
+from tests.core.engine_support import Rig, make_rig
 from tests.permissions.support import scope, user
 
 USERS = ("g1", "g2", "g3", "z")
@@ -65,6 +68,7 @@ class Walk:
         self.never_off: set[str] = set()
         self.unclear = False  # a failed read, or a run inside this one
         self.checked: list[tuple[Any, ...]] = []
+        self.reader: psycopg.AsyncConnection[Any] | None = None  # one for all the walk asks
         for name in self.names:
             self.create(name)
         self.hook()
@@ -253,8 +257,22 @@ class Walk:
         await self.after_write()
         await self.after_run(seen)
 
+    async def connection(self) -> psycopg.AsyncConnection[Any]:
+        """The walk asks many thousand times: a connection for each would be half its time."""
+        if self.reader is None:
+            self.reader = await psycopg.AsyncConnection.connect(self.rig.url, autocommit=True)
+        return self.reader
+
+    async def query(self, text: str, *params: Any) -> list[tuple[Any, ...]]:
+        cursor = await (await self.connection()).execute(text.encode(), params)
+        return [tuple(row) for row in await cursor.fetchall()]
+
+    async def close(self) -> None:
+        if self.reader is not None:
+            await self.reader.close()
+
     async def rows(self) -> list[tuple[str, Any, str, str | None]]:
-        return await self.rig.rows(
+        return await self.query(
             "SELECT a.external_id, a.id, a.path, r.content_hash FROM assets a "
             "LEFT JOIN asset_revisions r ON r.id = a.current_revision_id "
             "WHERE a.source_id = %s AND a.deleted_at IS NULL",
@@ -265,23 +283,23 @@ class Walk:
         """(item, user) to the path and text hash of what that user sees."""
         found: dict[tuple[str, str], tuple[str, str | None]] = {}
         rows = await self.rows()
-        async with await psycopg.AsyncConnection.connect(self.rig.url, autocommit=True) as conn:
-            for u in USERS:
-                subject = user(u, self.rig.principal(u))
-                visible = await evaluator.visible(
-                    conn,
-                    subject,
-                    scope(self.rig.source_id, principals=subject),
-                    [asset_id for _, asset_id, _, _ in rows],
-                    freshness=Freshness(30 * 86_400),
-                )
-                for name, asset_id, path, digest in rows:
-                    if asset_id in visible:
-                        found[name, u] = path, digest
+        conn = await self.connection()
+        for u in USERS:
+            subject = user(u, self.rig.principal(u))
+            visible = await evaluator.visible(
+                conn,
+                subject,
+                scope(self.rig.source_id, principals=subject),
+                [asset_id for _, asset_id, _, _ in rows],
+                freshness=Freshness(30 * 86_400),
+            )
+            for name, asset_id, path, digest in rows:
+                if asset_id in visible:
+                    found[name, u] = path, digest
         return found
 
     async def after_write(self) -> None:
-        state = await self.rig.rows(
+        state = await self.query(
             "SELECT id, path, deleted_at, current_revision_id, current_evidence_id FROM assets "
             "WHERE source_id = %s ORDER BY id",
             self.rig.source_id,
@@ -298,28 +316,28 @@ class Walk:
 
     async def by_name(self) -> None:
         """An older revision is read by its name by nobody who was never given its text (M10-17)."""
-        older = await self.rig.rows(
+        older = await self.query(
             "SELECT a.external_id, a.id, r.source_revision, r.content_hash FROM assets a "
             "JOIN asset_revisions r ON r.asset_id = a.id AND r.id <> a.current_revision_id "
             "WHERE a.source_id = %s AND a.deleted_at IS NULL AND r.crawl_status = 'fetched'",
             self.rig.source_id,
         )
-        async with await psycopg.AsyncConnection.connect(self.rig.url, autocommit=True) as conn:
-            for name, asset_id, revision, digest in older:
-                for u in USERS:
-                    subject = user(u, self.rig.principal(u))
-                    found = await revision_facts.pinned(
-                        conn,
-                        subject,
-                        scope(self.rig.source_id, principals=subject),
-                        asset_id,
-                        revision,
-                        freshness=Freshness(30 * 86_400),
+        conn = await self.connection()
+        for name, asset_id, revision, digest in older:
+            for u in USERS:
+                subject = user(u, self.rig.principal(u))
+                found = await revision_facts.pinned(
+                    conn,
+                    subject,
+                    scope(self.rig.source_id, principals=subject),
+                    asset_id,
+                    revision,
+                    freshness=Freshness(30 * 86_400),
+                )
+                if isinstance(found, revision_facts.RevisionFacts):
+                    assert (name, digest, u) in self.given, (
+                        f"{u} reads by its name a text of {name} never given to him"
                     )
-                    if isinstance(found, revision_facts.RevisionFacts):
-                        assert (name, digest, u) in self.given, (
-                            f"{u} reads by its name a text of {name} never given to him"
-                        )
 
     async def after_run(self, before: dict[tuple[str, str], tuple[str, str | None]]) -> None:
         now = await self.seen()
@@ -359,7 +377,7 @@ class Walk:
         }
         differ = sorted(key for key in now.keys() | want.keys() if now.get(key) != want.get(key))
         items = sorted({name for name, _ in differ})
-        state = await self.rig.rows(
+        state = await self.query(
             "SELECT a.external_id, a.deleted_at IS NOT NULL, a.path, r.crawl_status, "
             "c.state, c.reason, e.status, e.principals "
             "FROM assets a LEFT JOIN asset_revisions r ON r.id = a.current_revision_id "
@@ -375,3 +393,39 @@ class Walk:
             if n in items
         }
         assert not differ, f"at rest: {differ}; platform {state}; source {held}"
+
+
+CONNECTORS = {"without the call": Callless, "with the call": Calling, "from a copy": Calling}
+FAULTS = (0.0, 0.0, 0.03, 0.06)
+EACH = 10
+
+
+def same_until_the_mark(content: bytes) -> str:
+    """The fake's revision, over what comes before ``#``."""
+    return hashlib.sha256(content.split(b"#")[0]).hexdigest()
+
+
+async def run_walks(
+    engine_url: str, monkeypatch: pytest.MonkeyPatch, connector: str, part: int
+) -> None:
+    """The walks of one part: ``EACH`` seeds, in groups of 1, 3 and 50."""
+    for module in (fake_backend, fake_connector):
+        monkeypatch.setattr(module, "revision_of", lambda c: "sha256-" + same_until_the_mark(c))
+    for seed in range(part * EACH, (part + 1) * EACH):
+        size = (1, 3, 50)[seed % 3]
+        for module in (content_confirm, ingest_item, reconcile_read):
+            monkeypatch.setattr(module, "MOST", size)
+        async with make_rig(engine_url, connector_cls=CONNECTORS[connector]) as rig:
+            walk = Walk(rig, seed, copy=connector == "from a copy")
+            try:
+                for _ in range(walk.random.randrange(4, 10)):
+                    kind = walk.random.choice(["sync", "reconcile"])
+                    busy = walk.random.choice([0.0, 0.2, 0.5, 0.65])
+                    await walk.run(kind, busy, walk.random.choice(FAULTS))
+                    for _ in range(walk.random.randrange(0, 3)):
+                        walk.step()
+                await walk.at_rest()
+            except AssertionError as error:
+                raise AssertionError(f"seed {seed}: {error}") from error
+            finally:
+                await walk.close()
