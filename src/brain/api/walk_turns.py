@@ -22,7 +22,7 @@ from typing import Any, Final, Protocol
 
 from starlette.types import Receive
 
-STEP: Final = 0.1
+STEP: Final = 0.25
 """Seconds. One value for every caller, item, depth and limit, and no setting: an operator could
 only make it wrong. The figures behind it are in ``docs/status.md`` (M10-21)."""
 _GRAIN: Final = 1e-9  # so that a time of exactly one step is not two by rounding
