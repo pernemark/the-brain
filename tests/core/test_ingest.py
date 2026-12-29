@@ -187,7 +187,7 @@ async def test_a_stale_read_is_stored_not_current_and_counted(rig: Rig) -> None:
 # --- criterion 6 and amendment M02-8 7: per-item outcomes ------------------------------------
 
 
-async def test_a_denied_item_is_recorded_denied_and_its_permissions_are_still_read(
+async def test_a_denied_item_is_recorded_denied_and_nobody_sees_it(
     rig: Rig,
 ) -> None:
     rig.add("a", b"one", "g")
@@ -196,7 +196,8 @@ async def test_a_denied_item_is_recorded_denied_and_its_permissions_are_still_re
     await rig.sync()
     assert [r[1:] for r in await rig.revisions("a")] == [("denied", "denied")]
     assert (await rig.current_revision("b"))[1] == "fetched"  # the batch continued
-    assert "a" in rig.connector.permission_reads  # M02-8 7
+    assert "a" not in rig.connector.permission_reads  # M12-100 amendment 1 (was M02-8 7)
+    assert await rig.current_evidence("a") == ("error", [])
     assert await rig.checkpoint() == "2"
 
 
@@ -269,9 +270,13 @@ async def test_permissions_after_a_fetch_failure_record_the_revocation(
         other.backend.set_permissions("a", [other.principal("h")])  # a revocation of g
         other.connector.fail_fetch["a"] = failure
         await other.sync()
-        assert await other.current_evidence("a") == ("known", [other.principal("h")])
         assert not await other.sees("a", "g")
-        assert await other.sees("a", "h")
+        # a failed revision holds no text, so the read is recorded as it is; a denied item is
+        # seen by nobody (M12-100 decision 4 and amendment 1)
+        denied = isinstance(failure, ItemDenied)
+        wanted = ("error", []) if denied else ("known", [other.principal("h")])
+        assert await other.current_evidence("a") == wanted
+        assert await other.sees("a", "h") is not denied
 
 
 async def test_the_replay_of_a_batch_changes_no_row(rig: Rig) -> None:

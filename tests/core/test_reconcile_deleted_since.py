@@ -232,6 +232,8 @@ async def test_a_writer_without_the_number_leaves_every_deleted_item(rig: Rig, k
     now = rig.clock()
     read = Read("known", now, (rig.principal("g"),), now)
     unit = Unit("x", None, DiscoveredItem(ref, None, "available"), fetch, read, ingest=True)
+    assert fetch.content is not None
+    unit.confirmed = (fetch.content.source_revision, fetch.content.path)  # as the question gives
     async with rig.pool.connection() as conn:
         if known:
             writer.seen_to = await snapshot.seen_to(conn, rig.source_id)
