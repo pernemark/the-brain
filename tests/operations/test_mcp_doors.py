@@ -24,8 +24,6 @@ from brain.core.asgi_call import OPERATOR_DOOR, request
 from brain.core.identity import AuthenticationUndecided, Caller
 from brain.core.operator_token import OPERATOR_MCP_TOKEN_SECRET, OperatorTokenAuthenticator
 from brain.operations import console_body_policy as rules
-from brain.operations import operator_door
-from brain.operations import operator_tools_policy as tools_policy
 from brain.operations.app import create_operator_app
 from brain.operations.console_write_routes import ConsoleWriteRoutes
 from brain.operations.operator_access import MCP_NAME
@@ -45,7 +43,6 @@ from tests.operations.support import (
     AConn,
     operator,
 )
-from tests.operations.test_operator_parity import without_planned
 
 pytestmark = pytest.mark.anyio
 
@@ -279,11 +276,8 @@ async def test_through_this_door_only_what_a_tool_is_for(
 
 
 async def test_what_a_tool_only_asks_for_stays_closed_when_the_tool_is_there(
-    bench: Bench, monkeypatch: pytest.MonkeyPatch
+    bench: Bench,
 ) -> None:
-    """The table as it is once no use is ``planned`` any more."""
-    monkeypatch.setattr(tools_policy, "_ROUTES", without_planned())
-    monkeypatch.setattr(operator_door, "_SERVED", tools_policy.served_routes())
     await identities(bench.conn)
     source = await bench.ready(on=True)
     before = await bench.everything()

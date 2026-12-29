@@ -75,14 +75,13 @@ EXCEPTIONS: Final[Mapping[int, str]] = MappingProxyType(
 
 @dataclass(frozen=True)
 class Use:
-    """A tool that does it, with its arguments. ``planned``: the item that brings the tool.
+    """A tool that does it, with its arguments.
     ``by_request``, in the line of a route or an action: the tool stores a request for it and never
     calls that route, which stays closed to tools also when the tool is there. Every tool of the
     kind ``person`` works so, and a ``direct`` one can (``test_source``)."""
 
     tool: str
     arguments: tuple[str, ...] = ()
-    planned: str = ""
     by_request: bool = False
 
 

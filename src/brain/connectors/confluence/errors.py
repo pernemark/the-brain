@@ -16,6 +16,9 @@ ERROR_REASONS = MappingProxyType(
         "space": "a configured Confluence space is missing, archived or personal",
         "status": "Confluence answered with an unexpected status",
         "server_error": "Confluence answered with a server error",
+        "sign_in": "Confluence refused the user name and password",
+        "sign_in_locked": "Confluence refuses the password of this account until its failed "
+        "logins are reset",
         "malformed": "Confluence answered with a malformed response",
         "listing": "a Confluence listing could not be read to its end",
         "budget": "a Confluence contract call passed its request budget",

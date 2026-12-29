@@ -1,8 +1,8 @@
 """What a sync writes for one entry of a batch without its content: a deletion,
 what a retired collection holds back, and an item hidden until the retry of a batch that left out an
-entry of it; and, for an item whose new content was not stored, what the read of its permissions
-takes away and the collection it is in now (``brain.core.ingest_item`` decides which entry gets
-what).
+entry of it; for an entry left out, the collection it names; and, for an item whose new content was
+not stored, what the read of its permissions takes away (``brain.core.ingest_item`` decides which
+entry gets what).
 
 Every function runs in the batch transaction, under the source's checkpoint lock.
 ``Context.identified`` names the item whose write is running: if it raises, the batch rolls back
@@ -19,6 +19,7 @@ from uuid import UUID
 
 import psycopg
 
+from brain.core import coverage_policy
 from brain.core.catalog import assets, evidence, known, retired_reads, snapshot
 from brain.core.catalog.errors import CatalogError
 from brain.core.connector_api import Change, CheckedConnector, RateLimited, Source
@@ -26,7 +27,14 @@ from brain.core.content_confirm import Claim
 from brain.core.content_store import ContentStore
 from brain.core.engine_counts import Counts
 from brain.core.item_reads import Fetch, FetchMeter, ItemCalls, Read, read_permissions
-from brain.core.item_writes import collection_of, record_outcome, record_withdrawal, set_collection
+from brain.core.item_writes import (
+    NEWER,
+    collection_of,
+    left_step,
+    record_outcome,
+    record_withdrawal,
+    set_collection,
+)
 from brain.core.job_types import Clock, read_clock
 from brain.core.store_refusals import NOT_STORED, Refusals
 
@@ -54,7 +62,6 @@ class Context:
     limit: RateLimited | None = None  # what ended the reads of this batch
     refusals: Refusals = field(default_factory=Refusals)  # the first ends the run with its batch
     left_out: set[str] = field(default_factory=set)  # items with an entry left out for either
-    not_stored: set[str] = field(default_factory=set)  # those of them whose content was not stored
     applied: set[str] = field(default_factory=set)  # items with an entry applied in this batch
     meter: FetchMeter = field(default_factory=FetchMeter)  # of the attempt, over its batches
     waiting: list[Waiting] = field(default_factory=list)  # entries whose question is open
@@ -116,11 +123,19 @@ async def _hide_live(ctx: Context, conn: psycopg.AsyncConnection[Any], external_
 
 
 async def place(
-    ctx: Context, conn: psycopg.AsyncConnection[Any], external_id: str, named: str | None
+    ctx: Context,
+    conn: psycopg.AsyncConnection[Any],
+    external_id: str,
+    named: str | None,
+    *,
+    limited: bool = False,
 ) -> None:
-    """The collection an entry names for an item whose content was not stored in this batch,
-    written alone, so that retiring it hides the item at once (``docs/work/M12-96.md``, amendment
-    2). Without a name the item stays where it is, as in ``assets.apply_change``."""
+    """The collection an entry names for an item whose entry is left out, at a rate limit
+    (``docs/work/M12-113.md``) or because its content was not stored (``docs/work/M12-96.md``,
+    amendment 2), written alone, so that retiring it hides the item at once. Without a name, or
+    where the item is in that collection already, nothing is written. ``limited``: left out at a
+    limit (``item_writes.left_step``). A ``skipped`` coverage stays then too: the retry applies the
+    entry, and until then a reconcile that lists the item ``skipped`` would not write it."""
     if named is None:
         return
     ctx.identified = external_id
@@ -130,7 +145,8 @@ async def place(
             async with conn.transaction():
                 collection_id = await collection_of(conn, ctx.source_id, named)
                 assert collection_id is not None
-                await set_collection(conn, state.id, collection_id, read_clock(ctx.clock))
+                step = left_step(state.coverage, coverage_policy.SKIPPED) if limited else NEWER
+                await set_collection(conn, state.id, collection_id, read_clock(ctx.clock), step)
         except CatalogError:  # where it is now is not known: nobody sees it
             async with conn.transaction():
                 await evidence.record_unreadable(conn, state.id, "error", read_clock(ctx.clock))
@@ -157,7 +173,6 @@ async def not_stored(
     or an older text under rights that were there already."""
     ctx.counts.add(NOT_STORED)
     ctx.left_out.add(change.external_id)
-    ctx.not_stored.add(change.external_id)
     await place(ctx, conn, change.external_id, change.collection_id)
     if change.external_id in ctx.applied:
         await _hide_live(ctx, conn, change.external_id)

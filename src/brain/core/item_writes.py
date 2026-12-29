@@ -123,11 +123,26 @@ async def collection_of(
     return (await sources.upsert_collection(conn, source_id, external_id)).id
 
 
+NEWER = policy.Step(policy.NEWER_SEEN)  # the coverage of a collection written alone: stale
+AS_IT_WAS = policy.Step(policy.DISCOVERED)  # a row keeps its state; only its collection follows
+
+
+def left_step(coverage_state: str | None, *also: str) -> policy.Step:
+    """The coverage of an item moved at a rate limit (``docs/work/M12-113.md``): ``stale``, but a
+    ``denied`` or ``failed`` one stays, and so do those of ``also``. A reconcile fetches the two
+    whatever the listing says, and another denial or error would not turn ``stale`` back."""
+    return AS_IT_WAS if coverage_state in (policy.DENIED, policy.FAILED, *also) else NEWER
+
+
 async def set_collection(
-    conn: psycopg.AsyncConnection[Any], asset_id: UUID, collection_id: UUID, now: datetime
+    conn: psycopg.AsyncConnection[Any],
+    asset_id: UUID,
+    collection_id: UUID,
+    now: datetime,
+    step: policy.Step = NEWER,
 ) -> None:
     await asset_place.set_collection(conn, asset_id, collection_id)
-    await coverage.record(conn, asset_id, (policy.Step(policy.NEWER_SEEN),), now)
+    await coverage.record(conn, asset_id, (step,), now)
 
 
 def count_held_back(counts: Counts) -> None:

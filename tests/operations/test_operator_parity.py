@@ -7,7 +7,6 @@ from __future__ import annotations
 import importlib
 import importlib.util
 from collections.abc import Mapping
-from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
@@ -187,12 +186,10 @@ PERSONS = (
 
 def test_the_tools_of_this_kind_have_no_line_to_come(found: frozenset[str]) -> None:
     """``docs/work/M13-17.md`` criterion 7, ``docs/work/M13-25.md`` criterion 16."""
-    planned = {use.planned for line in LINES.values() for use in line.uses}
-    assert not {"M13-17", "M13-25", "M13-33"} & planned
     for name in (ACTION + "edit", "brain.worker.onboard update"):
         now, later = LINES[name].uses
-        assert (now.tool, now.planned, now.by_request) == ("edit_source", "", False)
-        assert (later.tool, later.planned, later.by_request) == ("edit_source", "", True)
+        assert (now.tool, now.by_request) == ("edit_source", False)
+        assert (later.tool, later.by_request) == ("edit_source", True)
 
 
 def test_what_is_served_now() -> None:
@@ -250,7 +247,6 @@ def test_the_facts_are_served_and_so_are_their_changes(found: frozenset[str]) ->
     assert of_them == commands | set(FACTS)
     for name in of_them:
         assert LINES[name].exception is None
-        assert {use.planned for use in LINES[name].uses} == {""}
     for name, (tool, argument) in FACTS.items():
         assert [(use.tool, set(use.arguments)) for use in LINES[name].uses] == [(tool, {argument})]
     changes = [
@@ -263,7 +259,7 @@ def test_the_facts_are_served_and_so_are_their_changes(found: frozenset[str]) ->
     ]
     for name in changes:
         for line in (each for each in found if each.startswith(name)):
-            assert {use.planned for use in LINES[line].uses} == {""}, line
+            assert {use.tool for use in LINES[line].uses} <= served_tools(), line
     assert LINES["brain.operations.database_roles apply"].exception == 3
 
 
@@ -274,33 +270,8 @@ STORES_REQUESTS = frozenset({ASK})
 ``person`` get their uses there."""
 
 
-def without_planned(*items: str) -> dict[str, Line]:
-    """The lines of the routes and actions as they are once ``items`` are there; none: all."""
-    return {
-        name: replace(
-            line,
-            uses=tuple(
-                replace(use, planned="") if not items or use.planned in items else use
-                for use in line.uses
-            ),
-        )
-        for name, line in LINES.items()
-        if name.startswith((ROUTE, ACTION))
-    }
-
-
-def test_a_tool_that_stores_a_request_does_not_open_the_route_it_asks_for(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    now = served_routes()
-    later = without_planned("M13-39", "M13-25")
-    monkeypatch.setattr(table, "_ROUTES", later)
-    monkeypatch.setattr(table, "LINES", later)
+def test_a_tool_that_stores_a_request_does_not_open_the_route_it_asks_for() -> None:
     assert {"test_source", "set_up_source", "remove_source", "edit_source"} <= served_tools()
-    assert served_routes() == now
-    everything = without_planned()
-    monkeypatch.setattr(table, "_ROUTES", everything)
-    assert served_routes() == now
     assert {name for name in LINES if name.startswith(ACTION)} - served_routes() == ASKED_FOR
 
 
@@ -476,8 +447,8 @@ def test_a_tool_that_is_served_without_a_line_is_red(found: frozenset[str]) -> N
     assert differ(found, tools=more, kinds={**KINDS, "wipe": DIRECT}) == [
         "wipe: served without a line"
     ]
-    later = with_line("brain.operations.purge", Line((Use("purge", (), "M99-1"),)))
-    assert differ(found, lines=later) == ["purge: served without a line"]  # it is still to come
+    later = with_line("brain.operations.purge", Line(exception=5))
+    assert differ(found, lines=later) == ["purge: served without a line"]
 
 
 def test_a_line_whose_tool_or_argument_is_not_served_is_red(found: frozenset[str]) -> None:
@@ -486,8 +457,6 @@ def test_a_line_whose_tool_or_argument_is_not_served_is_red(found: frozenset[str
     assert differ(found, tools=fewer) == ["operator app: GET /metrics: get_metrics is not served"]
     wrong = with_line(name, Line((Use("get_source", ("name",)),)))
     assert differ(found, lines=wrong) == [f"{name}: get_source has no such argument"]
-    wrong = with_line(name, Line((Use("get_source", (), "later"),)))
-    assert differ(found, lines=wrong) == [f"{name}: planned without an item"]
 
 
 def test_a_line_for_a_command_that_is_gone_is_red(found: frozenset[str]) -> None:

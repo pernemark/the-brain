@@ -6,6 +6,9 @@ codes only, never a title, key, name, id, URL, path, principal, token or content
 never requested (empty, ``.`` or ``..``) ends the call with the method's own error. A limit of the
 source as a whole leaves every method as the contract's ``RateLimited`` (M06-9).
 
+A password that Confluence refused is not sent again by this instance, which the core builds anew
+for each job: one attempt of a job costs one failed sign-in (``docs/work/M06-18.md``).
+
 The factory :func:`factory` builds the connector with the documented reads and the platform clock.
 The groups that may view a space are read from Confluence 9.1 on (:mod:`space_reads`, M06-19); on
 an older version every item stays invisible. The public Data Center REST reference documents no
@@ -18,6 +21,7 @@ import asyncio
 import logging
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from uuid import UUID
 
 from brain.connectors.confluence import CONNECTOR_TYPE, access_reads, content, sync
 from brain.connectors.confluence import changes as change_listing
@@ -25,7 +29,14 @@ from brain.connectors.confluence.access_model import UserState
 from brain.connectors.confluence.access_policy import AccessResult
 from brain.connectors.confluence.access_reads import BUDGET, PermissionReads
 from brain.connectors.confluence.checkpoint_policy import CheckpointRefused, first_pass, parse
-from brain.connectors.confluence.client import Client, Clock, Method, Sleep, Unrequestable
+from brain.connectors.confluence.client import (
+    Client,
+    Clock,
+    Method,
+    SignIn,
+    Sleep,
+    Unrequestable,
+)
 from brain.connectors.confluence.config import ConfluenceConfig, parse_config
 from brain.connectors.confluence.errors import ConfluenceError
 from brain.connectors.confluence.principal_policy import NAMESPACE
@@ -82,12 +93,13 @@ class ConfluenceConnector:
     connector_type = CONNECTOR_TYPE
     principal_namespaces = frozenset({NAMESPACE})
 
-    __slots__ = ("_clock", "_reads", "_sleep")
+    __slots__ = ("_clock", "_reads", "_sign_ins", "_sleep")
 
     def __init__(self, reads: PermissionReads, clock: Clock, sleep: Sleep = asyncio.sleep) -> None:
         self._reads = reads
         self._clock = clock
         self._sleep = sleep
+        self._sign_ins: dict[UUID, SignIn] = {}
 
     def __repr__(self) -> str:
         return "<ConfluenceConnector>"
@@ -95,7 +107,10 @@ class ConfluenceConnector:
     def _client(
         self, source: Source, config: ConfluenceConfig, method: Method, budget: int | None = None
     ) -> Client:
-        return Client(source, config, method, budget, clock=self._clock, sleep=self._sleep)
+        sign_in = self._sign_ins.setdefault(source.id, SignIn())
+        return Client(
+            source, config, method, budget, clock=self._clock, sleep=self._sleep, sign_in=sign_in
+        )
 
     async def discover(self, source: Source) -> Discovery:
         config = parse_config(source.config)

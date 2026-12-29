@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import argparse
 import ast
-import re
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from pathlib import Path
 from types import ModuleType
@@ -35,7 +34,6 @@ NO_ACTION = frozenset(
 CATCH_ALL = frozenset(
     f"{method} /api/sources/{{source_id:operator_rest}}" for method in ("POST", "PUT", "DELETE")
 )
-_ITEM = re.compile(r"M\d\d-\d+")
 
 
 # --- the commands ---------------------------------------------------------------------------------
@@ -137,10 +135,7 @@ def _wrong_line(
     if line.exception is not None and not exceptions.get(line.exception, "").strip():
         yield f"{name}: an exception without a reason"
     for use in line.uses:
-        if use.planned:
-            if _ITEM.fullmatch(use.planned) is None:
-                yield f"{name}: planned without an item"
-        elif use.tool not in tools:
+        if use.tool not in tools:
             yield f"{name}: {use.tool} is not served"
         elif not set(use.arguments) <= set(tools[use.tool]):
             yield f"{name}: {use.tool} has no such argument"
@@ -159,12 +154,10 @@ def problems(
     wrong = [f"{name}: not in the table" for name in set(found) - set(lines)]
     wrong += [f"{name}: not in the code" for name in set(lines) - set(found)]
     named: set[str] = set()
-    done: set[str] = set()
     for name, line in lines.items():
         wrong += _wrong_line(name, line, tools, exceptions)
         named |= {use.tool for use in line.uses}
-        done |= {use.tool for use in line.uses if not use.planned}
-    wrong += [f"{tool}: served without a line" for tool in set(tools) - done]
+    wrong += [f"{tool}: served without a line" for tool in set(tools) - named]
     wrong += [f"{tool}: without a kind" for tool in (named | set(tools)) - set(kinds)]
     wrong += [f"{tool}: a kind of no tool" for tool in set(kinds) - named - set(tools)]
     return sorted(wrong)

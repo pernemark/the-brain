@@ -334,6 +334,7 @@ def test_templates_replace_only_unchanged_settings(operator: Operator, page: Pag
         "File share",
         "GitHub",
         "Jira",
+        "Jira Cloud",
         "Web",
     ]
     first = page.value("Settings")

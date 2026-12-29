@@ -31,6 +31,7 @@ COMPOSE = yaml.safe_load((REPO / "compose.yaml").read_text())["services"]
 README = (DEPLOY / "README.md").read_text()
 COMMANDS = (REPO / "docs/developer-commands.md").read_text()
 SMOKE = (REPO / "scripts/dev/smoke-operator-mcp.sh").read_text()
+SOURCED = (REPO / "scripts/dev/operator_mcp_commands.sh").read_text()
 SECRET, KEY = "brain-operator-mcp-token", "operator_mcp_token"
 BOTH = ["operator", MCP_NAME]
 NAMES = "BRAIN_OPERATOR_IDENTITIES"
@@ -192,8 +193,10 @@ def test_compose_publishes_the_port_on_loopback() -> None:
 
 def test_the_guide_for_compose_is_what_the_smoke_script_runs() -> None:
     guide = _commands(_compose_guide())
-    _, rest = SMOKE.split("# --- the commands of the guide ---", 1)
-    part, script = rest.split("# --- end of the commands of the guide ---", 1)
+    _, rest = SOURCED.split("# --- the commands of the guide ---", 1)
+    part, _ = rest.split("# --- end of the commands of the guide ---", 1)
+    assert "\n. scripts/dev/operator_mcp_commands.sh\n" in SMOKE
+    script = SMOKE
     # Each function that holds a command is called, not only written down.
     functions = re.findall(r"(?m)^(\w+)\(\) \{", part)
     assert len(functions) == 7

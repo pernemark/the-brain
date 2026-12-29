@@ -39,6 +39,7 @@ class Unit:
     confirmed: Confirmed = None  # what the read counts for (M12-100)
     denied: bool = False  # denied when its content was asked for again
     waiting: bool = False  # a limit left its question open: only what its read takes away
+    unreached: bool = False  # a limit kept it from being read: only its collection (M12-113)
 
 
 @dataclass

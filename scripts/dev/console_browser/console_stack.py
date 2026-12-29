@@ -120,25 +120,33 @@ class Stack:
     def up(self, *services: str) -> None:
         self.compose("up", "-d", "--no-build", "--no-deps", "--wait", *services)
 
-    def start_tracker(self) -> None:
-        """Stage one: one service more, and nothing else."""
+    def start_tracker(
+        self,
+        script: Path = HERE / "console_tracker.py",
+        aliases: tuple[str, ...] = (ALIAS,),
+        environment: dict[str, str] | None = None,
+    ) -> None:
+        """Stage one: one service more, and nothing else. ``script`` runs beside ``tests/``, the
+        tracker of this directory and the file ``credential``."""
         beside = "/opt/tracker"
         mounts = {
             ROOT / "tests": f"{beside}/tests",
             HERE / "console_tracker.py": f"{beside}/console_tracker.py",
+            script: f"{beside}/{script.name}",
             self.work / "credential": f"{beside}/credential",
         }
         probe = "import urllib.request as u; u.urlopen('http://127.0.0.1/healthz', timeout=3)"
         worker = self.committed["services"]["worker"]
         service = {
             "image": worker["image"],
-            "command": ["python", f"{beside}/console_tracker.py"],
+            "command": ["python", f"{beside}/{script.name}"],
             **{key: worker[key] for key in ("user", "read_only", "tmpfs", "cap_drop")},
             "security_opt": worker["security_opt"],
             "mem_limit": "128m",
             "cpus": 0.5,
-            "environment": {"TRACKER_WORD": self.word, "TRACKER_GROUP": self.group},
-            "networks": {"default": {"aliases": [ALIAS]}},
+            "environment": {"TRACKER_WORD": self.word, "TRACKER_GROUP": self.group}
+            | (environment or {}),
+            "networks": {"default": {"aliases": list(aliases)}},
             "volumes": [
                 {"type": "bind", "source": str(source), "target": target, "read_only": True}
                 for source, target in mounts.items()
@@ -159,15 +167,21 @@ class Stack:
 
     def allow(self, source_id: str) -> None:
         """Stage two: the operator's entry in the two services, which are made again."""
-        entry = {
-            "sources": [source_id],
-            "host": ALIAS,
-            "ports": [80],
+        self.allow_entries([self.entry([source_id], ALIAS, 80)])
+
+    def entry(self, sources: list[str], host: str, port: int) -> dict[str, Any]:
+        """One entry of ``BRAIN_FETCH_ALLOW`` for the tracker's container."""
+        return {
+            "sources": sources,
+            "host": host,
+            "ports": [port],
             "networks": [f"{self.address(TRACKER)}/32"],
             "plain_http_credentials": True,
         }
+
+    def allow_entries(self, entries: list[dict[str, Any]]) -> None:
         one = self.rendered()
-        change = {"environment": {ALLOW: json.dumps([entry])}}
+        change = {"environment": {ALLOW: json.dumps(entries)}}
         self._add("stage-two.json", dict.fromkeys(BOTH, change))
         two = self.rendered()
         for service in BOTH:

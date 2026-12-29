@@ -14,6 +14,7 @@ from brain.connectors.confluence import config as confluence
 from brain.connectors.files import config_policy as files
 from brain.connectors.github import sync_config_policy as github
 from brain.connectors.jira import config as jira
+from brain.connectors.jiracloud import config as jiracloud
 from brain.connectors.web import connector_config_policy as web
 from brain.operations import mcp_limits, mcp_texts, mcp_write_texts
 from brain.operations.console_edit_policy import PersonNeeded, same_settings, settings_to_write
@@ -474,6 +475,7 @@ PARSERS: dict[str, Callable[[Any], object]] = {
     "files": files.parse,
     "github": github.parse_settings,
     "jira": jira.parse_config,
+    "jiracloud": jiracloud.parse_config,
     "web": web.parse_web_config,
 }
 

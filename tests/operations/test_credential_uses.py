@@ -556,3 +556,64 @@ async def test_no_value_under_a_refused_key_is_in_an_answer(bench: Bench) -> Non
     await add(bench.conn, "other", config=hidden)
     for path in ("", f"/{source_id}"):
         assert "canary" not in (await bench.send("GET", path)).text
+
+
+# --- Jira Cloud: the credential goes to ``api_base_url`` (M06-13 criterion 5) ---------------------
+
+CLOUD = "https://site.example.org"
+GATEWAY = "https://gateway.example.net/ex/jira/site-1"
+
+
+def cloud(**more: Any) -> dict[str, Any]:
+    fixed = {"base_url": CLOUD, "account": "bot@example.org", "token_ref": KEY}
+    return {**fixed, "projects": [{"key": "OPS"}], **more}
+
+
+async def approved_cloud(bench: Bench, **more: Any) -> None:
+    config = cloud(**more)
+    source_id = await add(bench.conn, "tracker", connector_type="jiracloud", config=config)
+    await approve(bench.conn, source_id, KEY)
+
+
+@pytest.mark.parametrize(
+    ("changed", "use"),
+    [
+        ({}, "known"),
+        ({"api_base_url": GATEWAY}, "new"),
+        ({"api_base_url": "https://elsewhere.example.net"}, "new"),
+        ({"api_base_url": CLOUD}, "known"),  # the same place, written as the API address
+    ],
+)
+async def test_an_api_address_of_a_drafts_own_is_where_the_credential_would_go(
+    bench: Bench, changed: dict[str, Any], use: str
+) -> None:
+    await approved_cloud(bench)
+    source_id = await draft(bench, cloud(**changed), "jiracloud")
+    assert (await look(bench, source_id))["use"] == use
+
+
+@pytest.mark.parametrize(
+    "value", [None, "", 7, "http://site.example.org", "not an address"], ids=repr
+)
+async def test_an_api_address_the_connector_refuses_is_never_known(
+    bench: Bench, value: object
+) -> None:
+    await approved_cloud(bench)
+    source_id = await draft(bench, cloud(api_base_url=value), "jiracloud")
+    assert (await look(bench, source_id))["use"] == "new"
+
+
+@pytest.mark.parametrize(("given", "use"), [(GATEWAY, "known"), (None, "new")])
+async def test_an_approved_api_address_is_the_known_place_and_the_base_url_is_not(
+    bench: Bench, given: str | None, use: str
+) -> None:
+    await approved_cloud(bench, api_base_url=GATEWAY)
+    more = {} if given is None else {"api_base_url": given}
+    source_id = await draft(bench, cloud(**more), "jiracloud")
+    assert (await look(bench, source_id))["use"] == use
+
+
+async def test_the_account_is_in_no_answer_of_the_review(bench: Bench) -> None:
+    await approved_cloud(bench)
+    source_id = await draft(bench, cloud(account="account-CANARY@example.org"), "jiracloud")
+    assert "account-CANARY" not in str(await review(bench, source_id))

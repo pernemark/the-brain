@@ -8,7 +8,7 @@ const DAY = 24 * HOUR;
 
 const TYPES = new Map([
   ["github", "GitHub"], ["web", "Web"], ["files", "File share"], ["confluence", "Confluence"],
-  ["jira", "Jira"],
+  ["jira", "Jira"], ["jiracloud", "Jira Cloud"],
 ]);
 
 // Every character that shows nothing, or shows as a blank, and those that reorder what follows.

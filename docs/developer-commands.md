@@ -572,6 +572,9 @@ is observed by the `permissions()` reads of reconcile, not by `changes`.
 `BRAIN_PERMISSION_FRESHNESS__jira` must not exceed the reconcile interval of any `jira` source: deletions, moves out and
 permission-only changes are observed by reconcile only.
 
+`BRAIN_PERMISSION_FRESHNESS__jiracloud` must be no longer than the reconcile interval of any `jiracloud` source: deletions,
+moves out and permission-only changes are observed by reconcile only ("Jira Cloud" under "Source onboarding").
+
 `BRAIN_PERMISSION_FRESHNESS__files` may be longer than the reconcile interval, and for a large share over SMB it has to be:
 
 - **How large an SMB source may be.** With the default window of a day: about 20,000 files when a request takes about 5 ms, and at
@@ -1831,6 +1834,7 @@ brain_ingestion_waiting_age_seconds > 3600                                      
 | `files` | `incremental`, `reconcile` | `incremental`, `reconcile` | `incremental`, `reconcile` (the file's and its directories' permissions are read on every pass) |
 | `github` | `incremental`, `reconcile` | files: `incremental`, `reconcile`; repositories, issues, pull requests, history lost to a rewrite: `reconcile` | `reconcile`; `incremental` only for an item it reports as changed |
 | `jira` | `incremental`, `reconcile` | `reconcile` | `reconcile`; `incremental` only when the issue's or comment's `updated` time or content changed |
+| `jiracloud` | `incremental`, `reconcile` | `reconcile` | the same as `jira` |
 | `web` | `incremental`, `reconcile` | `incremental` for a URL the pass still requests (gone, denied, `noindex`, redirect); else `reconcile` | the same as a deletion: a page that starts asking for sign-in is denied |
 
 An `incremental` run also records a deletion when a changed item is found gone at fetch.
@@ -2591,7 +2595,7 @@ A source is added with `python -m brain.worker.onboard` (M12-8). Write a definit
 
 ```toml
 name = "team-wiki"
-connector_type = "confluence"          # a registered type: confluence, files, github, jira, web
+connector_type = "confluence"          # a registered type: confluence, files, github, jira, jiracloud, web
 schedule = "*/30 * * * *"              # optional: five-field cron, UTC
 reconcile_schedule = "0 2 * * *"       # optional; without it, permission evidence runs out
 
@@ -2716,6 +2720,76 @@ projects = [{ key = "EXAMPLE" }]
 - **Older versions.** The resources the connector reads were compared with the REST reference of Jira 8.5 and 8.13, from the
   documentation only: no installation was tried. Where a version does not give the state of a user, no user is named by name;
   groups and project roles with groups work. Content with a security level stays hidden, as with every self-hosted Jira.
+
+### A self-hosted Confluence without access tokens (M06-18)
+
+**Content of a Confluence before 9.1 is visible to nobody** ("Who sees a self-hosted Confluence" above): there is no list of who
+may view a space. It is synced and stays hidden, whichever way the source signs in. So signing in with a password shows nothing
+on such a version; personal access tokens exist from 7.9 on.
+
+Use a token (`token_ref`) where there is one. Before 7.9 a source of type `confluence` signs in with HTTP basic:
+
+```toml
+[config]
+base_url = "https://wiki.example.org"
+username = "brain-reader"
+password_ref = "brain_confluence_password"   # the name of a secret file, or console:password
+spaces = [{ key = "EXAMPLE" }]
+```
+
+- The settings have `token_ref`, or `username` and `password_ref`; both, one of the two alone or none is refused. A password
+  goes over `https` only, also where `BRAIN_FETCH_ALLOW` allows a token without encryption. `username` is visible ASCII without
+  `:`. It is an ordinary setting and is shown with the settings; the password is a secret.
+- **Give it an account of its own with few rights:** read access to the configured spaces. A password can do everything that
+  its account can do.
+- **A wrong password can lock the account.** One attempt of a job sends a refused password once and then nothing more, but a
+  job is tried up to five times and the next scheduled run begins anew. After a few failures Confluence asks for a CAPTCHA and
+  refuses every request with a password, the right one too, so a source with a wrong password can lock its account within one
+  run. The run records `sign_in` or `sign_in_locked`. Switch the source off, sign in to Confluence once in a browser with that
+  account (or have an administrator reset its failed logins), store the right password, and switch the source on again.
+- **Attachments** are asked for with `os_authType=basic`, without which Confluence does not read a password outside its REST
+  API.
+- **Older versions.** The resources the connector reads were compared with the REST reference of Confluence 7.4, from the
+  documentation only: no installation was tried. Versions before 7.4 are not covered.
+
+### Jira Cloud (M06-13)
+
+A Jira in Atlassian Cloud is a source of type `jiracloud`. A self-hosted Jira (Server or Data Center) is the type `jira`.
+
+```toml
+connector_type = "jiracloud"
+
+[config]
+base_url = "https://site.example.org"    # the site, https, no path: the link that readers see
+account = "brain-reader@example.org"     # the e-mail address of the account that the token belongs to
+token_ref = "brain_jiracloud_token"      # the name of a secret file, or console:token
+projects = [{ key = "EXAMPLE" }]
+# api_base_url = "https://api.atlassian.com/ex/jira/<cloud id>"   # for a token with scopes
+```
+
+- **Where the token goes.** To `base_url`, or to `api_base_url` when the key is there: then `base_url` is only the link. A token
+  with scopes is used on Atlassian's gateway, so it needs `api_base_url`. The settings review shows the address that the token
+  goes to; `account` is shown like any other setting and the review never holds its value.
+- **The account and its rights** (`docs/work/M06-12.md` decision 10). Give it an account of its own, used for nothing else.
+  It browses the configured projects and sees every issue in them. It **administers those projects** (for their permission
+  schemes and roles; without this their content stays hidden) and has **Administer Jira** (for the members of a security
+  level; without this, secured issues stay hidden and the others work). A right that is taken away hides what depends on it
+  at the next reconcile.
+- **Use a token with read scopes only,** and so set `api_base_url`. *Administer Jira* is a wide right, and a token without
+  scopes has all of the account's rights: the connector sends only `GET`, but whoever gets hold of such a token can
+  administer the whole site. Which scopes the reads need has not been tried on a real site.
+- **The token expires**, within a year at most. The source then fails with a sign-in error, and its content disappears from
+  results once the freshness window has passed. Store the new token before that.
+- **Projects that are not read:** team-managed projects and service projects (also business types other than `software` and
+  `business`) are refused: the run of the whole source fails with a configuration error. A project that becomes team-managed
+  stays visible to its former readers until the freshness window has passed; the source's other projects are not renewed
+  either, so their content is then hidden too. Take that project out of `projects`.
+- **Freshness.** Set `BRAIN_PERMISSION_FRESHNESS__jiracloud` no longer than the reconcile interval.
+- **Identities** (`docs/work/M06-11.md` decision 9). Readers are named by account id and group id: the identity mapping must
+  give a caller the `jiracloud:` principals of their own account and groups, and remove them when the membership ends.
+- **Not tried on a real site.** The requests and answers follow the vendor's published documentation only. In particular it is
+  not known whether an issue carries `archived` there; if not, an archived issue stays visible until a reconcile no longer
+  lists it.
 
 ### Exclude rules of a web source (M12-47, M12-55, M12-59)
 
@@ -3529,6 +3603,7 @@ scripts/dev/smoke-console.sh                                             # the r
 scripts/dev/smoke-operator-mcp.sh                                        # the running stack: the operator MCP server off, on and off again (smoke-console.sh runs it)
 scripts/dev/smoke-search-index.sh                                        # the running stack: the secured index, wrong settings refused, a synced document found
 scripts/dev/smoke-console-browser.sh                                     # the running stack in Chrome: a source added, synced and removed in the console (below)
+scripts/dev/smoke-operator-journey.sh                                    # the running stack in Chrome: a source set up and removed over MCP, a hostile client (below)
 ```
 
 The job `static` runs `scripts/dev/check-pinned-actions.sh` (its test: `test-check-pinned-actions.sh`): every `uses:` under `.github/` is a local
@@ -3546,6 +3621,17 @@ that neither the entered credential nor the operator token is in an answer, a lo
 **It makes `worker` and `console` again twice**: with the entry for the tracker, and at the end with the committed configuration. It takes about a
 minute and removes its source, container and files, also when it fails or is stopped by a signal; what a killed run left, the next run removes.
 The row of the removed source stays. With `--interrupted`, as in CI, it is first stopped once and killed once in the middle.
+
+`smoke-operator-journey.sh` (M13-24) needs what `smoke-console-browser.sh` needs. A client of the MCP library asks on the operator MCP server,
+a person in Chrome confirms on the console's page, and readers with and without the right ask the readers' MCP server and the read API. A second
+client does whatever it reads: nothing that needs a person may come of it. **It refuses, changing nothing,** when the operator MCP server is set
+up, when `secrets/caller_tokens` has an entry, when a request is waiting, queued or running, or when the hour has too few requests over MCP left
+(a run asks up to 20 of the 30, `--way` 2; it says how long to wait). **It changes and takes back:** it switches the operator MCP server on,
+starts `mcp`, makes `worker`, `console`, `brain` and `mcp` again, adds an entry in `BRAIN_FETCH_ALLOW` for its synthetic tracker and tokens in
+`secrets/caller_tokens`. At its end, also after a failure or a signal, these are gone, its sources are removed, what waits is rejected and its
+identities are off. **What stays:** the rows of removed sources, of requests and of the reading identities `synthetic-journey-*`. `--way` runs
+the way alone; `--interrupted`, as in CI, stops it once and kills it once first (8 minutes at most on CI's runner). To run it often, use a stack
+of your own with a new database (`docker compose down -v`), never delete rows.
 
 `compose-config.sh` is `docker compose --profile '*' config` of the repository (set `COMPOSE_FILE` for other files): every
 profile, so a service under any of them is checked. `check-pinned-images.sh` treats a registry port as a port, not a tag: `localhost:5000/img` is unpinned, `registry.example:5000/team/img:1.2`

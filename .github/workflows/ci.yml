@@ -246,6 +246,12 @@ jobs:
         run: uv sync --locked
       - name: Operator console end to end in the browser
         run: scripts/dev/smoke-console-browser.sh --interrupted
+      # The same with a client over MCP in the client's place (M13-24): a source from the tool to the
+      # reader, a hostile client, and every decision by a person on the page. It takes 8 minutes at
+      # most on this runner: a figure to watch, not a limit of the step, since a step that is stopped
+      # cannot take its things back.
+      - name: Operator MCP server end to end
+        run: scripts/dev/smoke-operator-journey.sh --interrupted
       # Two test-services runs at once: both healthy on different ports, own passwords, own spools
       # whose indexers index and remove a request, nothing left.
       - name: Test services, two runs at once
