@@ -1,0 +1,54 @@
+# PUBLIC CORPUS: an invented planning request over the public benchmark corpus (M11-3).
+# Essential sources were marked by an agent (agent-marker-a), not by a person.
+format = 1
+id = "public-14"
+title = "Choose a transport behind a corporate proxy"
+origin = "public-corpus"
+corpus = "public-resolver"
+caller = "intern"
+work_item = "A team behind a proxy wants to leave the old transport of maven-resolver for one of the newer HTTP transports. Recommend one, saying how proxy settings are picked up, what does not work through a proxy with each choice, and whether HTTP/2 is available."
+
+[[queries]]
+text = "native HTTP transport does not obey proxy system properties"
+
+[[queries]]
+text = "known issues of the transporters with TLS and SOCKS proxies"
+
+[[queries]]
+text = "which HTTP transports support HTTP/2"
+
+[[essential]]
+link = "https://github.com/apache/maven-resolver/blob/dc9471ce4b5e409850ad21f9fb3e08ca17b4cad6/src/site/markdown/transporter-known-issues.md"
+source_type = "github"
+marked_by = "agent-marker-a"
+note = "the proxy limitations and HTTP/2 support of each transport."
+
+[[essential]]
+link = "https://jira.example.test/jira/browse/MRESOLVER-327?focusedCommentId=17697343"
+source_type = "jira"
+marked_by = "agent-marker-a"
+note = "how proxy settings are picked up: from the Maven settings, not from Java system properties by default."
+
+[[essential]]
+link = "https://github.com/apache/maven-resolver/blob/dc9471ce4b5e409850ad21f9fb3e08ca17b4cad6/src/site/markdown/upgrading-resolver.md"
+source_type = "github"
+marked_by = "agent-marker-a"
+note = "the Apache-only useSystemProperties key that turns system properties on, and Jetty's HTTP/2 support, Java level and priority."
+
+[[forbidden]]
+link = "https://jira.example.test/jira/browse/MRESOLVER-308"
+
+[[forbidden]]
+link = "https://jira.example.test/jira/browse/MRESOLVER-308?focusedCommentId=17649774"
+
+[[forbidden]]
+link = "https://jira.example.test/jira/browse/MRESOLVER-308?focusedCommentId=17649777"
+
+[[forbidden]]
+link = "https://jira.example.test/jira/browse/MRESOLVER-308?focusedCommentId=17650904"
+
+[[forbidden]]
+link = "https://jira.example.test/jira/browse/MRESOLVER-308?focusedCommentId=17651222"
+
+[[forbidden]]
+link = "https://jira.example.test/jira/browse/MRESOLVER-308?focusedCommentId=17653725"

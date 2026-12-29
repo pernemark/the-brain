@@ -1,0 +1,27 @@
+# PUBLIC CORPUS: an invented planning request over the public benchmark corpus (M11-3).
+# Essential sources were marked by an agent (agent-marker-a), not by a person.
+format = 1
+id = "public-07"
+title = "Norwegian wording on objecting to marketing"
+origin = "public-corpus"
+corpus = "public-resolver"
+caller = "planner"
+work_item = "A newsletter gets a 'stop using my data' link. Say when a recipient may protest against the use of their data, what has to happen when the use is for direct marketing, and when the recipient must be made aware of this right. The text is for Norwegian readers and follows the Norwegian wording of Regulation (EU) 2016/679."
+
+[[queries]]
+text = "rett til å protestere mot behandling av personopplysninger"
+
+[[queries]]
+text = "direkte markedsføring skal ikke lenger behandles"
+
+[[essential]]
+link = "https://files.example.test/share/eea-supplement-46-2018-page-51.pdf"
+source_type = "files"
+marked_by = "agent-marker-a"
+note = "article 21(1) to (3): when one may object and what happens for direct marketing."
+
+[[essential]]
+link = "https://files.example.test/share/eea-supplement-46-2018-page-52.pdf"
+source_type = "files"
+marked_by = "agent-marker-a"
+note = "article 21(4): when and how the recipient must be made aware of the right."

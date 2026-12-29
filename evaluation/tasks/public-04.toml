@@ -1,0 +1,30 @@
+# PUBLIC CORPUS: an invented planning request over the public benchmark corpus (M11-3).
+# Essential sources were marked by an agent (agent-marker-a), not by a person.
+format = 1
+id = "public-04"
+title = "Automated credit decisions, Finnish wording"
+origin = "public-corpus"
+corpus = "public-resolver"
+caller = "planner"
+work_item = "A lender wants a program to refuse or grant small loans with no person taking part. Say, from the Finnish wording of Regulation (EU) 2016/679, when that is allowed, what safeguards the applicant gets and what the applicant has to be told about it when the data is collected from them."
+
+[[queries]]
+text = "automaattiseen käsittelyyn perustuva päätös ilman ihmisen osallistumista"
+
+[[queries]]
+text = "rekisteröidylle ilmoitettavat tiedot päätöksenteon logiikasta"
+
+[[queries]]
+text = "profilointiin perustuvien päätösten suojatoimet"
+
+[[essential]]
+link = "https://docs.example.test/fi/art-22"
+source_type = "web"
+marked_by = "agent-marker-a"
+note = "when a solely automated decision is allowed and which safeguards the applicant gets."
+
+[[essential]]
+link = "https://docs.example.test/fi/art-13"
+source_type = "web"
+marked_by = "agent-marker-a"
+note = "what the applicant must be told about automated decision-making when the data is collected."

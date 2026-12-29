@@ -1,0 +1,33 @@
+# PUBLIC CORPUS: an invented planning request over the public benchmark corpus (M11-3).
+# Essential sources were marked by an agent (agent-marker-a), not by a person.
+format = 1
+id = "public-20"
+title = "Round-trip database exports with an empty first column"
+origin = "public-corpus"
+corpus = "public-resolver"
+caller = "planner"
+work_item = "Files written with the commons-csv format for a document database's CSV export cannot be read back when the first column is empty. Find the cause and make writing and reading agree, with the settings of that format in view."
+
+[[queries]]
+text = "empty first column cannot be parsed again with MongoDBCsv"
+
+[[queries]]
+text = "quote character equals escape character in the lexer"
+
+[[essential]]
+link = "https://github.com/apache/commons-csv/blob/6c3ee0c413c8b1681da28f313da1d5fcf778fcfe/src/main/java/org/apache/commons/csv/CSVFormat.java"
+source_type = "github"
+marked_by = "agent-marker-a"
+note = "the MongoDB CSV settings (escape and quote are both the double quote) and how the writer treats an empty first field."
+
+[[essential]]
+link = "https://github.com/apache/commons-csv/blob/6c3ee0c413c8b1681da28f313da1d5fcf778fcfe/src/main/java/org/apache/commons/csv/Lexer.java"
+source_type = "github"
+marked_by = "agent-marker-a"
+note = "how the reader orders quote and escape handling, which must agree with the writer."
+
+[[essential]]
+link = "https://github.com/apache/commons-csv/pull/412"
+source_type = "github"
+marked_by = "agent-marker-a"
+note = "the diagnosed cause: the escape branch was taken before the quote branch for an empty quoted first field, and the merged fix."

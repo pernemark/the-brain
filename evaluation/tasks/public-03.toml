@@ -1,0 +1,21 @@
+# PUBLIC CORPUS: an invented planning request over the public benchmark corpus (M11-3).
+# Essential sources were marked by an agent (agent-marker-a), not by a person.
+format = 1
+id = "public-03"
+title = "Danish contract with a payroll supplier"
+origin = "public-corpus"
+corpus = "public-resolver"
+caller = "planner"
+work_item = "An association is about to let an outside firm run its payroll. Draw up, from the Danish wording of Regulation (EU) 2016/679, what the written agreement with that firm must contain and on what terms the firm may pass the work on to another firm."
+
+[[queries]]
+text = "kontrakt mellem databehandler og den dataansvarlige"
+
+[[queries]]
+text = "anden databehandler forudgående skriftlig godkendelse"
+
+[[essential]]
+link = "https://docs.example.test/da/art-28"
+source_type = "web"
+marked_by = "agent-marker-a"
+note = "the Danish wording of the mandatory contract terms and of the conditions for engaging a sub-processor."
