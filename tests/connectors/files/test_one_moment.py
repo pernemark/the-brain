@@ -17,10 +17,11 @@ from brain.connectors.files import local_access, smb_facts
 from brain.connectors.files.connector import FileShareConnector
 from tests.connectors.files import smb_support
 from tests.connectors.files.engine_rig import files_rig
+from tests.connectors.files.nt_encode import EVERYONE
 from tests.connectors.files.smb_nt import GROUP, NtArea, nt_area
 from tests.connectors.files.support import file_id, needs_known_evidence, umask_zero, write
 from tests.connectors.files.test_access_race_engine import _stranger_sees, engine_url
-from tests.connectors.files.test_smb_group_engine import EVERYONE, _sees, _smb_rig
+from tests.connectors.files.test_smb_group_engine import _sees, _smb_rig
 
 __all__ = ["engine_url"]
 
