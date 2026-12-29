@@ -115,7 +115,7 @@ async def test_a_grant_against_a_read_that_names_nobody(
     async with files_rig(engine_url, open_root, monkeypatch) as rig:
         await rig.sync()
         readable = _readable(open_root / "d/f.txt")
-        held = ("known", []) if readable else ("error", [])
+        held: tuple[str, list[str]] = ("known" if readable else "error", [])
         assert await rig.current_evidence(ext) == held
         (open_root / "d").chmod(0o755)
         await rig.reconcile()

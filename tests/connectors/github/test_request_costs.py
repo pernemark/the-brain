@@ -12,6 +12,7 @@ import pytest
 
 from brain.connectors.github import GitHubConnector
 from brain.connectors.github import git_path_policy as paths
+from brain.core import ingest_item
 from brain.core.connector_api import ItemRef, RateLimited
 from brain.testing import services
 from brain.testing.postgres import temporary_database
@@ -149,6 +150,9 @@ async def test_the_cost_of_a_new_attempt(
 ) -> None:
     """The table of ``docs/work/M05-21.md`` decision 7: what a batch that stopped at a rate limit
     asks again for each entry that was applied before it."""
+    # each entry is asked and written by itself: these are fewer than a group, and an entry that
+    # waits for its question at a limit is not applied (``docs/work/M12-100.md`` decision 8)
+    monkeypatch.setattr(ingest_item, "MOST", 1)
     only = (ALPHA, EPSILON, BETA)
     async with org_rig(engine_url, tmp_path, monkeypatch, only=only) as rig:
         rig.transport.page = 100
