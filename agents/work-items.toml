@@ -792,7 +792,7 @@ title = "fix(connector/github): an issue is still there after its repository was
 key = "M05-26"
 issue = 807
 lane = "connector/github"
-depends = ["M05-24", "M10-18", "M12-106", "M12-108"]
+depends = ["M05-24", "M10-18", "M12-106", "M12-108", "M12-114"]
 security_critical = true
 title = "fix(connector/github): a citation names a commit that the branch still has"
 
@@ -3056,6 +3056,42 @@ lane = "core"
 depends = ["M12-98", "M13-37"]
 security_critical = true
 title = "fix(core): a listener keeps answering when clients leave the moment they connect"
+
+# Rule (a). The collection of an item left out at a rate limit; the same modules as M12-100, so after it.
+[[item]]
+key = "M12-113"
+issue = 841
+lane = "core"
+depends = ["M12-96", "M12-100"]
+security_critical = true
+title = "fix(core): an item left out at a rate limit moves to its new collection at once"
+
+# Rules (c) and (a): the Git mirror store, and the name of a history that citations are judged by. Before M05-26.
+[[item]]
+key = "M12-114"
+issue = 842
+lane = "core"
+depends = ["M12-108"]
+security_critical = true
+title = "fix(core): a Git mirror recovers from a killed ref update and an older worker"
+
+# Rule (c), from the bars that M12-109 missed. A prototype decides whether it is built; nobody waits for it, so
+# it goes after the items that decide who sees what.
+[[item]]
+key = "M12-112"
+issue = 840
+lane = "core"
+depends = ["M12-106", "M12-109", "M12-113", "M12-114"]
+security_critical = true
+title = "fix(core): a listener refuses connections over a rate before it parses them"
+
+# After M07-17, which has the lane.
+[[item]]
+key = "M12-115"
+issue = 843
+lane = "infra"
+depends = ["M07-17", "M12-101"]
+title = "ci: the test shards have room again"
 
 # Rule (d). It takes the word `planned` out of the parity table of M13-15. migrations/: the search path of the two
 # trigger functions of 0029 (docs/work/M13-plan.md).
