@@ -9,7 +9,13 @@ from typing import Any
 
 import pytest
 
-from brain.core.connector_api import FetchedItem, ItemRef, RateLimited, Source
+from brain.core.connector_api import (
+    ConnectorError,
+    FetchedItem,
+    ItemRef,
+    RateLimited,
+    Source,
+)
 from brain.testing.connector_contract import (
     ContractFailure,
     ContractReport,
@@ -92,6 +98,20 @@ async def test_the_fake_passes_with_and_without_the_call() -> None:
     assert (without.given, without.not_given) == (0, 0)
     assert without.fetched_again == 2  # "change" and the re-add within one step
     assert replace(with_call, given=0, not_given=0) == replace(without, fetched_again=0)
+
+
+class ChangedCannotBeFetched(FakeConnectorWithoutStillGives):
+    """A second ``fetch`` of an item that has changed ends in an error."""
+
+    async def fetch(self, source: Source, item_ref: ItemRef) -> FetchedItem:
+        item = await super().fetch(source, item_ref)
+        if item_ref.source_revision not in (None, item.source_revision):
+            raise ConnectorError("it has changed")
+        return item
+
+
+async def test_a_second_fetch_that_ends_in_an_error_is_not_counted_as_checked() -> None:
+    assert (await run(ChangedCannotBeFetched)).fetched_again == 0
 
 
 async def test_always_everything_without_the_declaration_is_red() -> None:

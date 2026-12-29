@@ -125,7 +125,9 @@ class StillRule:
     def _check_live(self, step: Step) -> None:
         for external_id, old in sorted(self._changed().items()):
             second = self._second.get(external_id)
-            if second is not None and second == old.source_revision:
+            if second is None:  # it ended in an error: nothing was checked
+                continue
+            if second == old.source_revision:
                 raise ContractFailure(
                     LIVE,
                     f"step {step.name!r}: a second fetch of {self.checks.label(external_id)} "
