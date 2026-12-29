@@ -7,13 +7,16 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from brain.connectors.github.connector import GitHubConnector
+from brain.core.connector_api import ConnectorError, ItemTooLarge
 from brain.testing import services
 from brain.testing.fake_git import add_commits
 from brain.testing.postgres import temporary_database
+from tests.connectors.files.moved_scene import place
 from tests.connectors.github.org_engine_support import OrgRig, org_rig
 from tests.connectors.github.support import team, user
 from tests.connectors.opened_between import before_permissions
@@ -160,3 +163,37 @@ async def test_a_repository_renamed_and_then_opened(
     for ext, held in zip(items, before, strict=True):
         assert await rig.visible(ext, NEW), ext
         assert (await rig.asset(ext))[1] != held[1], ext
+
+
+@pytest.mark.parametrize("error", [ConnectorError, ItemTooLarge])
+@pytest.mark.parametrize("handler", ["sync", "reconcile"])
+async def test_a_repository_renamed_and_opened_and_not_fetched(
+    rig: OrgRig, monkeypatch: pytest.MonkeyPatch, handler: str, error: type[Exception]
+) -> None:
+    """Amendment, point 7: no new reader gets the file, over two reconciles in which no ``fetch``
+    of it brings content, and after the first that works everybody sees it at its new place."""
+    before = await place(rig, README)
+    repo = rig.model.repos[ALPHA]
+    urls = rig.remotes.urls
+    urls[f"https://github.com/{repo.owner}/renamed.git"] = urls[
+        f"https://github.com/{repo.owner}/{repo.name}.git"
+    ]
+    repo.name = "renamed"
+    make_public(rig)
+    real = GitHubConnector.fetch
+
+    async def failing(self: GitHubConnector, source: Any, ref: Any) -> Any:
+        raise error("synthetic")
+
+    monkeypatch.setattr(GitHubConnector, "fetch", failing)
+    rig.model.touch()
+    for step in [*([handler] if handler == "sync" else []), "reconcile", "reconcile"]:
+        await run(rig, step)
+        assert await place(rig, README) == before
+        assert not await rig.visible(README, NEW)
+        assert await rig.visible(README, READER)
+    monkeypatch.setattr(GitHubConnector, "fetch", real)
+    await settled(rig)
+    assert await rig.visible(README, NEW)
+    assert await rig.visible(README, READER)
+    assert (await rig.asset(README))[1] != before[0]

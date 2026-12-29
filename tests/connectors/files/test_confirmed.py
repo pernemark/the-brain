@@ -4,12 +4,14 @@ in a group, over the real ``sync`` and ``reconcile``. Synthetic trees only."""
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
 
 from brain.connectors.files.connector import FileShareConnector
-from tests.connectors.files.engine_rig import files_rig
+from tests.connectors.files.engine_rig import HOST, files_rig
+from tests.connectors.files.moved_scene import FAILURES, moved_and_not_fetched
 from tests.connectors.files.support import file_id, needs_known_evidence, umask_zero, write
 from tests.connectors.files.test_access_race_engine import _stranger_sees, engine_url
 from tests.connectors.opened_between import before_permissions
@@ -63,3 +65,31 @@ async def test_cleaned_and_opened_between(
         await rig.reconcile()
         assert await _stranger_sees(rig, ext)
         assert await text_of(rig, ext) == b"clean text"
+
+
+@pytest.mark.parametrize("why", FAILURES)
+@pytest.mark.parametrize("handler", ["sync", "reconcile"])
+async def test_moved_out_of_a_closed_folder_and_not_fetched(
+    engine_url: str, open_root: Path, monkeypatch: pytest.MonkeyPatch, handler: str, why: str
+) -> None:
+    """Amendment, point 7: the new readers never get the file with the name of the closed folder."""
+    needs_known_evidence()
+    with umask_zero():
+        path = write(open_root, "closed/f.txt", b"synthetic text")
+        path.chmod(0o644)
+        path.parent.chmod(0o700)
+        (open_root / "shared").mkdir()
+        (open_root / "shared").chmod(0o755)
+    ext = file_id(path)
+    async with files_rig(engine_url, open_root, monkeypatch) as rig:
+        await moved_and_not_fetched(
+            rig,
+            FileShareConnector,
+            monkeypatch,
+            ext=ext,
+            move=lambda: path.rename(open_root / "shared" / "g.txt"),
+            former=(f"fs:uid/{HOST}/{os.getuid()}", f"fs:other/{HOST}"),
+            new=(f"fs:uid/{HOST}/4242", f"fs:other/{HOST}"),
+            handler=handler,
+            why=why,
+        )
