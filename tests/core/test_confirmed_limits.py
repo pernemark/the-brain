@@ -8,6 +8,7 @@ then at the second, and so on until a run ends without one.
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -37,9 +38,7 @@ async def start(rig: Rig, who: str) -> None:
         open_to(rig, name, *WHO[who])
 
 
-def limit_at(
-    rig: Rig, call: int, second: type[Exception] | None, read: set[str]
-) -> dict[str, int]:
+def limit_at(rig: Rig, call: int, second: type[Exception] | None, read: set[str]) -> dict[str, int]:
     """Raise at the ``call``th call of this run. ``a`` is written again before its first question,
     and its second ``fetch`` raises ``second``."""
     counts = {"calls": 0, "a fetched": 0, "raised": 0, "second": 0}
@@ -131,16 +130,16 @@ async def test_a_limit_at_each_call(rig: Rig, handler: str, who: str) -> None:
 
 @pytest.mark.parametrize("answer", [ItemGone, ItemDenied])
 @pytest.mark.parametrize("handler", ["sync", "reconcile"])
-async def test_a_limit_after_gone_or_denied(rig: Rig, handler: str, answer: type[Exception]) -> None:
+async def test_a_limit_after_gone_or_denied(
+    rig: Rig, handler: str, answer: type[Exception]
+) -> None:
     """The deletion and the denial are written, whenever the limit comes after the answer."""
     await start(rig, "both")
     run = rig.sync if handler == "sync" else rig.reconcile
     for call in range(20, 0, -1):
         counts = limit_at(rig, call, answer, set())
-        try:
+        with contextlib.suppress(RateLimited):
             await run()
-        except RateLimited:
-            pass
         if counts["second"]:
             assert [await rig.sees("a", group) for group in "gxh"] == [False] * 3
             return
