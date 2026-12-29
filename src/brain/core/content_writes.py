@@ -60,6 +60,36 @@ async def _as_stored(
     )
 
 
+Shown = tuple[str, str | None, str | None, UUID | None] | None
+
+
+async def shown(conn: psycopg.AsyncConnection[Any], source_id: UUID, external_id: str) -> Shown:
+    """What an item without text shows: path, title, link and current revision. None: not live."""
+    stored = await assets.get(conn, source_id, external_id)
+    if stored is None or stored.deleted_at is not None:
+        return None
+    return stored.path, stored.title, stored.canonical_url, stored.current_revision_id
+
+
+async def renamed_unproven(
+    conn: psycopg.AsyncConnection[Any],
+    source_id: UUID,
+    after: AssetState,
+    was: Shown,
+    read: Read,
+    counts: Counts,
+) -> bool:
+    """Where a write changed what an item without text shows (``was`` before it) and the read was
+    not true at one moment: nobody keeps it, also whom the evidence of before names, and True."""
+    if read.status != KNOWN or read.at_one_moment or _holds_text(after):
+        return False
+    if await shown(conn, source_id, after.external_id) == was:
+        return False
+    await evidence.record_unreadable(conn, after.id, ERROR, read.now)
+    count_held_back(counts)
+    return True
+
+
 async def holds_back(
     conn: psycopg.AsyncConnection[Any],
     source_id: UUID,

@@ -16,9 +16,8 @@ checkpoint row is locked. What happens to a change:
   collection, ``apply_change`` with the revision and the evidence of that read (also for an
   ``ignored`` change and for a restore);
 * a permission read that does not say ``at_one_moment`` is made again before the question
-  (``docs/work/M12-104.md``), also one of content that was not to be had, where it names somebody
-  new; with ``permissions_of`` and ``still_gives`` the first read of the
-  waiting entries is one call too, after every ``fetch``;
+  (``docs/work/M12-104.md``), also one of content that was not to be had; with ``permissions_of``
+  and ``still_gives`` the first read of the waiting entries is one call too, after every ``fetch``;
 * an entry whose question is open **waits** (:func:`flush`): up to ``content_confirm.MOST`` are
   asked for at once, a connector without the call is asked at once, and they are asked before a
   second entry of one of them and at the end of the batch. At a rate limit, at the question or
@@ -72,7 +71,7 @@ from typing import Any
 
 import psycopg
 
-from brain.core.catalog import assets, evidence, snapshot
+from brain.core.catalog import assets, snapshot
 from brain.core.connector_api import Change, RateLimited
 from brain.core.connector_refusals import RefusedChange
 from brain.core.content_confirm import DENIED as DENIED_ANSWER
@@ -151,7 +150,7 @@ async def _read_and_apply(ctx: Context, conn: psycopg.AsyncConnection[Any], chan
         ctx.waiting.append(Waiting(change, fetch))
     else:
         read = await read_permissions(connector, ctx.source, change.ref, ctx.clock)
-        claim = await _claim(ctx, conn, change, fetch, read)
+        claim = _claim(change, fetch, read)
         if claim is None:
             await write(ctx, conn, change, fetch, read)
             return
@@ -160,17 +159,12 @@ async def _read_and_apply(ctx: Context, conn: psycopg.AsyncConnection[Any], chan
         await flush(ctx, conn)
 
 
-async def _claim(
-    ctx: Context, conn: psycopg.AsyncConnection[Any], change: Change, fetch: Fetch, read: Read
-) -> Claim | None:
-    """That of the content, or, without one, that of a read which is made again because it names
-    somebody new."""
+def _claim(change: Change, fetch: Fetch, read: Read) -> Claim | None:
+    """That of the content, or, without one, that of a read which is made again: a change without
+    text shows a path and title all the same, whomever the read names."""
     if fetch.content is not None:
         return fetched_claim(change.ref, fetch, read)
     if read.status != KNOWN or read.at_one_moment:
-        return None
-    named = {change.external_id: read.principals}
-    if not await evidence.naming_new(conn, ctx.source_id, named):
         return None
     return Claim(change.ref, fetch, read, change.ref, None)
 

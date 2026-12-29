@@ -84,7 +84,7 @@ import psycopg
 from brain.core.catalog import assets, evidence, replays, retired_reads, snapshot
 from brain.core.catalog.errors import CatalogError, UnknownAsset
 from brain.core.catalog.snapshot import AssetState
-from brain.core.content_writes import hold_back, record_confirmed
+from brain.core.content_writes import hold_back, record_confirmed, renamed_unproven, shown
 from brain.core.engine_counts import Counts
 from brain.core.engine_reasons import reason_of
 from brain.core.item_reads import DENIED, ERROR, KNOWN, Read
@@ -219,6 +219,7 @@ async def _write(
                 if hidden:
                     item.add("left_hidden")
             else:
+                was = None if read.at_one_moment else await shown(conn, w.source_id, unit.external_id)
                 if unit.recheck and not await confirms(w, conn, unit):
                     item.add("unconfirmed")
                     await still_skipped(w, conn, unit, current)
@@ -229,7 +230,11 @@ async def _write(
                 after = await snapshot.lock_asset(conn, w.source_id, unit.external_id)
                 if hidden:
                     item.add("left_hidden")
-                elif after is None or not after.live:
+                elif (
+                    after is None
+                    or not after.live
+                    or await renamed_unproven(conn, w.source_id, after, was, read, item)
+                ):
                     pass
                 elif placed and not has_content and unit.confirmed is None:
                     await record_withdrawal(conn, after.id, read, item)

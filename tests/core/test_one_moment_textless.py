@@ -102,3 +102,79 @@ async def test_a_rate_limit_at_the_second_read_adds_nobody(rig: Rig, handler: st
     rig.connector.hooks.clear()
     await run(rig, handler)
     assert await rig.sees("x", "h")
+
+
+async def had_then_lost(rig: Rig, handler: str) -> None:
+    """``h`` may see ``x``, then is taken out at one level."""
+    add(rig, "other", "g", "g")
+    add(rig, "x", "gh", "gh")
+    await rig.sync()
+    assert await rig.sees("x", "h")
+
+
+async def stays_out(rig: Rig, handler: str) -> None:
+    """One read now names him, though he passes no two levels at once."""
+    on_call(rig, "level", "x", 1, lambda: close_one_open_the_other(rig, "x"))
+    await run(rig, handler)
+    assert await rig.sees("x", "g")
+    assert not await rig.sees("x", "h")
+    rig.connector.hooks.clear()
+    await rig.reconcile()
+    assert await rig.sees("x", "g")
+    assert not await rig.sees("x", "h")
+
+
+@pytest.mark.parametrize("error", ERRORS)
+@pytest.mark.parametrize("handler", HANDLERS)
+async def test_a_new_name_is_not_shown_to_who_lost_the_item(
+    rig: Rig, handler: str, error: type[ConnectorError]
+) -> None:
+    rig.connector.fail_fetch["x"] = error("synthetic")
+    await had_then_lost(rig, handler)
+    set_level(rig, "x", 1, "g")
+    rig.backend.rename("x", "docs/new-name.txt")
+    await stays_out(rig, handler)
+
+
+@pytest.mark.parametrize("error", ERRORS)
+@pytest.mark.parametrize("handler", HANDLERS)
+async def test_a_new_item_under_a_deleted_id_has_nobody_from_before(
+    rig: Rig, handler: str, error: type[ConnectorError]
+) -> None:
+    rig.connector.fail_fetch["x"] = error("synthetic")  # a deleted text is not brought back
+    await had_then_lost(rig, handler)
+    rig.backend.delete("x")
+    await run(rig, handler)
+    add(rig, "x", "gh", "g", content=b"another")
+    rig.backend.items["x"].path = "docs/new-name.txt"
+    await stays_out(rig, handler)
+
+
+@pytest.mark.parametrize("handler", HANDLERS)
+async def test_a_revision_without_text_has_nobody_from_the_text_before(
+    rig: Rig, handler: str
+) -> None:
+    await had_then_lost(rig, handler)
+    set_level(rig, "x", 1, "g")
+    rig.backend.change("x", b"two")
+    rig.connector.fail_fetch["x"] = ItemTooLarge("synthetic")
+    await stays_out(rig, handler)
+
+
+@pytest.mark.parametrize("handler", HANDLERS)
+async def test_an_unproven_write_of_a_new_name_leaves_nobody(rig: Rig, handler: str) -> None:
+    """The second read is a kept answer: not even whom both the old and the new evidence name."""
+    rig.connector.fail_fetch["x"] = ItemTooLarge("synthetic")
+    await had_then_lost(rig, handler)
+    rig.backend.rename("x", "docs/new-name.txt")
+    old = rig.env.clock()
+    rig.connector.chosen_is_one_read = False
+    on_call(rig, "permissions", "x", 2, lambda: rig.connector.read_at.update(x=old))
+    await run(rig, handler)
+    assert not await rig.sees("x", "g")
+    assert not await rig.sees("x", "h")
+    rig.connector.hooks.clear()
+    rig.connector.read_at.clear()
+    await rig.reconcile()
+    assert await rig.sees("x", "g")
+    assert await rig.sees("x", "h")
