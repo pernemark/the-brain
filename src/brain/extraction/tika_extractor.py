@@ -17,7 +17,6 @@ given to the engine. A failed OCR of a PDF never costs the text of the ordinary 
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import time
 from collections.abc import Callable
@@ -35,6 +34,7 @@ from brain.extraction.extractor import ExtractionRequest
 from brain.extraction.image_header_calc import image_header
 from brain.extraction.ocr_pages_calc import pages_needing_ocr
 from brain.extraction.result import ExtractionFailure
+from brain.extraction.slices import within
 from brain.extraction.tika_blocks_calc import Reader
 from brain.extraction.tika_xhtml import document_of, image_document, parse_xhtml
 
@@ -152,11 +152,8 @@ class TikaExtractor:
         not read it (a time-out, or an error that belongs to the content). A service that cannot
         be used raises, as for any other request."""
         started = self._clock()
-        try:
-            async with asyncio.timeout(policy.OCR_EXCHANGE_SECONDS):
-                answer = await self._put(policy.OCR_PATH, content, essence)
-        except TimeoutError:
-            answer = _Answer(None)
+        exchange = self._put(policy.OCR_PATH, content, essence)
+        answer = await within(policy.OCR_EXCHANGE_SECONDS, exchange) or _Answer(None)
         try:
             if answer.status == 200:
                 return None if answer.over_bound else await parse_xhtml(answer.body, essence)

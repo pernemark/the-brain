@@ -156,7 +156,7 @@ async def test_stored_documents_are_read_again_once(library: Library) -> None:
     revisions = await library.world.rows("SELECT count(*) FROM asset_revisions")
 
     new = await run(TikaExtractor(url))
-    assert [row[1][0] for row in new] == ["2", "2", "2"]
+    assert [row[1] for row in new] == [TikaExtractor.version] * 3
     assert [row[2] for row in new] == ["failed", "extracted", "extracted"]
     assert all(
         row[4] is not None and row[5] > before[5] for row, before in zip(new, old, strict=True)
@@ -165,7 +165,7 @@ async def test_stored_documents_are_read_again_once(library: Library) -> None:
     assert await library.world.rows("SELECT count(*) FROM asset_revisions") == revisions
     counted = await library.world.rows(
         "SELECT pages_without_text FROM extractions "
-        "WHERE starts_with(extractor_version, '2/') ORDER BY 1"
+        f"WHERE starts_with(extractor_version, '{TikaExtractor.version[:2]}') ORDER BY 1"
     )
     assert counted == [(3,), (None,), (None,)]
 
