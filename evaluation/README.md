@@ -48,8 +48,8 @@ file that gives each document and query a language: see `evaluation/embeddings/R
 ## Running against a server
 
 `python -m brain.evaluation TASKS CONFIG OUT_DIR` runs the task files of `TASKS` against a running
-read API and writes `run.json` (the recorded run), `scorecard.json` and `scorecard.md` into
-`OUT_DIR`. It overwrites none. Every hit is opened through `read` with its citation; a hit that
+read API and writes `run.json` (the recorded run), `scorecard.json`, `scorecard.md` and
+`unopened.json` (the queries with a hit that did not open) into `OUT_DIR`. It overwrites none. Every hit is opened through `read` with its citation; a hit that
 does not open or does not hold the passage that search showed, an incomplete or failed answer is a
 failed task. The passage is looked for in what `read` gives at the citation's anchor and, if it is
 not there (the lines of an HTML page are its source, with the markup), in the whole text of that
@@ -104,10 +104,16 @@ lists are comments on issue #114 and were copied unchanged. Two tasks (`public-0
 were replaced by `public-21` and `public-22` before the merge because the marks missed the required
 spread over source types; a second marker context marked the two new ones.
 
+**Running them over the public corpus locally** (with the `BRAIN_TEST_*` services of
+`docs/developer-commands.md`): `SCORECARD_RUN_DIR=<empty directory> uv run pytest
+tests/evaluation/test_public_scorecard.py` syncs the corpus, runs the command and then measures the
+ingestion lag (`lag.json`). Green says that the run was made, nothing about its result.
+
 **What this is worth.** It is weaker than marks by a person who knows the work: writer and markers
-may be the same model and share its blind spots, and nobody measures how well two markers agree.
+may be the same model and share its blind spots. How well two markers agree was only sampled (the same
+sources in 4 of 5 sampled tasks, 11 of 12 marks matched).
 Nobody who wrote or marked a task ran The Brain's search on this corpus or saw a result of it. That
-is a rule for agents, not something a test can show. 20 tasks are few, and nothing is measured yet.
+is a rule for agents, not something a test can show. 20 tasks are few. The first figures are in `docs/status.md` (M11-4).
 
 **Fixed after the merge.** No question, query or mark is changed because of a result. An error of
 fact (a link that names the wrong item) is corrected in a pull request of its own, with a dated line
