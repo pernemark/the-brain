@@ -1,0 +1,7 @@
+{
+ "number": 1615,
+ "kind": "pull",
+ "title": "GH-1603 Deprecate Hazelcast support",
+ "body": "Deprecate whole module.",
+ "comments": []
+}

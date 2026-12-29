@@ -52,17 +52,51 @@ async def test_examples_replay_through_the_harness() -> None:
     assert [q.links for q in again.queries] == [q.links for q in run.queries]
 
 
-def test_nothing_under_evaluation_names_a_foreign_host() -> None:
+# The public corpus (M11-2): the directories of other people's texts, which name the hosts they
+# name, and the hosts that our own files beside them may name.
+RECORDED = ("confluence", "files", "github", "jira", "web")
+SOURCE_HOSTS = {
+    "creativecommons.org",
+    "cwiki.apache.org",
+    "github.com",
+    "lists.apache.org",
+    "publications.europa.eu",
+    "www.efta.int",
+}
+
+
+def _foreign(root: Path) -> list[str]:
     hosts = re.compile(r"https?://([A-Za-z0-9.-]+)")
-    for path in ROOT.rglob("*"):
-        if path.is_file():
-            text = path.read_text(encoding="utf-8")
-            if path.is_relative_to(ROOT / "synthetic"):
-                # The synthetic corpus cites what its fake systems serve: the reserved ``.test``
-                # domain and the invented organisation of the GitHub fake.
-                text = text.replace("https://github.com/synthetic-org/", "")
-            for host in hosts.findall(text):
-                reserved = path.is_relative_to(ROOT / "synthetic") and host.endswith(
-                    ".example.test"
-                )
-                assert reserved or host == "example.org" or host.endswith(".example.org"), path.name
+    public = root / "public"
+    found = []
+    for path in root.rglob("*"):
+        if not path.is_file() or any(path.is_relative_to(public / name) for name in RECORDED):
+            continue
+        text = path.read_text(encoding="utf-8")
+        allowed: set[str] = set()
+        if path.is_relative_to(root / "synthetic"):
+            # The synthetic corpus cites what its fake systems serve: the reserved ``.test``
+            # domain and the invented organisation of the GitHub fake.
+            text = text.replace("https://github.com/synthetic-org/", "")
+        elif path == public / "manifest.toml":
+            text = text.replace("https://github.com/apache/", "")  # the recorded organisation
+        elif path.is_relative_to(public):
+            allowed = SOURCE_HOSTS
+        made_up = path.is_relative_to(root / "synthetic") or path == public / "manifest.toml"
+        for host in hosts.findall(text):
+            reserved = made_up and host.endswith(".example.test")
+            example = host == "example.org" or host.endswith(".example.org")
+            if not (reserved or example or host in allowed):
+                found.append(f"{path.name}: {host}")
+    return found
+
+
+def test_nothing_under_evaluation_names_a_foreign_host() -> None:
+    assert _foreign(ROOT) == []
+
+
+@pytest.mark.parametrize("name", ["README.md", "access.toml", "SOURCES.toml", "manifest.toml"])
+def test_a_foreign_host_in_our_own_file_of_the_corpus_is_found(tmp_path: Path, name: str) -> None:
+    (tmp_path / "public").mkdir()
+    (tmp_path / "public" / name).write_text("see https://wiki.corp.test/x", encoding="utf-8")
+    assert _foreign(tmp_path) == [f"{name}: wiki.corp.test"]

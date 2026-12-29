@@ -1,0 +1,7 @@
+{
+ "number": 1647,
+ "kind": "pull",
+ "title": "GH-1646 bugfix for filter support in ADNC",
+ "body": "The path contained current node, violating the DependencyFilter contract that expected parents only of current node.\n\nAlso a minor cleanup re deprecated method use.\n\nFixes #1646",
+ "comments": []
+}

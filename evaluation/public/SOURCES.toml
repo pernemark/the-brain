@@ -1,0 +1,2035 @@
+# Written by scripts/dev/corpus_record.py. Every file of this directory but README.md,
+# access.toml, manifest.toml and this one is listed here, with the part it belongs to.
+format = 1
+
+[[part]]
+name = "maven-resolver code"
+directory = "github/maven-resolver"
+address = "https://github.com/apache/maven-resolver"
+version = "commit 16fcbb6b27772a8ef520620d2c8d3c2ad5525365; the removed file as of commit 76ee5e307734e4b864dc241b0a7ae4538c244880"
+rule = "the files under: maven-resolver-connector-basic/src/, maven-resolver-named-locks/src/, src/site/markdown/, README.md, LICENSE, NOTICE (binary files left out)"
+recorded = "2026-12-29T09:38:27Z"
+licence = "Apache-2.0"
+attribution = "Apache maven-resolver, The Apache Software Foundation"
+changed = "Names, logins and addresses of people replaced by made-up ones, copyright lines kept; commit authors and history not recorded."
+
+[[part]]
+name = "maven-resolver issues and pull requests"
+directory = "github/maven-resolver/threads"
+address = "https://lists.apache.org/api/mbox.lua?list=issues&domain=maven.apache.org"
+version = "the months 2025-09 to 2025-12"
+rule = "the first 40 threads by number opened in those months, without those of bots and dependency bumps"
+recorded = "2026-12-29T09:38:27Z"
+licence = "public contributions to an Apache project; no licence is stated for each text"
+attribution = "contributors to Apache maven-resolver"
+changed = "Read from the ASF's public mail archive (lists.apache.org), which carries the tracker's notices, not from GitHub's API: the recording session was refused that API. Titles, first descriptions and comments only; comments of automated accounts, review comments on lines of code, attachments and links between issues are not there. Every person's name, login, address and chat account id is replaced by a made-up one."
+
+[[part]]
+name = "commons-csv code"
+directory = "github/commons-csv"
+address = "https://github.com/apache/commons-csv"
+version = "commit 9b5eaf2acd645cd24d5a7cfa509cc3b87b76832b"
+rule = "the files under: src/main/java/, src/test/java/org/apache/commons/csv/*, README.md, LICENSE.txt, NOTICE.txt, CONTRIBUTING.md, SECURITY.md (binary files left out)"
+recorded = "2026-12-29T09:38:27Z"
+licence = "Apache-2.0"
+attribution = "Apache commons-csv, The Apache Software Foundation"
+changed = "Names, logins and addresses of people replaced by made-up ones, copyright lines kept; commit authors and history not recorded."
+
+[[part]]
+name = "commons-csv issues and pull requests"
+directory = "github/commons-csv/threads"
+address = "https://lists.apache.org/api/mbox.lua?list=issues&domain=commons.apache.org"
+version = "the months 2024-01 to 2025-12"
+rule = "the first 20 threads by number opened in those months, without those of bots and dependency bumps"
+recorded = "2026-12-29T09:38:27Z"
+licence = "public contributions to an Apache project; no licence is stated for each text"
+attribution = "contributors to Apache commons-csv"
+changed = "Read from the ASF's public mail archive (lists.apache.org), which carries the tracker's notices, not from GitHub's API: the recording session was refused that API. Titles, first descriptions and comments only; comments of automated accounts, review comments on lines of code, attachments and links between issues are not there. Every person's name, login, address and chat account id is replaced by a made-up one."
+
+[[part]]
+name = "tracker"
+directory = "jira"
+address = "https://lists.apache.org/api/mbox.lua?list=issues&domain=maven.apache.org"
+version = "the months 2022-11 to 2024-03"
+rule = "the issues MRESOLVER-300 to -331 whose creation is in those months"
+recorded = "2026-12-29T09:38:27Z"
+licence = "public contributions to an Apache project; no licence is stated for each text"
+attribution = "contributors to Apache Maven Resolver"
+changed = "Read from the ASF's public mail archive (lists.apache.org), which carries the tracker's notices, not from the ASF's Jira: its robots.txt disallows automated readers. Titles, first descriptions and comments only; comments of automated accounts, review comments on lines of code, attachments and links between issues are not there. Every person's name, login, address and chat account id is replaced by a made-up one."
+
+[[part]]
+name = "design documents"
+directory = "confluence"
+address = "https://cwiki.apache.org/confluence/rest/api/content/search"
+version = "page@version 5964917@3 14057809@6 18153538@34 26120691@17 27822708@10 27823062@11 27829540@23 27843943@4 30148949@8 30149294@10 39620533@4 57902003@71 57903747@1 57903751@4 62692896@51 65872749@11 65872751@24 65875258@3 65875544@21 74682318@177 74685249@1 75974828@28 134745223@3 148648083@6 155749857@6 181305684@75 186877056@12 191332822@9 199532934@6 199533313@2 199539909@6 278464971@11 305170884@10 305170900@5 406622132@15"
+rule = "the pages of the space MAVEN where ancestor = 5964567 or title ~ \"resolver\""
+recorded = "2026-12-29T09:38:27Z"
+licence = "public contributions to an Apache project; no licence is stated for each text"
+attribution = "contributors to the Apache Maven wiki"
+changed = "Title, storage body, ancestors and version kept of each page; every person's name, login, address and user key replaced; attachments and comments not recorded."
+
+[[part]]
+name = "regulation, English, Swedish, Danish, Finnish"
+directory = "web"
+address = "https://publications.europa.eu/resource/celex/32016R0679"
+version = "Regulation (EU) 2016/679 as published in OJ L 119, 4.5.2016"
+rule = "articles 12 to 31, one page each, in en, sv, da, fi"
+recorded = "2026-12-29T08:37:17Z"
+licence = "European Union legal text; reuse allowed with the source named (Commission Decision 2011/833/EU; CC BY 4.0, as the Publications Office states for its pages)"
+attribution = "European Union, Publications Office; source: EUR-Lex / Cellar"
+changed = "Cut into one plain HTML page for each article; markup of the Official Journal, recitals, signatures and footnotes left out."
+
+[[part]]
+name = "regulation, Norwegian"
+directory = "files"
+address = "https://www.efta.int/sites/default/files/documents/eea-supplements/norwegian/2018-no/su-nr-46-no-19-07-2018.pdf"
+version = "EEA Supplement No 46, 19.7.2018"
+rule = "pages 45 to 57 (articles 12 to 31), one PDF for each page"
+recorded = "2026-12-29T08:37:17Z"
+licence = "official text of a law (no copyright in Norway, Copyright Act section 14); the EFTA Secretariat allows reproduction with the source named"
+attribution = "EFTA Secretariat, EEA Supplement to the Official Journal"
+changed = "Pages cut out of the supplement; the file identifier set to zero."
+
+[[file]]
+path = "confluence/134745223.json"
+part = "design documents"
+bytes = 19963
+sha256 = "8e3f46a26455c8c259c1c84fc448e9dbfd5dbfca1c7bf523f59e237e7b7b15ea"
+
+[[file]]
+path = "confluence/14057809.json"
+part = "design documents"
+bytes = 6890
+sha256 = "98873abccf602d47b392a2b6e070b4a72ddb7e10dbe4156122de6c569f39a0d0"
+
+[[file]]
+path = "confluence/148648083.json"
+part = "design documents"
+bytes = 5457
+sha256 = "7603f544aea466c5e35c2bcc2cbe1d40bed4f03a9dc6d31296d6c488dd8c23cc"
+
+[[file]]
+path = "confluence/155749857.json"
+part = "design documents"
+bytes = 4203
+sha256 = "7abc8835cde19080cb019846c743d779a571fba434194fea33b2ee9a3a6bd307"
+
+[[file]]
+path = "confluence/181305684.json"
+part = "design documents"
+bytes = 17782
+sha256 = "ca074e402b815e806508517dbb322a9a5f3cd2c68c0ff38e84fdff5997760a6a"
+
+[[file]]
+path = "confluence/18153538.json"
+part = "design documents"
+bytes = 8796
+sha256 = "54f4cc6aa67e4ff7969f636df0f5d45b06a9a663ca9f3608fc7f2299c3e8b6c5"
+
+[[file]]
+path = "confluence/186877056.json"
+part = "design documents"
+bytes = 11503
+sha256 = "09e1cafc66a0437998565d899229bec15f0ebdd74999b6b21519378bbe34a7a9"
+
+[[file]]
+path = "confluence/191332822.json"
+part = "design documents"
+bytes = 5927
+sha256 = "f2819f0d23affd635f4b8f956de818b9b84797bc5bbaf93bb4f879fc96741fb5"
+
+[[file]]
+path = "confluence/199532934.json"
+part = "design documents"
+bytes = 1809
+sha256 = "0b1525a7b158837f979b389bc1c078c0aaa784d3c28c20cc1561bf7dd1f15727"
+
+[[file]]
+path = "confluence/199533313.json"
+part = "design documents"
+bytes = 778
+sha256 = "0e4e4cf24f2a080b818a94dc760ca181e92d5a9fc84ea12a356ba811a1882ac7"
+
+[[file]]
+path = "confluence/199539909.json"
+part = "design documents"
+bytes = 2361
+sha256 = "2151248d9f02b05e6799271ad322646af0e0603ce894dc039c65793dfbbdf362"
+
+[[file]]
+path = "confluence/26120691.json"
+part = "design documents"
+bytes = 22379
+sha256 = "302fdbe3ee57c3ccf0db6e1298a971974010f5b961834fe811ba4f57702a407c"
+
+[[file]]
+path = "confluence/27822708.json"
+part = "design documents"
+bytes = 11286
+sha256 = "9a95a74de013b4f6bc8630f7a6af18c78d635f15fb2885b764cc797a3465df5c"
+
+[[file]]
+path = "confluence/27823062.json"
+part = "design documents"
+bytes = 6169
+sha256 = "f19d5385ec2374eaab757bd31bc05d55a41e1d973c7e9ac392f0cc5eb47cd1a2"
+
+[[file]]
+path = "confluence/27829540.json"
+part = "design documents"
+bytes = 9001
+sha256 = "1b1d75b975c53dd6b587e3ed982c5acedd801bbbdaff555eb9e053f76fb734c4"
+
+[[file]]
+path = "confluence/27843943.json"
+part = "design documents"
+bytes = 6092
+sha256 = "78aaf077c598ef7c3cce45995fe3b9eae969f634a7968eec3599384867381324"
+
+[[file]]
+path = "confluence/278464971.json"
+part = "design documents"
+bytes = 5761
+sha256 = "fbd3ece13744a298cc423b24e5b77f7007f9088da85fbd33a9e34a16c9aef334"
+
+[[file]]
+path = "confluence/30148949.json"
+part = "design documents"
+bytes = 5357
+sha256 = "e2df97c6862db18cb3d804d017fa17d48ea0bcbbac2b21057a1ba9c3b62fcde8"
+
+[[file]]
+path = "confluence/30149294.json"
+part = "design documents"
+bytes = 7160
+sha256 = "9b2a2c2eddb590674d1022973119afff685c8eb1472602efe92c7ccd7fcbad29"
+
+[[file]]
+path = "confluence/305170884.json"
+part = "design documents"
+bytes = 3892
+sha256 = "31dce38dd023babb9a6754ab9a3e958ef4bcfe0a94025ccce9ebae8ee1d98640"
+
+[[file]]
+path = "confluence/305170900.json"
+part = "design documents"
+bytes = 1991
+sha256 = "ab5c42cee0ccfa94538c06fa1bfb7f1237bcb93c43f2e10cdad8d0760b55b520"
+
+[[file]]
+path = "confluence/39620533.json"
+part = "design documents"
+bytes = 6810
+sha256 = "cde35d4fc1cc0e0fabffd10e6c1cb358dd0f6a2c2ca1110532a3c5405dd9701e"
+
+[[file]]
+path = "confluence/406622132.json"
+part = "design documents"
+bytes = 5504
+sha256 = "c88ad63646ec1cc0ab92c87e9336c5fbe37306267d3211468da73bec405a1c44"
+
+[[file]]
+path = "confluence/57902003.json"
+part = "design documents"
+bytes = 12695
+sha256 = "b1494ee2cf99ff627ff713e40521223edaaa89fcf4bc36089753c93925be5e57"
+
+[[file]]
+path = "confluence/57903747.json"
+part = "design documents"
+bytes = 11235
+sha256 = "abb5c5df713a0d7b4337354b24edf01c3e15731e6561b0e17a46b5fe9b951fd5"
+
+[[file]]
+path = "confluence/57903751.json"
+part = "design documents"
+bytes = 13875
+sha256 = "41aa955aead94b198c8f1c0b1618c21421b39e32b274c89223e0a3a31e9f84d1"
+
+[[file]]
+path = "confluence/5964917.json"
+part = "design documents"
+bytes = 3375
+sha256 = "e680b0c7732b66e4e85217b95b3fd04120ada5b4ef10493ba2616c31bdb2aa50"
+
+[[file]]
+path = "confluence/62692896.json"
+part = "design documents"
+bytes = 14318
+sha256 = "cd468b33a83b41ca4135e19e92c3fd676293af96d5aa93cc9f0b25d290a9b221"
+
+[[file]]
+path = "confluence/65872749.json"
+part = "design documents"
+bytes = 13958
+sha256 = "6f5e95c5a20842ac1d6eff48f97072e64d49bca24fb7dab08e3892f8e37376b4"
+
+[[file]]
+path = "confluence/65872751.json"
+part = "design documents"
+bytes = 76105
+sha256 = "41192283a5ae5ffd2fd87e2d7f7a5e805045bdb4124612d0402bf7ad9866c6ea"
+
+[[file]]
+path = "confluence/65875258.json"
+part = "design documents"
+bytes = 2092
+sha256 = "f20c91bce4058d2388996d5edc285dc0406cfd733552d10f16329e63dcba4fff"
+
+[[file]]
+path = "confluence/65875544.json"
+part = "design documents"
+bytes = 65239
+sha256 = "dfcbf8bdafd37030c3d7e3a29f6e16cc636d7dd66a7a2beaf5b60e478d7ed0f0"
+
+[[file]]
+path = "confluence/74682318.json"
+part = "design documents"
+bytes = 43548
+sha256 = "087cdc83513cb52044377d8f9745bcf6bdc83037d86c9d00653e58cdc5c0c604"
+
+[[file]]
+path = "confluence/74685249.json"
+part = "design documents"
+bytes = 117
+sha256 = "37071262c081cf1a63a3220ae57ca7a7fdaaad37deff410e7e42ae32bfd58c0b"
+
+[[file]]
+path = "confluence/75974828.json"
+part = "design documents"
+bytes = 20867
+sha256 = "b6082bdf9bf939dea94e287791671c3ae7d1dc3ad73fdaf88ec1cbf7dd328457"
+
+[[file]]
+path = "files/eea-supplement-46-2018-page-45.pdf"
+part = "regulation, Norwegian"
+bytes = 342771
+sha256 = "46190e12138fd9f67f8c37e8f7d9afd064965175d60c885db6f2240d1b5be0b1"
+
+[[file]]
+path = "files/eea-supplement-46-2018-page-46.pdf"
+part = "regulation, Norwegian"
+bytes = 341879
+sha256 = "f24136f651ac763be5a5a62b25d2b8c53e98e4a719086e29743e70a993dba4b1"
+
+[[file]]
+path = "files/eea-supplement-46-2018-page-47.pdf"
+part = "regulation, Norwegian"
+bytes = 265395
+sha256 = "2b69b293ad1c132e3f230c6605d16eba6d6154c2348527488d7c3da8adb792f7"
+
+[[file]]
+path = "files/eea-supplement-46-2018-page-48.pdf"
+part = "regulation, Norwegian"
+bytes = 341284
+sha256 = "bc1210816f0422109c72a1b59e5fd2774a035150552257bd089828e8450de0ee"
+
+[[file]]
+path = "files/eea-supplement-46-2018-page-49.pdf"
+part = "regulation, Norwegian"
+bytes = 265094
+sha256 = "8729951fa274c2b864821edab5b16fea4b8dc19521fc6f6a1acc7b8fdf4cdf1e"
+
+[[file]]
+path = "files/eea-supplement-46-2018-page-50.pdf"
+part = "regulation, Norwegian"
+bytes = 265759
+sha256 = "cf2c1a2f401378d9b836bd6e987e1f63b7409b291f6bfeaf0de95e87719cd7e1"
+
+[[file]]
+path = "files/eea-supplement-46-2018-page-51.pdf"
+part = "regulation, Norwegian"
+bytes = 265314
+sha256 = "ac7a20658250e38c1a05e726ff85b35bcb3bdfaf51988acf08e7259b0cf85c92"
+
+[[file]]
+path = "files/eea-supplement-46-2018-page-52.pdf"
+part = "regulation, Norwegian"
+bytes = 341436
+sha256 = "86e134349283b4ddbb2588203607d1c027b03e6f57ade39f4c3a5ef396818dc1"
+
+[[file]]
+path = "files/eea-supplement-46-2018-page-53.pdf"
+part = "regulation, Norwegian"
+bytes = 342470
+sha256 = "a9b342efc35a1a0ec5034dda9d648b8c659641f1d19559db7246b6bddf7611d3"
+
+[[file]]
+path = "files/eea-supplement-46-2018-page-54.pdf"
+part = "regulation, Norwegian"
+bytes = 265783
+sha256 = "39f8a0af39270740df275a1a6d0317b7849e7bf54d11082cd56575601a5cd722"
+
+[[file]]
+path = "files/eea-supplement-46-2018-page-55.pdf"
+part = "regulation, Norwegian"
+bytes = 342339
+sha256 = "e6788dc3c657744d5617531fb053b27c1e9fc4a766f3edbe3c300314bbc295f5"
+
+[[file]]
+path = "files/eea-supplement-46-2018-page-56.pdf"
+part = "regulation, Norwegian"
+bytes = 265734
+sha256 = "9c200956691600042169b35e11758b06c406a373c628dc12e24144f3498594aa"
+
+[[file]]
+path = "files/eea-supplement-46-2018-page-57.pdf"
+part = "regulation, Norwegian"
+bytes = 265213
+sha256 = "ad35553aa29485bf73817347b3ec181213d4d702c82c89efaa260f9c1ba9d9f3"
+
+[[file]]
+path = "github/commons-csv/threads/412.json"
+part = "commons-csv issues and pull requests"
+bytes = 812
+sha256 = "f3afa818f59a69b48961d7f6dd18406005802b478c68185b8d478e7a4966d293"
+
+[[file]]
+path = "github/commons-csv/threads/439.json"
+part = "commons-csv issues and pull requests"
+bytes = 138
+sha256 = "f2dcdbe05902e27957828461d3940102aa890fcb577b6f7d14f68f2fd73c13b8"
+
+[[file]]
+path = "github/commons-csv/threads/442.json"
+part = "commons-csv issues and pull requests"
+bytes = 245
+sha256 = "a1c4d5fac4f4eda64882d6088069264624af2b3832b354dcd6d610bf475bdb44"
+
+[[file]]
+path = "github/commons-csv/threads/443.json"
+part = "commons-csv issues and pull requests"
+bytes = 3526
+sha256 = "894c98ac4d9670db1d8c78bee778c76d7956e053efb41d4101bce1ecf44fe009"
+
+[[file]]
+path = "github/commons-csv/threads/444.json"
+part = "commons-csv issues and pull requests"
+bytes = 129
+sha256 = "937ffacf29187cddebc2644b1cd6ae3f6c2a7b9fcdea8917f8209cd5df6d4317"
+
+[[file]]
+path = "github/commons-csv/threads/445.json"
+part = "commons-csv issues and pull requests"
+bytes = 118
+sha256 = "f553750fab2759f2278963c79374526617cb4c0528abca0e37b1b4f602d66e6f"
+
+[[file]]
+path = "github/commons-csv/threads/456.json"
+part = "commons-csv issues and pull requests"
+bytes = 467
+sha256 = "775be69213688cabb9a86f2f2bbdc0480ac65a1516b8e6bac0d66060a1b65db3"
+
+[[file]]
+path = "github/commons-csv/threads/457.json"
+part = "commons-csv issues and pull requests"
+bytes = 136
+sha256 = "32d339db7081d6ebef9f8d8591c997b9337e06c2ee2664a541a59c4b37a04591"
+
+[[file]]
+path = "github/commons-csv/threads/458.json"
+part = "commons-csv issues and pull requests"
+bytes = 128
+sha256 = "e5527a90e5835f7acc6eb4ac4a973093a9020269be36183a38a86eaf78136f38"
+
+[[file]]
+path = "github/commons-csv/threads/466.json"
+part = "commons-csv issues and pull requests"
+bytes = 308
+sha256 = "032b57479ca39c396fdf05711a33159bd5cc458c56e3239bc7d39fa3fee5f6c4"
+
+[[file]]
+path = "github/commons-csv/threads/473.json"
+part = "commons-csv issues and pull requests"
+bytes = 3267
+sha256 = "689487dd877dd3c17e068e87dee6baaa418f089d1789efae637c7ca15971441d"
+
+[[file]]
+path = "github/commons-csv/threads/477.json"
+part = "commons-csv issues and pull requests"
+bytes = 6018
+sha256 = "fa427bec4bf01b33e0b34726b503b1be0173fc6c8423887c1e2f72b37ef5d738"
+
+[[file]]
+path = "github/commons-csv/threads/487.json"
+part = "commons-csv issues and pull requests"
+bytes = 321
+sha256 = "0a466c267ed872d661daea2a65a2a622c79acaecbfa3e968274c6037d6015f63"
+
+[[file]]
+path = "github/commons-csv/threads/502.json"
+part = "commons-csv issues and pull requests"
+bytes = 5446
+sha256 = "1eb7d30bc03b958f58ba4a2f6d398520e1485e5ed9091fc47fa5c0bff34f8609"
+
+[[file]]
+path = "github/commons-csv/threads/504.json"
+part = "commons-csv issues and pull requests"
+bytes = 316
+sha256 = "e63dca1a05300005242d45ac35478077399dfc2d97b76705960142c84ce87737"
+
+[[file]]
+path = "github/commons-csv/threads/516.json"
+part = "commons-csv issues and pull requests"
+bytes = 1810
+sha256 = "a6359db0c2dde9b53ece063eb02ce3e2637a397f0259b142e26ee7020ee82185"
+
+[[file]]
+path = "github/commons-csv/threads/520.json"
+part = "commons-csv issues and pull requests"
+bytes = 1117
+sha256 = "d80b4c2c57326468627429f464a953ebfab6a898d026c8feb15f27fad049b3ce"
+
+[[file]]
+path = "github/commons-csv/threads/535.json"
+part = "commons-csv issues and pull requests"
+bytes = 584
+sha256 = "3c5fc2e585a5d1a603377fd832d88a5e78d62448fb739d21e7b9f3e9b3feae36"
+
+[[file]]
+path = "github/commons-csv/threads/548.json"
+part = "commons-csv issues and pull requests"
+bytes = 1737
+sha256 = "429c49b02383d2ccb0a230e053bf5c14cdbb160312b99d944850b52eaff35c70"
+
+[[file]]
+path = "github/commons-csv/threads/564.json"
+part = "commons-csv issues and pull requests"
+bytes = 2187
+sha256 = "1f94591e300b5281593312bbd6641d30ae7d0ee7b15c43f74f116b2498e82e64"
+
+[[file]]
+path = "github/commons-csv/tree/CONTRIBUTING.md"
+part = "commons-csv code"
+bytes = 7182
+sha256 = "17ab90ec828fae1f150d9c46210524ca064585f8257a1e611465629d4ace81fc"
+
+[[file]]
+path = "github/commons-csv/tree/LICENSE.txt"
+part = "commons-csv code"
+bytes = 11359
+sha256 = "b1d2870f1a00e4d7f56576e5f0870cba109e041f8af66866cf5b499478e654e7"
+
+[[file]]
+path = "github/commons-csv/tree/NOTICE.txt"
+part = "commons-csv code"
+bytes = 173
+sha256 = "ab824dafd5513236ceba38eec1b40cb0b3807cf1dac96dc85a88c3debfabbe3c"
+
+[[file]]
+path = "github/commons-csv/tree/README.md"
+part = "commons-csv code"
+bytes = 6564
+sha256 = "084f80c856d588eec4f8d7c0c99fdfc875efec166cb37e09e7bd89b78ce3bcdb"
+
+[[file]]
+path = "github/commons-csv/tree/SECURITY.md"
+part = "commons-csv code"
+bytes = 901
+sha256 = "e26bb438ee136ec5d5b60e1f4200a7f76b215a2e69907c9b4ceaed2526566e52"
+
+[[file]]
+path = "github/commons-csv/tree/src/main/java/org/apache/commons/csv/CSVException.java"
+part = "commons-csv code"
+bytes = 1577
+sha256 = "71a061f8624b527222e2a5054f5605874ca6511a0923edcc76dc803f9911b0f3"
+
+[[file]]
+path = "github/commons-csv/tree/src/main/java/org/apache/commons/csv/CSVFormat.java"
+part = "commons-csv code"
+bytes = 152365
+sha256 = "f575739fdc4978e740be4c2c1f7c5af799b992eb84338f06fa4db17e106e6dc5"
+
+[[file]]
+path = "github/commons-csv/tree/src/main/java/org/apache/commons/csv/CSVParser.java"
+part = "commons-csv code"
+bytes = 42431
+sha256 = "04f9f6ad1c8784d146477e905b1d212e90dc399ee941fc2a957605635d393a8d"
+
+[[file]]
+path = "github/commons-csv/tree/src/main/java/org/apache/commons/csv/CSVPrinter.java"
+part = "commons-csv code"
+bytes = 28819
+sha256 = "b5fbf7efb69600fd7c016b047bddc3b20c797c6e165e16f984b43fe784dc8885"
+
+[[file]]
+path = "github/commons-csv/tree/src/main/java/org/apache/commons/csv/CSVRecord.java"
+part = "commons-csv code"
+bytes = 13855
+sha256 = "154159bac596ae01c07b6c18f704c83bd631c93b2214d20ff8d73e2f6f09ce56"
+
+[[file]]
+path = "github/commons-csv/tree/src/main/java/org/apache/commons/csv/CloseableUtils.java"
+part = "commons-csv code"
+bytes = 3684
+sha256 = "4817ba34ac9302518861a51e3bad9aca240c3fca199b5b37cc70aeae4d6a6abb"
+
+[[file]]
+path = "github/commons-csv/tree/src/main/java/org/apache/commons/csv/Constants.java"
+part = "commons-csv code"
+bytes = 2291
+sha256 = "5f44b6914232d831f8f1b8fd20b5bc12f51391310ecd07156d0e861a4d2b5862"
+
+[[file]]
+path = "github/commons-csv/tree/src/main/java/org/apache/commons/csv/DuplicateHeaderMode.java"
+part = "commons-csv code"
+bytes = 1286
+sha256 = "e63497131bad5c8f809f504e5b4780a95ac3d973e7592751d4dd151fd4e3c13a"
+
+[[file]]
+path = "github/commons-csv/tree/src/main/java/org/apache/commons/csv/ExtendedBufferedReader.java"
+part = "commons-csv code"
+bytes = 21349
+sha256 = "b5b2c5468b53089a3bab43b0e344c093c8e39f99602fd9dd68173194f6004f3f"
+
+[[file]]
+path = "github/commons-csv/tree/src/main/java/org/apache/commons/csv/Lexer.java"
+part = "commons-csv code"
+bytes = 31032
+sha256 = "7fc0b1f3394aa5c2b4b2361674c415e3133cdfbeb0465746baee20a0fb10ccb2"
+
+[[file]]
+path = "github/commons-csv/tree/src/main/java/org/apache/commons/csv/QuoteMode.java"
+part = "commons-csv code"
+bytes = 1566
+sha256 = "5567844b70a7ada9400ed6a5c8e69de75bdd709e37162434ca1800beb3422ddf"
+
+[[file]]
+path = "github/commons-csv/tree/src/main/java/org/apache/commons/csv/Token.java"
+part = "commons-csv code"
+bytes = 2620
+sha256 = "c8ece4da6d819864975d41bfb0ae84265d5616c4393355f239dd59ecf8a52e4c"
+
+[[file]]
+path = "github/commons-csv/tree/src/main/java/org/apache/commons/csv/package-info.java"
+part = "commons-csv code"
+bytes = 3612
+sha256 = "864abef9bb1d95b1d6f1c7dec284e101b004978962c62378d7682e3af1b98c63"
+
+[[file]]
+path = "github/commons-csv/tree/src/test/java/org/apache/commons/csv/CSVBenchmark.java"
+part = "commons-csv code"
+bytes = 6781
+sha256 = "0ebbd8197a1c4fd5edc109228dd00c7e1cba7b899cc9de835c7bd56d316aff7b"
+
+[[file]]
+path = "github/commons-csv/tree/src/test/java/org/apache/commons/csv/CSVConstructionCleanupTest.java"
+part = "commons-csv code"
+bytes = 23171
+sha256 = "82cab66346ecf454f7dc8daa92757dd907479f8ed91ff936b4c0075465e1288a"
+
+[[file]]
+path = "github/commons-csv/tree/src/test/java/org/apache/commons/csv/CSVDuplicateHeaderTest.java"
+part = "commons-csv code"
+bytes = 22788
+sha256 = "b9d7a2e7fa2fd36fcbc69a5cacd93ce593d247977c6326c9acb02ae704e67d74"
+
+[[file]]
+path = "github/commons-csv/tree/src/test/java/org/apache/commons/csv/CSVFileParserTest.java"
+part = "commons-csv code"
+bytes = 7274
+sha256 = "a21cfc2421f73efdf2c973059a46105c4f3feb95c991eaf168fd00cb2253f2d2"
+
+[[file]]
+path = "github/commons-csv/tree/src/test/java/org/apache/commons/csv/CSVFormatPredefinedTest.java"
+part = "commons-csv code"
+bytes = 2135
+sha256 = "b8022654b0e1dd301e7764f767d7dbf4341e75487fcb7907fc8c22362c6c875e"
+
+[[file]]
+path = "github/commons-csv/tree/src/test/java/org/apache/commons/csv/CSVFormatTest.java"
+part = "commons-csv code"
+bytes = 68965
+sha256 = "0ab58e678f1179e1d77f12dfd0751fecac32f2144127d382c102acf9dda0c0e9"
+
+[[file]]
+path = "github/commons-csv/tree/src/test/java/org/apache/commons/csv/CSVParserBenchmark.java"
+part = "commons-csv code"
+bytes = 10644
+sha256 = "da060ca4dadf0e3f6dce175498ad78c75485499f36086fe1dc7f79b5004e29e8"
+
+[[file]]
+path = "github/commons-csv/tree/src/test/java/org/apache/commons/csv/CSVParserTest.java"
+part = "commons-csv code"
+bytes = 121898
+sha256 = "c586744a047b5593d5d68e0e0f1f247fabb6a711ccece5572ec423db784c50e7"
+
+[[file]]
+path = "github/commons-csv/tree/src/test/java/org/apache/commons/csv/CSVPrinterCloseTest.java"
+part = "commons-csv code"
+bytes = 12977
+sha256 = "6886ef560592f309faef6f350c670d9bc4c82ca4c9f0bf1375bd36222b0b9be1"
+
+[[file]]
+path = "github/commons-csv/tree/src/test/java/org/apache/commons/csv/CSVPrinterTest.java"
+part = "commons-csv code"
+bytes = 105522
+sha256 = "cb8930333701d96c54d0156c86a880745fef4f11489729ba4efded0c515fdfa9"
+
+[[file]]
+path = "github/commons-csv/tree/src/test/java/org/apache/commons/csv/CSVPrintingCleanupTest.java"
+part = "commons-csv code"
+bytes = 19340
+sha256 = "2ca70a5bcaea00978341579c095195c5932ed41b30c2ebdb0dd533d9469ea490"
+
+[[file]]
+path = "github/commons-csv/tree/src/test/java/org/apache/commons/csv/CSVRecordTest.java"
+part = "commons-csv code"
+bytes = 21665
+sha256 = "f278b32e58d9092cb19875a792fc717575bea17aadf224ad2aa89afe169f4533"
+
+[[file]]
+path = "github/commons-csv/tree/src/test/java/org/apache/commons/csv/ChunkedReader.java"
+part = "commons-csv code"
+bytes = 1432
+sha256 = "8991646003a9529d0f29ab3faff6f3b1e1300b712a89b3f9425b2854b5f601e8"
+
+[[file]]
+path = "github/commons-csv/tree/src/test/java/org/apache/commons/csv/CleanupTestSupport.java"
+part = "commons-csv code"
+bytes = 15092
+sha256 = "c3c2d943065d4161b0e0f1d47611565e227a9906603aeff99317afd77267666f"
+
+[[file]]
+path = "github/commons-csv/tree/src/test/java/org/apache/commons/csv/CloseableUtilsTest.java"
+part = "commons-csv code"
+bytes = 3749
+sha256 = "8ccf2160c262c19727c9d77b8d59a98e3ef146a78090a701277c4747da981753"
+
+[[file]]
+path = "github/commons-csv/tree/src/test/java/org/apache/commons/csv/CsvAssertions.java"
+part = "commons-csv code"
+bytes = 1095
+sha256 = "0f40deab8d7ec762eade62de226f0d9b16e02d53a5e822ddc5da035550c2c859"
+
+[[file]]
+path = "github/commons-csv/tree/src/test/java/org/apache/commons/csv/ExtendedBufferedReaderTest.java"
+part = "commons-csv code"
+bytes = 23745
+sha256 = "c4b9856ccb00b478e9c7dfb93a33477de9cc432daf382f55b3dd817baa859ce5"
+
+[[file]]
+path = "github/commons-csv/tree/src/test/java/org/apache/commons/csv/JiraCsv165Test.java"
+part = "commons-csv code"
+bytes = 23901
+sha256 = "697e797d7ce7ffa5a6a01fa6b162b54d2c96e34b0609b7f94909f4d71e56ba1a"
+
+[[file]]
+path = "github/commons-csv/tree/src/test/java/org/apache/commons/csv/JiraCsv196Test.java"
+part = "commons-csv code"
+bytes = 3136
+sha256 = "b0b6296f7bae96c5241f059f6d72dbe461585615a4824bf34e403c028429b538"
+
+[[file]]
+path = "github/commons-csv/tree/src/test/java/org/apache/commons/csv/JiraCsv318Test.java"
+part = "commons-csv code"
+bytes = 4272
+sha256 = "8792984a43168f90ff1b730d39423753a75bc730c67e3bb0d467dcce13ff6ce3"
+
+[[file]]
+path = "github/commons-csv/tree/src/test/java/org/apache/commons/csv/LexerTest.java"
+part = "commons-csv code"
+bytes = 24406
+sha256 = "6970787c3b57f908ec15ab34fee08099a4079b42c3b371cf816d47a38b120aa9"
+
+[[file]]
+path = "github/commons-csv/tree/src/test/java/org/apache/commons/csv/PerformanceTest.java"
+part = "commons-csv code"
+bytes = 13518
+sha256 = "153a29e1aefed2f0292aff6922f8a0a4894d43b72ef8dae25dda493303f4b824"
+
+[[file]]
+path = "github/commons-csv/tree/src/test/java/org/apache/commons/csv/TokenTest.java"
+part = "commons-csv code"
+bytes = 1787
+sha256 = "0ac9cb26fa4856e307534925a9b4fd8dd1fca0c11fa9f83f122ad7475d27df69"
+
+[[file]]
+path = "github/commons-csv/tree/src/test/java/org/apache/commons/csv/UserGuideTest.java"
+part = "commons-csv code"
+bytes = 3371
+sha256 = "1908e2ddd5e68be8903efbfad7027e5d017b2f049ab5fbdbc820acf56767649b"
+
+[[file]]
+path = "github/commons-csv/tree/src/test/java/org/apache/commons/csv/Utils.java"
+part = "commons-csv code"
+bytes = 2549
+sha256 = "7bdc6da08c62428a28eea41605d0895d7e7ed654416021f8cd22ceb097265a6d"
+
+[[file]]
+path = "github/maven-resolver/removed/maven-resolver-connector-basic/src/main/java/org/eclipse/aether/connector/basic/PartialFile.java"
+part = "maven-resolver code"
+bytes = 10681
+sha256 = "83c5f1ca5e8c60976b0ea26c10e1140521b1d1f62a24e022fb993875b307e032"
+
+[[file]]
+path = "github/maven-resolver/threads/1605.json"
+part = "maven-resolver issues and pull requests"
+bytes = 137
+sha256 = "f6dbf8351690929e0479246c23ff3631f965403bcbfa5fae3d6df282ba44fbe5"
+
+[[file]]
+path = "github/maven-resolver/threads/1606.json"
+part = "maven-resolver issues and pull requests"
+bytes = 151
+sha256 = "09eeb0dc76c2849963a4952d3a4e87f38621d5b80be1dc5771ee8626a26dd15d"
+
+[[file]]
+path = "github/maven-resolver/threads/1608.json"
+part = "maven-resolver issues and pull requests"
+bytes = 22252
+sha256 = "b6e5d83bab400d112b38f372a79ca23e97ee7852c7d66cd485c7d3bd4bcb38e6"
+
+[[file]]
+path = "github/maven-resolver/threads/1609.json"
+part = "maven-resolver issues and pull requests"
+bytes = 1560
+sha256 = "b6f080680f0a4b65ceabf7318bd51ee4d6ee2a7850a9f9add9dc4608c1bc14a1"
+
+[[file]]
+path = "github/maven-resolver/threads/1610.json"
+part = "maven-resolver issues and pull requests"
+bytes = 354
+sha256 = "885a0f1190c129ea7b32d1344bf5a673ba6e715d7cb75c35b20d49714d3c4cc8"
+
+[[file]]
+path = "github/maven-resolver/threads/1611.json"
+part = "maven-resolver issues and pull requests"
+bytes = 262
+sha256 = "ce51ece0abc6ef516a59e5c462a90727d17f343c3799ca206591c5be6034c660"
+
+[[file]]
+path = "github/maven-resolver/threads/1612.json"
+part = "maven-resolver issues and pull requests"
+bytes = 361
+sha256 = "5dfdaf0c98b987f271afaad15b062d9e31591866f555ccf262c673b176a45be2"
+
+[[file]]
+path = "github/maven-resolver/threads/1613.json"
+part = "maven-resolver issues and pull requests"
+bytes = 570
+sha256 = "1bccf8676000c5d6eb12d25ce6b8ef41507132a9a30ffcf7db1d83135f769c23"
+
+[[file]]
+path = "github/maven-resolver/threads/1614.json"
+part = "maven-resolver issues and pull requests"
+bytes = 174
+sha256 = "3fc34a7206d41fe9ed186b01a083f867ceb54b5c304d884bd73a761146a8de33"
+
+[[file]]
+path = "github/maven-resolver/threads/1615.json"
+part = "maven-resolver issues and pull requests"
+bytes = 139
+sha256 = "e0a76a2a41a05fc8ec73866071d2ccdfeb4f744d1edb6191595c35ee90698d42"
+
+[[file]]
+path = "github/maven-resolver/threads/1620.json"
+part = "maven-resolver issues and pull requests"
+bytes = 783
+sha256 = "2f023b8daff9ee03de2685ee67a3aa22e788141e36b7ca3f52809efead4592b0"
+
+[[file]]
+path = "github/maven-resolver/threads/1622.json"
+part = "maven-resolver issues and pull requests"
+bytes = 787
+sha256 = "2900c06fbdc8e9c2c0454c1ec1f05e0d4d01c47a3003390c4e1b2764a0b55a0e"
+
+[[file]]
+path = "github/maven-resolver/threads/1623.json"
+part = "maven-resolver issues and pull requests"
+bytes = 5307
+sha256 = "3883dde0a747cdba4b26ed47f3de7468e49ef29b550bb7d9924bfcb30e06be73"
+
+[[file]]
+path = "github/maven-resolver/threads/1625.json"
+part = "maven-resolver issues and pull requests"
+bytes = 1841
+sha256 = "513ae554f46789dbd857441edab395082bad9909dbf1a8f767a9313f73cf85c1"
+
+[[file]]
+path = "github/maven-resolver/threads/1627.json"
+part = "maven-resolver issues and pull requests"
+bytes = 1752
+sha256 = "866aead3d5fed635fc61533384c545410aff089e311fda8b1a407d7e1be8c226"
+
+[[file]]
+path = "github/maven-resolver/threads/1631.json"
+part = "maven-resolver issues and pull requests"
+bytes = 721
+sha256 = "a2628911f2aeaaa62086898ec4bc7ef3ec7e8f5bf2253ad00117f2c77ce05fbf"
+
+[[file]]
+path = "github/maven-resolver/threads/1632.json"
+part = "maven-resolver issues and pull requests"
+bytes = 4235
+sha256 = "41c66765632a768477ec52559d06a528b2f2b3f8660a3def5385eb21b822dd64"
+
+[[file]]
+path = "github/maven-resolver/threads/1633.json"
+part = "maven-resolver issues and pull requests"
+bytes = 2162
+sha256 = "7f93b552632bec261e5b803e45e5d6aa56bd81f646a3e07c9e0bb1c681978bf9"
+
+[[file]]
+path = "github/maven-resolver/threads/1636.json"
+part = "maven-resolver issues and pull requests"
+bytes = 2240
+sha256 = "738d7b1a9756088a05b0cb595895d35d635cdfb9d487f2622f532297a04af060"
+
+[[file]]
+path = "github/maven-resolver/threads/1640.json"
+part = "maven-resolver issues and pull requests"
+bytes = 428
+sha256 = "ecbef515dbdc092a6a04d596e6ff7deb31e120a54f5ff4b3ded61e41ac65da2b"
+
+[[file]]
+path = "github/maven-resolver/threads/1641.json"
+part = "maven-resolver issues and pull requests"
+bytes = 793
+sha256 = "ab4391911293e088756a3535a6e753d9d9c92d56ca0c37c5b81fefb8ef8b7832"
+
+[[file]]
+path = "github/maven-resolver/threads/1643.json"
+part = "maven-resolver issues and pull requests"
+bytes = 713
+sha256 = "8077bc472ac9134b8ba0ca5db15a308b14f0538089374e85ac846b4f6c7c8519"
+
+[[file]]
+path = "github/maven-resolver/threads/1644.json"
+part = "maven-resolver issues and pull requests"
+bytes = 541
+sha256 = "266a87e4bdd96ff8ae6ec50ea7173bd43a45b49e7e2cb0895f6b51ca9c3463e0"
+
+[[file]]
+path = "github/maven-resolver/threads/1646.json"
+part = "maven-resolver issues and pull requests"
+bytes = 2803
+sha256 = "ea06b49881472441d3986c7cb5b8f38b6a0b92954569fe84929bb3f648dd72da"
+
+[[file]]
+path = "github/maven-resolver/threads/1647.json"
+part = "maven-resolver issues and pull requests"
+bytes = 303
+sha256 = "c19935f99c107364b06e4da2757eb0dd6a5e468ca226548ac10cbb7d99c05b64"
+
+[[file]]
+path = "github/maven-resolver/threads/1648.json"
+part = "maven-resolver issues and pull requests"
+bytes = 243
+sha256 = "d9c024074b06a1a003e963847c5702d6357d603717321545fd096ce2b9915af6"
+
+[[file]]
+path = "github/maven-resolver/threads/1649.json"
+part = "maven-resolver issues and pull requests"
+bytes = 360
+sha256 = "dfa78e7b2e8be082a1980950375a095d156dd4032885a1866d45cefb60fae6af"
+
+[[file]]
+path = "github/maven-resolver/threads/1650.json"
+part = "maven-resolver issues and pull requests"
+bytes = 385
+sha256 = "6c75dc0a0686f1a2ade175bbc2d36c0e64c67dabc79aae8d37356cfc997cb970"
+
+[[file]]
+path = "github/maven-resolver/threads/1651.json"
+part = "maven-resolver issues and pull requests"
+bytes = 573
+sha256 = "c90ea483ea6ad98077a582242d2d18e8f0ac6d758ce4c751ece3ae605701326a"
+
+[[file]]
+path = "github/maven-resolver/threads/1654.json"
+part = "maven-resolver issues and pull requests"
+bytes = 365
+sha256 = "525f8dab15abe6480f39cdc2d1b1ac5fdee5c3e83b1eee32f07830bcfc196b1d"
+
+[[file]]
+path = "github/maven-resolver/threads/1655.json"
+part = "maven-resolver issues and pull requests"
+bytes = 906
+sha256 = "6f2f556dafd5fac8cdd5dc30fb930ffc36521b358c2ed6e76bf56e738f0246c1"
+
+[[file]]
+path = "github/maven-resolver/threads/1656.json"
+part = "maven-resolver issues and pull requests"
+bytes = 489
+sha256 = "8c9e6f2624d3003380c7de1faeb80082f4455098144dcd126663195b075448f1"
+
+[[file]]
+path = "github/maven-resolver/threads/1657.json"
+part = "maven-resolver issues and pull requests"
+bytes = 582
+sha256 = "0e6a5ff5f35d7eb43f984e4af756e01fd6584891c398234d9ddc697b4079677e"
+
+[[file]]
+path = "github/maven-resolver/threads/1658.json"
+part = "maven-resolver issues and pull requests"
+bytes = 875
+sha256 = "9d35fae259a2e40be8fd787209f21b7ab045435481591f17737aa2f762521b6b"
+
+[[file]]
+path = "github/maven-resolver/threads/1659.json"
+part = "maven-resolver issues and pull requests"
+bytes = 368
+sha256 = "9bd5245b61f43d84f28e8d5831ff3b59a2e8fe6257f77ae3c5042d9515387166"
+
+[[file]]
+path = "github/maven-resolver/threads/1660.json"
+part = "maven-resolver issues and pull requests"
+bytes = 96
+sha256 = "66ada6baeb48b79f042f10131c27aa2e0f4d7378dc8df458406916913f498e4a"
+
+[[file]]
+path = "github/maven-resolver/threads/1661.json"
+part = "maven-resolver issues and pull requests"
+bytes = 6710
+sha256 = "fb410c348af983aea783c2b7e2e5eb6ebd61288cf60f1a35228f732bdd412170"
+
+[[file]]
+path = "github/maven-resolver/threads/1662.json"
+part = "maven-resolver issues and pull requests"
+bytes = 95
+sha256 = "b820e6b679d04170a96a42f8a4fffe4fcc308328652a8dee2655cb34bbede26d"
+
+[[file]]
+path = "github/maven-resolver/threads/1663.json"
+part = "maven-resolver issues and pull requests"
+bytes = 289
+sha256 = "ad8497c208cd8792939f7c08749258797bc26d0a58904d79c8e1e176e99ed5ca"
+
+[[file]]
+path = "github/maven-resolver/threads/1664.json"
+part = "maven-resolver issues and pull requests"
+bytes = 751
+sha256 = "592d9cd1255d27bf4b48c0ee4b6a7aa7d12d071de98d226531f90449a77b8796"
+
+[[file]]
+path = "github/maven-resolver/tree/LICENSE"
+part = "maven-resolver code"
+bytes = 11359
+sha256 = "b1d2870f1a00e4d7f56576e5f0870cba109e041f8af66866cf5b499478e654e7"
+
+[[file]]
+path = "github/maven-resolver/tree/README.md"
+part = "maven-resolver code"
+bytes = 5160
+sha256 = "5254264bb75603fcfe4587648837627fa32e27d9a1a83f6078bb91c8911c967a"
+
+[[file]]
+path = "github/maven-resolver/tree/maven-resolver-connector-basic/src/main/java/org/eclipse/aether/connector/basic/ArtifactTransportListener.java"
+part = "maven-resolver code"
+bytes = 2062
+sha256 = "08b1ccacd2a801f1f39a867136018a33db4c892ac81d8a6f701f9246b401c19d"
+
+[[file]]
+path = "github/maven-resolver/tree/maven-resolver-connector-basic/src/main/java/org/eclipse/aether/connector/basic/BasicRepositoryConnector.java"
+part = "maven-resolver code"
+bytes = 28241
+sha256 = "ad73c3ffc02ae0a566490ec9930bcc89f5cc6aac2cc3166397af8534356740e4"
+
+[[file]]
+path = "github/maven-resolver/tree/maven-resolver-connector-basic/src/main/java/org/eclipse/aether/connector/basic/BasicRepositoryConnectorConfigurationKeys.java"
+part = "maven-resolver code"
+bytes = 6208
+sha256 = "c98a068cd3694afdacd0619251804de6bde1f93cac552ac07b0b3792bb56e994"
+
+[[file]]
+path = "github/maven-resolver/tree/maven-resolver-connector-basic/src/main/java/org/eclipse/aether/connector/basic/BasicRepositoryConnectorFactory.java"
+part = "maven-resolver code"
+bytes = 4603
+sha256 = "86eef180a115ff36f54082a197885ac207b31b6bab5d6ab10d03025e8677c2b2"
+
+[[file]]
+path = "github/maven-resolver/tree/maven-resolver-connector-basic/src/main/java/org/eclipse/aether/connector/basic/ChecksumCalculator.java"
+part = "maven-resolver code"
+bytes = 4862
+sha256 = "5cd71081e39cfebca06b4f8f46dcaec12e78cb626dbaf0b91a72219fa2813809"
+
+[[file]]
+path = "github/maven-resolver/tree/maven-resolver-connector-basic/src/main/java/org/eclipse/aether/connector/basic/ChecksumValidator.java"
+part = "maven-resolver code"
+bytes = 10318
+sha256 = "adf271c9371417a11560ad7bc7b426f72857830765a2cb2081739d92a90ba80c"
+
+[[file]]
+path = "github/maven-resolver/tree/maven-resolver-connector-basic/src/main/java/org/eclipse/aether/connector/basic/MetadataTransportListener.java"
+part = "maven-resolver code"
+bytes = 2062
+sha256 = "41bf7000f4b259c68d4088466be75fdd90d00cbb141aabb9bab87a38eaccaa0c"
+
+[[file]]
+path = "github/maven-resolver/tree/maven-resolver-connector-basic/src/main/java/org/eclipse/aether/connector/basic/TransferTransportListener.java"
+part = "maven-resolver code"
+bytes = 4820
+sha256 = "467a184847abdb1980ea7d954d47f1694b41c06c9c1262a8d2c8d663a750f11c"
+
+[[file]]
+path = "github/maven-resolver/tree/maven-resolver-connector-basic/src/main/java/org/eclipse/aether/connector/basic/package-info.java"
+part = "maven-resolver code"
+bytes = 999
+sha256 = "47a93f9f071a6ce2c21f9d7e32aad622d19ff0cd605ea6f6ed2eb35d75e34fb9"
+
+[[file]]
+path = "github/maven-resolver/tree/maven-resolver-connector-basic/src/site/site.xml"
+part = "maven-resolver code"
+bytes = 1367
+sha256 = "f8747a60bf5aee8b5574e8d086246bcf646cf2b0d0eb5798e28faab32a00ec9d"
+
+[[file]]
+path = "github/maven-resolver/tree/maven-resolver-connector-basic/src/test/java/org/eclipse/aether/connector/basic/ChecksumCalculatorTest.java"
+part = "maven-resolver code"
+bytes = 7647
+sha256 = "a47bca0ec04ca0a60bfeadb201269f56ffa6da7a032996654da3fcce15f8942f"
+
+[[file]]
+path = "github/maven-resolver/tree/maven-resolver-connector-basic/src/test/java/org/eclipse/aether/connector/basic/ChecksumValidatorTest.java"
+part = "maven-resolver code"
+bytes = 18134
+sha256 = "967d91b24ef24b230e756844a268b547292c6296265e894e27c10bc019adf8e7"
+
+[[file]]
+path = "github/maven-resolver/tree/maven-resolver-connector-basic/src/test/java/org/eclipse/aether/connector/basic/TestChecksumAlgorithmSelector.java"
+part = "maven-resolver code"
+bytes = 4255
+sha256 = "a7c3d8440a4f0e62f7cc59b9b3e7e802eeed34b8647140d9d002cd6ac0ed7d20"
+
+[[file]]
+path = "github/maven-resolver/tree/maven-resolver-named-locks/src/main/java/org/eclipse/aether/named/NamedLock.java"
+part = "maven-resolver code"
+bytes = 2845
+sha256 = "b1a92330a9d2e1886a73009bcb8c377aa59a8962cd0194a86400226a8b2173a2"
+
+[[file]]
+path = "github/maven-resolver/tree/maven-resolver-named-locks/src/main/java/org/eclipse/aether/named/NamedLockFactory.java"
+part = "maven-resolver code"
+bytes = 2473
+sha256 = "eaf9670aadf85f41291e450326784076feb0ca733a0abec073219c91fdebfd3f"
+
+[[file]]
+path = "github/maven-resolver/tree/maven-resolver-named-locks/src/main/java/org/eclipse/aether/named/NamedLockKey.java"
+part = "maven-resolver code"
+bytes = 2971
+sha256 = "22a470d22a53bc61437268ed985c2ac983a16c8d19098b2ba6f0bbf761667d88"
+
+[[file]]
+path = "github/maven-resolver/tree/maven-resolver-named-locks/src/main/java/org/eclipse/aether/named/providers/FileLockNamedLockFactory.java"
+part = "maven-resolver code"
+bytes = 10688
+sha256 = "46f03a3d89b7e5b7e401ff07a21c4a6a9601ecda4386775189b370bdc63764c7"
+
+[[file]]
+path = "github/maven-resolver/tree/maven-resolver-named-locks/src/main/java/org/eclipse/aether/named/providers/LocalReadWriteLockNamedLockFactory.java"
+part = "maven-resolver code"
+bytes = 1614
+sha256 = "af78118facc32ceca5939f0c3d0f7ef93421fa307edd7b26afc7721224b8b020"
+
+[[file]]
+path = "github/maven-resolver/tree/maven-resolver-named-locks/src/main/java/org/eclipse/aether/named/providers/LocalSemaphoreNamedLockFactory.java"
+part = "maven-resolver code"
+bytes = 2343
+sha256 = "b2448ef4fd480e9d203de9698b1080086abd6ca8716480ca311b940b5ae796e3"
+
+[[file]]
+path = "github/maven-resolver/tree/maven-resolver-named-locks/src/main/java/org/eclipse/aether/named/providers/NoopNamedLockFactory.java"
+part = "maven-resolver code"
+bytes = 2046
+sha256 = "4bbb1137ce58b7bc737e0cdc043b5d6814e66f28e9ffd76cdf28e699e9056061"
+
+[[file]]
+path = "github/maven-resolver/tree/maven-resolver-named-locks/src/main/java/org/eclipse/aether/named/support/AdaptedSemaphoreNamedLock.java"
+part = "maven-resolver code"
+bytes = 4041
+sha256 = "3d6dd95311ef8c9ada8c22ccb0cc868166babc92feaa1ffafeeda9012a979f5f"
+
+[[file]]
+path = "github/maven-resolver/tree/maven-resolver-named-locks/src/main/java/org/eclipse/aether/named/support/CompositeNamedLock.java"
+part = "maven-resolver code"
+bytes = 4556
+sha256 = "a301a2ba72ceb1653dbcec0b5ce6461440531739bff2575d429753768165f3f6"
+
+[[file]]
+path = "github/maven-resolver/tree/maven-resolver-named-locks/src/main/java/org/eclipse/aether/named/support/FileLockNamedLock.java"
+part = "maven-resolver code"
+bytes = 9738
+sha256 = "90fe6dac450a454676b26c2d44f0fcd554ecc5ed04116a9fe297356a0add85fe"
+
+[[file]]
+path = "github/maven-resolver/tree/maven-resolver-named-locks/src/main/java/org/eclipse/aether/named/support/LockUpgradeNotSupportedException.java"
+part = "maven-resolver code"
+bytes = 1601
+sha256 = "7451d38f2ea68162ea42861e6430dca4480c9bce5d58feaba93b27b56a15337d"
+
+[[file]]
+path = "github/maven-resolver/tree/maven-resolver-named-locks/src/main/java/org/eclipse/aether/named/support/NamedLockFactorySupport.java"
+part = "maven-resolver code"
+bytes = 9677
+sha256 = "504d34b4b8d6bb4364897c6051f844bb1204a9534e579f3ccf344a77e17ea3e7"
+
+[[file]]
+path = "github/maven-resolver/tree/maven-resolver-named-locks/src/main/java/org/eclipse/aether/named/support/NamedLockSupport.java"
+part = "maven-resolver code"
+bytes = 4252
+sha256 = "227ad7a9260bf02aae328277686b93b433805c988b58c6c7bae96c5ca1f87dd3"
+
+[[file]]
+path = "github/maven-resolver/tree/maven-resolver-named-locks/src/main/java/org/eclipse/aether/named/support/ReadWriteLockNamedLock.java"
+part = "maven-resolver code"
+bytes = 3366
+sha256 = "f4b400bf2d4cc76fed793a54a4dcf598312538f60b04a4a7e6f581f1e70d843e"
+
+[[file]]
+path = "github/maven-resolver/tree/maven-resolver-named-locks/src/main/java/org/eclipse/aether/named/support/Retry.java"
+part = "maven-resolver code"
+bytes = 5814
+sha256 = "1e38948bc67cc328b805fd9edca34933f633877e3e0d60707f93d84d7d6bcea0"
+
+[[file]]
+path = "github/maven-resolver/tree/maven-resolver-named-locks/src/site/markdown/analyzing-lock-issues.md"
+part = "maven-resolver code"
+bytes = 4177
+sha256 = "32465fce39e04a3be111ec470a0f0c62747d423447f205e816a5675ba94ceba5"
+
+[[file]]
+path = "github/maven-resolver/tree/maven-resolver-named-locks/src/site/markdown/index.md.vm"
+part = "maven-resolver code"
+bytes = 6547
+sha256 = "f9f4193c7e704a92d28162fb41d37dd79d002f3f740c10075c17321e4c289690"
+
+[[file]]
+path = "github/maven-resolver/tree/maven-resolver-named-locks/src/site/resources/sql/create_lock_events.sql"
+part = "maven-resolver code"
+bytes = 1369
+sha256 = "0eecaac74e8161e01111faab1bd037a2c7ee44e289d21b65d07e8de14547f897"
+
+[[file]]
+path = "github/maven-resolver/tree/maven-resolver-named-locks/src/site/resources/sql/create_lock_workflows.sql"
+part = "maven-resolver code"
+bytes = 1600
+sha256 = "a6def9c445e25e036ee3d02dd8caf38b71ba8703cc5c57aa5d445dad7f6e7a0a"
+
+[[file]]
+path = "github/maven-resolver/tree/maven-resolver-named-locks/src/site/resources/sql/schema.sql"
+part = "maven-resolver code"
+bytes = 957
+sha256 = "443aa91db6a5e3fb8a7abe5643002d3db715c5e3e883a5df5383769b1dccdfbd"
+
+[[file]]
+path = "github/maven-resolver/tree/maven-resolver-named-locks/src/site/site.xml"
+part = "maven-resolver code"
+bytes = 1440
+sha256 = "edb4d1636bf378bc88f974a1bf7e93cb3c04123ff18016a6ca4050faf8a52f29"
+
+[[file]]
+path = "github/maven-resolver/tree/maven-resolver-named-locks/src/test/java/org/eclipse/aether/named/FileLockNamedLockFactorySupportTest.java"
+part = "maven-resolver code"
+bytes = 1700
+sha256 = "5fc280a83ee795dcbd02bc5bc24a5aef3c267bc0e45adc0fa3ba69f9092b2690"
+
+[[file]]
+path = "github/maven-resolver/tree/maven-resolver-named-locks/src/test/java/org/eclipse/aether/named/LocalReadWriteLockNamedLockFactoryTest.java"
+part = "maven-resolver code"
+bytes = 1188
+sha256 = "740a08d33358f3a926efcc69a4e0264275850a1faedb76519d9cab8d66938565"
+
+[[file]]
+path = "github/maven-resolver/tree/maven-resolver-named-locks/src/test/java/org/eclipse/aether/named/LocalSemaphoreNamedLockFactoryTest.java"
+part = "maven-resolver code"
+bytes = 1176
+sha256 = "1e82c55aedbc3c41ffd1932aac5e25279b7bda1e778db3a2a68c217ad75e3a8c"
+
+[[file]]
+path = "github/maven-resolver/tree/maven-resolver-named-locks/src/test/java/org/eclipse/aether/named/NamedLockFactoryTestSupport.java"
+part = "maven-resolver code"
+bytes = 11783
+sha256 = "315c3494ac37d9b127dddab97de25d5f677424d3388de3238b9130d31ae0dbdd"
+
+[[file]]
+path = "github/maven-resolver/tree/maven-resolver-named-locks/src/test/java/org/eclipse/aether/named/RetryTest.java"
+part = "maven-resolver code"
+bytes = 4140
+sha256 = "e1745cedbf5071956b0221bddb295c15faa01a75467d986b21e91b7a50df7aa3"
+
+[[file]]
+path = "github/maven-resolver/tree/src/site/markdown/about-checksums.md"
+part = "maven-resolver code"
+bytes = 3769
+sha256 = "522fe5c0d38afea08180b61b004d655f13b938ab98f0488057e9fad51c6e1669"
+
+[[file]]
+path = "github/maven-resolver/tree/src/site/markdown/api-compatibility.md"
+part = "maven-resolver code"
+bytes = 4998
+sha256 = "83d0c5e604eddf23649433fb1cadff12e97692c0609079371d899d16e8472b6c"
+
+[[file]]
+path = "github/maven-resolver/tree/src/site/markdown/creating-a-repository-system-session.md"
+part = "maven-resolver code"
+bytes = 2517
+sha256 = "fdc23ef5fe869507b1e27956ea35d8b33f365a13e8a74b086ce4f3eb98e3e0a3"
+
+[[file]]
+path = "github/maven-resolver/tree/src/site/markdown/dependency-graph.md"
+part = "maven-resolver code"
+bytes = 2971
+sha256 = "5500cac3d3be74d108431d4b4b5da763d9f716292d18da40e281feb82973942f"
+
+[[file]]
+path = "github/maven-resolver/tree/src/site/markdown/dependency-management.md"
+part = "maven-resolver code"
+bytes = 9401
+sha256 = "0d9b9ecfece82fe168df7e46a799bb911d0d2e1c74bfd824a4333cd084978a70"
+
+[[file]]
+path = "github/maven-resolver/tree/src/site/markdown/deployment.md"
+part = "maven-resolver code"
+bytes = 3680
+sha256 = "87e59fbc897d51fcdb93259cabc2bbf61f9fa3127031a0879870627426971347"
+
+[[file]]
+path = "github/maven-resolver/tree/src/site/markdown/expected-checksums.md"
+part = "maven-resolver code"
+bytes = 14808
+sha256 = "fc30b5ae3f9a8398995b73a0b000b40f937f10eedfb80597b80ee9b682fa6a78"
+
+[[file]]
+path = "github/maven-resolver/tree/src/site/markdown/how-resolver-works.md"
+part = "maven-resolver code"
+bytes = 7848
+sha256 = "bb8c6f683047fd3dcfb3af70ea65a11f118b487e7dedc320e43d77ee4b1b003e"
+
+[[file]]
+path = "github/maven-resolver/tree/src/site/markdown/index.md"
+part = "maven-resolver code"
+bytes = 4041
+sha256 = "b643b211db9f01e0abf4a4a3450d56dfb8e7831a03cbddba0f7a3a3f465f6243"
+
+[[file]]
+path = "github/maven-resolver/tree/src/site/markdown/local-repository.md"
+part = "maven-resolver code"
+bytes = 9899
+sha256 = "487ea7c632d003610b3f2c11aeaed31c95b558d5cc730a037889b8674068021b"
+
+[[file]]
+path = "github/maven-resolver/tree/src/site/markdown/release-highlights.md"
+part = "maven-resolver code"
+bytes = 3527
+sha256 = "c08851d96fa3c5034cbd85de541c2a57f2dae251b1d8c43bdf97686d45e1eb85"
+
+[[file]]
+path = "github/maven-resolver/tree/src/site/markdown/remote-repository-filtering.md"
+part = "maven-resolver code"
+bytes = 15376
+sha256 = "61b8a535c35e1141755a8f9437b6a1fcff88b5b31b92f8baf147072e55d3bbe2"
+
+[[file]]
+path = "github/maven-resolver/tree/src/site/markdown/repository-key-function.md"
+part = "maven-resolver code"
+bytes = 8015
+sha256 = "676b6e39fd224e3965723d6004b2f25ee9fc9e1c9f7a3e8030ac1a0446d71429"
+
+[[file]]
+path = "github/maven-resolver/tree/src/site/markdown/resolving-dependencies.md"
+part = "maven-resolver code"
+bytes = 2679
+sha256 = "608e88a578c0fb881db6acafe00c93f49ac3b61a51f14b8b5c03764cf4a88241"
+
+[[file]]
+path = "github/maven-resolver/tree/src/site/markdown/third-party-integrations.md"
+part = "maven-resolver code"
+bytes = 4397
+sha256 = "2809da12fd12716bc7b4e2ec69aabae708d4c9f524fbb36852d879890416e5f7"
+
+[[file]]
+path = "github/maven-resolver/tree/src/site/markdown/transitive-dependency-resolution.md"
+part = "maven-resolver code"
+bytes = 4750
+sha256 = "7d9f052de587b31d244c911fa93615750ee60cc3e4db68b4ae2b555de956be5d"
+
+[[file]]
+path = "github/maven-resolver/tree/src/site/markdown/transporter-known-issues.md"
+part = "maven-resolver code"
+bytes = 5718
+sha256 = "cc502e1f814f54fc41a84efb6e7e725591ec7bbc377f6836d49dbf0cb1ea8dbe"
+
+[[file]]
+path = "github/maven-resolver/tree/src/site/markdown/upgrading-resolver.md"
+part = "maven-resolver code"
+bytes = 19104
+sha256 = "f05740611c3465f0fe39df71c255bbda30c93342f07d61a421e978e57d51b7a3"
+
+[[file]]
+path = "github/maven-resolver/tree/src/site/markdown/using-resolver-in-maven-plugins.md"
+part = "maven-resolver code"
+bytes = 5549
+sha256 = "aa77cb8e258f1061c7361af1a33b31c45d4195ab15b9ae2ff69417269a39cc44"
+
+[[file]]
+path = "github/maven-resolver/tree/src/site/markdown/what-is-resolver.md"
+part = "maven-resolver code"
+bytes = 3012
+sha256 = "823766d0a5cdc1198df5ffade83a6107eea1f864e3488abe9a0bc68a62bbf987"
+
+[[file]]
+path = "jira/MRESOLVER-300.json"
+part = "tracker"
+bytes = 419
+sha256 = "5dd2cc302b4faffaf821546b972df61e4215cfd0a648be78f7808e42b5048826"
+
+[[file]]
+path = "jira/MRESOLVER-301.json"
+part = "tracker"
+bytes = 187
+sha256 = "fad499313bc01b84a155cf7a42325f54ef510605ef2fe9c2c485f3c52daae2fd"
+
+[[file]]
+path = "jira/MRESOLVER-302.json"
+part = "tracker"
+bytes = 262
+sha256 = "cfba3eaaadbbd79a0f4c173bb469af6fd474c18e1cdd5e2ebaef8de1e899b559"
+
+[[file]]
+path = "jira/MRESOLVER-303.json"
+part = "tracker"
+bytes = 219
+sha256 = "eef1ea7f5a651db64c6d74a88b72246c350c11cd96baca5fcab5ce7f80480af4"
+
+[[file]]
+path = "jira/MRESOLVER-304.json"
+part = "tracker"
+bytes = 1022
+sha256 = "295f12d1a9f7a7d4a4ce22cd8b796bc30064d1da999c37818c0568f23aa0d8b2"
+
+[[file]]
+path = "jira/MRESOLVER-305.json"
+part = "tracker"
+bytes = 13594
+sha256 = "20088e8b6c7fbec9275da90ebbc137265c3b38f75927d6b448619c3ad9c814dd"
+
+[[file]]
+path = "jira/MRESOLVER-306.json"
+part = "tracker"
+bytes = 1171
+sha256 = "4de382ee0d2b72fb6426b672a87311bfaba99162de5c51422a47f47b7833ef4b"
+
+[[file]]
+path = "jira/MRESOLVER-307.json"
+part = "tracker"
+bytes = 675
+sha256 = "65f438816c0610603f34e4502979f5fc448f6024cd811abd5dbd9abc47714ab3"
+
+[[file]]
+path = "jira/MRESOLVER-308.json"
+part = "tracker"
+bytes = 4078
+sha256 = "310a8179c2e962de3a78d277b1278087cbf3751b745e6dc9ce65477d951fde0b"
+
+[[file]]
+path = "jira/MRESOLVER-309.json"
+part = "tracker"
+bytes = 691
+sha256 = "6de3968fdff7c716e5632c330d71ad700a7edf109b0cb55613f592042193be37"
+
+[[file]]
+path = "jira/MRESOLVER-310.json"
+part = "tracker"
+bytes = 1354
+sha256 = "9ada4ab9d742ccbc6a360eee0f48f3b3c0a42972b56210b02916be0319308076"
+
+[[file]]
+path = "jira/MRESOLVER-311.json"
+part = "tracker"
+bytes = 156
+sha256 = "8e5c8a3c201bf9bc883c5c299e37d7f5f70b6580625320ce52a87be538d02606"
+
+[[file]]
+path = "jira/MRESOLVER-312.json"
+part = "tracker"
+bytes = 537
+sha256 = "28dda11a867cb51fe6047ecac98ef300ab6754fb65ebc14efe0927e9041bb27f"
+
+[[file]]
+path = "jira/MRESOLVER-313.json"
+part = "tracker"
+bytes = 600
+sha256 = "a64f902bbb4cf8be9622eaf97d4fe751255bc58d7cf049384ba64d85e5e77ab5"
+
+[[file]]
+path = "jira/MRESOLVER-314.json"
+part = "tracker"
+bytes = 2992
+sha256 = "e1df000b513268718383449461c0fdccbd5ff20713b8e57cca33746b3437ed1b"
+
+[[file]]
+path = "jira/MRESOLVER-315.json"
+part = "tracker"
+bytes = 640
+sha256 = "e6f6d576499d93ac2bd43f897e070fb1d3e904cfae2d31713b23ebc3d9beb317"
+
+[[file]]
+path = "jira/MRESOLVER-316.json"
+part = "tracker"
+bytes = 1083
+sha256 = "b145f43c9e52cd8e56b3cc448f12de006d7c1d98a0b65987827ef84821f0f698"
+
+[[file]]
+path = "jira/MRESOLVER-317.json"
+part = "tracker"
+bytes = 646
+sha256 = "8a114f48a335d9d455dd2920a210626109c6e4a22b3b251d7c231327fe021f8a"
+
+[[file]]
+path = "jira/MRESOLVER-318.json"
+part = "tracker"
+bytes = 540
+sha256 = "2dec321cd5a5d36bbf324fed6effc99c0a86f4f875bf23693b22da7be72bc350"
+
+[[file]]
+path = "jira/MRESOLVER-319.json"
+part = "tracker"
+bytes = 405
+sha256 = "68b109b83899ae0fee1e8ff150521e43c8cec8aa4769a3a04b9423dd9da3731b"
+
+[[file]]
+path = "jira/MRESOLVER-320.json"
+part = "tracker"
+bytes = 441
+sha256 = "5c7de2f778eadea7a68b0029b8ea3295304dd64dcf641124324348fa3566a359"
+
+[[file]]
+path = "jira/MRESOLVER-321.json"
+part = "tracker"
+bytes = 1024
+sha256 = "413edd88d526b475da50c6a0e25d77328bf93c4d6894055f0ff4a2e896a5a438"
+
+[[file]]
+path = "jira/MRESOLVER-322.json"
+part = "tracker"
+bytes = 3939
+sha256 = "71b1debf7aea20d74c609ab1284292d8e5326cb73aabde465a6f9e9e4849e8f2"
+
+[[file]]
+path = "jira/MRESOLVER-323.json"
+part = "tracker"
+bytes = 652
+sha256 = "7c97cee9b271d76f6fd2911668d354d0d56af15ddf29e51133c3d41a64adef60"
+
+[[file]]
+path = "jira/MRESOLVER-324.json"
+part = "tracker"
+bytes = 3633
+sha256 = "2abc3de3081dfb1baa080ea16147aea73d5d11b1f3fbfe58df0c371d57c4f3d0"
+
+[[file]]
+path = "jira/MRESOLVER-326.json"
+part = "tracker"
+bytes = 179
+sha256 = "d1f2ceab9813999e4b99abbd14380cea7b0665f6ac737dc6c3099d2f9acbe4b6"
+
+[[file]]
+path = "jira/MRESOLVER-327.json"
+part = "tracker"
+bytes = 2483
+sha256 = "35c7b550efe179ecebb9e6dfefe58792c90100351c9d3367cf59e186e1833c62"
+
+[[file]]
+path = "jira/MRESOLVER-328.json"
+part = "tracker"
+bytes = 228
+sha256 = "e985cd119bc4e74d1babcea75f7f149b7a7ea0719adad98cded9e2615761e19c"
+
+[[file]]
+path = "jira/MRESOLVER-329.json"
+part = "tracker"
+bytes = 726
+sha256 = "38f9a6686136b0ab10c9634078c51a4dc40b05c9509ff538746e197240ca8431"
+
+[[file]]
+path = "jira/MRESOLVER-330.json"
+part = "tracker"
+bytes = 264
+sha256 = "3f6174e850df943c0404564c8183eb78449aff8c1a03348286b4de0ef6f6bffa"
+
+[[file]]
+path = "jira/MRESOLVER-331.json"
+part = "tracker"
+bytes = 830
+sha256 = "8d6aa9d1e6b32a83ff690b3b8809b29fd6c4de4c987efdf4488c10c7a9b09a34"
+
+[[file]]
+path = "web/da/art-12.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 3918
+sha256 = "bb23bcce7e2779e01b272ad3255437ea8b93a7b883eeb75d9b91ab8bad9cd04f"
+
+[[file]]
+path = "web/da/art-13.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 3605
+sha256 = "c7a65027bd804d479b3495907a755d6c68a0d88ccd74371ad1015bc68138436e"
+
+[[file]]
+path = "web/da/art-14.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 5293
+sha256 = "5f11ad2341e4d5569ac86a9eb897368a414569d19ca91fa08b40b2ebc10d3653"
+
+[[file]]
+path = "web/da/art-15.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 2365
+sha256 = "a6c0507c148a99a38f9613b7bdac95c8d690b0b8665bb3c076ef431882a9e645"
+
+[[file]]
+path = "web/da/art-16.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 483
+sha256 = "2bc08bd5ce0a2e504d43150e89235c894564bea9c80542b3b94d281a9b54c88e"
+
+[[file]]
+path = "web/da/art-17.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 3174
+sha256 = "6f64f6b29648ab51a6193ef23b64ea88657f419d373d3184274077370a16685b"
+
+[[file]]
+path = "web/da/art-18.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 1683
+sha256 = "9990de6ceb043d098110d6adbc301a03db5f84f2fee79d25e1c249d9fad7bfa8"
+
+[[file]]
+path = "web/da/art-19.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 794
+sha256 = "ec4cdc3ca133a33496499ca44e2cfd38e30972411bd71db3b6f1c4b92e29cc2c"
+
+[[file]]
+path = "web/da/art-20.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 1420
+sha256 = "feb32669c1603e6363418e0afb6b8569e14a8403298f332d31bd9caa45351c9e"
+
+[[file]]
+path = "web/da/art-21.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 2145
+sha256 = "465336e7e2731706488d46ff51c5c10f17f15ba99fbda0b1d42523441f2dc929"
+
+[[file]]
+path = "web/da/art-22.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 1719
+sha256 = "bd1bb48a669631a0e360e68d138e86de6cee6143d3e900d195704b4e295148f9"
+
+[[file]]
+path = "web/da/art-23.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 2883
+sha256 = "515b9ad473d79d4c329bb45e8eb1c2ad2ca6ad90c1628254d9dbcc18ec5c8afd"
+
+[[file]]
+path = "web/da/art-24.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 1092
+sha256 = "55c203a4676e47a420ff844f949b9c5a666915d76392a42fa632007966d5cc5b"
+
+[[file]]
+path = "web/da/art-25.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 1859
+sha256 = "32ff083681a71395a035d16f3064171fa1434f8f17ecb5614d8a480dd1120cf3"
+
+[[file]]
+path = "web/da/art-26.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 1314
+sha256 = "71600df426bcbe6b62f48704f0fd40781a5050915f3309609b69148224e23806"
+
+[[file]]
+path = "web/da/art-27.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 1748
+sha256 = "4290ab0b12899e5cf7317c47e0569024e8f41dea77e8ce5d5de6e9273fbb95f8"
+
+[[file]]
+path = "web/da/art-28.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 6410
+sha256 = "475f1d33ebced2d0e7a4bcb88d3c1df91f3c560e1ed242701579e899098b4a94"
+
+[[file]]
+path = "web/da/art-29.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 551
+sha256 = "624e552597327dacc1201e409cba2d3a2ee036c736141cefc505fdb45c58d343"
+
+[[file]]
+path = "web/da/art-30.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 3423
+sha256 = "38af96b92f98460cba6a3a0cabe7e20fc39dce4c1c094c03836c87f10d51d808"
+
+[[file]]
+path = "web/da/art-31.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 375
+sha256 = "3f9c74f4d2d5ec3723b7a1e441c545433e656a5fb02b75716371d9ffca7dd3eb"
+
+[[file]]
+path = "web/en/art-12.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 3908
+sha256 = "738a32c923592202f81e4c9f87a6caf2dc5d62820593a70b198184772aaa3422"
+
+[[file]]
+path = "web/en/art-13.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 3608
+sha256 = "50fcfaf31a405690d9b85f6036e6dc09e3eabc849272e30c8a0554c0a7486b4e"
+
+[[file]]
+path = "web/en/art-14.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 5154
+sha256 = "c81f7942ae78a070a95c97d036a8c99c219a10decf642a059066bf01622287b5"
+
+[[file]]
+path = "web/en/art-15.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 2406
+sha256 = "d4a050a03a800a0a75ef55ff740cf8e156f8e82af0998f2d899f5ce5e3adcae9"
+
+[[file]]
+path = "web/en/art-16.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 517
+sha256 = "7460134acfc8d59e2a2e12381f801599cc420cc5ea461248ae872b94e21d57a1"
+
+[[file]]
+path = "web/en/art-17.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 2929
+sha256 = "2245e21fdaf2d3da14231e8042b27a62542fe5eb862761c2107f2bdda69dcbcf"
+
+[[file]]
+path = "web/en/art-18.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 1614
+sha256 = "bf14932349ab53085384cc1d6c0486790d855f89483aef0416783297db63b81e"
+
+[[file]]
+path = "web/en/art-19.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 744
+sha256 = "5f71ed2f35525c605a345e27ad08a470b31631cab0d01bfdff5f9948c9639cb5"
+
+[[file]]
+path = "web/en/art-20.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 1419
+sha256 = "30531220d53f5cac57237cfd70f495185e56aacd1f26e5468a8837efb129a924"
+
+[[file]]
+path = "web/en/art-21.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 2041
+sha256 = "ed108a672128bcae3f6085a7cfab61f8a2671dfe3b7b7f1bf0e64553ae7eac2e"
+
+[[file]]
+path = "web/en/art-22.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 1581
+sha256 = "7cc1b78f4edba90c26dd55258b4915e46745d664ae222bcd2fce9ea1fa072a0c"
+
+[[file]]
+path = "web/en/art-23.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 2697
+sha256 = "62e82637d430eae21ea99b3fd3878dab78f2a2a937aa5a6930dfa3709b7b86e5"
+
+[[file]]
+path = "web/en/art-24.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 1061
+sha256 = "ac8a7228014ae0eab8efd3cbe7e6aab81c282f8a1c6af9ae06a90b531ac65c32"
+
+[[file]]
+path = "web/en/art-25.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 1679
+sha256 = "448e46c8a808a0e8ec7154cb8915928d1723a761afff296e4ba6a083b2a19c9c"
+
+[[file]]
+path = "web/en/art-26.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 1291
+sha256 = "f992985ac9ab44e95673fbc702b66726b46796da369dac87804e8bcfbe26bb9b"
+
+[[file]]
+path = "web/en/art-27.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 1696
+sha256 = "659492f32adc1b7749e5f80e74a58649846b043a2d4df1e1be3d482cf3794ab0"
+
+[[file]]
+path = "web/en/art-28.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 5814
+sha256 = "b3940fe4eebcd09eb5d0bd5eb68ba73158aae798822a9316a0103b46739497d9"
+
+[[file]]
+path = "web/en/art-29.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 501
+sha256 = "a4d35dbe0690a064b6ec24069420b55d2f51bca5b24f2961a0b7cab13cdd2955"
+
+[[file]]
+path = "web/en/art-30.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 3251
+sha256 = "e08dfd0496c9d70a83724068f1ae2a233cdc88fdace2799e75b8aee3341455fd"
+
+[[file]]
+path = "web/en/art-31.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 379
+sha256 = "47ce425a47e6465168e878fc47b444231310043c49b4690e40a239c13d6c5b5f"
+
+[[file]]
+path = "web/fi/art-12.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 4094
+sha256 = "add58c11bbb8cbebf151c427f48319968350e0ebc78b3171bdda6d380581fa52"
+
+[[file]]
+path = "web/fi/art-13.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 3490
+sha256 = "96a10b7447939c9787189b882eab50d35af253a21420fee35bcb02ad5876158d"
+
+[[file]]
+path = "web/fi/art-14.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 5380
+sha256 = "c05070eef2ebe0758379ec775e1907d1ffd59cb6f6cf04c8c06d858cb0c0df6e"
+
+[[file]]
+path = "web/fi/art-15.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 2446
+sha256 = "7bae92d72315ea7751e2be2f3d1f4b3f4104a49bfbe73913072690c8426d7eb4"
+
+[[file]]
+path = "web/fi/art-16.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 527
+sha256 = "86350243816b3b29b65597557572e7133e3f2f9c8302c7e40d01f71133151fef"
+
+[[file]]
+path = "web/fi/art-17.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 3089
+sha256 = "2b7f837df1bef7ce4d39e7a31ffa8c1f81b5957f5a01aaeedc07789e365c329c"
+
+[[file]]
+path = "web/fi/art-18.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 1705
+sha256 = "cbe6cc234ffdf93ed49934eea2bfd65a1d513e828a6231864c52f48548af3beb"
+
+[[file]]
+path = "web/fi/art-19.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 757
+sha256 = "6d9da1c51c0f6ae792f98f834e6311d7e0fafeaed3ff6b92a7c69405d0e67584"
+
+[[file]]
+path = "web/fi/art-20.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 1468
+sha256 = "bebc63f46770ba57b83df7794f001921ea9e2f146130f70c8460a79c2857d8df"
+
+[[file]]
+path = "web/fi/art-21.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 2100
+sha256 = "3d54e3ba1397001d3590d92da64917a63d1ceb5c8dd421422ea5dc3eb5b4b384"
+
+[[file]]
+path = "web/fi/art-22.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 1791
+sha256 = "169fa185dea810f1739ec5701a616eae20c2cabff7635d911758cc68742e26e3"
+
+[[file]]
+path = "web/fi/art-23.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 2897
+sha256 = "40dfb492152f19cd4c43fded84e6e8f635cab8e902443df580eaa0f7b709370f"
+
+[[file]]
+path = "web/fi/art-24.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 1130
+sha256 = "eddbb63843ff0f723e0dc283d5839dc50914cb072a2dcab7aca5a9ad3493ab3d"
+
+[[file]]
+path = "web/fi/art-25.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 1742
+sha256 = "fe717ef2decb718fd385f9d5195705f7fc3dcb2fe59405615c8ee680ec2615a3"
+
+[[file]]
+path = "web/fi/art-26.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 1325
+sha256 = "36b95ec99fd854ddda6974e04b978f0b193c90ac61da935d8643bd0def8c6792"
+
+[[file]]
+path = "web/fi/art-27.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 1866
+sha256 = "d721b5ad5889f2768a883c005db8feb3065772242c2b8282c103a315f891922e"
+
+[[file]]
+path = "web/fi/art-28.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 6848
+sha256 = "a7b524890eaa2ce96bfe0c92f3275a6e9e478cea57ca3c42fc80a5aa02f63416"
+
+[[file]]
+path = "web/fi/art-29.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 617
+sha256 = "1e22445ab23ee2b4683cc02f6a99701d29de7e8cec13799b8db57e1356443c83"
+
+[[file]]
+path = "web/fi/art-30.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 3368
+sha256 = "2fbcf60c17216669f5f560a430160d6dabd0ebb42b05dbe68dbb9529e0025425"
+
+[[file]]
+path = "web/fi/art-31.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 438
+sha256 = "a02d29824c6c332610cd81a527f97b404e3b9f8cd51f2d19ee4a73d83dbc412c"
+
+[[file]]
+path = "web/sv/art-12.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 4237
+sha256 = "94c343656bcce3fda38c52ce08b5e0c5cb7d4669a3fbf1d7f5373e881c7f7940"
+
+[[file]]
+path = "web/sv/art-13.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 3712
+sha256 = "f8e1c3c6ea4aa7fef1ff57597d05eacdd6fef35aabaf200f6ae06499ad05be13"
+
+[[file]]
+path = "web/sv/art-14.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 5409
+sha256 = "44aeb06cd0e90c82319b669a3536ba93be9382c8efccf5bf1a567418a6d09ef2"
+
+[[file]]
+path = "web/sv/art-15.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 2571
+sha256 = "4466bd34d7824c63f3342bf9257760e5ef42f8d3ce1871d07f3b998614cf1771"
+
+[[file]]
+path = "web/sv/art-16.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 514
+sha256 = "cf160703e2ac220cd9dfbf350d97c788c46dd6119ab725350419d682eaf44a85"
+
+[[file]]
+path = "web/sv/art-17.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 3084
+sha256 = "6cc5956baa98776ba5256def06ab179fce39a2af0c62688522d72cbaaf04227c"
+
+[[file]]
+path = "web/sv/art-18.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 1768
+sha256 = "37cf920c92dcebcecfcf0699cceeb2dcacaa9d420b0c8be9f50378ac58be124c"
+
+[[file]]
+path = "web/sv/art-19.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 783
+sha256 = "bf706d5af269899c11d9280958226f245c589955e6b93cad30a8b0846818e55c"
+
+[[file]]
+path = "web/sv/art-20.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 1458
+sha256 = "52b2f0712f1e77095aa1c400eeb847705f05b84ce3ccdd985d5986fbbb47c1e3"
+
+[[file]]
+path = "web/sv/art-21.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 2201
+sha256 = "05ca4693fae50d1861e5f88a54a5748592b30195944ce0c7b23384183f029350"
+
+[[file]]
+path = "web/sv/art-22.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 1645
+sha256 = "1ed4552aae13ad22dac958279087a2fd1651e31cb22e9ff8c32c03f705b68348"
+
+[[file]]
+path = "web/sv/art-23.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 2942
+sha256 = "692850a7d43094b73435ed145469de6cfd5b1c9fa0e71c326c2c9884d8d7f070"
+
+[[file]]
+path = "web/sv/art-24.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 1037
+sha256 = "1fc02649f3ad03155d3817a5b9667c0a1ed393c2eebdd9d71125f7a544a3ab76"
+
+[[file]]
+path = "web/sv/art-25.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 1676
+sha256 = "2e21a70779e393791d9393b4b141be82de35e28b2165fef6e818715e2c6ee4b0"
+
+[[file]]
+path = "web/sv/art-26.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 1465
+sha256 = "ae51346a523e616f123f7d8bf9aeef47246e4b70b6f355c338b336c3cbd01104"
+
+[[file]]
+path = "web/sv/art-27.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 1891
+sha256 = "f65a313f36b6ed9fa49e21a7ba3129892d99f9004631f4f9e98b1201cfbc8557"
+
+[[file]]
+path = "web/sv/art-28.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 6890
+sha256 = "2116a8cf6b56598798608335336bf231628f20cea8540a6a71b5944d672772d0"
+
+[[file]]
+path = "web/sv/art-29.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 677
+sha256 = "6a988e82d4caf7c1ee68a419109c3b04f5ad6a1d0046906fe1167b12fbd6aeef"
+
+[[file]]
+path = "web/sv/art-30.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 3473
+sha256 = "d89875e41447bc30e0e0ee027b362d1a38d5410648067c4cc8f6e94c611fc5b5"
+
+[[file]]
+path = "web/sv/art-31.html"
+part = "regulation, English, Swedish, Danish, Finnish"
+bytes = 380
+sha256 = "7809807a58181307a00ad35cc01854dc9674998f3f28928264c01de9efde5022"

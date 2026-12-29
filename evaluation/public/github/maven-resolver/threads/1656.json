@@ -1,0 +1,11 @@
+{
+ "number": 1656,
+ "kind": "pull",
+ "title": "Mild backport: support same properties as Resolver 2.x",
+ "body": "Changes:\n* fix manager to make sure filters and session are aligned\n* support same (newly introduced) properties\n\nThis is \"mild backport\" of #1655",
+ "comments": [
+  "maven-resolver-1.9.x is broken",
+  "> maven-resolver-1.9.x is broken\n\nI will look ... JDK 25 😄",
+  "> > maven-resolver-1.9.x is broken\n> \n> I will look ... JDK 25 😄\n\nsimilar on master"
+ ]
+}

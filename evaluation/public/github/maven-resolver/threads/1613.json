@@ -1,0 +1,10 @@
+{
+ "number": 1613,
+ "kind": "pull",
+ "title": "Platform support",
+ "body": "Adding platform support WIP",
+ "comments": [
+  "Any idea about memory/perfs implications ?",
+  "Did not perf measure it yet, but obviously will have some impact: none of code change affect long living objects, except the DefaultDependencyNode, where instead of `byte` we now have a `Map`. Will need to measure it.\n\nAll the rest of code changes is either very short living (DependencyManagement, PremanagedDependency) objects, or no effect like in case of DependencyManager instances..."
+ ]
+}

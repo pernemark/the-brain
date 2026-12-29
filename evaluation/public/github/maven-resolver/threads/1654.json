@@ -1,0 +1,7 @@
+{
+ "number": 1654,
+ "kind": "issue",
+ "title": "RRF auto discovery is broken (tried to circumvent locking issue)",
+ "body": "### Affected version\n\n2.0.13\n\n### Bug description\n\nRRF auto discovery contains hacks that needs to be undone. The hack was added to circumvent #1644 but just causes more issues. The origin issue needs fix instead.",
+ "comments": []
+}

@@ -1,0 +1,8 @@
+{
+ "key": "MRESOLVER-309",
+ "summary": "PrefixesRemoteRepositoryFilterSource aborts the build while it should not",
+ "description": "The PrefixesRemoteRepositoryFilterSource caches layouts, and it is to jumpy when a non existent (or unsupported) layout like \"legacy\" is stepped on, as PrefixesRemoteRepositoryFilterSource.cacheLayout will wrap the NoRepositoryLayoutException into RuntimeException that will \"bubble up\" to surface.\n\nwhat really should happen is that in this case stand off, as transfer will anyway fail (as unsupported layout) but it will fail gracefully, while it MAY succeed using other remote repository.",
+ "type": "Bug",
+ "resolution": "Fixed",
+ "comments": {}
+}

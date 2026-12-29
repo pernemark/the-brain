@@ -1,0 +1,11 @@
+{
+ "number": 1659,
+ "kind": "pull",
+ "title": "Fix test DefaultArtifactResolverTest on JDK 25",
+ "body": "use JUnit TempDir instead of manually managed",
+ "comments": [
+  "By the way we only use JDK 21 on master build at GitHub",
+  "Yes, master suffers from many issues (lagging changes), it moved to NIO `Path` but UTs were never updated...",
+  "fixed in #1658"
+ ]
+}

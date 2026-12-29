@@ -1,0 +1,8 @@
+{
+ "key": "MRESOLVER-328",
+ "summary": "The transport-http should be able to ignore cert errors",
+ "description": "Like an \"unsafe\" or \"insecure\" SSL mode.",
+ "type": "Improvement",
+ "resolution": "Fixed",
+ "comments": {}
+}

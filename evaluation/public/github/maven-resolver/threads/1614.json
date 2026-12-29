@@ -1,0 +1,7 @@
+{
+ "number": 1614,
+ "kind": "pull",
+ "title": "Target Platform Support",
+ "body": "WIP\n\nBuilds upon\nhttps://github.com/apache/maven-resolver/pull/1613",
+ "comments": []
+}

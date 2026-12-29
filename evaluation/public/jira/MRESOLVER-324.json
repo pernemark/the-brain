@@ -1,0 +1,18 @@
+{
+ "key": "MRESOLVER-324",
+ "summary": "Make the BF algorithm as the default option to speed up maven dependency resolution and downloading",
+ "description": "This is a WISH type Jira :D. So far, Maven 3.9.0 has released a BF algorithm which includes changes from below JIRAs along with the DF option (default).\n * MRESOLVER-228\n * MRESOLVER-247\n * MRESOLVER-7\n\nThe BF algorithm solves:\n * Solve cache missing issue when comes to resolve heavy dependencies with different exclusions, it can help speed up dependency resolution especially for large scale enterprise level projects.\n * Improve download speed by:\n ** Skip download poms for conflict losers.\n ** Download poms in parallel.\n\nBelow is the introduction in https://maven.apache.org/docs/3.9.0/release-notes.html:\n\n \n{noformat}\nChoice of resolver collectors: a new BF collector (with parallel POM downloads) has been added along the existing DF one.{noformat}\n \n\nThe solution is already widely adopted at eBay. You can simply enable it by putting below config into file: ${maven.projectBasedir}/.mvn/maven.config\n\n \n{code:java}\naether.dependencyCollector.impl=bf {code}\nMore introduction about this option:\n\n[https://maven.apache.org/resolver/configuration.html]\n\nPlease try and tells us how much it helps by running:\n\n \n{code:java}\n1. mvn clean install -DskipTests -Dmaven.repo.local=bf -Daether.dependencyCollector.impl=bf \n\n2. mvn clean install -DskipTests -Dmaven.repo.local=df{code}\n \n\nWith more feedback collected, we would be able to propose the changes to make BF as the default.",
+ "type": "Wish",
+ "resolution": "Fixed",
+ "comments": {
+  "17690385": "[~person] \n\n[https://github.com/eclipse-m2e/m2e-core/issues/1169]\n\nEcho your comments here:\n{noformat}\nMaven 3.9.0 has been released, with maven-resolver 1.9.4. I tested the performance boost today, running mvn clean package -DskipTests against spring-petclinic project. Result as below:Results:Maven 3.8.6time: 15:59 minMaven 3.9.0 + -Daether.dependencyCollector.impl=bftime: 04:35 minI'll try creating a PR bumping maven-runtime to 3.9.0.{noformat}\nI think we should not make some tricky changes in m2e, instead we could share the feedback to Maven team.",
+  "17690390": "[~person] [~person]\n\nReally appreciate to release the BF changes to Maven 3.9.0. This ticket is created to collect feedbacks about BF algorithm, hoping we could collect more feedback from Maven users all over the world.",
+  "17690641": "Wow. We tried out the BF changes in our full rebuild pipeline, and the download set was 2.9GB before with DF and only 900MB with BF! I almost don't believe how much better it is...\n\nIf no regressions are found, BF should be the new default!",
+  "17692974": "Thank you for this request [~person] \n\nFor those wondering, \"BF\" means [Breadth-First Search|https://en.wikipedia.org/wiki/Breadth-first_search].",
+  "17693373": "Can this option be enabled globally and not on per-project (via `maven.config`) only?",
+  "17693403": "What downsides does BFS have when compared to DFS?",
+  "17693448": "[~person]  Has been verified by comparing dependency tree output using DF or BF with thousands of applications in our company before contributing to Maven community. So far, no downsides found yet. You may try and report if any issues.",
+  "17693794": "[~person] \n\nYou can put to MAVEN_OPTS or MAVEN_ARGS environment variable\n\n[https://maven.apache.org/configure.html]",
+  "17718564": "We've been using BF with Maven 3.9.1, both for local development and in our CI environment (about 250,000 builds per day). And no issues found so far"
+ }
+}

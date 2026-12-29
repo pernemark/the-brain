@@ -1,0 +1,10 @@
+{
+ "key": "MRESOLVER-312",
+ "summary": "Raise build required Java to 11, target remains 8",
+ "description": "As some newly introduced modules are Java11+, we need to raise the required build Java to 11+, while the output (of the existing) modules remains Java 8.\n\nThis also means we can drop use of animal-sniffer, replace it with {{{}release=8{}}}.",
+ "type": "Task",
+ "resolution": "Fixed",
+ "comments": {
+  "17654850": "I would recommend to first complete 1.9.3 which the regression I pinged you, release it and the do 1.1.0."
+ }
+}

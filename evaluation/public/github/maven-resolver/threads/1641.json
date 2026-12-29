@@ -1,0 +1,7 @@
+{
+ "number": 1641,
+ "kind": "issue",
+ "title": "Lock congestion on metadata (ie prefix files)",
+ "body": "### Affected version\n\n2.0.x\n\n### Bug description\n\nThere is a lock congestion happening when prefix files are being discovered.\n\nProblem: as many repositories are in play, all will be asking for `.meta/prefixes.txt` metadata, and named locks does not have \"context\" like repository is (see https://github.com/apache/maven-resolver/pull/1610 )\n\nThis is most visible in parallely executed Maven ITs:\n```\nError:  Error executing Maven.\nError:  Could not acquire shared lock for [.meta-SLASH-prefixes.txt] using lock file:///D:/a/maven/maven/its/core-it-suite/target/user-home/.m2/repository/.locks/metadata~.meta-SLASH-prefixes.txt.lock in 30 SECONDS\n```",
+ "comments": []
+}

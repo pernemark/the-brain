@@ -1,0 +1,10 @@
+{
+ "id": "305170900",
+ "title": "Handling sensitive data in Maven",
+ "ancestors": [
+  "2329841",
+  "5964567"
+ ],
+ "version": 5,
+ "body": "<p>Maven handles multiple &quot;servers&quot; (remote resources like for resolve, deploy, etc) that may need access credentials. Historically, these were stored in <code>settings.xml</code>, later the &quot;SecDispatcher&quot; was added, but it provides merely &quot;security by obscurity&quot; as we all know. This page would like to discuss how and what would we need to change in Maven, to properly handle (source) sensitive data.</p><p>I hope we all agree, that <code>settings.xml</code> with plaintext (or obfuscated, like <code>SecDispatcher</code> does) passwords and other security credentials is bad.</p><p>On CI systems users usually use properties in <code>settings.xml</code> (like <code>${env.SERVICE_PASSWORD}</code> etc.) and configure those as &quot;secrets&quot;, and this is fine.</p><p>This page is more about &quot;workstation&quot; case, where developers develop, deploy and maybe even release.</p><p>Just some ideas thrown out:</p><ul><li>keep <code>SecDispatcher</code> but use 2.1+ (this requires full re-encryption) with one change: require GPG present on workstation (anyway is, if signing or releases happen from workstation) and use GPG Agent to store master password (instead as today, a file on disk). The GPG Agent could prompt once for password and &quot;remember&quot; it for login session duration.</li><li>Integrate something like <a class=\"\" href=\"https://github.com/person/jpass\">https://github.com/person/jpass</a></li><li>Come up with something completely new?</li></ul><p>Ideally we should come up with something simple and &quot;cheap&quot; (implementation effort wise), hence my personal preference would be really (mis)use of GPG Agent. IMHO, if Maven user requires encryption of his <code>settings.xml</code>, this would be low barrier to jump. For plaintext users nothing would change, of course.</p>"
+}

@@ -1,0 +1,8 @@
+{
+ "key": "MRESOLVER-320",
+ "summary": "Investigate slower resolving speeds as reported by users",
+ "description": "Users on ML reported \"slowness\" that MAY be caused by a change added in 1.9.0 version of resolver MRESOLVER-250.\n\n[https://lists.apache.org/thread/r9p236z8kvqqk7ykvkgmc5wgps6n1hkf]\n\n[https://github.com/apache/maven-resolver/pull/166#issuecomment-1413808333]",
+ "type": "Task",
+ "resolution": "Fixed",
+ "comments": {}
+}

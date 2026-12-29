@@ -1,0 +1,7 @@
+{
+ "number": 1605,
+ "kind": "pull",
+ "title": "Update MinIO to 8.6.0",
+ "body": "Update MinIO and okhttp3 to latest.",
+ "comments": []
+}

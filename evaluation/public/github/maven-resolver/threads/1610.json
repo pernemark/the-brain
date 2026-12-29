@@ -1,0 +1,7 @@
+{
+ "number": 1610,
+ "kind": "pull",
+ "title": "GH-1609 Bad metadata naming cause name colllaps",
+ "body": "And hence, congestion with possible timeouts on resource. In case of metadata, `Metadata#getType` was totally ignored, which turns out was wrong, as today we have more types than the simple `maven-metadata.xml`.\n\nFixes #1609",
+ "comments": []
+}

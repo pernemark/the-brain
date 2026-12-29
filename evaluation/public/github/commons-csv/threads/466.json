@@ -1,0 +1,7 @@
+{
+ "number": 466,
+ "kind": "pull",
+ "title": "Fix documentation for CSVFormat private constructor",
+ "body": "- In the CSVFormat one of the private constructors had wrong description for nullString parameter.\n- In the same JavaDoc block, I removed the \"Two consecutive dots \" issues.",
+ "comments": []
+}

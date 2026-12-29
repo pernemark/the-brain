@@ -1,0 +1,8 @@
+{
+ "key": "MRESOLVER-319",
+ "summary": "Support parallel deploy",
+ "description": "Basic connector is able to perform parallel fetches. In same way, connector should be improved to perform parallel uploads.\nThe new feature should be \"dormant\" by default (as every new feature), but user should be able to enable it via configuration.",
+ "type": "New Feature",
+ "resolution": "Fixed",
+ "comments": {}
+}

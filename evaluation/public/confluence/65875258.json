@@ -1,0 +1,11 @@
+{
+ "id": "65875258",
+ "title": "PDT Repositories",
+ "ancestors": [
+  "2329841",
+  "5964567",
+  "65872751"
+ ],
+ "version": 3,
+ "body": "<p> </p><p>One of the purposes of the new PDT file is to improve to speed to get the fully resolved POM. One of the downsides of the current pom model is that in case of multiple third-party artifacts with their own repository, Maven will always go top-down through the list of repositories. It would help if there's a reference to the location per artifact.</p><p>When the artifact is downloaded, Aether generates a _remote.repositories file, which contains the identifier of the repository when this artifact is coming from.</p><p> </p><p> </p><p> </p><p> </p><ac:structured-macro ac:macro-id=\"49903fe9-4831-4f71-a5aa-a47e7d5b408f\" ac:name=\"code\" ac:schema-version=\"1\"><ac:parameter ac:name=\"language\">xml</ac:parameter><ac:plain-text-body><![CDATA[<project>\n  <repositories>\n    <repository>\n      <id/>\n      <url/>\n    </repository>\n  </repositories>\n\n  <artifacts>\n    <!-- \n    <artifact>\n      <!-- GAV etc -->\n      <repository>central</repository> \n    </artifact>\n    <artifact>\n      <!-- GAV etc -->\n      <repository>jboss</repository>\n    </artifact>\n\n    <artifact>\n      <!-- no repository reference, which means it must be part of a multimodule project.\n           When downloading this project, you can use its repository for this artifact too. -->\n      <!-- GAV etc -->\n    </artifact>\n\n  </artifacts>\n</project>]]></ac:plain-text-body></ac:structured-macro><h3>Mirrors</h3><p>Mirrors were originally intended to redirect old repository URLs to new one. The '*' in case of a repository manager is actually a hack. A repository manager acts as a proxy, hence it might have been better to solve it like that.</p><p>When generating the PDT and when there's no '*', the mirror should be seen as a changed URL for the old repository, hence this should be used in the PDT as the repository URL.</p><p> </p><p> </p><p> </p><p> </p><p> </p><p> </p><p> </p><h3> </h3><p> </p><p> </p><p> </p>"
+}
