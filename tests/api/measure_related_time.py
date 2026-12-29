@@ -46,6 +46,7 @@ from brain.permissions.scope_policy import EffectiveScope
 from brain.relationships.traversal import related
 from brain.search.opensearch_client import OpenSearchClient
 from brain.search.zoekt_client import ZoektClient
+from brain.testing.fake_content_store import FakeContentStore
 from brain.testing.postgres import MIGRATIONS
 from brain.testing.services import database_url
 from tests.api.read_support import pool_settings
@@ -66,6 +67,7 @@ OTHERS = "fake:team/org-a/alpha"
 ALIAS = "measured"
 LEVELS = (0, 500, 2000, 3000, 4000, 5000, 7500, 10000)
 DEPTHS = (1, 3)
+HIDDEN_HITS = 180  # one request gives at most 200 candidates, and 20 of them are visible
 VERSION = "2026-07-28"
 
 
@@ -156,6 +158,7 @@ async def serve(plan_path: Path) -> None:
             authenticator=Authenticator(),
             connections=pool.connection,
             engines=search_engines(settings, plan),
+            store=FakeContentStore(pool.connection),  # a refused revision reads nothing from it
         )
 
         async def measured(ticking: int = 0) -> dict[str, list[float]]:
@@ -211,7 +214,7 @@ async def prepare(url: str, levels: Sequence[int]) -> dict[str, Any]:
         roots["hidden-root"] = await root(500, OTHERS)
         roots["never"], roots["never-b"] = str(uuid4()), str(uuid4())
         shown = await docs(20, READER, "hit")
-        hidden = await docs(500, OTHERS, "nothit")
+        hidden = await docs(HIDDEN_HITS, OTHERS, "nothit")
         older = await older_revision(conn, shown[0].asset_id)
         await conn.execute("UPDATE assets SET canonical_url = 'https://example.test/' || id")
         await conn.execute("ANALYZE")
@@ -227,8 +230,8 @@ async def prepare(url: str, levels: Sequence[int]) -> dict[str, Any]:
 async def older_revision(conn: AConn, asset: UUID) -> dict[str, str]:
     """An earlier revision that failed, so that ``/read`` refuses it."""
     await conn.execute(
-        "INSERT INTO asset_revisions (asset_id, source_revision, content_hash, crawl_status) "
-        "VALUES (%s, 'r0', NULL, 'failed')",
+        "INSERT INTO asset_revisions (asset_id, source_revision, content_hash, crawl_status, reason) "
+        "VALUES (%s, 'r0', NULL, 'failed', 'synthetic')",
         (asset,),
     )
     return {"asset": str(asset), "revision": "r0"}
@@ -514,7 +517,7 @@ async def search_and_read(client: Client, plan: dict[str, Any], count: int) -> N
         return await client.get(f"/search?query={query}")
 
     got = await cases(count, search, ("needle", "muchhidden"), ("needle", "needle2"))
-    say(f"search, 0 / 500 hidden hits: {alone(got)}")
+    say(f"search, 0 / {HIDDEN_HITS} hidden hits: {alone(got)}")
 
     async def read(revision: str) -> float:
         return await client.get(f"/read/{older['asset']}?revision={revision}")
