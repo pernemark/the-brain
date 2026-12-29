@@ -65,8 +65,8 @@ def stage(world: World) -> Stage:
 @pytest.mark.anyio
 async def test_an_invisible_candidate_never_moves_a_visible_one(stage: Stage) -> None:
     made = await stage.make("ABX", hidden="X")
-    # The order of A and B must not follow from their ids: A is the lower one.
-    a, b = sorted((made["A"], made["B"]))
+    # A and B have mirrored ranks, so their paths decide (M08-32): A is first.
+    a, b = made["A"], made["B"]
     x = made["X"]
     stage.node.keyword = stage.hits((b, 0), (x, 0), (a, 0))
     stage.node.vector = stage.hits((a, 0), (b, 0))

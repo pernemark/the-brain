@@ -209,6 +209,41 @@ def test_a_partial_or_wrong_answer_is_an_error(
         answers.candidates(answer, 2)
 
 
+def test_a_candidate_has_the_score_of_its_sort_values() -> None:
+    answer = found([candidate(A, R), candidate(B, R)])
+    assert [one.score for one in answers.candidates(answer, 2)] == [2.0, 1.0]
+
+
+NO_SCORES: list[Any] = [
+    None,
+    {},
+    [],
+    [1.0],
+    [1.0, str(A), 0, 0],
+    [None, str(A), 0],
+    ["1.0", str(A), 0],
+    [1, str(A), 0],
+    [True, str(A), 0],
+    [float("nan"), str(A), 0],
+    [float("inf"), str(A), 0],
+]
+
+
+@pytest.mark.parametrize("values", NO_SCORES, ids=range(len(NO_SCORES)))
+def test_a_candidate_without_its_score_refuses_the_answer(values: Any) -> None:
+    answer = found([candidate(A, R), {**candidate(B, R), "sort": values}])
+    with pytest.raises(IndexRejected) as raised:
+        answers.candidates(answer, 2)
+    assert raised.value.args == (IndexRejected.text,)
+
+
+def test_a_candidate_without_sort_values_refuses_the_answer() -> None:
+    answer = found([candidate(A, R)])
+    del answer["hits"]["hits"][0]["sort"]
+    with pytest.raises(IndexRejected):
+        answers.candidates(answer, 2)
+
+
 # --- the multi-get ------------------------------------------------------------------------------
 
 DOC: dict[str, Any] = {

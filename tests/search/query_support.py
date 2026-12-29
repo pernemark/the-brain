@@ -179,11 +179,22 @@ def candidate(asset: UUID, revision: UUID, chunk: int = 0) -> dict[str, Any]:
     return {"_id": f"{asset}:{chunk}", "_score": 1.0, "_source": source}
 
 
+def _sorted(entry: Any, score: float) -> Any:
+    """``entry`` with the ``sort`` values the node answers, unless it has its own."""
+    if type(entry) is not dict or "sort" in entry or type(entry.get("_source")) is not dict:
+        return entry
+    source = entry["_source"]
+    return {**entry, "sort": [score, source.get("asset_id"), source.get("chunk")]}
+
+
 def found(entries: Iterable[Any]) -> dict[str, Any]:
+    """A search answer. An entry without ``sort`` scores higher than every one after it."""
+    listed = list(entries)
+    hits = [_sorted(entry, float(len(listed) - place)) for place, entry in enumerate(listed)]
     return {
         "timed_out": False,
         "_shards": {"total": 1, "successful": 1, "skipped": 0, "failed": 0},
-        "hits": {"max_score": None, "hits": list(entries)},
+        "hits": {"max_score": None, "hits": hits},
     }
 
 

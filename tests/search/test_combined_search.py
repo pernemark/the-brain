@@ -24,7 +24,7 @@ from brain.extraction.anchors import (
 from brain.extraction.document import Document, Element
 from brain.permissions import revision_facts
 from brain.search.code_search import search_code
-from brain.search.fusion_calc import fused_assets
+from brain.search.fusion_calc import fused_assets, item_key
 from brain.search.search_errors import IndexRejected
 from brain.search.zoekt_client import ZoektClient
 from tests.search import code_support as c
@@ -65,8 +65,15 @@ async def test_one_result_per_asset_in_the_fused_order(both: Both) -> None:
         await client.aclose()
     found = await both.search("needle", pages, repo)
 
+    facts = {hit.asset.id: hit.asset for hit in documents.hits}
+    facts[code_hit(code, 0)] = code.hits[0].asset
+
+    def key(asset: Any) -> Any:
+        return item_key(facts[asset].path, facts[asset].title, asset)
+
     expected = fused_assets(
-        [[(asset, 0) for asset in ranked] for ranked in (q.ids(documents), [code_hit(code, 0)])]
+        [[(asset, 0) for asset in ranked] for ranked in (q.ids(documents), [code_hit(code, 0)])],
+        key,
     )
     assert ids(found) == expected
     assert sorted(ids(found)) == sorted([page, *made.assets.values()])
