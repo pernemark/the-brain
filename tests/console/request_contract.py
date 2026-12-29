@@ -14,6 +14,7 @@ give one: it could be a setting where none belongs. An item that adds a key adds
 
 from __future__ import annotations
 
+import functools
 import json
 import math
 import re
@@ -652,6 +653,92 @@ def _reading_proposed(value: dict[str, Any]) -> list[str]:
     return found
 
 
+def _class_name(value: Any) -> str | None:
+    return None if type(value) is str and value.isidentifier() else "is not a class name"
+
+
+# The reports of M13-21 and M13-22, by key; a mapping stands for an object with these keys.
+_CHECKED_COUNTS = ("objects", "rows", "adopted", "lost_results", "lost_sources", "lost_unused",
+                   "foreign")  # fmt: skip
+_CHECKED: dict[str, Any] = {
+    "counts": dict.fromkeys(_CHECKED_COUNTS, _count),
+    "refused": _list_of(
+        lambda each: each in ("too_many_missing", "too_many_unknown"), "a list of refusals"
+    ),
+}
+_DUE = ("removed", "retired", "deleted")
+_TOTALS = ("indexes", *_DUE, "collections", "relationships", "repositories", "waiting", "mirrors",
+           "records", "blobs")  # fmt: skip
+_STOPPED: dict[str, Check] = {
+    "step": filled,
+    "state": _one_of(("busy", "failed")),
+    "error_type": _class_name,
+    "source_id": _or_null(filled),
+}
+_INDEX_STATES = ("ok", "no_index", "stale", "pending", "count")
+JOB_REPORTS: dict[str, dict[str, Any]] = {
+    "reindex": {"job_id": filled},
+    "check_index": {
+        "state": _one_of(_INDEX_STATES),
+        "index": _or_null(filled),
+        "documents": _count,
+        "indexed": _count,
+        "pending": _count,
+    },
+    "rebuild_index": {
+        "index": filled,
+        **dict.fromkeys(("replaced", "sources", "items", "documents", "catch_up_failed"), _count),
+    },
+    "count_purge": {"window_seconds": _count, "due": dict.fromkeys(_DUE, _count)},
+    "purge": {
+        "window_seconds": _count,
+        "totals": dict.fromkeys(_TOTALS, _count),
+        "stopped": console.array,
+        "stopped_more": _count,
+    },
+    "check_content_store": _CHECKED,
+    "ensure_bucket": {},
+    "repair_content_store": _CHECKED,
+}
+
+
+def _object_problems(value: Any, checks: dict[str, Any], where: str) -> list[str]:
+    plain = {key: obj if isinstance(of, dict) else of for key, of in checks.items()}
+    found = _keys(value, plain, where)
+    if not found:
+        for key, of in checks.items():
+            if isinstance(of, dict):
+                found += _object_problems(value[key], of, f"{where}.{key}")
+    return found
+
+
+def job_report_problems(action: str, report: Any) -> list[str]:
+    """What is wrong with the report of a step of this action that was carried out."""
+    found = _object_problems(report, JOB_REPORTS[action], "report")
+    if not found and action == "purge":
+        for place, each in enumerate(report["stopped"]):
+            found += _keys(each, _STOPPED, f"report.stopped[{place}]")
+    return found
+
+
+def _job_proposed(action: str, value: dict[str, Any]) -> list[str]:
+    """What is proposed for a purge or a repair: the console's window, and the last count or
+    check that is done (``docs/work/M13-33.md`` decision 3)."""
+    key, of = (
+        ("last_count", "count_purge")
+        if action == "purge"
+        else ("last_check", "check_content_store")
+    )
+    checks: dict[str, Check] = {key: _or_null(obj)}
+    if action == "purge":
+        checks["window_seconds"] = _or_null(_count)
+    found = _keys(value, checks, "proposed")
+    if found or value[key] is None:
+        return found
+    found = _keys(value[key], {"finished_at": time, "report": obj}, f"proposed.{key}")
+    return found or job_report_problems(of, value[key]["report"])
+
+
 def _proposal(detail: dict[str, Any]) -> list[str]:
     """``proposed``, of the form of the one action of a request that has it; and nothing is
     confirmable that is not there whole (``docs/work/M13-25.md`` decisions 3 and 4)."""
@@ -662,6 +749,10 @@ def _proposal(detail: dict[str, Any]) -> list[str]:
         **dict.fromkeys(COLLECTION_ACTIONS, _collection_proposed),
         **dict.fromkeys(OPERATOR_ACTIONS, _operator_proposed),
         **dict.fromkeys(READER_ACTIONS, _reading_proposed),
+        **{
+            each: functools.partial(_job_proposed, each)
+            for each in ("purge", "repair_content_store")
+        },
     }
     if action not in forms:
         return [] if value is None else ["proposed is given for a request that has no form"]
@@ -674,13 +765,10 @@ def _proposal(detail: dict[str, Any]) -> list[str]:
         or value.get("changes_more", 0) > 0
         or value.get("collection", ()) is None
         or (reading is not None and not reading["current"])
+        or (action == "purge" and value["last_count"] is None)
     ):
         found.append("confirmable is true for a request that is not shown whole")
     return found
-
-
-def _class_name(value: Any) -> str | None:
-    return None if type(value) is str and value.isidentifier() else "is not a class name"
 
 
 def _report(action: str, result: dict[str, Any], now: str) -> list[str]:
@@ -689,8 +777,8 @@ def _report(action: str, result: dict[str, Any], now: str) -> list[str]:
         return _keys(report, {"error_class": _class_name}, "report")
     if action in (*COLLECTION_ACTIONS, *OPERATOR_ACTIONS, *READER_ACTIONS, "remove", "edit"):
         return _changed_report(action, report, outcome)
-    if action not in TOGETHER:
-        return []  # M13-33 adds its forms: any object or null
+    if action in JOB_REPORTS:
+        return [] if report is None else job_report_problems(action, report)
     if action != "test" or outcome == "not_started":
         return [] if report is None else [f"report is given for {action}, {outcome}"]
     if report is None:

@@ -6,6 +6,7 @@ import { validField, validId } from "./api.js";
 import { person, unknown } from "./client_text.js";
 import { make, within } from "./dom.js";
 import { ACTIONS, entryOf, strangeKeys } from "./request_actions.js";
+import { jobReport, proposedStrange, reportParts } from "./request_job_parts.js";
 import { FORMS, isWhole } from "./request_proposed.js";
 import { CODES, OUTCOMES, SINCE, STATES, WHY_NOT } from "./request_text.js";
 import { boxed, problemsOf } from "./review_box.js";
@@ -48,6 +49,8 @@ function ofResult(result) {
     if (step.code !== null && !CODES.has(step.code)) {
       found.push(unknown("reason of a step", boxed(step.code)));
     }
+    const report = step.code === "error" ? null : jobReport(step.action, step.report);
+    if (report !== null) found.push(...reportParts({ rows: [], strange: report.strange }));
   }
   return found;
 }
@@ -176,5 +179,5 @@ export function problemsIn(request) {
   if (Object.hasOwn(proposed ?? {}, "changes_more") && proposed.changes_more !== 0) {
     found.push(line("There are more changes than are shown."));
   }
-  return [...found, ...ofSteps(request.steps), ...ofResult(request.result), ...ofSource(request)];
+  return [...found, ...proposedStrange(request), ...ofSteps(request.steps), ...ofResult(request.result), ...ofSource(request)];
 }
