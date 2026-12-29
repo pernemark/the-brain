@@ -21,7 +21,8 @@ allowed, since a connector may have done work the checkpoint does not show. A ba
 checkpoint, or completes the pass, starts the count again.
 
 A **read of the permissions counts for a content only if the source still gave it after the read**
-(``docs/work/M12-100.md``). An entry with fetched content waits for that question
+(``docs/work/M12-100.md``), and a read that does not say ``at_one_moment`` is made twice before it
+(``docs/work/M12-104.md``). An entry with fetched content waits for that question
 (``brain.core.ingest_item.flush``), at the latest until the batch ends.
 
 A **rate limit** of the source (``RateLimited``, ``docs/work/M12-20.md`` decision 4) in ``fetch`` or

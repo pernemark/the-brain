@@ -15,6 +15,9 @@ checkpoint row is locked. What happens to a change:
   ``docs/work/M12-100.md``); then in the item's savepoint (``brain.core.ingest_apply``) the
   collection, ``apply_change`` with the revision and the evidence of that read (also for an
   ``ignored`` change and for a restore);
+* a permission read that does not say ``at_one_moment`` is made again before the question
+  (``docs/work/M12-104.md``); with ``permissions_of`` and ``still_gives`` the first read of the
+  waiting entries is one call too, after every ``fetch``;
 * an entry whose question is open **waits** (:func:`flush`): up to ``content_confirm.MOST`` are
   asked for at once, a connector without the call is asked at once, and they are asked before a
   second entry of one of them and at the end of the batch. At a rate limit, at the question or
@@ -87,7 +90,7 @@ from brain.core.ingest_writes import (
     retired,
     withdraw,
 )
-from brain.core.item_reads import DENIED, ERROR, GONE, Read, read_permissions
+from brain.core.item_reads import DENIED, ERROR, GONE, Read, read_many, read_permissions
 from brain.core.item_writes import record_failure
 from brain.core.job_types import read_clock
 from brain.core.known_binding import BoundConnector, in_batch
@@ -133,12 +136,16 @@ async def _read_and_apply(ctx: Context, conn: psycopg.AsyncConnection[Any], chan
     if fetch.status == DENIED:
         await write(ctx, conn, change, fetch, Read(ERROR, read_clock(ctx.clock)))
         return
-    read = await read_permissions(connector, ctx.source, change.ref, ctx.clock)
-    claim = fetched_claim(change.ref, fetch, read)
-    if claim is None:
-        await write(ctx, conn, change, fetch, read)
-        return
-    ctx.waiting.append(Waiting(change, claim))
+    together = connector.answers_groups and connector.answers_still_gives
+    if together and fetch.content is not None:  # read with the others, in one call
+        ctx.waiting.append(Waiting(change, fetch))
+    else:
+        read = await read_permissions(connector, ctx.source, change.ref, ctx.clock)
+        claim = fetched_claim(change.ref, fetch, read)
+        if claim is None:
+            await write(ctx, conn, change, fetch, read)
+            return
+        ctx.waiting.append(Waiting(change, fetch, claim))
     if not connector.answers_still_gives or len(ctx.waiting) >= MOST:
         await flush(ctx, conn)
 
@@ -150,14 +157,28 @@ async def _in_order(ctx: Context, conn: psycopg.AsyncConnection[Any], external_i
 
 
 async def flush(ctx: Context, conn: psycopg.AsyncConnection[Any]) -> None:
-    """Ask for the waiting entries, unless a rate limit was met, and write each."""
+    """Read and ask for the waiting entries, unless a rate limit was met, and write each."""
     waiting, ctx.waiting = ctx.waiting, []
     if not waiting:
         return
     connector = BoundConnector(ctx.connector, in_batch(conn))
+    unread = [entry for entry in waiting if entry.claim is None]
+    if unread and ctx.limit is None:
+        refs = tuple(entry.change.ref for entry in unread)
+        reads = await read_many(connector, ctx.source, refs, ctx.clock)
+        ctx.limit = reads.limit
+        for entry in unread:
+            read = reads.found.get(entry.change.external_id)
+            if read is None:  # not reached
+                continue
+            entry.claim = fetched_claim(entry.change.ref, entry.fetch, read)
+            if entry.claim is None:  # nothing to ask: it is written at once
+                await write(ctx, conn, entry.change, entry.fetch, read)
+                waiting.remove(entry)
     if ctx.limit is None:
         asker = Asker(connector, ctx.source, ctx.store, ctx.clock, ctx.meter, ctx.refusals)
-        ctx.limit = await resolve(asker, [entry.claim for entry in waiting])
+        claims = [entry.claim for entry in waiting if entry.claim is not None]
+        ctx.limit = await resolve(asker, claims)
     for entry in waiting:
         await _answered(ctx, conn, entry)
 
@@ -165,6 +186,9 @@ async def flush(ctx: Context, conn: psycopg.AsyncConnection[Any]) -> None:
 async def _answered(ctx: Context, conn: psycopg.AsyncConnection[Any], entry: Waiting) -> None:
     change, claim = entry.change, entry.claim
     ext = change.external_id
+    if claim is None:  # the limit came before its permissions were read
+        ctx.leave_out(ext)
+        return
     assert claim.fetch is not None  # only fetched content waits in a sync
     if claim.not_stored:  # the store refused the second content
         await not_stored(ctx, conn, change, read=claim.read)

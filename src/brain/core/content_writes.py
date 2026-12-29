@@ -34,9 +34,12 @@ from brain.core.catalog import assets, evidence, revisions
 from brain.core.catalog.snapshot import AssetState
 from brain.core.engine_counts import Counts
 from brain.core.item_reads import DENIED, ERROR, FETCHED, KNOWN, Content, Fetch, Read
-from brain.core.item_writes import record_read, record_withdrawal, set_collection
-
-HELD_BACK = "held_back"  # items whose read was not recorded as it was
+from brain.core.item_writes import (
+    count_held_back,
+    record_read,
+    record_withdrawal,
+    set_collection,
+)
 
 Confirmed = tuple[str, str] | None  # the revision and path the read counts for
 
@@ -142,7 +145,7 @@ async def record_confirmed(
         await record_read(conn, after.id, read, counts)
     elif after.revision_status == DENIED:
         await evidence.record_unreadable(conn, after.id, ERROR, read.now)
-        counts.add(HELD_BACK)
+        count_held_back(counts)
     elif not _holds_text(after) or confirmed == (after.revision_source, after.path):
         await record_read(conn, after.id, read, counts)
     elif not (
@@ -152,7 +155,7 @@ async def record_confirmed(
         and before.current_revision_id == after.current_revision_id
     ):  # content that is new with this write, without a yes: no write should come here
         await evidence.record_unreadable(conn, after.id, ERROR, read.now)
-        counts.add(HELD_BACK)
+        count_held_back(counts)
     else:
         await _withdraw(conn, after.id, read, counts)
 
@@ -161,4 +164,4 @@ async def _withdraw(
     conn: psycopg.AsyncConnection[Any], asset_id: UUID, read: Read, counts: Counts
 ) -> None:
     if not await record_withdrawal(conn, asset_id, read, counts):
-        counts.add(HELD_BACK)
+        count_held_back(counts)

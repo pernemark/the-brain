@@ -284,10 +284,11 @@ async def forget(conn: psycopg.AsyncConnection[Any], asset_ids: Collection[UUID]
 
 async def naming_new(
     conn: psycopg.AsyncConnection[Any], source_id: UUID, reads: Mapping[str, Collection[str]]
-) -> set[str]:
+) -> dict[str, tuple[str, ...]]:
     """Those of the reads, by external id, that name somebody whom the current ``known`` evidence
-    of the item lacks, or whose item has none (``docs/work/M12-100.md`` decision 1). One statement.
-    It only saves a question: what is recorded is decided under the asset's lock."""
+    of the item lacks, or whose item has none (``docs/work/M12-100.md`` decision 1), each with whom
+    that evidence names. One statement. It only saves a question: what is recorded is decided under
+    the asset's lock."""
     cursor = await conn.execute(
         "SELECT a.external_id, e.principals FROM assets a "
         "JOIN permission_evidence e ON e.id = a.current_evidence_id "
@@ -296,5 +297,7 @@ async def naming_new(
     )
     held = {row[0]: row[1] for row in await cursor.fetchall()}
     return {
-        ext for ext, read in reads.items() if ext not in held or lacks_a_principal(held[ext], read)
+        ext: tuple(held.get(ext, ()))
+        for ext, read in reads.items()
+        if ext not in held or lacks_a_principal(held[ext], read)
     }

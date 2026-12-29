@@ -7,7 +7,8 @@ A connector with ``permissions_of`` is asked for the items of a part in one call
 is fetched (``docs/work/M12-72.md`` decisions 6 and 7). Which of them a retired collection holds is
 asked in one statement directly before it; an item by itself is read as from every connector.
 
-**Before a unit is written** its read is confirmed (``docs/work/M12-100.md``,
+**Before a unit is written** its read is made twice, unless it says ``at_one_moment``
+(``docs/work/M12-104.md``), and confirmed (``docs/work/M12-100.md``,
 ``brain.core.reconcile_confirm``): the source is asked, for up to ``content_confirm.MOST`` units at
 once and at the end of each slice, whether it still gives the content the read is to count for; a
 connector without ``still_gives`` is asked at once. A limit, there or at a later read, leaves a unit

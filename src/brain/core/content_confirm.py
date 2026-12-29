@@ -14,9 +14,15 @@ rest). An error is no answer (:data:`FAILED`), which is not a
 :data:`NO`: the content has not been seen to move. ``ItemGone`` and ``ItemDenied`` of a ``fetch``
 are said as they are.
 
+**Directly before the question** a read that does not say ``at_one_moment`` is made again
+(``docs/work/M12-104.md``, ``brain.core.second_read``): content, permissions, permissions again,
+question. With ``permissions_of`` the second read of up to ``MOST`` claims is one call. An item at
+rest is not asked where nobody new is left, and nothing is asked where the second read is not
+``known``. A second read that is a kept answer is handled as a question that got a no.
+
 **Content that was just fetched and gets a no** is read once more: ``fetch``, stored, then the
-permissions, then one question for the second content. With the call, first every ``fetch`` of the
-group, then the permissions, then one question. Once only.
+permissions, the permissions again, then one question for the second content. With the call, first
+every ``fetch`` of the group, then the permissions, then one question. Once only.
 
 A rate limit ends the asking and is returned: the claims without an answer keep the last read that
 was made, and the caller records of it only what it takes away (decision 8). ``RateLimited`` is the
@@ -29,6 +35,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final
 
+from brain.core.catalog.evidence_values import lacks_a_principal
 from brain.core.connector_api import (
     ConnectorError,
     ItemDenied,
@@ -41,9 +48,10 @@ from brain.core.connector_still_gives import MAX_STILL_GIVES, NoAnswer
 from brain.core.content_store import ContentStore
 from brain.core.item_reads import DENIED as FETCH_DENIED
 from brain.core.item_reads import GONE as FETCH_GONE
-from brain.core.item_reads import KNOWN, Fetch, FetchMeter, Read, read_permissions
+from brain.core.item_reads import KNOWN, Fetch, FetchMeter, Read, Reads, read_many
 from brain.core.job_types import Clock
 from brain.core.known_binding import BoundConnector
+from brain.core.second_read import agreed
 from brain.core.store_refusals import Refusals
 
 MOST: Final = MAX_STILL_GIVES
@@ -66,6 +74,7 @@ class Claim:
     read: Read
     asked: ItemRef
     content_hash: str
+    held: tuple[str, ...] = ()  # at rest: whom the current known evidence names
     answer: str | None = None  # None: not answered
     not_stored: bool = False  # the store did not take the content of the second fetch
 
@@ -103,7 +112,8 @@ class Asker:
 
 async def resolve(asker: Asker, claims: Sequence[Claim]) -> RateLimited | None:
     """Answer the claims, up to a rate limit, which is returned."""
-    size = MOST if asker.connector.answers_still_gives else 1
+    together = asker.connector.answers_still_gives or asker.connector.answers_groups
+    size = MOST if together else 1
     try:
         for start in range(0, len(claims), size):
             await _confirm(asker, claims[start : start + size])
@@ -113,29 +123,71 @@ async def resolve(asker: Asker, claims: Sequence[Claim]) -> RateLimited | None:
 
 
 async def _confirm(asker: Asker, claims: Sequence[Claim]) -> None:
+    kept = await _read_again(asker, claims)
+    asked = [claim for claim in claims if claim.answer is None and claim not in kept]
+    answered = list(zip(asked, await _ask(asker, asked), strict=True))
     moved: list[Claim] = []
-    for claim, answer in zip(claims, await _ask(asker, claims), strict=True):
+    for claim, answer in answered + [(claim, NO) for claim in kept]:
         if answer == NO and claim.fetch is not None:
             moved.append(claim)
         else:
             claim.answer = answer
+    await _second_round(asker, moved)
+
+
+async def _second_round(asker: Asker, moved: Sequence[Claim]) -> None:
     again = await _fetch_again(asker, moved)
+    by_id = {claim.ref.external_id: (claim, fetch) for claim, fetch in again}
+    reads = await _permissions(asker, [claim for claim, _ in again])
     asked: list[Claim] = []
-    for claim, fetch in again:
-        read = await read_permissions(asker.connector, asker.source, claim.ref, asker.clock)
+    for ext, read in reads.found.items():
+        claim, fetch = by_id[ext]
         content = fetch.content
         assert content is not None
         # the second content and the second read are taken together, or neither
         claim.fetch, claim.read = fetch, read
-        claim.asked = ItemRef(claim.ref.external_id, content.path, content.source_revision)
+        claim.asked = ItemRef(ext, content.path, content.source_revision)
         claim.content_hash = content.content_hash
         if read.status == KNOWN:
             asked.append(claim)
         else:
             claim.answer = NO
-    if asked:
-        for claim, answer in zip(asked, await _ask(asker, asked), strict=True):
-            claim.answer = answer
+    if reads.limit is not None:
+        raise reads.limit
+    kept = await _read_again(asker, asked)
+    for claim in kept:
+        claim.answer = NO
+    asked = [claim for claim in asked if claim.answer is None]
+    for claim, answer in zip(asked, await _ask(asker, asked), strict=True):
+        claim.answer = answer
+
+
+async def _permissions(asker: Asker, claims: Sequence[Claim]) -> Reads:
+    refs = tuple(claim.ref for claim in claims)
+    return await read_many(asker.connector, asker.source, refs, asker.clock)
+
+
+async def _read_again(asker: Asker, claims: Sequence[Claim]) -> list[Claim]:
+    """The second read of the claims whose read does not say ``at_one_moment``. Returns those that
+    got a kept answer; answers those that need no question. A rate limit is raised after what
+    was read is taken."""
+    twice = {c.ref.external_id: c for c in claims if not c.read.at_one_moment}
+    reads = await _permissions(asker, list(twice.values()))
+    kept: list[Claim] = []
+    for ext, second in reads.found.items():
+        claim = twice[ext]
+        read = agreed(claim.read, second)
+        if read is None:
+            kept.append(claim)
+            continue
+        claim.read = read
+        if read.status != KNOWN or (
+            claim.fetch is None and not lacks_a_principal(claim.held, read.principals)
+        ):
+            claim.answer = NO
+    if reads.limit is not None:
+        raise reads.limit
+    return kept
 
 
 async def _fetch_again(asker: Asker, moved: Sequence[Claim]) -> list[tuple[Claim, Fetch]]:
@@ -159,7 +211,9 @@ async def _fetch_again(asker: Asker, moved: Sequence[Claim]) -> list[tuple[Claim
 
 
 async def _ask(asker: Asker, claims: Sequence[Claim]) -> list[str]:
-    """The answer for each claim: at most ``MOST`` of them with the call, one without it."""
+    """The answer for each claim: at most ``MOST`` of them."""
+    if not claims:
+        return []
     if asker.connector.answers_still_gives:
         refs = tuple(claim.asked for claim in claims)
         given = await asker.connector.still_gives(asker.source, refs)

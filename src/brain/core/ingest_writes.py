@@ -25,7 +25,7 @@ from brain.core.connector_api import Change, CheckedConnector, RateLimited, Sour
 from brain.core.content_confirm import Claim
 from brain.core.content_store import ContentStore
 from brain.core.engine_counts import Counts
-from brain.core.item_reads import FetchMeter, ItemCalls, Read, read_permissions
+from brain.core.item_reads import Fetch, FetchMeter, ItemCalls, Read, read_permissions
 from brain.core.item_writes import collection_of, record_outcome, record_withdrawal, set_collection
 from brain.core.job_types import Clock, read_clock
 from brain.core.store_refusals import NOT_STORED, Refusals
@@ -33,10 +33,13 @@ from brain.core.store_refusals import NOT_STORED, Refusals
 
 @dataclass
 class Waiting:
-    """An entry that was read and waits for its question (``brain.core.ingest_item.flush``)."""
+    """An entry that waits for its question (``brain.core.ingest_item.flush``). ``claim`` is None
+    while its permissions are not read: they are read for the waiting entries together, where the
+    connector has both calls (``docs/work/M12-104.md`` decision 6)."""
 
     change: Change
-    claim: Claim
+    fetch: Fetch
+    claim: Claim | None = None
 
 
 @dataclass

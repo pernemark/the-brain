@@ -60,7 +60,7 @@ async def claims_of(
     reads = {ext: unit.read.principals for ext, unit in rest.items() if unit.read is not None}
     async with connect() as conn:
         new = await evidence.naming_new(conn, source_id, reads)
-        held = await held_content.of_items(conn, source_id, new) if new else {}
+        held = await held_content.of_items(conn, source_id, set(new)) if new else {}
     for ext, text in held.items():
         unit = rest[ext]
         assert unit.item is not None
@@ -68,7 +68,7 @@ async def claims_of(
         if (unit.item.source_revision, unit.item.path) != (text.source_revision, text.path):
             continue  # the listing does not say that the source gives the held text
         asked = ItemRef(ext, text.path, text.source_revision)
-        claims[ext] = Claim(unit.item.ref, None, unit.read, asked, text.content_hash)
+        claims[ext] = Claim(unit.item.ref, None, unit.read, asked, text.content_hash, new[ext])
     return claims
 
 
