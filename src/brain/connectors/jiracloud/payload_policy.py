@@ -13,7 +13,8 @@ them:
   ``group``, ``projectRole``, ``field`` or ``applicationRole``. The documentation recommends
   ``value``: ``parameter`` is never read in its place, because for a group it can be the name. A
   holder with a ``parameter`` and no ``value``, and one whose ``value`` and expanded object name
-  two ids, is unusable. A ``user`` holder of a level member list without ``value`` takes
+  two ids, is unusable, and so is an ``applicationRole`` whose expanded object is there without a
+  ``key``. A ``user`` holder of a level member list without ``value`` takes
   ``user.accountId``.
 - **Project role** ("Get project role for project"): ``{"id", "actors"}``; an actor has ``type``
   ``atlassian-group-role-actor`` (``actorGroup.groupId``) or ``atlassian-user-role-actor``
@@ -113,7 +114,10 @@ def _holder(raw: object, *, level_member: bool) -> Holder:
             found = _id(_dict(holder[key]).get(field))
             if kind == "user":
                 account = _account(holder[key])
-    if value is not None and found is not None and value != found:
+    # An application object that is there and names no key (null too) could not be read: never the
+    # documented "any user" grant, whatever else the holder carries (M06-12 decision 11).
+    unread = kind == "applicationRole" and kind in holder and found is None
+    if unread or (value is not None and found is not None and value != found):
         return Holder(kind, unusable=True)
     if kind == "user":
         ident = value
