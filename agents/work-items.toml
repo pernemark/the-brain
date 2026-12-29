@@ -885,12 +885,11 @@ security_critical = true
 title = "feat(connector/jira): a rate limit ends the run with the wait the source asked for"
 
 # M06-11 to M06-21: spec amendment of 2026-12-29 (Jira and Confluence, self-hosted and in Atlassian Cloud).
-# M06-11 to M06-16 wait in the lanes of the self-hosted connectors until M06-21 has added their own.
 # Jira Cloud. Rules (a) and (b); M06-13: (b), where the settings review says that a credential goes.
 [[item]]
 key = "M06-11"
 issue = 854
-lane = "connector/jira"
+lane = "connector/jiracloud"
 depends = ["M06-5", "M06-21"]
 security_critical = true
 title = "feat(connector/jiracloud): permission schemes and issue security of Jira Cloud to principals"
@@ -898,7 +897,7 @@ title = "feat(connector/jiracloud): permission schemes and issue security of Jir
 [[item]]
 key = "M06-12"
 issue = 855
-lane = "connector/jira"
+lane = "connector/jiracloud"
 depends = ["M04-1", "M06-6", "M06-10", "M06-11", "M12-104"]
 security_critical = true
 title = "feat(connector/jiracloud): Jira Cloud REST client and project, issue, comment, link sync"
@@ -906,7 +905,7 @@ title = "feat(connector/jiracloud): Jira Cloud REST client and project, issue, c
 [[item]]
 key = "M06-13"
 issue = 856
-lane = "connector/jira"
+lane = "connector/jiracloud"
 depends = ["M04-12", "M04-19", "M06-12"]
 shared = ["src/brain/worker/connectors.py"]
 security_critical = true
@@ -916,7 +915,7 @@ title = "test(connector/jiracloud): registration, synthetic fixtures and the con
 [[item]]
 key = "M06-14"
 issue = 857
-lane = "connector/confluence"
+lane = "connector/confluencecloud"
 depends = ["M06-1", "M06-21"]
 security_critical = true
 title = "feat(connector/confluencecloud): space grants and content restrictions of Confluence Cloud to principals"
@@ -924,7 +923,7 @@ title = "feat(connector/confluencecloud): space grants and content restrictions 
 [[item]]
 key = "M06-15"
 issue = 858
-lane = "connector/confluence"
+lane = "connector/confluencecloud"
 depends = ["M04-1", "M06-2", "M06-9", "M06-14", "M12-104"]
 security_critical = true
 title = "feat(connector/confluencecloud): Confluence Cloud REST client and space, page, attachment sync"
@@ -933,7 +932,7 @@ title = "feat(connector/confluencecloud): Confluence Cloud REST client and space
 [[item]]
 key = "M06-16"
 issue = 859
-lane = "connector/confluence"
+lane = "connector/confluencecloud"
 depends = ["M04-12", "M06-13", "M06-15"]
 shared = ["src/brain/worker/connectors.py"]
 security_critical = true
