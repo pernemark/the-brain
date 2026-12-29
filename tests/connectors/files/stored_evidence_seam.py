@@ -17,7 +17,7 @@ import pytest
 from brain.connectors.files import FileShareConnector, local_access, local_proc, passes
 from brain.connectors.files.backend import ItemAccess
 from brain.connectors.files.local_fs import Root
-from brain.core.connector_api import Change, ItemRef, PermissionEvidence, Source
+from brain.core.connector_api import Change, EvidenceBatch, ItemRef, PermissionEvidence, Source
 from brain.permissions import evaluator
 from brain.permissions.permission_policy import Freshness
 from tests.connectors.files.walk_seam import Seam
@@ -119,7 +119,8 @@ class Proc:
 
 
 class Engine(FileShareConnector):
-    """The connector whose ``permissions`` (the engine's own read) a test can surround."""
+    """The connector whose reads by name (the engine's own reads: ``permissions`` for one file,
+    ``permissions_of`` for several) a test can surround."""
 
     def __init__(self) -> None:
         self.before: Callable[[], object] = lambda: None
@@ -132,5 +133,14 @@ class Engine(FileShareConnector):
         self.before()
         try:
             return await super().permissions(source, item_ref)
+        finally:
+            self.after()
+
+    async def permissions_of(self, source: Source, item_refs: tuple[ItemRef, ...]) -> EvidenceBatch:
+        if any(ref.external_id in self.broken for ref in item_refs):
+            raise RuntimeError("synthetic")  # the engine then asks for each file by itself
+        self.before()
+        try:
+            return await super().permissions_of(source, item_refs)
         finally:
             self.after()

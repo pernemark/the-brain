@@ -558,6 +558,14 @@ reconcile observes can then be hidden while its reconcile waits (fail closed), u
 `BRAIN_PERMISSION_FRESHNESS__confluence` (seconds, `permission_freshness` of the type) must not exceed the reconcile interval of
 any `confluence` source: restriction, space-permission and move changes make no new version, so only reconcile observes them.
 
+**Who sees a self-hosted Confluence** (`confluence`, M06-19). From Confluence 9.1 on, the members of the groups that may view a
+space see its content, narrowed by page view restrictions. Before 9.1 everything stays hidden. Users named by a space, and users
+named by a restriction, get nothing (the state of users has no documented source); anonymous access makes nothing public.
+The token's account must be allowed to see the permissions of each configured space, or the space stays hidden.
+**Check the identity mapping before you upgrade:** `confluence:group/<instance>/<escaped lower-cased name>` counts from the
+first reconcile after the upgrade on. A group principal covers every holder: check that the mapping gives no `confluence`
+group principal to an account that Confluence has deactivated or that lacks the global "can use" permission. At most 200 groups of a space are read, in the order of their names.
+
 `BRAIN_PERMISSION_FRESHNESS__github` must not exceed the reconcile interval of any `github` source: a permission-only change
 is observed by the `permissions()` reads of reconcile, not by `changes`.
 
@@ -576,6 +584,12 @@ moves out and permission-only changes are observed by reconcile only ("Jira Clou
   reconcile reads the whole content of the share, up to `max_item_bytes` for each file, so add the time that takes. No real server
   was measured. Look at how long the first reconcile took (the source's runs) before you rely on them, and plan reconciles more
   often than once a day.
+- **What a first sync takes** (M12-105, 200 files of 9 bytes on the stand-in, requests counted with those of the connections):
+  about 196 requests a file at five directories and 251 at seven (`D` in "What a reconcile costs"); before M12-105 about 410 and
+  530. For 100,000 files at 5 ms a request that is about 27 and 35 hours; where a request takes 7.5 ms (what one took with 5 ms
+  added) 41 and 52. Add the time to move each file's content over the network three times. A later sync pays about 77 and 102 a
+  file for 20 changed files of 200 (mostly the listing of the whole share). A sync goes on where it stopped, but a file is not
+  there before its turn, and the source's other jobs wait.
 - **Why it must fit.** A sync reads the rights of every file but records only what changed. For a file whose rights are the same,
   only a reconcile renews the time at which they were read, and when that is longer ago than the window the file is hidden from
   everybody. So this must fit in the window: the reconcile interval, plus the time one reconcile takes, plus how long it can wait
@@ -808,6 +822,8 @@ the time to carry the bytes, which was not measured.
 # the SMB and PostgreSQL stand-ins (BRAIN_TEST_SMB_*, BRAIN_TEST_DATABASE_URL); hours for the whole matrix
 MEASURE_SIZES=200 MEASURE_DEPTHS=3 MEASURE_DELAYS_MS=0,5 MEASURE_RUNS=5 \
   uv run pytest -s tests/connectors/files/measure_reconcile.py   # not collected by CI; MEASURE_FILE_BYTES=1048576 for content
+# a first sync, a sync of changed files and a reconcile after the share was opened: requests and bytes (M12-105)
+uv run pytest -s tests/connectors/files/measure_first_sync.py
 ```
 
 ## Git mirror store
@@ -2688,6 +2704,37 @@ projects = [{ key = "EXAMPLE" }]
 - **Older versions.** The resources the connector reads were compared with the REST reference of Jira 8.5 and 8.13, from the
   documentation only: no installation was tried. Where a version does not give the state of a user, no user is named by name;
   groups and project roles with groups work. Content with a security level stays hidden, as with every self-hosted Jira.
+
+### A self-hosted Confluence without access tokens (M06-18)
+
+**Content of a Confluence before 9.1 is visible to nobody** ("Who sees a self-hosted Confluence" above): there is no list of who
+may view a space. It is synced and stays hidden, whichever way the source signs in. So signing in with a password shows nothing
+on such a version; personal access tokens exist from 7.9 on.
+
+Use a token (`token_ref`) where there is one. Before 7.9 a source of type `confluence` signs in with HTTP basic:
+
+```toml
+[config]
+base_url = "https://wiki.example.org"
+username = "brain-reader"
+password_ref = "brain_confluence_password"   # the name of a secret file, or console:password
+spaces = [{ key = "EXAMPLE" }]
+```
+
+- The settings have `token_ref`, or `username` and `password_ref`; both, one of the two alone or none is refused. A password
+  goes over `https` only, also where `BRAIN_FETCH_ALLOW` allows a token without encryption. `username` is visible ASCII without
+  `:`. It is an ordinary setting and is shown with the settings; the password is a secret.
+- **Give it an account of its own with few rights:** read access to the configured spaces. A password can do everything that
+  its account can do.
+- **A wrong password can lock the account.** One attempt of a job sends a refused password once and then nothing more, but a
+  job is tried up to five times and the next scheduled run begins anew. After a few failures Confluence asks for a CAPTCHA and
+  refuses every request with a password, the right one too, so a source with a wrong password can lock its account within one
+  run. The run records `sign_in` or `sign_in_locked`. Switch the source off, sign in to Confluence once in a browser with that
+  account (or have an administrator reset its failed logins), store the right password, and switch the source on again.
+- **Attachments** are asked for with `os_authType=basic`, without which Confluence does not read a password outside its REST
+  API.
+- **Older versions.** The resources the connector reads were compared with the REST reference of Confluence 7.4, from the
+  documentation only: no installation was tried. Versions before 7.4 are not covered.
 
 ### Jira Cloud (M06-13)
 

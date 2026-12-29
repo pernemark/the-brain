@@ -90,6 +90,9 @@ def _steps(world: World) -> list[Step]:
             expect,
             principals=dict(live),
             too_large=big,
+            # ``still_gives`` reads no file over the limit (``docs/work/M12-105.md`` decision 3), so
+            # the kit may be answered either way for it; the core never asks for one.
+            failing=big,
             **extra,  # type: ignore[arg-type]
         )
 

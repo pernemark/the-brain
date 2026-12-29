@@ -88,9 +88,9 @@ class Built:
         self._made: list[weakref.ref[PermissionEvidence]] = []
         build = permission_read.evidence_of
 
-        def evidence_of(principals: frozenset[str], read_at: datetime) -> Any:
+        def evidence_of(principals: frozenset[str], read_at: datetime, word: bool) -> Any:
             self.alive_before.append(sum(1 for made in self._made if made() is not None))
-            evidence = build(principals, read_at)
+            evidence = build(principals, read_at, word)
             self.at.append(self.turns)
             if evidence is not None:
                 self._made.append(weakref.ref(evidence))

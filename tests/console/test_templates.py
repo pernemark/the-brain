@@ -66,3 +66,21 @@ def test_the_jira_hint_names_the_second_way_to_sign_in(operator: Operator, page:
     del settings["token_ref"]
     settings.update(username="bot", password_ref="console_password")
     assert jira.parse_config(settings).username == "bot"
+
+
+def test_the_confluence_hint_names_the_second_way_to_sign_in(
+    operator: Operator, page: Page
+) -> None:
+    """M06-18: the hint of the form, and the settings it describes are accepted."""
+    operator.add()
+    page.js(
+        "(() => { const e = document.querySelector('select'); e.value = 'confluence';"
+        " e.dispatchEvent(new Event('change', { bubbles: true })); })()"
+    )
+    (found,) = [text for text in page.texts("#main .hint") if "access tokens" in text]
+    for part in ("9.1", "before 7.9", "username and password_ref", "https only"):
+        assert part in found
+    settings = json.loads(page.value("Settings"))
+    del settings["token_ref"]
+    settings.update(username="bot", password_ref="console_password")
+    assert confluence.parse_config(settings).username == "bot"

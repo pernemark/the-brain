@@ -37,6 +37,9 @@ const HINTS = new Map([
   ["github", "For github.com the host of api_url is api.github.com, without a path. "
     + "Each organisation needs its numeric id."],
   ["files", "root is a directory that this deployment allows as a local root."],
+  ["confluence", "Content of a Confluence before 9.1 is visible to nobody. One without access "
+    + "tokens (before 7.9) takes username and password_ref in place of token_ref, over https only. "
+    + "Write console:password to enter the password here."],
   ["jira", "A Jira without access tokens (before 8.14) takes username and password_ref in place "
     + "of token_ref, over https only. Write console:password to enter the password here."],
   ["jiracloud", "A Jira in Atlassian Cloud; a self-hosted Jira is the type jira. account is the "

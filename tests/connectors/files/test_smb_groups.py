@@ -324,7 +324,7 @@ async def test_permissions_and_fetch_between_two_pages(area: Area, groups: Group
         return found
 
     alone = await cost()
-    assert alone[0] == 13 * 3 + 9
+    assert alone[0] == 16 * 3 + 9  # a confirmed group of one
     batch = await support.changes(src, None, guard=False)
     assert await cost() == alone
     await support.changes(src, batch.next_checkpoint, guard=False)

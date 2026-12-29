@@ -283,6 +283,7 @@ async def test_descriptors_over_the_limit_are_not_held(
     """Then the group is done twice, as in ``changes`` (``docs/work/M04-28.md``)."""
     refs = _refs(area)
     expected = await alone(_source(area), refs)
+    groups.confirmed.clear()  # each read by itself is a group of one (``docs/work/M12-105.md``)
     monkeypatch.setattr(smb_facts, "MAX_HELD_BYTES", 300)
     assert await together(_source(area), refs) == expected
     assert groups.confirmed == [False]

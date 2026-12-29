@@ -20,10 +20,12 @@ from urllib.parse import quote
 
 from brain.connectors.confluence.access_model import Grants, UserGrant, UserState
 from brain.connectors.confluence.access_reads import SpaceGrants
+from brain.connectors.confluence.client import Client
 from brain.connectors.confluence.connector import ConfluenceConnector, Undocumented
 from brain.connectors.confluence.connector import factory as connector_factory
 from brain.connectors.confluence.instance import instance_key
 from brain.connectors.confluence.principal_policy import group_principal, user_principal
+from brain.connectors.confluence.space_reads import DocumentedReads
 from brain.core.connector_api import CheckedConnector, Registry, Source, SourceLimits
 from brain.core.fetch_adapters import Hop
 from brain.core.fetch_policy import parse_url
@@ -221,6 +223,8 @@ class FakeSite:
     contents: list[Json] = field(default_factory=list)
     restrictions: dict[str, Json] = field(default_factory=dict)
     groups: dict[str, list[str]] = field(default_factory=dict)
+    # space key -> groups that may view it (9.1 on); a space left out answers 404, as before 9.1
+    viewers: dict[str, list[str]] = field(default_factory=dict)
     downloads: dict[str, bytes] = field(default_factory=dict)
     extra: list[Exchange] = field(default_factory=list)
 
@@ -228,6 +232,10 @@ class FakeSite:
         found = list(self.extra)
         for key, body in self.spaces.items():
             found.append(reply(api("space", key), body))
+            if key in self.viewers:
+                found += space_permissions(key, self.viewers[key])
+            else:
+                found.append(status(api("space", key, "permissions"), 404))
             for kind in TYPES:
                 mine = [c for c in self.contents if c["space"]["key"] == key and c["type"] == kind]
                 found += search(discover_cql(key, kind), mine)
@@ -288,6 +296,29 @@ def member_pages(name: str, members: Sequence[str], size: int = 200) -> list[Exc
             return found
 
 
+def permission(
+    key: str, name: str, kind: str = "group", operation: str = "read", target: str = "space"
+) -> Json:
+    """One entry of a space permission listing, in the shape of the 9.1 reference."""
+    return {
+        "operation": {"targetType": target, "operationKey": operation},
+        "subject": {"displayName": name, "type": kind},
+        "spaceKey": key,
+    }
+
+
+def space_permissions(key: str, viewers: Sequence[str]) -> list[Exchange]:
+    """The whole listing, no anonymous visitor, and the answer for each group."""
+    parts = ("space", key, "permissions")
+    found = [
+        reply(api(*parts), [permission(key, name) for name in viewers]),
+        reply(api(*parts, "anonymous"), []),
+    ]
+    for name in viewers:
+        found.append(reply(api(*parts, "group", name), [permission(key, name)]))
+    return found
+
+
 def config(*keys: str, base: str = BASE) -> dict[str, object]:
     return {"base_url": base, "token_ref": "confluence_token", "spaces": [{"key": k} for k in keys]}
 
@@ -321,7 +352,7 @@ class Reads:
     states_at: datetime = NOW
     calls: list[tuple[str, tuple[str, ...]]] = field(default_factory=list)
 
-    async def space_grants(self, source: Source, space_key: str) -> SpaceGrants:
+    async def space_grants(self, client: Client, source: Source, space_key: str) -> SpaceGrants:
         self.calls.append(("space", (space_key,)))
         found = self.spaces.get(space_key)
         if found is None:
@@ -341,7 +372,7 @@ def connector(
     """The checked connector with a fixed clock; without ``reads``, the factory's reads."""
     registry = Registry()
     ticks = clock or (lambda: NOW)
-    given = Undocumented() if reads is None else reads
+    given = DocumentedReads(Undocumented()) if reads is None else reads
     registry.register("confluence", lambda: ConfluenceConnector(given, ticks))
     return registry.get("confluence")()
 

@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from brain.connectors.files import evidence_calc
-from brain.connectors.files.backend import BackendError, ShareBackend, Vanished
+from brain.connectors.files.backend import BackendError, ItemAccess, ShareBackend, Vanished
 from brain.connectors.files.config_policy import ShareConfig
 from brain.core.connector_api import InvalidPrincipal, InvalidValue, PermissionEvidence
 
@@ -28,6 +28,7 @@ class Read:
     vanished: bool
     principals: frozenset[str] | None
     failed: bool = False  # a backend error: no facts were read
+    at_one_moment: bool = False  # ``access`` itself says so (``local_access``)
 
 
 VANISHED = Read(True, None)
@@ -57,7 +58,9 @@ async def principals_of(
         outcome = FAILED
     if outcome is not None:
         return outcome
-    return Read(False, evidence_calc.evidence(access, config, len(names)))
+    word = isinstance(access, ItemAccess) and access.at_one_moment
+    principals = evidence_calc.evidence(access, config, len(names))
+    return Read(False, principals, at_one_moment=word)
 
 
 async def read(
