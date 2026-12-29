@@ -56,6 +56,7 @@ class Held:
     clock: ManualClock
     turns: Watched
     walks: list[float] = field(default_factory=list)  # when each walk began
+    tasks: list[asyncio.Task[Any]] = field(default_factory=list)
 
     def service(self, name: str = "gateway") -> str:
         return self.world.reads.token("service", name)
@@ -64,7 +65,9 @@ class Held:
         self, path: str = "", token: str | None = None, **kw: Any
     ) -> asyncio.Task[httpx.Response]:
         path = path or f"/related/{self.world.docs['root'].id}"
-        return asyncio.ensure_future(self.world.reads.get(path, token or self.service(), **kw))
+        sent = asyncio.ensure_future(self.world.reads.get(path, token or self.service(), **kw))
+        self.tasks.append(sent)
+        return sent
 
     async def at_once(self, sent: asyncio.Task[httpx.Response]) -> httpx.Response:
         """The answer, with the clock left where it is."""
@@ -112,6 +115,9 @@ async def held(
         await world.doc("one")
         await world.record("root", world.claim("root", "one"))
         yield made
+        for left_over in made.tasks:  # after a failed test: nothing waits for the clock
+            left_over.cancel()
+        await asyncio.gather(*made.tasks, return_exceptions=True)
 
 
 # ---- 4: what waits and what does not ---------------------------------------------------------

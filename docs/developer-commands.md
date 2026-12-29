@@ -1538,6 +1538,22 @@ its pooled connection (M12-10). Settings:
   engines are slow, so other clients' searches get 503. `/related` keeps working while a connection is free: `/read` holds up to
   two more (below), so with the default pool of 10 three are left, but with a pool of 4 or fewer, or with `BRAIN_API_SEARCHES_MAX`
   within two of the pool, searches and reads together can hold every connection.
+- **The time of `related` (M10-21).** An answer of `GET /related` (and of the tool `related`) leaves at the next whole quarter of
+  a second (250 ms), counted from when the request had its turn, so that the time of an answer does not say that something is
+  hidden. The requests of one service identity take turns, in the order in which they came, whomever it acts for. This holds for
+  every answer after authentication and the rate limit: 200, 404, 403 and 503.
+  - **One identity gets at most one `related` answer in a quarter of a second, four in a second.** Everybody behind one identity
+    shares them (the people who use one MCP gateway, for example): the burst of one makes the others wait, and a request whose
+    turn has not come after `BRAIN_API_RUN_TIMEOUT_SECONDS` is the fixed 503. Such a gateway can be given more than one identity.
+  - A waiting request holds no database connection. The turns are kept in each process: with N replicas of the API, one identity
+    has up to N walks at once on the one database.
+  - **Open, not closed: a caller who loads the service.** Two identities that work together, or one that sends searches beside
+    its walks, make walks slower until some end near a step, and a walk with hidden relationships then ends at a later step more
+    often than one without. A caller who may see the item and repeats this can learn that something hidden is linked to it, and
+    roughly whether it is much; never what, how many exactly or by whom. A machine that others load does the same for a caller
+    who only waits. **A machine with room to spare makes it harder.** The figures are in `docs/status.md` (M10-21).
+  - An item with very many hidden relationships is answered a step later than one without, when its walk takes longer than a
+    step (`docs/status.md` says from how many).
 
 ## Search over HTTP (M10-3)
 
