@@ -18,9 +18,8 @@ import pytest
 from brain.evaluation.command_config import load_manifest
 from tests.connectors.github.org_fake import ALPHA
 from tests.connectors.github.org_git import point
-from tests.evaluation.public_fakes import CORPUS
+from tests.evaluation.public_fakes import CORPUS, closed_part
 from tests.evaluation.public_world import World, public_world
-from tests.evaluation.test_public_corpus_end_to_end import _named_part
 from tests.mcp.planning import call as one_call
 from tests.mcp.planning import check as by_hand
 from tests.mcp.planning.checker import check, fold
@@ -69,7 +68,7 @@ async def test_a_client_plans_and_every_citation_resolves(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     links = load_manifest(CORPUS / "manifest.toml").links
-    closed = _named_part(links)
+    closed = closed_part(links)
     async with public_world(monkeypatch) as world:
         await world.sync(*SOURCES)
         calls: list[dict[str, Any]] = []
