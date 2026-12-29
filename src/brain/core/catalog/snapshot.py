@@ -42,8 +42,9 @@ a database that went back to before that row has lost it, and what gets its numb
 id. A purge that took the row makes every deleted item count as changed for the rest of the run,
 which is the safe side.
 
-Evidence-only writes log none and need none: reconcile records the evidence it read whatever else
-changed (``docs/work/M02-5.md``, amendment M02-11 10 d), but for an item whose current evidence is
+Evidence-only writes log none and need none: reconcile records of the evidence it read what it
+takes away whatever else changed (``docs/work/M02-5.md``, amendment M02-11 10 d, and
+``docs/work/M12-100.md`` decision 7), but for an item whose current evidence is
 another row than here and is ``error`` (``evidence``, and ``docs/work/M05-21.md`` decision 1), and
 for one whose new content was not stored, which gets only what the read takes away
 (``docs/work/M12-95.md`` decision 3).

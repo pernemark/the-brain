@@ -1782,12 +1782,22 @@ def check_source_overview(root: Path) -> list[Violation]:
 CHANGE_LOG_WRITERS: dict[str, tuple[str, tuple[str, ...]]] = {
     "apply_change": (
         "brain.core.catalog.assets",
-        ("brain.core.ingest_item", "brain.core.ingest_writes", "brain.core.reconcile_write"),
+        (
+            "brain.core.ingest_apply",  # the batch's transaction, which holds the lock
+            "brain.core.ingest_writes",
+            "brain.core.reconcile_removal",  # the reconcile's write transaction, likewise
+            "brain.core.reconcile_write",
+        ),
     ),
     "record_failed": ("brain.core.catalog.failures", ("brain.core.item_writes",)),
     "record_failure": (
         "brain.core.item_writes",
-        ("brain.core.ingest_item", "brain.core.reconcile_write"),
+        (
+            "brain.core.ingest_apply",
+            "brain.core.ingest_item",
+            "brain.core.reconcile_removal",
+            "brain.core.reconcile_write",
+        ),
     ),
     "purge_items": ("brain.core.catalog.purge", ("brain.operations.purge_run",)),
 }

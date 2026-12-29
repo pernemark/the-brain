@@ -22,12 +22,21 @@ import psycopg
 from brain.core.catalog import assets, evidence, known, retired_reads, snapshot
 from brain.core.catalog.errors import CatalogError
 from brain.core.connector_api import Change, CheckedConnector, RateLimited, Source
+from brain.core.content_confirm import Claim
 from brain.core.content_store import ContentStore
 from brain.core.engine_counts import Counts
-from brain.core.item_reads import FetchMeter, ItemCalls, read_permissions
+from brain.core.item_reads import FetchMeter, ItemCalls, Read, read_permissions
 from brain.core.item_writes import collection_of, record_outcome, record_withdrawal, set_collection
 from brain.core.job_types import Clock, read_clock
 from brain.core.store_refusals import NOT_STORED, Refusals
+
+
+@dataclass
+class Waiting:
+    """An entry that was read and waits for its question (``brain.core.ingest_item.flush``)."""
+
+    change: Change
+    claim: Claim
 
 
 @dataclass
@@ -45,6 +54,7 @@ class Context:
     not_stored: set[str] = field(default_factory=set)  # those of them whose content was not stored
     applied: set[str] = field(default_factory=set)  # items with an entry applied in this batch
     meter: FetchMeter = field(default_factory=FetchMeter)  # of the attempt, over its batches
+    waiting: list[Waiting] = field(default_factory=list)  # entries whose question is open
 
     @property
     def failure(self) -> Exception | None:
@@ -125,13 +135,19 @@ async def place(
 
 
 async def not_stored(
-    ctx: Context, conn: psycopg.AsyncConnection[Any], change: Change, connector: ItemCalls
+    ctx: Context,
+    conn: psycopg.AsyncConnection[Any],
+    change: Change,
+    *,
+    connector: ItemCalls | None = None,
+    read: Read | None = None,
 ) -> None:
     """The content of the entry was not stored (``docs/work/M12-95.md`` decisions 2, 3 and 6):
     of it only the collection is written (``place``), and what the item's permissions take away now
     is. The collection comes first: the read can meet the source's limit. They are read only
     while its evidence is ``known``: else there is nothing to take away. The read is younger than
-    every entry of the batch, so the item's later entries need none.
+    every entry of the batch, so the item's later entries need none. ``read`` is one that was made
+    already, for the second content of an item (``docs/work/M12-100.md`` decision 5).
 
     An item with an entry applied earlier in this batch is hidden unread, whatever its permissions
     say (the amendment's point 8): that entry can have put the rights of now on a text of before,
@@ -143,11 +159,22 @@ async def not_stored(
     if change.external_id in ctx.applied:
         await _hide_live(ctx, conn, change.external_id)
         return
-    asset_id = await evidence.known_asset(conn, ctx.source_id, change.external_id)
+    if await evidence.known_asset(conn, ctx.source_id, change.external_id) is None:
+        return
+    if read is None:
+        assert connector is not None
+        read = await read_permissions(connector, ctx.source, change.ref, ctx.clock)
+    await withdraw(ctx, conn, change.external_id, read)
+
+
+async def withdraw(
+    ctx: Context, conn: psycopg.AsyncConnection[Any], external_id: str, read: Read
+) -> None:
+    """What the read takes away from the stored item, if it is live with ``known`` evidence."""
+    asset_id = await evidence.known_asset(conn, ctx.source_id, external_id)
     if asset_id is None:
         return
-    read = await read_permissions(connector, ctx.source, change.ref, ctx.clock)
-    ctx.identified = change.external_id
+    ctx.identified = external_id
     item = Counts()
     try:
         async with conn.transaction():
