@@ -3,22 +3,29 @@ what takes away is done at once, what gives waits for a person, who reads what i
 away; and a client learns no principal. Real PostgreSQL, synthetic data.
 
 Mutations: a set that takes one and adds another done at once; the digest not compared on the way to
-a direct set; the principals in an answer to a client or in ``proposed`` over MCP; ``disable``
-leaves a queued request; a stale request can be confirmed."""
+a direct set, at the look or under the lock; the digest worked out from what is held; the console's
+door admitted by the client's routes; the principals in an answer to a client or in ``proposed``
+over MCP; ``disable`` leaves a queued request; a stale request can be confirmed."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncIterator
+from typing import Any
 from uuid import UUID
 
+import httpx
 import pytest
 
 from brain.core import service_identities as si
-from brain.core.service_identity_held import held, scope_digest
-from tests.operations.confirmed_support import DONE, NAMES, confirmed, in_queue
+from brain.core.service_identity_held import held
+from tests.operations.confirmed_support import DONE, NAMES, confirmed, in_queue, refusal
+from tests.operations.mcp_write_support import code
 from tests.operations.request_tool_support import Bench, Json, Rig, requests
+from tests.operations.support import REQUEST_ID
 from tests.operations.unconfirmed_support import insert as insert_source
+from tests.operations.unconfirmed_support import second_session, until_a_lock
 
 pytestmark = pytest.mark.anyio
 
@@ -47,7 +54,7 @@ async def stored(rig: Rig, name: str = NAME) -> tuple[bool, set[str], set[UUID]]
 async def digest(rig: Rig) -> str:
     found = await held(rig.bench.conn, NAME)
     assert found is not None
-    return scope_digest(found)
+    return found.version
 
 
 async def filled(rig: Rig, *, enabled: bool = True) -> tuple[UUID, UUID]:
@@ -121,6 +128,88 @@ async def test_what_was_read_before_a_change_changes_nothing(rig: Rig) -> None:
     for principals in ([ENG], [ENG, OPS], []):
         arguments = {"name": NAME, "expected_digest": old, "principals": principals}
         assert await refused(rig, "set_identity_principals", **arguments) == "changed"
+
+
+async def test_the_digest_is_not_worked_out_from_what_is_held(rig: Rig) -> None:
+    """A client knows the name, the number of the principals and the sources. Were the digest made
+    from what is held, it could try principals on it without a request."""
+    await filled(rig)
+    seen = []
+    for principals in ([ENG, OPS], [ENG], [ENG, OPS]):  # the first and the last hold the same
+        await si.set_principals(rig.bench.conn, NAME, principals)
+        shown = (await rig.both.ok("get_service_identity", name=NAME))["identity"]
+        assert shown["digest"] == await digest(rig)
+        seen.append(shown["digest"])
+    assert len(set(seen)) == 3
+
+
+async def test_a_change_between_the_look_and_the_lock_is_seen(rig: Rig) -> None:
+    """Narrowing both principals to one, while somebody else leaves the other one alone: made, it
+    would give the first back with no person."""
+    wiki, _ = await filled(rig)
+    arguments: dict[str, Any] = {
+        "name": NAME,
+        "expected_digest": await digest(rig),
+        "principals": [ENG],
+    }
+    async with second_session(rig.bench.url) as other:
+        async with other.transaction():
+            await si.state(other, NAME, lock=True)
+            act = asyncio.ensure_future(rig.both.call("set_identity_principals", **arguments))
+            await until_a_lock(rig.bench.conn)  # it has looked, and waits for the row
+            await si.set_principals(other, NAME, [OPS])
+        assert code(await act) == "changed"
+    assert await stored(rig) == (True, {OPS}, {wiki})
+    assert await rig.rows() == 0
+
+
+@pytest.mark.parametrize(
+    ("action", "kind", "asked", "since"),
+    [
+        ("identity_set_sources", "sources", ["wiki"], ["docs"]),
+        ("identity_set_principals", "principals", [ENG], [OPS]),
+    ],
+    ids=["sources", "principals"],
+)
+async def test_a_confirmed_set_of_an_identity_that_changed_since_is_not_made(
+    rig: Rig, action: str, kind: str, asked: list[str], since: list[str]
+) -> None:
+    wiki, docs = await filled(rig)
+    await si.set_sources(rig.bench.conn, NAME, [wiki, docs])
+    step = {"action": action, "name": NAME, "expected_digest": await digest(rig), kind: asked}
+    if kind == "sources":
+        await si.set_sources(rig.bench.conn, NAME, [docs])
+    else:
+        await si.set_principals(rig.bench.conn, NAME, since)
+    before = await stored(rig)
+    number = await in_queue(rig.bench, None, step)
+    rig.performer.wake()
+    assert refusal(await rig.ended(number)) == ("failed", "changed", "changed")
+    assert await stored(rig) == before
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("GET", "/api/identities"),
+        ("GET", f"/api/identity?name={NAME}"),
+        ("POST", "/api/identity/disable"),
+        ("PUT", "/api/identity/sources"),
+        ("PUT", "/api/identity/principals"),
+    ],
+)
+async def test_the_console_s_door_has_none_of_the_client_s_routes(
+    rig: Rig, method: str, path: str
+) -> None:
+    await filled(rig)
+    headers = {"X-Request-ID": REQUEST_ID, "Authorization": f"Bearer {rig.bench.console.token()}"}
+    body = {"name": NAME, "expected_digest": await digest(rig), "sources": [], "principals": []}
+    before = await rig.bench.everything()
+    transport = httpx.ASGITransport(rig.server.app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
+        answer = await http.request(method, path, headers=headers, json=body)
+    assert answer.status_code == 403, answer.text
+    assert await rig.bench.everything() == before
 
 
 @pytest.mark.parametrize("new", [["wiki", "docs"], ["docs"]], ids=["more", "another"])

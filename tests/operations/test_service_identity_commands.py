@@ -1,6 +1,7 @@
 """The commands for the service identities that read content (``docs/work/M12-85.md``), run in the
 process as the role ``brain_operator``. "What it may read" is asked of ``service_identities.load``,
-which the read API's run identity uses. Real PostgreSQL, synthetic data.
+which the read API's run identity uses, and once through that run identity. Real PostgreSQL,
+synthetic data.
 
 Mutations: ``add`` stores it switched on; ``enable`` without the comparison of the digest; the
 refusal of an operator's name removed; an empty set keeps the old one; a removed source taken;
@@ -20,10 +21,11 @@ import pytest
 
 from brain.core import operator_requests
 from brain.core import service_identities as si
-from brain.core.service_identity_held import held, scope_digest
+from brain.core.service_identity_held import held
 from brain.operations import database_roles, service_identity
 from brain.operations.database_grants_policy import Role
 from brain.operations.operator_access import MCP_NAME
+from tests.api import run_support
 from tests.core.operator_request_support import put
 from tests.operations.database_role_support import granted_database, role_set
 from tests.operations.onboard_support import Desk, Outcome, clear_settings
@@ -77,7 +79,14 @@ class Stand:
     async def digest(self, name: str = NAME) -> str:
         found = await held(self.owner, name)
         assert found is not None
-        return scope_digest(found)
+        return found.version
+
+    async def run_reads(self, name: str = NAME) -> tuple[int, set[str]]:
+        """A request with its token to the read API's run identity: the status, and the sources."""
+        harness = run_support.build(self.url)
+        answer = await harness.get(harness.service_token(name))
+        found = answer.json() if answer.status_code == 200 else {"sources": []}
+        return answer.status_code, set(found["sources"])
 
     async def reads(self, name: str = NAME) -> tuple[set[str], set[UUID]] | None:
         """What a run of it may read now; None when it may not run."""
@@ -121,15 +130,19 @@ async def test_from_nothing_to_reading_and_back(stand: Stand) -> None:
         shown["sources"],
     )
     assert await stand.reads() == ({ENG, OPS}, {wiki, docs})
+    assert await stand.run_reads() == (200, {str(wiki)})  # ``docs`` is off
 
     found = await stand.ok("set-sources", NAME, "--source", "wiki")
     assert (found["removed"], found["added"]) == (["docs"], [])
     await stand.ok("set-principals", NAME)  # none given means none
     assert await stand.reads() == (set(), {wiki})
+    assert await stand.run_reads() == (200, {str(wiki)})
     await stand.ok("set-sources", NAME)
     assert await stand.reads() == (set(), set())
+    assert (await stand.run_reads())[1] == set()
     assert await stand.ok("disable", NAME) == {"state": "disabled", "changed": True}
     assert await stand.reads() is None
+    assert (await stand.run_reads())[0] != 200
     listed = (await stand.ok("list"))["identities"]
     assert listed == [
         {"name": NAME, "state": "disabled", "principals": 0, "sources": 0, "operator": False}

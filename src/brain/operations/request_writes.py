@@ -20,7 +20,6 @@ from typing import Any, Final
 from brain.core import operator_requests
 from brain.core.operator_request_policy import ACTIONS, InvalidSteps, plan
 from brain.core.operator_requests import RequestLine
-from brain.core.service_identity_held import scope_digest
 from brain.operations import onboard_source, service_identity_commands
 from brain.operations.operator_read import Operator, OperatorReads
 from brain.operations.read_snapshot import Connection
@@ -225,7 +224,7 @@ class RequestWrites(RequestTransactions):
             found = await service_identity_commands.read(conn, name)
         except service_identity_commands.Refused:
             raise Refused(INVALID, STEPS) from None
-        if scope_digest(found) != step["expected_digest"]:
+        if found.version != step["expected_digest"]:
             raise Refused(CHANGED, DIGEST)
 
     async def _asked(

@@ -1898,7 +1898,8 @@ uv run python -m brain.operations.service_identity disable NAME
 
 - **A set replaces the whole set,** and prints what it took away and added. With no `--source` or `--principal` the identity holds none:
   no source is never every source. A removed source is refused; one that is switched off can be named.
-- **`enable` takes the digest of what `show` printed,** so what is switched on is what you looked at.
+- **`enable` takes the digest of what `show` printed,** so what is switched on is what you looked at. The digest is a random value,
+  new after every change of the identity or of what it holds, also of one that is changed back. Nothing can be worked out from it.
 - **An operator's name is given nothing:** `operator`, `operator-mcp` and every name in `BRAIN_OPERATOR_IDENTITIES` can only be looked at.
 - **A new identity signs in only with a line for it in the caller tokens file** ("Caller tokens").
 - `disable`, and a set that takes away, also end the requests that would give it back ("How to stop a confirmed request").
@@ -1939,7 +1940,7 @@ where your deployment does not take it from here, and the new address in each cl
 | `check_database_roles` | `prefix` (default `brain`) | `GET /api/database-roles`: what `database_roles check` finds; `apply` stays a command |
 | `list_stalls` | `source` (its id), `after` (a revision id), `limit` (1 to 500, default 100) | `GET /api/stalls`: the revisions set aside ("Extraction stalls") |
 | `list_service_identities` | none | `GET /api/identities`: every service identity that is stored, its state and numbers |
-| `get_service_identity` | `name` (required) | `GET /api/identity`: its sources, the number of its principals (never the principals) and its digest |
+| `get_service_identity` | `name` (required) | `GET /api/identity`: its sources, the number of its principals (never the principals) and its digest, a random value new after every change |
 | `check_source` | `name`, `connector_type`, `settings`; `schedule`, `reconcile_schedule` | `POST /api/sources/check`: what `add_source` would refuse, and what a person would have to look at. Stores nothing |
 | `list_requests` | `state`, `before` (a number), `limit` (1 to 100, default 50) | `GET /api/requests`: what was asked for, the newest first ("Testing a source" below) |
 | `get_request` | `number` (required) | `GET /api/requests/{number}`: one request, its steps, and how each ended |

@@ -152,7 +152,7 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
     "service_identities": {
         **dict.fromkeys((API, METRICS), _read("name", "enabled")),
         CONSOLE: {  # for a confirmed request (M13-25); never a DELETE
-            **{SELECT: ("name", "enabled"), INSERT: ("name", "description", "enabled")},
+            **{SELECT: ("name", "enabled", "version"), INSERT: ("name", "description", "enabled")},
             UPDATE: ("enabled",),
         },
         # Whether the one for whom they do something still may.

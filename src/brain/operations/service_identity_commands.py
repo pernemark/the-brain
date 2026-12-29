@@ -12,7 +12,8 @@ takes away and what it gives. An empty set means none, never all.
 **What was taken away stays away:** ``disable`` and each set that takes something away end the
 queued and taken requests that would give it again (``operator_request_stop.stopping``). Lock
 order: the requests, then the identity. Every change that a request makes is bound to the digest of
-what the identity held when it was asked, so it also fails after any change since.
+the identity as it was read, an opaque value of the database, so it also fails after any change
+since.
 
 The rows are written through ``brain.core.service_identities`` alone. The connection of a command
 is in autocommit mode; a step or a route gives a :class:`~brain.operations.command_step.Step` and
@@ -34,7 +35,6 @@ from brain.core import service_identities
 from brain.core.operator_request_stop import COMMAND, Ended
 from brain.core.principals import is_name
 from brain.core.service_identities import HeldIdentity
-from brain.core.service_identity_held import scope_digest
 from brain.operations import identity_commands
 from brain.operations.command_step import Record, Step, keep
 from brain.operations.service_identity_reads import (
@@ -154,7 +154,7 @@ async def show(conn: Conn, name: str, listed: Collection[str]) -> Fields:
         "operator": reserved(name, listed),
         "principals": sorted(found.principals),
         "sources": shown_sources(await known_sources(conn), found.sources),
-        "digest": scope_digest(found),
+        "digest": found.version,
     }
 
 
@@ -187,7 +187,7 @@ async def enable(
         if step is not None:
             await step.extend()
         found = await read(conn, name, lock=True)
-        if scope_digest(found) != expected:
+        if found.version != expected:
             raise Refused(CHANGED)
         changed = await service_identities.set_enabled(conn, name, True)
     if changed:
@@ -247,7 +247,7 @@ async def change(
         if step is not None:
             await step.extend()
         found = await read(conn, name, lock=True)
-        if expected is not None and scope_digest(found) != expected:
+        if expected is not None and found.version != expected:
             raise Refused(CHANGED)
         new = await wanted(conn, kind, values)
         found_difference = difference(found, kind, new)

@@ -1,12 +1,14 @@
-"""What one reading service identity holds, whether it is enabled or not, and the digest of that
+"""What one reading service identity holds, whether it is enabled or not, and the version of that
 (``docs/work/M12-85.md``). For whoever shows or changes it: what a caller may read is
 ``service_identities.load``, which knows enabled identities only.
+
+The version is what a change that was made up from a reading sends back, as its ``digest``. The
+database makes it, at random, after every change of the identity or of what it holds (migration
+0033): a client is given it, so nothing that is held may be worked out from it.
 """
 
 from __future__ import annotations
 
-import hashlib
-import json
 from typing import Any
 
 import psycopg
@@ -22,18 +24,13 @@ async def held(
     if await state(conn, name, lock=lock) is None:
         return None
     cursor = await conn.execute(
-        "SELECT s.enabled, "
+        "SELECT s.enabled, s.version, "
         "ARRAY(SELECT p.principal FROM service_identity_principals AS p WHERE p.name = s.name), "
         "ARRAY(SELECT r.source_id FROM service_identity_sources AS r WHERE r.name = s.name) "
         "FROM service_identities AS s WHERE s.name = %s",
         (name,),
     )
     row = await cursor.fetchone()
-    return None if row is None else HeldIdentity(name, row[0], frozenset(row[1]), frozenset(row[2]))
-
-
-def scope_digest(identity: HeldIdentity) -> str:
-    """What the identity would read, as 64 hexadecimal digits: its name, principals and sources,
-    not its flag. Whoever changes it on the strength of what was shown sends this back."""
-    scope = [identity.name, sorted(identity.principals), sorted(map(str, identity.sources))]
-    return hashlib.sha256(json.dumps(scope, separators=(",", ":")).encode()).hexdigest()
+    if row is None:
+        return None
+    return HeldIdentity(name, row[0], frozenset(row[2]), frozenset(row[3]), version=row[1])

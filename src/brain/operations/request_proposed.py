@@ -14,7 +14,6 @@ from uuid import UUID
 
 from brain.core.operator_requests import Request
 from brain.core.service_identities import HeldIdentity
-from brain.core.service_identity_held import scope_digest
 from brain.operations import credential_uses, draft_bounds, gap_reads, identity_commands
 from brain.operations import service_identity_commands as readers
 from brain.operations.console_answer_calc import SourceFacts, shown_time
@@ -151,7 +150,7 @@ async def _reading_now(
         return None, action == IDENTITY_ADD, frozenset(), frozenset()
     if action == IDENTITY_ADD:  # nothing to add to what is there
         return held, not (held.enabled or held.principals or held.sources), frozenset(), frozenset()
-    current = scope_digest(held) == step["expected_digest"]
+    current = held.version == step["expected_digest"]
     if action == IDENTITY_ENABLE:
         return held, current, frozenset(), frozenset()
     kind = readers.SOURCES if action == IDENTITY_SET_SOURCES else readers.PRINCIPALS

@@ -23,7 +23,6 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from brain.core.operator_request_policy import MCP, InvalidSteps, plan
-from brain.core.service_identity_held import scope_digest
 from brain.operations import identity_commands, operator_access
 from brain.operations import request_body_policy as rules
 from brain.operations import service_identity_commands as commands
@@ -151,13 +150,13 @@ class IdentityRoutes(RequestTransactions):
                 if commands.reserved(name, self._reads.operators):
                     raise commands.Refused(commands.OPERATOR)
                 found = await commands.read(conn, name)
-                if scope_digest(found) != expected:  # which way the set goes hangs on this
+                if found.version != expected:  # which way the set goes hangs on this
                     raise commands.Refused(commands.CHANGED)
                 new = await commands.wanted(conn, kind, values)
                 if not commands.difference(found, kind, new).added:
                     return OK, await self._taken(conn, kind, checked, step)
                 locked = await commands.read(conn, name, lock=True)
-                if scope_digest(locked) != expected:
+                if locked.version != expected:
                     raise commands.Refused(commands.CHANGED)
             except commands.Refused as refused:
                 raise _refusal(refused, kind) from None
@@ -194,7 +193,7 @@ class IdentityRoutes(RequestTransactions):
         removed: Any = written["removed"]
         return {
             **commands.summary(after),
-            "digest": scope_digest(after),
+            "digest": after.version,
             "changed": written["changed"],
             "removed": len(removed),
         }
