@@ -1,4 +1,4 @@
-"""The Jira Cloud connector class (M06-12). The factory and the registration are M06-13.
+"""The Jira Cloud connector class (M06-12) and its factory (M06-13).
 
 Each contract method checks the source config first, then works through clients that live for that
 call only, one request at a time. With ``api_base_url`` set, each call reads ``/serverInfo``
@@ -17,7 +17,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable
-from datetime import datetime
+from datetime import UTC, datetime
 from uuid import UUID
 
 from brain.connectors.jiracloud import CONNECTOR_TYPE, access_reads, content, sync
@@ -42,6 +42,7 @@ from brain.connectors.jiracloud.session import check_site, signed_in, still_sign
 from brain.core.connector_api import (
     ChangeBatch,
     Checkpoint,
+    Connector,
     Discovery,
     FetchedItem,
     ItemGone,
@@ -50,6 +51,8 @@ from brain.core.connector_api import (
     PermissionUnknown,
     Source,
 )
+
+__all__ = ["CONNECTOR_TYPE", "JiraCloudConnector", "factory", "platform_clock"]
 
 logger = logging.getLogger("brain.connectors.jiracloud")
 
@@ -182,6 +185,15 @@ class JiraCloudConnector:
             },
         )
         return result.evidence
+
+
+def platform_clock() -> datetime:
+    return datetime.now(UTC)
+
+
+def factory() -> Connector:
+    """The connector with the platform's clock. No I/O, no configuration, no secret."""
+    return JiraCloudConnector(platform_clock)
 
 
 async def _gone_if_signed_in[T](client: Client, work: Awaitable[T]) -> T:

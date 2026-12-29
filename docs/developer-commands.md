@@ -572,6 +572,9 @@ is observed by the `permissions()` reads of reconcile, not by `changes`.
 `BRAIN_PERMISSION_FRESHNESS__jira` must not exceed the reconcile interval of any `jira` source: deletions, moves out and
 permission-only changes are observed by reconcile only.
 
+`BRAIN_PERMISSION_FRESHNESS__jiracloud` must be no longer than the reconcile interval of any `jiracloud` source: deletions,
+moves out and permission-only changes are observed by reconcile only ("Jira Cloud" under "Source onboarding").
+
 `BRAIN_PERMISSION_FRESHNESS__files` may be longer than the reconcile interval, and for a large share over SMB it has to be:
 
 - **How large an SMB source may be.** With the default window of a day: about 20,000 files when a request takes about 5 ms, and at
@@ -1815,6 +1818,7 @@ brain_ingestion_waiting_age_seconds > 3600                                      
 | `files` | `incremental`, `reconcile` | `incremental`, `reconcile` | `incremental`, `reconcile` (the file's and its directories' permissions are read on every pass) |
 | `github` | `incremental`, `reconcile` | files: `incremental`, `reconcile`; repositories, issues, pull requests, history lost to a rewrite: `reconcile` | `reconcile`; `incremental` only for an item it reports as changed |
 | `jira` | `incremental`, `reconcile` | `reconcile` | `reconcile`; `incremental` only when the issue's or comment's `updated` time or content changed |
+| `jiracloud` | `incremental`, `reconcile` | `reconcile` | the same as `jira` |
 | `web` | `incremental`, `reconcile` | `incremental` for a URL the pass still requests (gone, denied, `noindex`, redirect); else `reconcile` | the same as a deletion: a page that starts asking for sign-in is denied |
 
 An `incremental` run also records a deletion when a changed item is found gone at fetch.
@@ -2575,7 +2579,7 @@ A source is added with `python -m brain.worker.onboard` (M12-8). Write a definit
 
 ```toml
 name = "team-wiki"
-connector_type = "confluence"          # a registered type: confluence, files, github, jira, web
+connector_type = "confluence"          # a registered type: confluence, files, github, jira, jiracloud, web
 schedule = "*/30 * * * *"              # optional: five-field cron, UTC
 reconcile_schedule = "0 2 * * *"       # optional; without it, permission evidence runs out
 
@@ -2731,6 +2735,45 @@ spaces = [{ key = "EXAMPLE" }]
   API.
 - **Older versions.** The resources the connector reads were compared with the REST reference of Confluence 7.4, from the
   documentation only: no installation was tried. Versions before 7.4 are not covered.
+
+### Jira Cloud (M06-13)
+
+A Jira in Atlassian Cloud is a source of type `jiracloud`. A self-hosted Jira (Server or Data Center) is the type `jira`.
+
+```toml
+connector_type = "jiracloud"
+
+[config]
+base_url = "https://site.example.org"    # the site, https, no path: the link that readers see
+account = "brain-reader@example.org"     # the e-mail address of the account that the token belongs to
+token_ref = "brain_jiracloud_token"      # the name of a secret file, or console:token
+projects = [{ key = "EXAMPLE" }]
+# api_base_url = "https://api.atlassian.com/ex/jira/<cloud id>"   # for a token with scopes
+```
+
+- **Where the token goes.** To `base_url`, or to `api_base_url` when the key is there: then `base_url` is only the link. A token
+  with scopes is used on Atlassian's gateway, so it needs `api_base_url`. The settings review shows the address that the token
+  goes to; `account` is shown like any other setting and the review never holds its value.
+- **The account and its rights** (`docs/work/M06-12.md` decision 10). Give it an account of its own, used for nothing else.
+  It browses the configured projects and sees every issue in them. It **administers those projects** (for their permission
+  schemes and roles; without this their content stays hidden) and has **Administer Jira** (for the members of a security
+  level; without this, secured issues stay hidden and the others work). A right that is taken away hides what depends on it
+  at the next reconcile.
+- **Use a token with read scopes only,** and so set `api_base_url`. *Administer Jira* is a wide right, and a token without
+  scopes has all of the account's rights: the connector sends only `GET`, but whoever gets hold of such a token can
+  administer the whole site. Which scopes the reads need has not been tried on a real site.
+- **The token expires**, within a year at most. The source then fails with a sign-in error, and its content disappears from
+  results once the freshness window has passed. Store the new token before that.
+- **Projects that are not read:** team-managed projects and service projects (also business types other than `software` and
+  `business`) are refused: the run of the whole source fails with a configuration error. A project that becomes team-managed
+  stays visible to its former readers until the freshness window has passed; the source's other projects are not renewed
+  either, so their content is then hidden too. Take that project out of `projects`.
+- **Freshness.** Set `BRAIN_PERMISSION_FRESHNESS__jiracloud` no longer than the reconcile interval.
+- **Identities** (`docs/work/M06-11.md` decision 9). Readers are named by account id and group id: the identity mapping must
+  give a caller the `jiracloud:` principals of their own account and groups, and remove them when the membership ends.
+- **Not tried on a real site.** The requests and answers follow the vendor's published documentation only. In particular it is
+  not known whether an issue carries `archived` there; if not, an archived issue stays visible until a reconcile no longer
+  lists it.
 
 ### Exclude rules of a web source (M12-47, M12-55, M12-59)
 

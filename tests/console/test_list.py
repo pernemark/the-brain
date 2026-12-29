@@ -197,6 +197,7 @@ def test_every_form_of_schedule(operator: Operator, page: Page, fake: FakeConsol
         ("files", "File share"),
         ("confluence", "Confluence"),
         ("jira", "Jira"),
+        ("jiracloud", "Jira Cloud"),
         ("other", "other"),
     ]
     fake.rows = [Row(f"t-{kind}", kind) for kind, _ in types]

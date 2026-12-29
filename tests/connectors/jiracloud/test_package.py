@@ -120,8 +120,9 @@ def test_imports_only_the_contract() -> None:
             assert "open" not in _calls(tree), name
 
 
-def test_nothing_registers_and_there_is_no_factory() -> None:
-    banned = ("register", "registered_types", "Registry", "Connector", "ConnectorFactory")
+def test_nothing_registers_and_only_the_connector_module_has_a_factory() -> None:
+    banned = ("register", "registered_types", "Registry", "ConnectorFactory")
+    factories: list[tuple[str, str]] = []
     for name, tree in _trees().items():
         for node in ast.walk(tree):
             if isinstance(node, ast.Name | ast.Attribute):
@@ -130,7 +131,9 @@ def test_nothing_registers_and_there_is_no_factory() -> None:
                 assert node.name not in banned, name
             if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
                 assert node.name != "create", name
-                assert "factory" not in node.name.lower(), name
+                if "factory" in node.name.lower():
+                    factories.append((name, node.name))
+    assert factories == [("connector.py", "factory")]
 
 
 def test_no_module_state() -> None:
@@ -159,6 +162,11 @@ def test_no_logging_no_clock() -> None:
     for name, tree in _trees().items():
         banned = ("time",) if name in LOGGING else ("logging", "time")
         assert not any(m.split(".")[0] in banned for m in _imports(tree)), name
+        if name == "connector.py":  # the factory's clock is the one place that reads the time
+            clocks = [n for n in tree.body if isinstance(n, ast.FunctionDef)]
+            (clock,) = [n for n in clocks if n.name == "platform_clock"]
+            assert _calls(ast.Module([clock], [])) == {"now"}
+            tree = ast.Module([n for n in tree.body if n is not clock], [])
         calls = _calls(tree)
         assert "print" not in calls, name
         assert not {"now", "utcnow", "today", "time", "monotonic"} & calls, name

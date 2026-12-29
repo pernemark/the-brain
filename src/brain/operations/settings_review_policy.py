@@ -26,11 +26,13 @@ from brain.operations.address_policy import (
     FILES,
     GITHUB,
     JIRA,
+    JIRACLOUD,
     LINK,
     READ,
     REFUSED,
     WEB,
     Address,
+    cloud_api,
     is_port,
     parsed,
     path_ok,
@@ -72,6 +74,11 @@ TABLES: Final[Mapping[str, Mapping[str, str]]] = MappingProxyType(
             "base_url": ADDRESS,
             **dict.fromkeys(("token_ref", "password_ref"), CREDENTIAL),
             **dict.fromkeys(("username", "projects"), OTHER),
+        },
+        JIRACLOUD: {
+            **dict.fromkeys(("base_url", "api_base_url"), ADDRESS),
+            "token_ref": CREDENTIAL,
+            **dict.fromkeys(("account", "projects"), OTHER),
         },
         GITHUB: {
             "api_url": ADDRESS,
@@ -142,6 +149,16 @@ def _base_url(connector_type: str, settings: Mapping[str, Any]) -> Iterator[Addr
     yield url(connector_type, settings.get("base_url"), f"{SETTINGS}.base_url")
 
 
+def _jiracloud(settings: Mapping[str, Any]) -> Iterator[Address]:
+    """The platform reads from ``api_base_url`` when the key is there, whatever it holds;
+    ``base_url`` is then only the link that readers see."""
+    given = "api_base_url" in settings
+    if given:
+        yield cloud_api(settings["api_base_url"], f"{SETTINGS}.api_base_url")
+    use = LINK if given else READ
+    yield url(JIRACLOUD, settings.get("base_url"), f"{SETTINGS}.base_url", use)
+
+
 def _github(settings: Mapping[str, Any]) -> Iterator[Address]:
     found = url(GITHUB, settings.get("api_url"), f"{SETTINGS}.api_url")
     yield found
@@ -192,6 +209,8 @@ def _entries(connector_type: str, settings: Mapping[str, Any]) -> Iterator[Addre
         return _web(settings)
     if connector_type in (CONFLUENCE, JIRA):
         return _base_url(connector_type, settings)
+    if connector_type == JIRACLOUD:
+        return _jiracloud(settings)
     if connector_type == GITHUB:
         return _github(settings)
     return _share(settings) if connector_type == FILES else iter(())

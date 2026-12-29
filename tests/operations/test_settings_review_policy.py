@@ -16,6 +16,7 @@ from brain.connectors.confluence import config as confluence
 from brain.connectors.files import config_policy as files
 from brain.connectors.github import sync_config_policy as github
 from brain.connectors.jira import config as jira
+from brain.connectors.jiracloud import config as jiracloud
 from brain.connectors.web import config_policy as crawl
 from brain.connectors.web import connector_config_policy as web
 from brain.connectors.web import site_config_policy as site
@@ -97,12 +98,19 @@ PLACES: dict[str, Callable[[dict[str, Any]], set[Place]]] = {
     "web": by_web,
     "confluence": by_base(confluence.parse_config),
     "jira": by_base(jira.parse_config),
+    "jiracloud": lambda settings: {origin_of(jiracloud.parse_config(settings).origin)},
     "github": by_github,
 }
 ACCEPTED: dict[str, Callable[[str], dict[str, Any]]] = {
     "web": lambda text: {"seeds": [{"url": text}]},
     "confluence": lambda text: {"base_url": text, "token_ref": "t", "spaces": [{"key": "ENG"}]},
     "jira": lambda text: {"base_url": text, "token_ref": "t", "projects": [{"key": "OPS"}]},
+    "jiracloud": lambda text: {
+        "base_url": text,
+        "account": "bot@example.org",
+        "token_ref": "t",
+        "projects": [{"key": "OPS"}],
+    },
     "github": lambda text: {**GITHUB, "api_url": text},
 }
 
@@ -130,6 +138,7 @@ def test_every_key_of_every_connector_has_a_line() -> None:
         "web": {*crawl.KEYS, *site.SITE_KEYS, *web.CONNECTOR_KEYS},
         "confluence": set(confluence.KEYS),
         "jira": set(jira.KEYS),
+        "jiracloud": {*jiracloud.KEYS, jiracloud.OPTIONAL},
         "github": set(github.KEYS),
         "files": {key for each in files.KEYS.values() for key in each},
     }
@@ -285,8 +294,9 @@ def test_what_the_connector_accepts_is_shown_as_the_connector_reads_it(kind: str
             continue
         taken += 1
         assert shown(kind, settings) == wanted, settings
-    assert taken >= {"web": 500, "confluence": 10, "jira": 10, "github": 2}[kind]
-    assert never == ({"0xC0000207", "192.0.2"} if kind in ("confluence", "jira") else set())
+    assert taken >= {"web": 500, "confluence": 10, "jira": 10, "jiracloud": 4, "github": 2}[kind]
+    literal = kind in ("confluence", "jira", "jiracloud")
+    assert never == ({"0xC0000207", "192.0.2"} if literal else set())
 
 
 @pytest.mark.parametrize(
@@ -440,7 +450,7 @@ def test_what_is_no_address_is_not_understood_and_first(value: object) -> None:
     text = value if isinstance(value, str) or value is None else json.dumps(value)
     assert first.written.replace(" ", "") == (text or "").replace(" ", "")
     assert second.host == "docs.example.org"
-    for kind in ("confluence", "jira"):
+    for kind in ("confluence", "jira", "jiracloud"):
         assert not one(kind, {"base_url": value}).understood
 
 

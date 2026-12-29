@@ -1,15 +1,15 @@
 """The rig of the Jira Cloud engine tests (M06-12): real PostgreSQL, the stateful site and the real
 sync and reconcile handlers. Synthetic.
 
-The factory and the registration are M06-13's, so the test registers ``"jiracloud"`` in the
-process-wide registry itself, once per process, over the clock of the test that is running.
+The engine obtains connectors through the process-wide registry. The rig registers the package's
+own factory when nothing has, and gives its ``platform_clock`` the clock of the running test.
 """
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
@@ -19,7 +19,7 @@ import pytest
 from psycopg_pool import AsyncConnectionPool
 
 from brain.config import Settings
-from brain.connectors.jiracloud.connector import JiraCloudConnector
+from brain.connectors.jiracloud import connector as connector_module
 from brain.core import connector_api, engine_source
 from brain.core.catalog import secret_bindings, sources
 from brain.core.engine_env import Env
@@ -33,21 +33,10 @@ from tests.permissions.support import scope, user
 
 from .site import ANSWERS, TOKEN, CloudTransport, Site, config, small_site, transport
 
-_running: list[Callable[[], datetime]] = []
-_registered: list[bool] = []
-
-
-def _factory() -> JiraCloudConnector:
-    return JiraCloudConnector(_running[-1] if _running else StepClock())
-
 
 def register_once() -> None:
-    if _registered:
-        return
-    if "jiracloud" in connector_api.registered_types():
-        pytest.fail("jiracloud is already registered with another factory in this process")
-    connector_api.register("jiracloud", _factory)
-    _registered.append(True)
+    if "jiracloud" not in connector_api.registered_types():
+        connector_api.register("jiracloud", connector_module.factory)
 
 
 class SiteRig(Rig):
@@ -56,7 +45,7 @@ class SiteRig(Rig):
     model: Site
     wire: CloudTransport
 
-    async def visible(self, ext: str, *principals: str) -> bool:
+    async def visible(self, ext: str, *principals: str, later: timedelta = timedelta(0)) -> bool:
         """Whether a subject holding ``principals`` may see the asset (``brain.permissions``)."""
         asset_id = (await self.asset(ext))[0]
         subject = user("alice", *principals)
@@ -67,6 +56,7 @@ class SiteRig(Rig):
                 scope(self.source_id, principals=subject),
                 asset_id,
                 freshness=Freshness(30 * 86_400),
+                clock=lambda: datetime.now(UTC) + later,
             )
         return decision.visible
 
@@ -77,6 +67,7 @@ async def site_rig(
 ) -> AsyncIterator[SiteRig]:
     register_once()
     clock = StepClock()
+    monkeypatch.setattr(connector_module, "platform_clock", clock)
     site = small_site()
     wire = transport(site)
     (secrets_dir / "jira_token").write_text(TOKEN)
@@ -90,7 +81,6 @@ async def site_rig(
         url, min_size=1, max_size=8, timeout=10, open=False
     )
     await pool.open(wait=True)
-    _running.append(clock)
     try:
         async with await psycopg.AsyncConnection.connect(url, autocommit=True) as conn:
             created = await sources.upsert(
@@ -125,5 +115,4 @@ async def site_rig(
         rig.model, rig.wire = site, wire
         yield rig
     finally:
-        _running.pop()
         await pool.close()
