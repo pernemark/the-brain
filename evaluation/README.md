@@ -49,7 +49,8 @@ file that gives each document and query a language: see `evaluation/embeddings/R
 
 `python -m brain.evaluation TASKS CONFIG OUT_DIR` runs the task files of `TASKS` against a running
 read API and writes `run.json` (the recorded run), `scorecard.json` and `scorecard.md` into
-`OUT_DIR`. It overwrites none. Every hit is opened through `read` with its citation; a hit that
+`OUT_DIR`. `run.json` lists under `unopened` the queries that the check of their hits turned down, so
+scoring it again fails them too. It overwrites none. Every hit is opened through `read` with its citation; a hit that
 does not open or does not hold the passage that search showed, an incomplete or failed answer is a
 failed task. The passage is looked for in what `read` gives at the citation's anchor and, if it is
 not there (the lines of an HTML page are its source, with the markup), in the whole text of that

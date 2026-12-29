@@ -194,7 +194,7 @@ ensure_secret operator_token
 # writes a token into it (docs/developer-commands.md, "Operator MCP server").
 ensure_empty operator_mcp_token
 # Who may call the read API and the MCP server (M10-19): digests of tokens. Empty, so nobody may, until a person
-# writes a line into it (docs/developer-commands.md, "Callers of the read API").
+# writes a line into it (docs/developer-commands.md, "Caller tokens").
 ensure_empty caller_tokens
 
 # The S3 store reads its identities from one JSON file. It is derived from the two key files, so

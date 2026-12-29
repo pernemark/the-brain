@@ -261,6 +261,10 @@ Run the lines one at a time. The first upgrade to a release with the request run
 Read `kubectl logs -n brain job/migrate --all-containers`, mend the cause, then delete the job and apply it again. Do not
 apply the processes before it has succeeded.
 
+**An installation whose own settings do not set `BRAIN_OFFICE_EXTRACTOR_ENDPOINT`** (an overlay that sets all of the worker's
+settings, or a deployment without these manifests): set it before the worker of this version starts. While it is unset, `docx` and
+`pptx` go to Tika where you run it and `xlsx` is not read, and once it is set the worker walks the stored Office documents again.
+
 The other processes go on meanwhile. Suspend both CronJobs and bring the request runner to 0 also **before a restore** of the database or the bucket, and keep
 them suspended until it is complete. Suspending does not stop a job that already runs: look with `kubectl get jobs -n brain`
 and wait for it to end, above all before a restore. Start the schedules again with the last line above; it sets
@@ -949,7 +953,12 @@ container of an internal network reaches every server that the host listens with
 and in the default one. No port of either service is published.
 
 - **Docker Engine 28.0 or later.** 27 refuses to create the network; 26 and older create it and ignore the option, which
-  leaves the way to the host open. Check `docker version` before you bring the stack up.
+  leaves the way to the host open. Check `docker version` before you bring the stack up, and once it is up run
+  `scripts/dev/smoke-extraction-network.sh` (it adds a synthetic source, which it disables again). A network that exists keeps
+  what it was made with: after an upgrade of the engine make it again (`docker compose down`, without `-v`, then `up`).
+- **One extract job beside one service for Office files.** The service reads one file at a time, a second one waits 10 s and is
+  then answered `503`, and the worker's client does not queue. `BRAIN_WORKER_CONCURRENCY=1`, the default, with one worker holds
+  that; with more, a file that waits too long is tried again later.
 - **IPv6 is off** in that network. Whoever turns it on sets `gateway_mode_ipv6: isolated` too.
 - **Memory:** the limits of the long-running services of `compose.yaml` add up to 9856 MiB; the service for Office files is
   768 MiB of it.
@@ -957,7 +966,6 @@ and in the default one. No port of either service is published.
   `127.0.0.1`, or ask from inside the stack: `docker compose exec worker python` and `http://tika:9998`.
 - **Without these manifests or this stack,** set `BRAIN_OFFICE_EXTRACTOR_ENDPOINT` to the service's address. While it is
   unset the worker reads no Office file itself: `docx`, `pptx` and `xlsx` go to Tika where it takes them, or are not read.
-- **Checked by** `scripts/dev/smoke-extraction-network.sh` on the running stack.
 
 ### What remains
 

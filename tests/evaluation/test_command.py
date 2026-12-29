@@ -19,6 +19,9 @@ import pytest
 from brain.evaluation import http_retriever
 from brain.evaluation.__main__ import main
 from brain.evaluation.command_config import load_config
+from brain.evaluation.run_record import load_run
+from brain.evaluation.scorecard import render_json, score
+from brain.evaluation.tasks import load_tasks
 from tests.evaluation.support import link, task_text, write
 
 CANARY = "CANARY-token-0123456789"
@@ -186,6 +189,10 @@ def test_each_fault_fails_the_task_and_is_named(
     assert card(tmp_path)["failed_queries"]["queries"] == [
         {"task": "t1", "index": 0, "error": error}
     ]
+    # run.json says it too, so that it scores the same again.
+    recorded = load_run((tmp_path / "out" / "run.json").read_bytes())
+    again = score(load_tasks(tmp_path / "tasks"), recorded, origin="synthetic")
+    assert render_json(again) == (tmp_path / "out" / "scorecard.json").read_bytes()
     assert f"`t1` query 0: {error}" in (tmp_path / "out" / "scorecard.md").read_text()
     assert "failed queries: 1" in capsys.readouterr().out
 
@@ -211,6 +218,43 @@ def test_the_token_is_in_no_output_log_or_repr(
         *(f"{r.getMessage()} {r.__dict__}" for r in caplog.records),
     ]
     assert not [text for text in everything if CANARY in text]
+
+
+def test_a_hit_outside_the_manifest_is_exit_2_and_writes_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    api = Api(search=(200, envelope(result(link=link("elsewhere")))))
+    with serving(api) as address:
+        assert main(files(tmp_path, address)) == 2
+    assert "a hit is not of the corpus of the manifest" in capsys.readouterr().err
+    assert not list((tmp_path / "out").iterdir())
+
+
+def test_no_proxy_is_taken_from_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    api, proxy = Api(), Api()
+    with serving(api) as address, serving(proxy) as through:
+        for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+            monkeypatch.setenv(name, through)
+            monkeypatch.setenv(name.lower(), through)
+        monkeypatch.delenv("NO_PROXY", raising=False)
+        monkeypatch.delenv("no_proxy", raising=False)
+        assert main(files(tmp_path, address)) == 0
+    assert api.seen
+    assert not proxy.seen
+
+
+@pytest.mark.parametrize(
+    "address",
+    ["http://a:b", "http://[::", "http://[]", "http://xn--a", "http://:80", "http://a:99999"],
+)
+def test_a_malformed_address_is_exit_2_with_fixed_text(
+    address: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(files(tmp_path, address)) == 2
+    said = capsys.readouterr().err
+    assert said == "the address must be an http or https URL without credentials\n"
 
 
 def test_a_redirect_is_not_followed(tmp_path: Path) -> None:

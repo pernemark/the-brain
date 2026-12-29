@@ -38,6 +38,8 @@ class RecordedRun:
     task_set_digest: str
     queries: tuple[RecordedQuery, ...]
     format: int = RUN_FORMAT
+    # ``(task, index, error)`` of the queries that failed after the run: a hit that did not open.
+    unopened: tuple[tuple[str, int, str], ...] = ()
 
 
 def error_name(name: str) -> str:
@@ -62,6 +64,8 @@ def dump_run(run: RecordedRun) -> bytes:
             for q in run.queries
         ],
     }
+    if run.unopened:
+        body["unopened"] = [{"task": t, "index": i, "error": e} for t, i, e in run.unopened]
     return json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
@@ -122,6 +126,20 @@ def _query(raw: object) -> RecordedQuery:
     )
 
 
+def _unopened(raw: object, asked: set[tuple[str, int]]) -> tuple[tuple[str, int, str], ...]:
+    if not is_exactly(raw, list):
+        raise _refuse("unopened must be an array")
+    assert isinstance(raw, list)
+    made: dict[tuple[str, int], str] = {}
+    for item in raw:
+        table = _keys(item, ("task", "index", "error"), "an unopened query")
+        key = (_str(table["task"], "task", 64), _int(table["index"], "index", 0, MAX_QUERIES - 1))
+        if key not in asked or key in made:
+            raise _refuse("unopened names a query that the run does not hold, or one twice")
+        made[key] = _str(table["error"], "error", 64, _NAME)
+    return tuple((task, index, error) for (task, index), error in made.items())
+
+
 def load_run(data: bytes) -> RecordedRun:
     try:
         body = json.loads(data.decode("utf-8"))
@@ -130,7 +148,10 @@ def load_run(data: bytes) -> RecordedRun:
         broken = True
     if broken:
         raise _refuse("is not valid JSON") from None
-    top = _keys(body, ("format", "corpus", "task_set_digest", "queries"), "the run")
+    keys: tuple[str, ...] = ("format", "corpus", "task_set_digest", "queries")
+    if isinstance(body, dict) and "unopened" in body:
+        keys += ("unopened",)
+    top = _keys(body, keys, "the run")
     if _int(top["format"], "format", 1, 1) != RUN_FORMAT:
         raise _refuse("unknown format")
     queries = top["queries"]
@@ -139,8 +160,10 @@ def load_run(data: bytes) -> RecordedRun:
     assert isinstance(queries, list)
     if len(queries) > MAX_TASKS * MAX_QUERIES:
         raise _refuse("holds more queries than a task set can")
+    made = tuple(_query(item) for item in queries)
     return RecordedRun(
+        unopened=_unopened(top.get("unopened", []), {(q.task, q.index) for q in made}),
         corpus=_str(top["corpus"], "corpus", 64),
         task_set_digest=_str(top["task_set_digest"], "task_set_digest", 64, _DIGEST),
-        queries=tuple(_query(item) for item in queries),
+        queries=made,
     )

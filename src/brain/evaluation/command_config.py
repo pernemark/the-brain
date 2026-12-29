@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Final
 
 from brain.core.exact_types import is_exactly
+from brain.evaluation.http_retriever import takes_address
 from brain.evaluation.run_record import RecordedRun
 from brain.evaluation.tasks import ORIGINS, TaskSet
 
@@ -82,7 +83,11 @@ def load_config(path: Path) -> Config:
     relative to the configuration file's directory."""
     top = _table(path, {"format", "address", "manifest", "tokens"}, "the configuration")
     address, manifest, tokens = top["address"], top["manifest"], top["tokens"]
-    if not isinstance(address, str) or _ADDRESS.fullmatch(address) is None:
+    if (
+        not isinstance(address, str)
+        or _ADDRESS.fullmatch(address) is None
+        or not takes_address(address)
+    ):
         raise InvalidConfig("the address must be an http or https URL without credentials")
     if not isinstance(manifest, str) or not isinstance(tokens, dict) or not tokens:
         raise InvalidConfig("the configuration is not in the form the format defines")
