@@ -513,7 +513,7 @@ jobs:
   measure-related-time:
     name: measure-related-time
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:16.16-bookworm
@@ -541,7 +541,7 @@ jobs:
         shell: bash
         run: |
           nproc; cat /proc/loadavg
-          uv run python -m tests.api.measure_related_time 2>&1 | grep --line-buffered -v '^INFO'
+          uv run python -m tests.api.measure_related_time --direct-only 2>&1 | grep --line-buffered -v '^INFO'
           cat /proc/loadavg
 
   # The gate: the one check named `ci` that branch protection and the merge gate read. It runs even
