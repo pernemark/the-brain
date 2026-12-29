@@ -1,4 +1,6 @@
-# Apache Tika. It has NO authentication; only the worker reaches it (deploy/base/network.yaml).
+# Apache Tika with OCR (M07-6). It has NO authentication; only the worker reaches it
+# (deploy/base/network.yaml). The image is the stage `tika` of the Dockerfile, which you build and push
+# (deploy/README.md, "The image of Tika"): the upstream image does not start with this configuration.
 # tika-config.json is a copy of scripts/dev/tika/tika-config.json: it is part of the key of the
 # extraction records, and a test holds the two equal.
 apiVersion: v1
@@ -30,18 +32,19 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: tika
-          image: apache/tika:4.3.0
+          image: brain-tika:set-your-tag
           args: [-c, /etc/tika/tika-config.json]
           ports: [{name: http, containerPort: 9998}]
           env:
             - {name: JDK_JAVA_OPTIONS, value: -Xmx256m}
+            - {name: OMP_THREAD_LIMIT, value: "1"}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: {drop: [ALL]}
           resources:
-            requests: {cpu: 100m, memory: 512Mi}
-            limits: {cpu: 2, memory: 1024Mi}
+            requests: {cpu: 100m, memory: 1024Mi}
+            limits: {cpu: 2, memory: 1536Mi}
           startupProbe:
             exec:
               command:

@@ -8,7 +8,9 @@
 #   every service
 #     - it is not in the mount table below (`mounts`), or has a key outside its own key set (`keys`);
 #     - its image has no pinned tag or digest (a service with `build` is built locally and is exempt);
-#     - it has `build` other than exactly {context: <repository root>, dockerfile: Dockerfile};
+#     - it has `build` other than exactly {context: <repository root>, dockerfile: Dockerfile}, with
+#       target `tika` for `tika` and no target for any other; `tika` without `build` (M07-6: the
+#       upstream image has no OCR);
 #     - it publishes a port whose host IP is not 127.0.0.1;
 #     - it sets `privileged`, `container_name`, `volumes_from` or `devices`, or a `host`, `service:` or
 #       `container:` value of pid, ipc, network_mode, userns_mode, uts or cgroup;
@@ -238,7 +240,7 @@ keys='{
             "secrets","security_opt","volumes"],
   "office-extractor": ["build","cap_drop","command","cpus","entrypoint","healthcheck","image","mem_limit",
                        "networks","read_only","restart","security_opt","tmpfs","user"],
-  "tika":  ["cap_drop","command","cpus","entrypoint","environment","healthcheck","image","mem_limit","networks",
+  "tika":  ["build","cap_drop","command","cpus","entrypoint","environment","healthcheck","image","mem_limit","networks",
             "read_only","security_opt","tmpfs","volumes"],
   "zoekt": ["cap_drop","command","cpus","entrypoint","healthcheck","image","mem_limit","networks","ports",
             "read_only","security_opt","tmpfs","volumes"],
@@ -355,8 +357,10 @@ violations="$(jq -rs --argjson short "$short_version" --argjson hard "$hardened"
                 else $s | keys[] | select(. as $k | $keys[$n] | index($k) | not)
                   | "\($n): key \(.) is not in its key set" end ]
             + [ if ($s.build == null) and (($s.image // "") | pinned | not) then "\($n): image is not pinned to a version tag or digest" else empty end ]
-            + [ if $s.build != null and $s.build != {"context": $root, "dockerfile": "Dockerfile"}
+            + [ if $s.build != null and $s.build != ({"context": $root, "dockerfile": "Dockerfile"}
+                    + (if $n == "tika" then {"target": "tika"} else {} end))
                 then "\($n): build is not exactly the repository root and Dockerfile" else empty end ]
+            + [ if $n == "tika" and $s.build == null then "\($n): is not built from the stage tika" else empty end ]
             + [ if $s.networks | only_networks($n) then empty else "\($n): networks are not those of its row" end ]
             + [ if $n == "office-extractor" and $s.restart != "unless-stopped"
                 then "\($n): restart is not unless-stopped" else empty end ]

@@ -269,7 +269,8 @@ def test_only_the_kubernetes_overlay_names_users() -> None:
 
 
 def test_the_images_are_the_platform_and_those_of_compose() -> None:
-    known = {"brain:set-your-tag", COMPOSE["zoekt"]["image"], COMPOSE["tika"]["image"]}
+    # Tika's image is built by the operator from the stage `tika`, as the platform's is (M07-6).
+    known = {"brain:set-your-tag", "brain-tika:set-your-tag", COMPOSE["zoekt"]["image"]}
     for obj in installed("kubernetes"):
         if obj["kind"] in POD_KINDS:
             assert {each["image"] for each in containers(pod_spec(obj))} <= known

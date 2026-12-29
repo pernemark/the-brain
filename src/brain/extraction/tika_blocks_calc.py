@@ -9,7 +9,6 @@ heading, paragraph or table, with the page, slide and notes it was in. ``head``,
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
 
 from brain.extraction.document_policy import (
     MAX_DOCUMENT_CHARS,
@@ -17,6 +16,7 @@ from brain.extraction.document_policy import (
     MAX_ELEMENTS,
     MAX_TABLE_CELLS,
 )
+from brain.extraction.tika_block_calc import Block
 
 MAX_DEPTH = 256
 """Elements nested deeper than this add text but no structure."""
@@ -26,20 +26,6 @@ _BLOCKS = frozenset({*_HEADINGS, "p", "li", "pre", "blockquote", "div", "dt", "d
 _SLIDE_CLASSES = frozenset({"slide", "slide-content"})
 _NOTES_CLASSES = frozenset({"notes", "slide-notes"})
 _SPACE = " \t\r\n"
-
-
-@dataclass(frozen=True, slots=True)
-class Block:
-    """One block, with where it was. ``text`` is ``None`` for one over ``MAX_ELEMENT_CHARS``."""
-
-    text: str | None
-    level: int | None
-    rows: tuple[tuple[str, ...], ...] | None
-    page: int | None
-    pages_seen: int
-    slide: int | None
-    slides_seen: int
-    notes: bool
 
 
 class _Buffer:
@@ -154,6 +140,7 @@ class Reader:
         self.blocks: list[Block] = []
         self.cut: Block | None = None
         self.pages = 0
+        self.ocr_pages: set[int] = set()  # pages the engine read, with text or without
         self.slides = 0
         self._characters = 0
         self._page: int | None = None
@@ -187,7 +174,10 @@ class Reader:
             self._table = _Table()
             return "table"
         if name == "div":
-            role = self._open_container(set(attrib.get("class", "").split()), attrib)
+            classes = set(attrib.get("class", "").split())
+            if "ocr" in classes and self._page is not None:
+                self.ocr_pages.add(self._page)
+            role = self._open_container(classes, attrib)
             if role is not None:
                 return role
         if name in _BLOCKS:

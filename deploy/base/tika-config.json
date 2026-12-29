@@ -9,10 +9,55 @@
     "forkedJvmArgs": ["-Xms64m", "-Xmx512m"]
   },
   "parse-context": {
+    "text-recognizers": {
+      "enabled": false
+    },
+    "pages": {
+      "text": "EXTRACT"
+    },
     "timeout-limits": {
       "totalTaskTimeoutMillis": 240000,
       "progressTimeoutMillis": 240000,
       "throwOnDeadline": true
+    }
+  },
+  "engines": {
+    "tesseract": {
+      "tesseract-ocr-parser": {
+        "language": "eng+swe+nor+dan+fin"
+      }
+    }
+  },
+  "text-recognizers": [
+    {
+      "engine": "tesseract"
+    }
+  ],
+  "presets": {
+    "ocr": {
+      "text-recognizers": {
+        "enabled": true
+      },
+      "pages": {
+        "text": "AUTO",
+        "render": {
+          "dpi": 300,
+          "maxImagePixels": 40000000,
+          "maxWidth": 20000,
+          "maxHeight": 20000
+        },
+        "ocr": {
+          "maxPages": 50,
+          "auto": {
+            "totalCharsPerPage": 25
+          }
+        }
+      },
+      "timeout-limits": {
+        "totalTaskTimeoutMillis": 200000,
+        "progressTimeoutMillis": 200000,
+        "throwOnDeadline": true
+      }
     }
   }
 }

@@ -307,6 +307,8 @@ WARRANTY = (
     "Probes are covered for twelve months from delivery",
 )
 MOUNTING = "The controller box hangs at least one metre above the floor, away from sprinklers."
+# The one item that is a picture of its text (M07-6): the file of the share is a scanned PDF.
+SEED_SHED = "The seed shed door is locked at dusk, or field mice get in overnight."
 FILTER = "Wash the intake dust filter every two weeks with lukewarm water and let it dry."
 
 SHARE = [
@@ -321,6 +323,7 @@ SHARE = [
             ("part", "name", "lead time", "QM-FAN-20", "circulation fan", "nine weeks"),
         ),
         ("warranty", "warranty.pdf", WARRANTY),
+        ("seedshed", "seed-shed-scan.pdf", (SEED_SHED,)),
     ),
     *_items(
         "share",

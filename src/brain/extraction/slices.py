@@ -23,6 +23,16 @@ async def breathe() -> None:
     await asyncio.sleep(0)
 
 
+async def within[Made](seconds: float, call: Awaitable[Made]) -> Made | None:
+    """What ``call`` gives, or ``None`` if it takes longer than ``seconds``: a deadline for one
+    exchange of an adapter, inside the guard's own (M07-6)."""
+    try:
+        async with asyncio.timeout(seconds):
+            return await call
+    except TimeoutError:
+        return None
+
+
 async def off_loop[Given, Made](function: Callable[[Given], Made], value: Given) -> Made:
     """``function(value)`` in a thread, for a pure function whose cost the model's bounds limit.
     A cancellation propagates at once; the thread cannot be stopped, ends by itself and its
