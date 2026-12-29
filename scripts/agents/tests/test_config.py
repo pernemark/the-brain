@@ -193,6 +193,9 @@ def test_security_critical_items_are_built_by_sonnet_and_reviewed_by_opus():
 # M12-112 (rule (c): connections over a rate), M12-113 (rule (a): the stored collection) and M12-114 (rules (c) and (a): the Git
 # mirror and the name of its history) were added flagged on 2026-12-29; M12-115 is not. M12-116 (rule (a): what waits for
 # one question) was added flagged on 2026-12-29; M07-18 is not.
+# M06-11, M06-12, M06-14, M06-15, M06-19 (rule (a): the rights read from Jira Cloud and Confluence) and M06-12, M06-15, M06-17,
+# M06-18 (rule (b): the credential) and M06-13, M06-16 (rule (b): where the settings review says that a credential goes, as M13-28)
+# were added flagged on 2026-12-29; M06-20 and M06-21 are not.
 # M13-32, examples and a check for tests, is not flagged.
 # M07-5 was flagged on 2026-12-23 by an Architect ruling during its implementation (docs/work/M07-5.md,
 # amendment), rule (c): the child that parses untrusted Office files, with libraries that read XML themselves.
@@ -201,7 +204,7 @@ SECURITY_CRITICAL_FROM_M04 = {
     "M04-23", "M04-24", "M04-25", "M04-26", "M04-27", "M04-28", "M05-1",
     "M05-2", "M05-3", "M05-4", "M05-5", "M05-7", "M05-8", "M05-9", "M05-10", "M05-11", "M05-13",
     "M05-14", "M05-16", "M05-17", "M05-18",
-    "M05-19", "M05-20", "M05-21", "M05-22", "M05-23", "M05-24", "M05-25", "M05-26", "M06-1", "M06-2", "M06-5", "M06-6", "M06-9", "M06-10", "M07-5", "M07-16", "M07-17", "M08-2", "M08-4", "M08-5", "M08-7",
+    "M05-19", "M05-20", "M05-21", "M05-22", "M05-23", "M05-24", "M05-25", "M05-26", "M06-1", "M06-2", "M06-5", "M06-6", "M06-9", "M06-10", "M06-11", "M06-12", "M06-13", "M06-14", "M06-15", "M06-16", "M06-17", "M06-18", "M06-19", "M07-5", "M07-16", "M07-17", "M08-2", "M08-4", "M08-5", "M08-7",
     "M08-10", "M08-11", "M08-16", "M08-17", "M08-18", "M08-23", "M08-24", "M08-26", "M08-28", "M08-31", "M09-10", "M09-11", "M09-14", "M09-15", "M09-16", "M10-1", "M10-4",
     "M10-6", "M10-7", "M10-8", "M10-11", "M10-14", "M10-15", "M10-17", "M10-18", "M10-19", "M12-1", "M12-3", "M12-6", "M12-7", "M12-8", "M12-10", "M12-12", "M12-13",
     "M12-14", "M12-15", "M12-16", "M12-19", "M12-20", "M12-22", "M12-23", "M12-25", "M12-26", "M12-28", "M12-36", "M12-40", "M12-43",
