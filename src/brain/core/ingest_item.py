@@ -49,8 +49,9 @@ nor read, refused or not, and is counted ``retired``; its deletion is applied. A
 another collection that the source now names under a retired one: no older grant stays current.
 
 A rate limit in ``fetch`` or ``permissions()`` (``docs/work/M12-20.md`` decisions 3 and 4) is kept
-in ``ctx.limit``: the batch reads no more, and nothing is recorded for the item that met it. From
-there on a change that needs a read is left out, and every other entry gets what it gets above
+in ``ctx.limit``: the batch reads no more, and of the item that met it only the collection is
+written (``ingest_writes.place``, as for every entry that is left out, ``docs/work/M12-113.md``).
+From there on a change that needs a read is left out, and every other entry gets what it gets above
 (a replay, a deletion, a failure record, a retired collection's hold), except that a deletion or a
 refused change of an item with an entry left out before it only hides the item
 (``ingest_writes.hide``). ``brain.core.ingest`` commits the batch without its checkpoint.
@@ -59,8 +60,7 @@ An entry whose content the store refused, or that is not fetched any more becaus
 (``brain.core.store_refusals``, ``docs/work/M12-95.md``), is left out too, but the item's
 permissions are read, for what they take away, or the item is hidden if an entry of it was applied
 before in the batch (``ingest_writes.not_stored``). The reads go on. The later entries of the same
-item are treated as behind any entry that was left out, but the collection that the last of them
-names is written (``ingest_writes.place``).
+item are treated as behind any entry that was left out.
 
 Reason codes are class names or fixed codes, never exception text.
 """
@@ -119,15 +119,20 @@ async def handle(ctx: Context, conn: psycopg.AsyncConnection[Any], change: Chang
     if await retired(ctx, conn, change.external_id, change.collection_id):
         return
     if ctx.limit is not None or change.external_id in ctx.left_out:
-        if change.external_id in ctx.not_stored:
-            await place(ctx, conn, change.external_id, change.collection_id)
-        ctx.leave_out(change.external_id)
+        await _leave_out(ctx, conn, change)
         return
     try:
         await _read_and_apply(ctx, conn, change)
-    except RateLimited as error:  # only a read raises it, so nothing of the item is written
+    except RateLimited as error:  # only a read raises it
         ctx.limit = error
-        ctx.leave_out(change.external_id)
+        await _leave_out(ctx, conn, change)
+
+
+async def _leave_out(ctx: Context, conn: psycopg.AsyncConnection[Any], change: Change) -> None:
+    """An entry that is not applied: of it only the collection is written. The caller has asked
+    ``retired``, so a held item is not shown by it."""
+    await place(ctx, conn, change.external_id, change.collection_id)
+    ctx.leave_out(change.external_id)
 
 
 async def _read_and_apply(ctx: Context, conn: psycopg.AsyncConnection[Any], change: Change) -> None:
@@ -206,14 +211,14 @@ async def _answered(ctx: Context, conn: psycopg.AsyncConnection[Any], entry: Wai
     change, claim = entry.change, entry.claim
     ext = change.external_id
     if claim is None:  # the limit came before its permissions were read
-        ctx.leave_out(ext)
+        await _leave_out(ctx, conn, change)
         return
     assert claim.fetch is not None  # what a sync waits for was fetched, with content or not
     if claim.not_stored:  # the store refused the second content
         await not_stored(ctx, conn, change, read=claim.read)
     elif claim.answer is None:  # the limit: what the read takes away, and nothing else
         await withdraw(ctx, conn, ext, claim.read)
-        ctx.leave_out(ext)
+        await _leave_out(ctx, conn, change)
     elif claim.answer == GONE_ANSWER:
         ctx.counts.add("gone")
         ctx.identified = ext
@@ -253,7 +258,7 @@ async def handle_refused(
     if entry.kind != "deleted" and await retired(ctx, conn, external_id, entry.collection_id):
         return
     if left_out:
-        if entry.kind != "deleted" and external_id in ctx.not_stored:
+        if entry.kind != "deleted":
             await place(ctx, conn, external_id, entry.collection_id)
         await hide(ctx, conn, external_id)
         return

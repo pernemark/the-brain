@@ -13,8 +13,8 @@ earlier write.
   held text (``brain.core.content_writes``): the collection and coverage ``stale`` are written and
   of the read what it takes away. What is recorded for the content the asset holds after the write
   is decided there too. A unit whose question a limit left open (``Unit.waiting``) gets only what
-  its read takes away. An item fetched over a ``skipped`` revision that is still too large gets
-  coverage ``skipped``.
+  its read takes away and its listed collection; one a limit left unread (``Unit.unreached``,
+  M12-113) its collection. A ``skipped`` revision still too large gets coverage ``skipped``.
 * Changed since the snapshot: no change, revision, content reference or coverage row; counted
   ``skipped_concurrent``. If the asset is live and reconcile read its permissions, what that read
   takes away is still recorded (a revocation is never withheld); it gives nothing. A
@@ -93,13 +93,13 @@ from brain.core.item_writes import (
     record_failure,
     record_outcome,
     record_withdrawal,
-    set_collection,
 )
 from brain.core.job_types import read_clock
 from brain.core.principals import in_both
 from brain.core.reconcile_calc import CHANGED, FAILED, run_key
 from brain.core.reconcile_confirm import confirms, keeps, still_skipped
 from brain.core.reconcile_evidence import evidence_only, hidden_since, retired
+from brain.core.reconcile_place import place
 from brain.core.reconcile_removal import delete, refused
 from brain.core.reconcile_unit import Unit, Writer, change_of, leave_place
 
@@ -122,6 +122,9 @@ async def write_unit(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit) 
         leave_place(unit)
     if (hold is not None or unit.held) and (stale or not unit.delete):
         await retired(w, conn, unit, current, hold)
+    elif unit.unreached:
+        if not stale:
+            await place(w, conn, unit, current)
     elif stale:
         w.counts.add("skipped_concurrent")
         if unit.read is not None and current is not None and current.live:
@@ -137,6 +140,7 @@ async def write_unit(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit) 
         await _not_stored(w, conn, unit, current)
     elif unit.waiting:
         await _withdraw(w, conn, unit, current)
+        await place(w, conn, unit, current)
     else:
         hidden = await hidden_since(conn, unit.old, current)
         await _write(w, conn, unit, current, placed=placed, hidden=hidden)
@@ -163,11 +167,7 @@ async def _withdraw(
 async def _not_stored(
     w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit, current: AssetState
 ) -> None:
-    assert unit.item is not None
-    named = unit.item.collection_id
-    collection = w.collections.get(named or "")
-    if collection is not None and current.live and named != current.collection:
-        await set_collection(conn, current.id, collection, read_clock(w.env.clock))
+    await place(w, conn, unit, current)
     if unit.recheck:
         w.counts.add("unconfirmed")
     if await hidden_since(conn, unit.old, current):

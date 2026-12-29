@@ -20,6 +20,10 @@ were answered, the next item that would have been read (one a retired collection
 If it is covered, what is not read is ``kept`` and the run succeeds; else it is ``left_out`` and the
 run fails after its writes. If nothing was left to be read, nothing was missed.
 
+**An item a limit keeps from being read**, in the slice where the limit was met, gets the
+collection it is listed in all the same, if that is another than in the snapshot
+(``Unit.unreached``, ``docs/work/M12-113.md``). The items of later slices wait.
+
 **A store that refuses writes** (``docs/work/M12-95.md``) ends no reads. An item whose content it
 refused, or that is not fetched any more because of the refusals (``brain.core.store_refusals``),
 keeps what it has. If it is live with ``known`` evidence, its permissions are read, for what they
@@ -104,10 +108,11 @@ class Reader:
         units: list[Unit] = []
         most = MAX_EVIDENCE_GROUP if self.connector.answers_groups else 1
         at = start
+        in_hand = self.limit is None  # a limit met from here on leaves items of this slice
         for part in parts(items, self.before, self.covered_from - start, most):
             if self.limit is not None or (self._waiting and at >= self.covered_from):
                 await self._confirm()
-                units += await self._not_reached(items[at - start :], at)
+                units += await self._not_reached(items[at - start :], at, in_hand)
                 break
             if len(part) == 1:
                 units += await self._alone(part[0], at)
@@ -166,7 +171,7 @@ class Reader:
             self.limit = error
             await self._confirm()  # the units before it: their places come first
             self._missed(place)
-            return []
+            return self._unreached(item)
         if unit is None:
             return []
         self._open.append((place, unit))
@@ -228,6 +233,7 @@ class Reader:
                 self._open.append((place, units[-1]))
             elif self.limit is not None:
                 self._missed(place)
+                units += self._unreached(item)
             else:  # never: an older grant would pass for a new one
                 raise RuntimeError("an item of a group has neither a read nor a limit")
         return units
@@ -236,8 +242,19 @@ class Reader:
         old = self.before.get(ext)
         return Unit(ext, old, item, None, read, needs_ingest(old, item))
 
-    async def _not_reached(self, items: Sequence[DiscoveredItem], start: int) -> list[Unit]:
-        """The held ones of ``items``, asked once for all; the others are not written."""
+    def _unreached(self, item: DiscoveredItem) -> list[Unit]:
+        """The unit of an unread item that the listing may have moved; none for any other."""
+        ext = item.ref.external_id
+        old = self.before.get(ext)
+        if old is None or item.collection_id in (None, old.collection):
+            return []
+        return [Unit(ext, old, item, unreached=True)]
+
+    async def _not_reached(
+        self, items: Sequence[DiscoveredItem], start: int, in_hand: bool
+    ) -> list[Unit]:
+        """The held ones of ``items``, asked once for all. Of the others only the collection is
+        written, and only if ``in_hand`` and a limit was met."""
         units: list[Unit] = []
         for place, (item, hold) in enumerate(
             zip(items, await self._holds(items), strict=True), start
@@ -246,6 +263,8 @@ class Reader:
                 units.append(self._held(item))
             else:
                 self._missed(place)
+                if in_hand and self.limit is not None:
+                    units += self._unreached(item)
         return units
 
     async def _holds(self, items: Sequence[DiscoveredItem]) -> list[bool]:
