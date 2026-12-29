@@ -1,0 +1,350 @@
+"""A source that changes between any two calls, and a ledger of whom it gave which text and which
+path (``docs/work/M12-100.md`` criterion 12). SYNTHETIC FIXTURES.
+
+The ledger is written after every step of the source: whoever may read an item then has been given
+its text and its path. :meth:`Walk.after_write` holds the platform to it, at every call of a run and
+after it. :meth:`Walk.after_run` holds the run to its own reads, and :meth:`Walk.at_rest` to the
+source once it is quiet.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import random
+from typing import Any
+
+import psycopg
+
+from brain.core.connector_api import (
+    ConnectorError,
+    ItemDenied,
+    ItemGone,
+    ItemTooLarge,
+    RateLimited,
+)
+from brain.permissions import evaluator
+from brain.permissions.permission_policy import Freshness
+from tests.core.confirm_support import Callless
+from tests.core.engine_support import Rig
+from tests.permissions.support import scope, user
+
+USERS = ("g1", "g2", "g3", "z")
+STEPS = 12  # of the source in one run, at most
+RIGHTS: tuple[tuple[str, ...], ...] = (
+    ("g1",),
+    ("g2",),
+    ("g1", "g2"),
+    ("g1", "g2", "g3"),
+    ("public",),
+    ("public",),
+    (),
+)
+
+
+class Walk:
+    def __init__(self, rig: Rig, seed: int, copy: bool) -> None:
+        self.rig, self.backend, self.copy = rig, rig.backend, copy
+        self.random = random.Random(seed)
+        self.names = [f"i{n}" for n in range(4 if seed % 2 else 1)]
+        self.reuse = isinstance(rig.connector, Callless) and seed % 5 == 2
+        self.reused = False
+        self.writes = 0
+        self.texts: dict[str, list[bytes]] = {}
+        self.given: set[tuple[str, str, str]] = set()  # (item, hash of a text, user)
+        self.given_paths: set[tuple[str, str, str]] = set()
+        self.steps = 0  # that the source may still take in this run
+        self.busy = 0.0  # how often the source takes a step before a call
+        self.faults = 0.0
+        self.running = ""
+        self.nested = False
+        # of the outermost run
+        self.reads: dict[str, list[frozenset[str]]] = {}
+        self.off: set[str] = set()  # answered deleted or denied, and not read since
+        self.never_off: set[str] = set()
+        self.unclear = False  # a failed read, or a run inside this one
+        self.checked: list[tuple[Any, ...]] = []
+        for name in self.names:
+            self.create(name)
+        self.hook()
+
+    # --- the source -------------------------------------------------------------------------
+
+    def principals(self, rights: tuple[str, ...]) -> list[str]:
+        return [right if right == "public" else self.rig.principal(right) for right in rights]
+
+    def text(self) -> bytes:
+        self.writes += 1
+        return b"text %d" % self.writes
+
+    def create(self, name: str) -> None:
+        content = self.text()
+        self.writes += 1
+        self.backend.add(
+            name,
+            f"docs/{name}-{self.writes}.txt",
+            content,
+            principals=self.principals(self.random.choice(RIGHTS)),
+        )
+        self.backend.denied.discard(name)
+        self.texts[name] = [content]
+        self.note()
+
+    def readers(self, name: str) -> set[str]:
+        item = self.backend.items.get(name)
+        if item is None or item.deleted or name in self.backend.denied:
+            return set()
+        if "public" in item.principals:
+            return set(USERS)
+        return {u for u in USERS if self.rig.principal(u) in item.principals}
+
+    def note(self) -> None:
+        for name, item in self.backend.items.items():
+            digest = hashlib.sha256(item.content).hexdigest()
+            for u in self.readers(name):
+                self.given.add((name, digest, u))
+                self.given_paths.add((name, item.path, u))
+
+    def write(self, name: str, content: bytes) -> None:
+        self.backend.change(name, content)
+        self.texts[name].append(content)
+
+    def rights(self, name: str, rights: tuple[str, ...]) -> None:
+        self.backend.set_permissions(name, self.principals(rights))
+
+    def step(self) -> None:
+        r = self.random
+        name = r.choice(self.names)
+        item = self.backend.items.get(name)
+        if item is None or item.deleted:
+            if r.random() < 0.6:
+                self.create(name)
+            return
+        if r.random() < 0.2:  # closed, then written into; or cleaned, then opened
+            if r.random() < 0.5:
+                self.rights(name, ("g1",))
+                self.note()
+                self.write(name, self.text())
+            else:
+                self.write(name, self.text())
+                self.note()
+                self.rights(name, r.choice([("g1", "g2", "g3"), ("public",)]))
+            self.note()
+            return
+        k = r.random()
+        if k < 0.34:
+            if r.random() < 0.12 and len(self.texts[name]) > 1:
+                self.write(name, r.choice(self.texts[name]))  # a text comes back
+            elif self.reuse and r.random() < 0.3:  # another text under the same revision
+                self.reused = True
+                self.writes += 1
+                self.write(name, item.content.split(b"#")[0] + b"#%d" % self.writes)
+            else:
+                self.write(name, self.text())
+        elif k < 0.42:
+            self.writes += 1
+            self.backend.rename(name, f"docs/{name}-{self.writes}.txt")
+        elif k < 0.80:
+            self.rights(name, r.choice(RIGHTS))
+        elif k < 0.86:
+            self.backend.delete(name)
+        elif k < 0.91:
+            self.backend.denied ^= {name}
+        elif k < 0.95:
+            if self.rig.connector.fail_fetch.pop(name, None) is None:
+                self.rig.connector.fail_fetch[name] = ItemTooLarge("synthetic")
+            self.backend.change(name, item.content)
+        else:
+            self.backend.change(name, item.content)
+        if 0.34 <= k < 0.8 and r.random() < 0.3 and not item.deleted:
+            self.backend.change(name, item.content)  # with an event
+        self.note()
+
+    # --- the calls --------------------------------------------------------------------------
+
+    def hook(self) -> None:
+        connector = self.rig.connector
+        for name in ("discover", "discovered", "changes", "permissions_read"):
+            connector.hooks[name] = self.between(name, fails=False)
+        for name in ("fetch", "permissions", "gives"):
+            connector.hooks[name] = self.between(name, fails=True)
+        fetch, permissions = connector.fetch, connector.permissions
+
+        async def fetched(source: Any, ref: Any) -> Any:
+            try:
+                return await fetch(source, ref)
+            except (ItemGone, ItemDenied):
+                self.answered_off(ref.external_id)
+                raise
+
+        async def read(source: Any, ref: Any) -> Any:
+            try:
+                evidence = await permissions(source, ref)
+            except RateLimited:
+                raise
+            except ItemDenied:
+                self.answered_off(ref.external_id)
+                raise
+            except ConnectorError:
+                self.unclear = True
+                raise
+            if not self.nested:
+                self.off.discard(ref.external_id)
+                named = frozenset(evidence.principal_strings())
+                self.reads.setdefault(ref.external_id, []).append(named)
+            return evidence
+
+        connector.fetch = fetched  # type: ignore[method-assign, assignment]
+        connector.permissions = read  # type: ignore[method-assign, assignment]
+
+    def answered_off(self, name: str) -> None:
+        if not self.nested:
+            self.off.add(name)
+            self.never_off.discard(name)
+
+    def between(self, name: str, *, fails: bool) -> Any:
+        async def happen(*args: Any) -> None:
+            if name == "changes" and not self.nested:  # a deletion that the sync replays
+                at = 0 if args[0] is None else self.rig.connector.position(args[0])
+                self.never_off -= {
+                    e.external_id for e in self.backend.events[at:] if e.kind == "deleted"
+                }
+            while self.steps and self.random.random() < self.busy:
+                self.steps -= 1
+                self.step()
+            await self.after_write()
+            if self.running == "reconcile" and not self.nested and self.random.random() < 0.04:
+                await self.inside()
+            if fails and not self.nested:
+                x = self.random.random()
+                if x < self.faults:
+                    raise RateLimited(1)
+                if x < 2 * self.faults:
+                    self.unclear = True
+                    raise ConnectorError("synthetic")
+
+        return happen
+
+    async def inside(self) -> None:
+        """A sync while the reconcile runs."""
+        self.nested = self.unclear = True
+        try:
+            with contextlib.suppress(RateLimited):
+                await self.rig.sync()
+        finally:
+            self.nested = False
+
+    # --- the runs ---------------------------------------------------------------------------
+
+    async def run(self, kind: str, busy: float, faults: float) -> None:
+        seen = await self.seen()
+        self.reads, self.off, self.unclear = {}, set(), False
+        self.never_off = {n for n in self.names if self.readers(n)}
+        if self.copy:  # ``fetch`` answers from what the source held when the run began
+            self.rig.connector.lagging = {n: i.content for n, i in self.backend.items.items()}
+        self.busy, self.faults, self.running = busy, faults, kind
+        self.steps = STEPS  # a source that never rests would keep a sync running
+        try:
+            with contextlib.suppress(RateLimited):
+                await (self.rig.sync() if kind == "sync" else self.rig.reconcile())
+        finally:
+            self.busy, self.faults, self.running = 0.0, 0.0, ""
+        await self.after_write()
+        await self.after_run(seen)
+
+    async def rows(self) -> list[tuple[str, Any, str, str | None]]:
+        return await self.rig.rows(
+            "SELECT a.external_id, a.id, a.path, r.content_hash FROM assets a "
+            "LEFT JOIN asset_revisions r ON r.id = a.current_revision_id "
+            "WHERE a.source_id = %s AND a.deleted_at IS NULL",
+            self.rig.source_id,
+        )
+
+    async def seen(self) -> dict[tuple[str, str], tuple[str, str | None]]:
+        """(item, user) to the path and text hash of what that user sees."""
+        found: dict[tuple[str, str], tuple[str, str | None]] = {}
+        rows = await self.rows()
+        async with await psycopg.AsyncConnection.connect(self.rig.url, autocommit=True) as conn:
+            for u in USERS:
+                subject = user(u, self.rig.principal(u))
+                visible = await evaluator.visible(
+                    conn,
+                    subject,
+                    scope(self.rig.source_id, principals=subject),
+                    [asset_id for _, asset_id, _, _ in rows],
+                    freshness=Freshness(30 * 86_400),
+                )
+                for name, asset_id, path, digest in rows:
+                    if asset_id in visible:
+                        found[name, u] = path, digest
+        return found
+
+    async def after_write(self) -> None:
+        state = await self.rig.rows(
+            "SELECT id, path, deleted_at, current_revision_id, current_evidence_id FROM assets "
+            "WHERE source_id = %s ORDER BY id",
+            self.rig.source_id,
+        )
+        if state == self.checked:
+            return  # the ledger only grows: what passed still passes
+        for (name, u), (path, digest) in (await self.seen()).items():
+            if digest is None:
+                continue  # no text: the row of an item that was never fetched
+            assert (name, digest, u) in self.given, f"{u} sees a text of {name} never given to him"
+            assert (name, path, u) in self.given_paths, f"{u} sees a path never given: {path}"
+        self.checked = state
+
+    async def after_run(self, before: dict[tuple[str, str], tuple[str, str | None]]) -> None:
+        now = await self.seen()
+        if self.unclear:
+            return
+        for name, u in now:
+            assert name not in self.off, f"{u} sees {name}, answered deleted or denied"
+            reads = self.reads.get(name)
+            if reads:
+                named = reads[-1]
+                assert "public" in named or self.rig.principal(u) in named, (
+                    f"{u} sees {name}, which its last read did not name him for"
+                )
+        for (name, u), (_, digest) in before.items():
+            reads = self.reads.get(name)
+            if digest is None or not reads or name not in self.never_off or name in self.off:
+                continue
+            if all("public" in r or self.rig.principal(u) in r for r in reads):
+                assert (name, u) in now, f"{u} no longer sees {name}, though every read named him"
+
+    async def at_rest(self) -> None:
+        self.rig.connector.fail_fetch.clear()
+        for name, item in self.backend.items.items():
+            if not item.deleted:  # the limit is raised, and an event names each again
+                self.backend.change(name, item.content)
+        self.copy = False
+        self.rig.connector.lagging = {}
+        for kind in ("sync", "reconcile", "reconcile"):
+            await self.run(kind, 0.0, 0.0)
+        if self.reused:
+            return  # a source whose revision stays does not say that the text changed
+        now = await self.seen()
+        want = {
+            (name, u): (item.path, hashlib.sha256(item.content).hexdigest())
+            for name, item in self.backend.items.items()
+            for u in self.readers(name)
+        }
+        differ = sorted(key for key in now.keys() | want.keys() if now.get(key) != want.get(key))
+        items = sorted({name for name, _ in differ})
+        state = await self.rig.rows(
+            "SELECT a.external_id, a.deleted_at IS NOT NULL, a.path, r.crawl_status, "
+            "c.state, c.reason, e.status, e.principals "
+            "FROM assets a LEFT JOIN asset_revisions r ON r.id = a.current_revision_id "
+            "LEFT JOIN coverage_items c ON c.asset_id = a.id "
+            "LEFT JOIN permission_evidence e ON e.id = a.current_evidence_id "
+            "WHERE a.source_id = %s AND a.external_id = ANY(%s)",
+            self.rig.source_id,
+            items,
+        )
+        held = {
+            n: (i.path, i.deleted, i.principals, n in self.backend.denied)
+            for n, i in self.backend.items.items()
+            if n in items
+        }
+        assert not differ, f"at rest: {differ}; platform {state}; source {held}"

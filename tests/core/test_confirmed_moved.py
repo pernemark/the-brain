@@ -94,7 +94,7 @@ async def test_the_same_revision_over_another_text(engine_url: str) -> None:
             rig.connector.hooks.clear()
             rig.backend.change(external_id, CLEAN)
             open_to(rig, external_id, "g", "h")
-            rig.connector.fetch = same_revision  # type: ignore[method-assign]
+            rig.connector.fetch = same_revision  # type: ignore[method-assign, assignment]
 
         rig.connector.hooks["permissions"] = rewrite
         await rig.reconcile()
