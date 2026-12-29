@@ -1654,6 +1654,26 @@ tools works with any well-formed token, because the list is a constant.
 
 Tests: `uv run pytest tests/mcp` needs PostgreSQL, the object store, OpenSearch, Zoekt with its indexer, and Tika.
 
+### The public corpus held open for a client (M10-9)
+
+`tests/mcp/planning/hold.py` puts the platform over `evaluation/public` on loopback: the five
+connectors against the fakes, synced once (about two minutes), and the MCP server. It needs the
+`BRAIN_TEST_DATABASE_URL`, `BRAIN_TEST_OPENSEARCH_URL`, `BRAIN_TEST_S3_*`, `BRAIN_TEST_TIKA_URL`,
+`BRAIN_TEST_ZOEKT_URL` and `BRAIN_TEST_ZOEKT_SPOOL_DIR` of "Backend tests against real services".
+
+```bash
+dir=$(mktemp -d)                                      # outside the repository
+uv run python -m tests.mcp.planning.hold "$dir" &     # prints "ready <url>"; --caller intern
+uv run python -m tests.mcp.planning.call "$dir" tools                          # the tools' own texts
+uv run python -m tests.mcp.planning.call "$dir" search '{"query": "lock"}'     # one call
+uv run python -m tests.mcp.planning.check "$dir" plan.json                     # check a plan made by hand
+kill %1                                               # SIGTERM: removes what it made
+```
+
+`$dir/token` is the caller's token (mode 0600, made up, good for six hours), `$dir/calls.jsonl` has
+the name and arguments of every tool call, and the checker's own calls are in it too: count the lines
+before you check a plan.
+
 ## Operator metrics
 
 The operator app (`brain.operations`, M12-1) is a separate app on its own listener. It serves `GET /metrics` (Prometheus text
