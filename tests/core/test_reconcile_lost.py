@@ -51,7 +51,7 @@ from tests.core.lost_content_support import (
     stalled,
     there,
 )
-from tests.core.retired_support import A1, B1, B2, LOOSE, NEW, HoldRig, hold_rig
+from tests.core.retired_support import A1, B1, B2, LOOSE, NEW, Callless, HoldRig, hold_rig
 from tests.core.test_reconcile_returning import counted
 from tests.core.test_reconcile_unconfirmed import (
     INDEXED,
@@ -60,7 +60,6 @@ from tests.core.test_reconcile_unconfirmed import (
     kept_part,
     listing,
     make_stale,
-    newer_at_source,
     only_h,
     record_order,
     retry,
@@ -68,6 +67,12 @@ from tests.core.test_reconcile_unconfirmed import (
 )
 
 pytestmark = pytest.mark.anyio
+
+
+@pytest.fixture
+async def callless(engine_url: str) -> AsyncIterator[HoldRig]:
+    async with hold_rig(engine_url, Callless) as made:
+        yield made
 
 
 @pytest.fixture
@@ -164,6 +169,22 @@ def gives(number: int) -> Callable[[HoldRig, str], None]:
     return act
 
 
+def moves_on(number: int) -> Callable[[HoldRig, str], None]:
+    """The source moves on to revision ``number`` after its listing: it gives what it fetched."""
+
+    def act(hold: HoldRig, item: str) -> None:
+        before = hold.connector.hooks.get("discovered")
+
+        async def moved(*_: str) -> None:
+            if before is not None:
+                await before("")
+            hold.rig.backend.items[item].content = text(number, item)
+
+        hold.connector.hooks["discovered"] = moved
+
+    return act
+
+
 def other_bytes(hold: HoldRig, _: str) -> None:
     def other(found: FetchedItem) -> FetchedItem:
         return dataclasses.replace(found, content=b"other bytes")
@@ -180,21 +201,32 @@ class End:
     counts: dict[str, int]
     seen_by: list[str] = dataclasses.field(default_factory=lambda: ONLY_H)
     kept: bool = False
+    reads: tuple[str, ...] = ("fetch", "permissions")  # of one item
+    lost_turns_stale: bool = False
 
 
-KEPT = partial(End, counts={"unconfirmed": 2}, kept=True)
+# Nothing confirms an item that is kept: the read takes away and lets nobody in, and ``g`` and ``h``
+# have no one in both (M12-100 decision 4 a, amendment 7).
+KEPT = partial(End, counts={"unconfirmed": 2, "held_back": 2}, seen_by=[], kept=True)
 WRITTEN = {"changed": 2, "fetched": 2}
 ENDS = {
     "the stored revision": End(gives(1), WRITTEN),
-    "a revision never held": End(gives(3), WRITTEN),
-    "an older revision": KEPT(gives(0)),
+    "a revision never held": End(moves_on(3), WRITTEN),
+    # read twice, since the source never gives it (decision 5); then ``stale``
+    "an older revision": KEPT(gives(0), reads=("fetch", "permissions") * 2, lost_turns_stale=True),
     "failed": KEPT(fails(ConnectorError("no answer"))),
     "contract violation": KEPT(fails(ContractViolation("violation"))),
-    "denied": KEPT(fails(ItemDenied("denied"))),
+    # its permissions are not asked for, and the text is ``stale`` (amendment 1)
+    "denied": End(fails(ItemDenied("denied")), {"unconfirmed": 2}, [], True, ("fetch",), True),
     "too large": KEPT(fails(ItemTooLarge("too large"))),
-    "gone": End(fails(ItemGone("gone")), {"deleted": 2}, []),
+    "gone": End(fails(ItemGone("gone")), {"deleted": 2}, [], reads=("fetch",)),
     "other bytes": End(other_bytes, {"failed": 2}, []),
 }
+
+
+def without_coverage(part: tuple[Any, ...]) -> tuple[Any, ...]:
+    tables, asset = part
+    return {name: rows for name, rows in tables.items() if name != "coverage_items"}, asset
 
 
 async def said(hold: HoldRig, item: str) -> dict[str, Any]:
@@ -231,19 +263,21 @@ async def test_the_fetch_ends_as_that_of_a_stale_item(hold: HoldRig, name: str, 
     assert counts.pop("content_lost") == 1
     counts.pop("evidence_unreadable", None)
     assert counts == end.counts
-    assert sorted(hold.connector.fetched) == sorted(before)
-    assert order == (["fetch"] if name == "gone" else ["fetch", "permissions"])
+    assert sorted(hold.connector.fetched) == sorted([*before] * end.reads.count("fetch"))
+    assert order == list(end.reads)
     assert await said(hold, LOST_ITEM) == await said(hold, STALE_ITEM)
     assert await hold.seen_by(LOST_ITEM) == end.seen_by
     for item in before:
-        assert (await kept_part(hold, item) == before[item]) is end.kept
+        after, then = await kept_part(hold, item), before[item]
+        if item == LOST_ITEM and end.lost_turns_stale:  # its coverage row alone
+            after, then = without_coverage(after), without_coverage(then)
+        assert (after == then) is end.kept
         assert len(await log(hold, item)) == len(changes[item]) + (not end.kept)
     if end.kept:
         assert (await state_of(hold.rig, STALE_ITEM), await state_of(hold.rig, LOST_ITEM)) == (
             STALE,
-            INDEXED,
+            STALE if end.lost_turns_stale else INDEXED,
         )
-        assert not await newer_at_source(hold, LOST_ITEM)
     else:
         assert await state_of(hold.rig, LOST_ITEM) == await state_of(hold.rig, STALE_ITEM)
         await check(hold.rig)
@@ -259,9 +293,12 @@ async def test_a_lost_item_is_asked_for_until_the_source_gives_it(hold: HoldRig,
         await hold.rig.reconcile()
         await extract(hold)
         assert hold.connector.fetched == [B1] * run
-        assert await kept_part(hold, B1) == before
+        # a denied text is ``stale`` (M12-100 amendment 1)
+        assert without_coverage(await kept_part(hold, B1)) == without_coverage(before)
+        assert await state_of(hold.rig, B1) == STALE
         counts = await hold.counts()
-        assert (counts["content_lost"], counts["unconfirmed"]) == (1, 1)
+        # once it is ``stale`` it is fetched for that too, and not only for its lost content
+        assert (counts.get("content_lost", 0), counts["unconfirmed"]) == (run == 1, 1)
         assert not await there(hold, B1)
 
     hold.connector.fail_fetch.clear()
@@ -316,7 +353,7 @@ async def test_a_sync_between_the_snapshot_and_the_write_wins(
     assert (status, counts["skipped_concurrent"]) == ("succeeded", 1)
     assert "unconfirmed" not in counts
     assert [await kept_part(hold, B1)] == left
-    assert await hold.seen_by(B1) == ONLY_H
+    assert await hold.seen_by(B1) == []  # the reconcile's read only takes away (M12-100)
     assert await there(hold, B1)
 
 
@@ -339,9 +376,10 @@ async def test_a_stall_that_goes_meanwhile_is_no_change_of_the_item(hold: HoldRi
 
 
 @pytest.mark.parametrize("loss", LOSSES)
-async def test_a_run_that_is_limited_ends_at_its_next_attempt(hold: HoldRig, loss: str) -> None:
+async def test_a_run_that_is_limited_ends_at_its_next_attempt(callless: HoldRig, loss: str) -> None:
     """The source answers fewer reads for one attempt than fetching every lost item twice takes.
     Mutation: a stall counted whenever its content was put."""
+    hold = callless
     names = [f"lost-{number}" for number in range(6)]
     for name in names:
         hold.add(name, "B", "g")
@@ -357,7 +395,8 @@ async def test_a_run_that_is_limited_ends_at_its_next_attempt(hold: HoldRig, los
     healed = [name for name in names if await there(hold, name)]
     assert 0 < len(healed) < len(names)
 
-    limit.reset(budget=9)
+    # Each item costs three reads without ``still_gives``: the question is a ``fetch`` (M12-100).
+    limit.reset(budget=20)
     await reconcile.reconcile(hold.rig.env, dataclasses.replace(job, attempts=2))
 
     assert not {item for method, item in limit.answered if method == "fetch"} & set(healed)
@@ -372,9 +411,10 @@ async def test_a_run_that_is_limited_ends_at_its_next_attempt(hold: HoldRig, los
 
 @pytest.mark.parametrize("loss", LOSSES)
 async def test_a_healed_item_stays_visible_when_the_source_fails_in_the_retry(
-    hold: HoldRig, loss: str
+    callless: HoldRig, loss: str
 ) -> None:
     """Mutation: as above."""
+    hold = callless
     await LOSSES[loss](hold, B1)
     await first_attempt(hold)
     assert await there(hold, B1)
@@ -512,11 +552,12 @@ async def test_an_error_of_the_source_at_one_lost_item_does_not_stop_the_others(
 
 
 async def test_a_refusal_after_an_earlier_attempt_wrote_the_item_hides_it_until_it_is_stored(
-    hold: HoldRig, monkeypatch: pytest.MonkeyPatch
+    callless: HoldRig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The exception of M12-22 decision 4: the run's key is logged, and nothing confirms what it
     left. The content was lost again between the attempts. An item that is hidden is not read, so it
     stays hidden in the next run too (``docs/work/M12-95.md`` decision 3)."""
+    hold = callless
     await by_the_ledger(hold, B1)
     await first_attempt(hold)
     assert await there(hold, B1)

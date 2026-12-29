@@ -9,9 +9,17 @@ checkpoint row is locked. What happens to a change:
   ``fetch``, under a key derived from the event (see ``ingest_writes.gone_key``): a replay is a
   no-op, but an item found gone again after a restore is deleted again (M12-16);
 * any other kind: ``fetch`` (stored with ``put``), then ``permissions()`` whatever ``fetch`` did
-  (a revocation is never missed because the content could not be read), then in the item's savepoint
-  the collection, ``apply_change`` with the revision and the evidence of that read (also for an
+  (a revocation is never missed because the content could not be read), but after an ``ItemDenied``,
+  which gives ``error`` evidence whatever they say; then, for content that was fetched and a
+  ``known`` read, the question whether the source still gives it (``brain.core.content_confirm``,
+  ``docs/work/M12-100.md``); then in the item's savepoint (``brain.core.ingest_apply``) the
+  collection, ``apply_change`` with the revision and the evidence of that read (also for an
   ``ignored`` change and for a restore);
+* an entry whose question is open **waits** (:func:`flush`): up to ``content_confirm.MOST`` are
+  asked for at once, a connector without the call is asked at once, and they are asked before a
+  second entry of one of them and at the end of the batch. At a rate limit, at the question or
+  before it, nothing of a waiting entry is written but what its read takes away, and it is left
+  out;
 * a ``CatalogError`` from that savepoint rolls it back (a restore with it) and the failure record
   of M01-9 8a runs in a new savepoint: a ``failed`` log row, a ``failed`` revision when the change
   carries a source revision, and ``error`` evidence (none on a deleted asset).
@@ -61,27 +69,32 @@ from typing import Any
 import psycopg
 
 from brain.core.catalog import assets, snapshot
-from brain.core.catalog.errors import CatalogError
 from brain.core.connector_api import Change, RateLimited
 from brain.core.connector_refusals import RefusedChange
-from brain.core.engine_counts import Counts
-from brain.core.engine_reasons import CONTRACT_VIOLATION, reason_of
-from brain.core.ingest_writes import Context, delete, gone_key, hide, not_stored, place, retired
-from brain.core.item_reads import GONE, Fetch, Read, read_permissions
-from brain.core.item_writes import (
-    behind_source,
-    collection_of,
-    record_failure,
-    record_outcome,
-    record_read,
-    revision_for,
-    title_of,
+from brain.core.content_confirm import DENIED as DENIED_ANSWER
+from brain.core.content_confirm import GONE as GONE_ANSWER
+from brain.core.content_confirm import MOST, Asker, fetched_claim, resolve
+from brain.core.engine_reasons import CONTRACT_VIOLATION
+from brain.core.ingest_apply import write
+from brain.core.ingest_writes import (
+    Context,
+    Waiting,
+    delete,
+    gone_key,
+    hide,
+    not_stored,
+    place,
+    retired,
+    withdraw,
 )
+from brain.core.item_reads import DENIED, ERROR, GONE, Read, read_permissions
+from brain.core.item_writes import record_failure
 from brain.core.job_types import read_clock
 from brain.core.known_binding import BoundConnector, in_batch
 
 
 async def handle(ctx: Context, conn: psycopg.AsyncConnection[Any], change: Change) -> None:
+    await _in_order(ctx, conn, change.external_id)
     if await snapshot.key_logged(conn, ctx.source_id, change.external_id, change.change_key):
         ctx.counts.add("replayed")
         return
@@ -109,7 +122,7 @@ async def _read_and_apply(ctx: Context, conn: psycopg.AsyncConnection[Any], chan
     connector = BoundConnector(ctx.connector, in_batch(conn))
     fetch = await ctx.refusals.fetch(connector, ctx.source, change.ref, ctx.store, ctx.meter)
     if fetch is None:
-        await not_stored(ctx, conn, change, connector)
+        await not_stored(ctx, conn, change, connector=connector)
         return
     if fetch.status == GONE:
         ctx.counts.add("gone")
@@ -117,15 +130,55 @@ async def _read_and_apply(ctx: Context, conn: psycopg.AsyncConnection[Any], chan
         key = await gone_key(ctx, conn, change)
         await delete(ctx, conn, change.external_id, change.path, key)
         return
+    if fetch.status == DENIED:
+        await write(ctx, conn, change, fetch, Read(ERROR, read_clock(ctx.clock)))
+        return
     read = await read_permissions(connector, ctx.source, change.ref, ctx.clock)
-    item = Counts()  # merged only when the item's savepoint committed
-    try:
-        async with conn.transaction():
-            await _apply(ctx, conn, change, fetch, read, item)
-    except CatalogError as error:
-        await _fail(ctx, conn, change, fetch, reason_of(error))
+    claim = fetched_claim(change.ref, fetch, read)
+    if claim is None:
+        await write(ctx, conn, change, fetch, read)
+        return
+    ctx.waiting.append(Waiting(change, claim))
+    if not connector.answers_still_gives or len(ctx.waiting) >= MOST:
+        await flush(ctx, conn)
+
+
+async def _in_order(ctx: Context, conn: psycopg.AsyncConnection[Any], external_id: str) -> None:
+    """The entries of an item are written in their order, and a call has each item once."""
+    if any(entry.change.external_id == external_id for entry in ctx.waiting):
+        await flush(ctx, conn)
+
+
+async def flush(ctx: Context, conn: psycopg.AsyncConnection[Any]) -> None:
+    """Ask for the waiting entries, unless a rate limit was met, and write each."""
+    waiting, ctx.waiting = ctx.waiting, []
+    if not waiting:
+        return
+    connector = BoundConnector(ctx.connector, in_batch(conn))
+    if ctx.limit is None:
+        asker = Asker(connector, ctx.source, ctx.store, ctx.clock, ctx.meter, ctx.refusals)
+        ctx.limit = await resolve(asker, [entry.claim for entry in waiting])
+    for entry in waiting:
+        await _answered(ctx, conn, entry)
+
+
+async def _answered(ctx: Context, conn: psycopg.AsyncConnection[Any], entry: Waiting) -> None:
+    change, claim = entry.change, entry.claim
+    ext = change.external_id
+    assert claim.fetch is not None  # only fetched content waits in a sync
+    if claim.not_stored:  # the store refused the second content
+        await not_stored(ctx, conn, change, read=claim.read)
+    elif claim.answer is None:  # the limit: what the read takes away, and nothing else
+        await withdraw(ctx, conn, ext, claim.read)
+        ctx.leave_out(ext)
+    elif claim.answer == GONE_ANSWER:
+        ctx.counts.add("gone")
+        ctx.identified = ext
+        key = await gone_key(ctx, conn, change)
+        await delete(ctx, conn, ext, change.path, key)
     else:
-        ctx.counts.merge(item)
+        denied = claim.answer == DENIED_ANSWER
+        await write(ctx, conn, change, claim.fetch, claim.read, claim.confirmed, denied=denied)
 
 
 async def handle_refused(
@@ -146,6 +199,7 @@ async def handle_refused(
     if external_id is None or key is None:
         ctx.counts.add("refused")
         return
+    await _in_order(ctx, conn, external_id)
     if await snapshot.key_logged(conn, ctx.source_id, external_id, key):
         ctx.counts.add("replayed")
         return
@@ -178,73 +232,6 @@ async def handle_refused(
         collection_external_id=entry.collection_id,
         title=None,
         source_revision=entry.source_revision,
-        now=read_clock(ctx.clock),
-    )
-    ctx.identified = None
-    ctx.counts.add("failed")
-
-
-async def _apply(
-    ctx: Context,
-    conn: psycopg.AsyncConnection[Any],
-    change: Change,
-    fetch: Fetch,
-    read: Read,
-    counts: Counts,
-) -> None:
-    content = fetch.content
-    behind = await behind_source(
-        conn, ctx.source_id, change.external_id, change.source_revision, fetch
-    )
-    applied = await assets.apply_change(
-        conn,
-        assets.Change(
-            ctx.source_id,
-            change.external_id,
-            change.kind,
-            change.change_key,
-            path=content.path if content else change.path,
-            title=title_of(content, change.title),
-            canonical_url=content.canonical_url if content else None,
-            collection_id=await collection_of(conn, ctx.source_id, change.collection_id),
-            revision=revision_for(fetch, change.source_revision),
-        ),
-    )
-    if applied.kind is None or applied.asset_id is None:
-        raise CatalogError("the change was not applied")
-    if not applied.applied and applied.kind != "ignored":
-        counts.add("replayed")  # another run logged this key since the check in handle
-        return
-    counts.add(fetch.status)
-    counts.add(applied.kind)
-    await record_read(conn, applied.asset_id, read, counts)
-    await record_outcome(
-        conn,
-        applied.asset_id,
-        applied.kind,
-        fetch.status,
-        fetch.reason,
-        read_clock(ctx.clock),
-        behind=behind,
-    )
-    ctx.applied.add(change.external_id)
-
-
-async def _fail(
-    ctx: Context, conn: psycopg.AsyncConnection[Any], change: Change, fetch: Fetch, reason: str
-) -> None:
-    assert change.path is not None  # every change that is not a deletion has a path
-    ctx.identified = change.external_id
-    await record_failure(
-        conn,
-        ctx.source_id,
-        change.external_id,
-        change.change_key,
-        path=change.path,
-        reason=reason,
-        collection_external_id=change.collection_id,
-        title=title_of(fetch.content, change.title),
-        source_revision=change.source_revision,
         now=read_clock(ctx.clock),
     )
     ctx.identified = None

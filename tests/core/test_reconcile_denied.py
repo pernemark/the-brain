@@ -14,7 +14,7 @@ from typing import Any
 import psycopg
 import pytest
 
-from brain.core import item_writes, reconcile_write
+from brain.core import content_writes, item_writes
 from brain.core.catalog import evidence
 from brain.core.catalog.errors import InvalidInput
 from brain.core.connector_api import ConnectorError, ItemDenied, ItemGone
@@ -32,7 +32,15 @@ from tests.core.limit_support import (
     log,
     run_reconcile,
 )
-from tests.core.retired_support import A1, B1, B2, FRESHNESS, HoldRig, hold_rig
+from tests.core.retired_support import (
+    A1,
+    B1,
+    B2,
+    FRESHNESS,
+    Callless,
+    HoldRig,
+    hold_rig,
+)
 from tests.core.test_reconcile_unconfirmed import (
     INDEXED,
     OUTCOMES,
@@ -55,6 +63,12 @@ FRESH = "fresh-LIVE-CANARY-8"  # denied from the start
 
 
 @pytest.fixture
+async def callless(engine_url: str) -> AsyncIterator[HoldRig]:
+    async with hold_rig(engine_url, Callless) as made:
+        yield made
+
+
+@pytest.fixture
 async def hold(engine_url: str) -> AsyncIterator[HoldRig]:
     async with hold_rig(engine_url) as made:
         yield made
@@ -71,7 +85,8 @@ async def make_denied(hold: HoldRig, item: str) -> None:
     del hold.connector.fail_fetch[item]
     assert await state_of(hold.rig, item) == DENIED
     assert await hold.rig.current_revision(item) == (at_source(hold, item), "denied")
-    assert (await hold.seen_by(item), await read_by(hold, item)) == (ALL, [])
+    # nobody sees it, its title neither (M12-100 amendment 1)
+    assert (await hold.seen_by(item), await read_by(hold, item)) == ([], [])
     hold.forget_reads()
 
 
@@ -154,7 +169,7 @@ async def test_the_content_is_never_shown_to_a_group_that_lost_access_in_the_sam
         await record_read(conn, asset_id, read, counts)
 
     hold.connector.hooks.update({"fetch": fetched, "permissions": permissions})
-    monkeypatch.setattr(reconcile_write, "record_read", recorded)
+    monkeypatch.setattr(content_writes, "record_read", recorded)
     await hold.rig.reconcile()
     assert during == [[], [], []]
     assert (await hold.seen_by(FRESH), await read_by(hold, FRESH)) == (ONLY_H, ONLY_H)
@@ -186,12 +201,15 @@ async def test_an_item_that_stays_denied_is_asked_for_each_time_and_nothing_is_w
         hold.connector.fail_fetch[B1] = served
     before = await kept_part(hold, B1)
     order = record_order(hold, B1)
-    for run, groups, seen in ((1, "h", ONLY_H), (2, "g", ALL), (3, "h", ONLY_H)):
+    each = ["fetch"] if outcome == "denied" else ["fetch", "permissions"]
+    reads = each * (2 if outcome == "an older revision" else 1)
+    for run, groups in ((1, "h"), (2, "g"), (3, "h")):
         hold.rig.backend.items[B1].principals = (hold.rig.principal(groups),)
         await hold.rig.reconcile()
-        assert order == ["fetch", "permissions"] * run
+        assert order == reads * run
         assert await kept_part(hold, B1) == before
-        assert (await hold.seen_by(B1), await read_by(hold, B1)) == (seen, [])
+        # whatever the permissions say, until a fetch of it is confirmed (M12-100 amendment 1)
+        assert (await hold.seen_by(B1), await read_by(hold, B1)) == ([], [])
         counts = await hold.counts()
         assert counts["unconfirmed"] == 1
         assert not {"changed", "failed", "denied", "skipped", "fetched"} & set(counts)
@@ -255,7 +273,11 @@ async def test_the_failure_record_of_an_item_checked_again_names_the_listed_revi
     await with_history(hold, B1)
     await make(hold, B1)
     listed = at_source(hold, B1)
-    hold.connector.lagging[B1] = R3
+
+    async def moved_on(*_: str) -> None:  # after its listing: ``fetch`` and the question give it
+        hold.rig.backend.items[B1].content = R3
+
+    hold.connector.hooks["discovered"] = moved_on
     asset_id = (await hold.rig.asset(B1))[0]
     record = evidence.record
 
@@ -300,10 +322,11 @@ async def test_a_sync_between_the_snapshot_and_the_write_wins(hold: HoldRig, ans
     assert (status, counts["skipped_concurrent"]) == ("succeeded", 1)
     assert "unconfirmed" not in counts
     assert [await kept_part(hold, B1)] == left
-    assert await read_by(hold, B1) == ONLY_H
+    assert await read_by(hold, B1) == []  # the reconcile's read only takes away (M12-100)
 
 
-async def test_a_retry_leaves_an_item_that_got_its_content_as_it_is(hold: HoldRig) -> None:
+async def test_a_retry_leaves_an_item_that_got_its_content_as_it_is(callless: HoldRig) -> None:
+    hold = callless
     await make_denied(hold, B1)
     await first_attempt(hold)
     before = await kept_part(hold, B1)
@@ -317,10 +340,12 @@ async def test_a_retry_leaves_an_item_that_got_its_content_as_it_is(hold: HoldRi
 
 @pytest.mark.parametrize("answers", [True, False])
 async def test_a_retry_after_the_run_itself_recorded_the_denial(
-    hold: HoldRig, answers: bool
+    callless: HoldRig, answers: bool
 ) -> None:
     """The run's own key is logged, so the retry writes no content, and fails closed (M12-22
-    decision 4 and its amendment). The next reconcile, under new keys, shows the item again."""
+    decision 4 and its amendment). The next reconcile, under new keys, shows the item again if the
+    source answers; a text that stays denied is seen by nobody (M12-100 amendment 1)."""
+    hold = callless
     hold.quietly(lambda: hold.edit(B1, "seen by the reconcile"))
     hold.connector.fail_fetch[B1] = ItemDenied("denied")
     await first_attempt(hold)
@@ -333,7 +358,7 @@ async def test_a_retry_after_the_run_itself_recorded_the_denial(
     assert await hold.seen_by(B1) == []
 
     await run_reconcile(hold, "r2")
-    assert await hold.seen_by(B1) == ALL
+    assert await hold.seen_by(B1) == (ALL if answers else [])
     assert await read_by(hold, B1) == (ALL if answers else [])
 
 
@@ -347,7 +372,7 @@ async def test_a_rate_limit_leaves_a_denied_item_untouched(hold: HoldRig, method
     assert (await last_run(hold))[0] == "failed"
     assert limit.late == []
     assert await hold.contents([B1]) == before
-    assert await hold.seen_by(B1) == ALL
+    assert await hold.seen_by(B1) == []
 
 
 # --- criterion 6: not more ------------------------------------------------------------------------

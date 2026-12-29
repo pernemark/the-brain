@@ -10,8 +10,10 @@
   M01-9 4).
   A ``known`` read dated before the current evidence does not become current, which is counted; if
   it lacks a principal that evidence grants, the item is hidden (``evidence.record_known``, M12-28).
-* ``record_withdrawal`` records of a read only what it takes away, for an item whose new content the
-  content store did not take (``docs/work/M12-95.md`` decision 3).
+* ``record_withdrawal`` records of a read only what it takes away, for content the read was not
+  confirmed for, such as that of an item whose new content the content store did not take
+  (``docs/work/M12-95.md`` decision 3, ``docs/work/M12-100.md`` decision 4 a), and says whether it
+  was recorded as it was.
 * ``set_collection`` writes the collection of such an item alone, and makes its coverage
   ``stale``: the source has something that is not held here (``docs/work/M12-96.md``, amendment 3).
 * ``record_failure`` is the failure record of M01-9 8a followed by ``error`` evidence, in its own
@@ -143,18 +145,19 @@ async def record_read(
 
 async def record_withdrawal(
     conn: psycopg.AsyncConnection[Any], asset_id: UUID, read: Read, counts: Counts
-) -> None:
-    """``record_read`` for an item whose new content was not stored: the read can take access away
-    and gives none (``evidence_withdrawal.record_withdrawal``)."""
+) -> bool:
+    """``record_read`` where the read can take access away and gives none
+    (``evidence_withdrawal.record_withdrawal``). Whether it was recorded as it was."""
     recorded = await evidence_withdrawal.record_withdrawal(
         conn, asset_id, read.status, read.principals, read.read_at, read.now
     )
     if recorded is None:
-        return
+        return False
     if read.status != KNOWN:
         counts.add("evidence_unreadable")
     elif not recorded.is_current:
         counts.add("evidence_not_current")
+    return not recorded.narrowed
 
 
 async def record_failure(

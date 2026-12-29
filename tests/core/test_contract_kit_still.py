@@ -9,7 +9,13 @@ from typing import Any
 
 import pytest
 
-from brain.core.connector_api import FetchedItem, ItemRef, RateLimited, Source
+from brain.core.connector_api import (
+    ConnectorError,
+    FetchedItem,
+    ItemRef,
+    RateLimited,
+    Source,
+)
 from brain.testing.connector_contract import (
     ContractFailure,
     ContractReport,
@@ -22,6 +28,7 @@ from brain.testing.fake_connector import (
     FakeConnector,
     FakeConnectorWithoutStillGives,
     make_source,
+    revision_of,
 )
 from brain.testing.fake_scenario import standard_scenario
 
@@ -91,6 +98,20 @@ async def test_the_fake_passes_with_and_without_the_call() -> None:
     assert (without.given, without.not_given) == (0, 0)
     assert without.fetched_again == 2  # "change" and the re-add within one step
     assert replace(with_call, given=0, not_given=0) == replace(without, fetched_again=0)
+
+
+class ChangedCannotBeFetched(FakeConnectorWithoutStillGives):
+    """A second ``fetch`` of an item that has changed ends in an error."""
+
+    async def fetch(self, source: Source, item_ref: ItemRef) -> FetchedItem:
+        item = await super().fetch(source, item_ref)
+        if item_ref.source_revision not in (None, item.source_revision):
+            raise ConnectorError("it has changed")
+        return item
+
+
+async def test_a_second_fetch_that_ends_in_an_error_is_not_counted_as_checked() -> None:
+    assert (await run(ChangedCannotBeFetched)).fetched_again == 0
 
 
 async def test_always_everything_without_the_declaration_is_red() -> None:
@@ -218,3 +239,17 @@ class Keeping(FakeConnectorWithoutStillGives):
 
 async def test_a_fetch_from_what_was_kept_is_red_without_the_call() -> None:
     assert "revision of before" in await fails(Keeping, "fetch-live")
+
+
+async def test_the_path_not_compared_is_red() -> None:
+    class ByRevision(FakeConnector):
+        def _gives(self, ref: ItemRef) -> bool:
+            item = self.backend.items.get(ref.external_id)
+            return (
+                item is not None
+                and not item.deleted
+                and ref.external_id not in self.backend.denied
+                and revision_of(item.content) == ref.source_revision
+            )
+
+    assert "at another path" in await fails(ByRevision, "still-gives")

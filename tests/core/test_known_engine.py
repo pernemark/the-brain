@@ -26,7 +26,7 @@ from brain.core.connector_api import (
 )
 from brain.testing.fake_connector import FakeBackend, FakeConnector, make_source
 from tests.core.engine_support import HookedConnector, Rig, make_rig
-from tests.core.known_support import Counting, Known, live_ids, view_of
+from tests.core.known_support import Counting, Known, KnownCallless, live_ids, view_of
 
 pytestmark = pytest.mark.anyio
 
@@ -95,7 +95,7 @@ async def test_permissions_by_id_give_the_items_evidence(engine_url: str) -> Non
 async def test_permissions_during_a_batch_see_the_rename_of_an_earlier_item(
     engine_url: str,
 ) -> None:
-    async with known_rig(engine_url) as rig:
+    async with make_rig(engine_url, connector_cls=KnownCallless) as rig:
         rig.add("a", b"one", "g")
         rig.add("b", b"two", "g")
         await rig.sync()

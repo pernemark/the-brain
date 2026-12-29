@@ -8,6 +8,7 @@ Nothing here logs, and no error message carries a principal.
 from __future__ import annotations
 
 from collections.abc import Collection
+from dataclasses import replace
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -18,9 +19,9 @@ from brain.core.catalog import evidence
 from brain.core.catalog.errors import InvalidInput, UnknownAsset
 from brain.core.catalog.evidence_values import (
     RecordedEvidence,
-    lacks_a_principal,
     validated_principals,
 )
+from brain.core.principals import PUBLIC, in_both
 
 
 async def record_withdrawal(
@@ -31,13 +32,15 @@ async def record_withdrawal(
     read_at: datetime | None,
     now: datetime,
 ) -> RecordedEvidence | None:
-    """Of one read, only what it takes away: for an item whose new content was not stored
-    (``docs/work/M12-95.md`` decision 3).
+    """Of one read, only what it takes away: for content the read was not confirmed for, new
+    content that was not stored, and an item a retired collection holds (``docs/work/M12-95.md``
+    decision 3, ``docs/work/M12-100.md`` decision 4 a).
 
     Compared under the asset row lock; nothing is written (None) unless the current evidence is
-    ``known``. A read that names nobody new is recorded as it is, and so is ``unknown`` or
-    ``error``. One that names somebody new gives ``error`` evidence if it lacks somebody, else
-    nothing: the evidence and its time stay. So nobody is ever added."""
+    ``known``. ``unknown`` or ``error``, and a read that names nobody new, are recorded as they
+    are. Of a read that names somebody new, those whom the current evidence names too are recorded,
+    with the time of the read, and the answer is ``narrowed``; if there is nobody, ``error`` where
+    somebody lost the item, else nothing. So nobody is ever added."""
     stored = validated_principals(principals)
     async with conn.transaction():
         cursor = await conn.execute(
@@ -50,10 +53,17 @@ async def record_withdrawal(
             return None
         if status != "known":
             return await evidence.record_unreadable(conn, asset_id, status, now)
-        if not lacks_a_principal(held, stored):  # nobody new
+        if PUBLIC in held or set(stored) <= set(held):  # nobody new
             if read_at is None:
                 raise InvalidInput("a known read needs its time")
             return await evidence.record_known(conn, asset_id, stored, read_at, now)
-        if lacks_a_principal(stored, held):
-            return await evidence.record_unreadable(conn, asset_id, "error", now)
+        both = in_both(held, stored)
+        if both:
+            if read_at is None:
+                raise InvalidInput("a known read needs its time")
+            recorded = await evidence.record_known(conn, asset_id, sorted(both), read_at, now)
+            return replace(recorded, narrowed=True)
+        if held:
+            recorded = await evidence.record_unreadable(conn, asset_id, "error", now)
+            return replace(recorded, narrowed=True)
         return None

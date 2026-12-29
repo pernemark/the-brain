@@ -51,6 +51,16 @@ B1, B2 = ext("b1", 4, held=False), ext("bp", 5, held=False)
 LOOSE = ext("np", 6, held=False)
 
 
+class Callless(Scripted):
+    """Without ``still_gives``: an item is asked for at once and written before the next is read.
+    With the call it waits for its group, and a limit at a later item leaves it unwritten (M12-100
+    decision 8)."""
+
+    @property
+    def still_gives(self) -> Any:
+        raise AttributeError("no such call")
+
+
 @dataclass
 class HoldRig:
     rig: Rig

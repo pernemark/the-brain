@@ -31,17 +31,29 @@ from tests.core.limit_support import (
     refused,
     run_sync,
 )
-from tests.core.retired_support import A1, A2_PUBLIC, B1, B2, LOOSE, NEW, HoldRig, hold_rig
+from tests.core.retired_support import (
+    A1,
+    A2_PUBLIC,
+    B1,
+    B2,
+    LOOSE,
+    NEW,
+    Callless,
+    HoldRig,
+    hold_rig,
+)
 from tests.permissions.support import scope
 
 pytestmark = pytest.mark.anyio
 METHODS = ("fetch", "permissions")
+# what a changed item costs without the call: the second fetch is its question (M12-100 decision 2)
+COSTS = (*METHODS, "fetch")
 STORED = [f"s{n}-LIVE-CANARY-{n}" for n in range(8)]
 
 
 @pytest.fixture
 async def hold(engine_url: str) -> AsyncIterator[HoldRig]:
-    async with hold_rig(engine_url) as made:
+    async with hold_rig(engine_url, Callless) as made:  # each question is asked at once
         for item in STORED:
             made.add(item, "B", "g")
         await made.rig.sync()
@@ -262,13 +274,13 @@ async def test_attempts_advance_through_a_batch_with_stable_keys(
         hold.edit(item)
     entries = [change(hold, item, f"k-{item}") for item in items]
     for attempt in range(3):
-        limit.reset(budget=4)  # two items: a fetch and a permission read each
+        limit.reset(budget=6)  # two items: a fetch, a permission read and the question each
         if attempt < 2:
             await limited_sync(hold, batch(*entries))
         else:
             await run_sync(hold, batch(*entries))
         fresh = items[2 * attempt : 2 * attempt + 2]
-        assert limit.answered == [(method, item) for item in fresh for method in METHODS]
+        assert limit.answered == [(method, item) for item in fresh for method in COSTS]
         done = 2 * attempt + 2
         assert [await is_current(hold, i) for i in items] == [True] * done + [False] * (6 - done)
     assert await hold.rig.checkpoint() == "next"
@@ -301,17 +313,17 @@ async def test_chained_keys_never_apply_a_wrong_state_and_complete_once_the_budg
 
     monkeypatch.setattr(hold.connector, "changes", chained)
     for _ in range(3):
-        limit.reset(budget=4)
+        limit.reset(budget=6)
         with pytest.raises(RateLimited):
             await hold.rig.sync()
-        assert limit.answered == [(method, item) for item in items[:2] for method in METHODS]
+        assert limit.answered == [(method, item) for item in items[:2] for method in COSTS]
         assert [await is_current(hold, item) for item in items[:2]] == [True, True]
         assert await hold.seen_by(revoked) == ONLY_H
         for item in items[2:5]:
             assert await hold.rig.current_revision(item) == old[item]
             assert await hold.seen_by(item) == ALL
         assert await hold.deleted(removed)
-    limit.reset(budget=10)
+    limit.reset(budget=15)
     await hold.rig.sync()
     assert [await is_current(hold, item) for item in items[:5]] == [True] * 5
     assert await hold.seen_by(revoked) == ONLY_H

@@ -668,6 +668,27 @@ separate mount, a root under `/srv/share` is refused, because its covering root 
 **Below the root** (M04-21) a directory or file on another device or mount is listed `other_filesystem` and never read, a bind
 mount of the same filesystem and of a single file included. A mount id the platform cannot read counts as another mount.
 
+### Permissions are confirmed for the content (M12-100)
+
+A read of an item's permissions counts for a content only if the source still gave that content after the read: the content, the
+permissions, then the question. It is asked where somebody could get what they have not got (content that was fetched, or a read
+that names somebody new), of up to 50 items at once by a connector that can answer, else by one more `fetch` of each item, whose
+content is not stored. Its bytes cross the network all the same and count as fetched.
+
+- **The content moved** (a no for content that was just fetched): the item is read once more. Without a yes then either, the new
+  content is not written; the item keeps its old revision, path and title for those whom the old and the new read both name, and is
+  `stale` (`newer_revision`) until the next event or reconcile.
+- **Counts:** `sync_runs.counts` has `held_back`, the items whose read was not recorded as it was.
+- **An item that is opened and edited at the same time** keeps its readers, and the new ones see it with the next sync, which has the
+  event of the edit; if the question failed for another reason, with the next reconcile that gets an answer.
+- **A file that is written all the time** (a log), faster than it can be fetched and asked for, keeps its old text, with its
+  warning, until it is quiet for long enough. A new one is not there until then.
+- **One failed answer** of GitHub's question holds up to 50 changed files of a repository, new ones too; they wait for their next
+  event or the next reconcile.
+- **A moved file on a file share whose `fetch` fails** is hidden from its former readers too, until one works: the sync sees no
+  content at the new path, and its sweep, which finds nothing at the former one, reports the file `deleted`. After a large folder was moved that can be many files for one pass.
+  A reconcile alone does not hide it, but the next sync that still gets no content reports it `deleted`.
+
 ## SMB file shares
 
 A file-share source reads an SMB share with `backend` `smb` (M04-20; the package docstring of `brain.connectors.files` has the
@@ -748,6 +769,9 @@ content in one call, `permissions_of`, on one connection. With `D` directories f
 counted), that is about 39 requests a file (30 to read it, 9 for its rights), 28 for each different directory of a group (12 and
 16), 10 for each connection and the listings of the directories. So the cost follows how many files share a directory more than
 `D`. A file that is new, changed, moved or refused is asked for alone, as before: `13 D + 9` requests and 10 for its connection.
+Since M12-100 such a file is fetched once more, to confirm the read of its permissions (`10 D + 34` requests and 10 for the
+connection, its bytes a second time), and so is each known file that somebody new may read: a reconcile after a whole share was
+opened costs about two and a half times one in which nothing changed, once.
 Before M12-73 that was every file (`13 D + 49` in all), before M12-71 it was `23 D + 49`. Elapsed time follows the round trip to
 the server.
 
@@ -1310,11 +1334,10 @@ met the loss before:
 When the store refuses the new content of an item (a full disk, a wrong key, no answer), the item keeps its old revision and path, and
 a new item is not made. An item that moved is in its new collection all the same, so retiring that one hides it at once (M12-96). Everything else of the run is written: the other items, withdrawn rights and deletions (M12-95).
 
-- **Who sees such an item:** nobody new, since the old text still stands there. A right that the source has withdrawn goes at once. If
-  the source has also named somebody new, the item is hidden from everybody until its content is stored; the same when it goes from
-  `public` to a group, or from a group to `public`, and when a sync has applied an earlier entry of the same item in the same batch.
-  An item that was only opened to more people keeps its old readers until the freshness window ends, and is then seen by nobody until
-  its content is stored.
+- **Who sees such an item:** nobody new, since the old text still stands there. A right that the source has withdrawn goes at once,
+  and whoever the source named before and names now keeps the item, with the time of each read (M12-100; `public` names everybody).
+  If nobody is named by both and somebody has lost it, the item is hidden from everybody until its content is stored; the same when a
+  sync has applied an earlier entry of the same item in the same batch.
 - **What you see:** the run is `failed` with `error_class` `ContentStoreUnavailable` (`ContentIntegrityError` when what was stored did not
   match), and its counts (`sync_runs.counts`) have `not_stored`: how many items wait for their content. The log has one warning for each
   attempt, `the content store refused a write: items were left without their new content`, with `source_id`, `count` and the error's

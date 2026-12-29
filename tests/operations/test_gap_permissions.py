@@ -283,8 +283,9 @@ async def test_a_file_whose_rights_are_unknown_and_then_mended(
 async def test_a_file_that_the_platform_cannot_read_either_is_denied(
     db_url: str, operator: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Others may read the file, its owner, the platform's user, may not (0o044). Its rights are
-    unknown and its content was not fetched: the report names it once, as ``denied`` (decision 1
+    """Others may read the file, its owner, the platform's user, may not (0o044). Its content was
+    not fetched, so its evidence is ``error`` whatever its rights are (``docs/work/M12-100.md``,
+    amendment, point 1): the report names it once, as ``denied`` (decision 1
     counts fetched items). A user that no mode stops gets the refusal of the open from the test."""
     needs_known_evidence()
     root = share(tmp_path, 0o044)
@@ -302,7 +303,7 @@ async def test_a_file_that_the_platform_cannot_read_either_is_denied(
             await rig.sync()
         status = "SELECT status FROM permission_evidence WHERE id = %s"
         current = "SELECT current_evidence_id FROM assets WHERE path = 'two.txt'"
-        assert await rig.one(status, await rig.one(current)) == "unknown"  # the control
+        assert await rig.one(status, await rig.one(current)) == "error"  # the control
         assert await share_counts(operator, tmp_path) == ({"indexed": 2, "denied": 1}, {})
         (root / "two.txt").chmod(0o644)
         await rig.sync()

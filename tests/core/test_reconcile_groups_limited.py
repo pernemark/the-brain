@@ -35,12 +35,15 @@ ITEMS = [f"i{n}-LIVE-CANARY-{n}" for n in range(10)]
 MANY = [f"m{n:03d}-LIVE-CANARY-{n}" for n in range(253)]
 
 
-async def rig_with(hold: HoldRig, items: list[str]) -> None:
-    """The rig with ``items`` alone, each readable by ``g``; the sync deletes what it had."""
+async def rig_with(hold: HoldRig, items: list[str], *groups: str) -> None:
+    """The rig with ``items`` alone, each readable by ``groups``; the sync deletes what it had.
+
+    The tests change rights by naming fewer: a read that names somebody new needs the question of
+    M12-100, which a limit leaves open."""
     for item in list(hold.rig.backend.items):
         hold.rig.backend.delete(item)
     for item in items:
-        hold.add(item, "B", "g")
+        hold.add(item, "B", *groups)
     await hold.rig.sync()
     connector_of(hold.rig).calls.clear()
 
@@ -48,7 +51,7 @@ async def rig_with(hold: HoldRig, items: list[str]) -> None:
 @pytest.fixture
 async def hold(engine_url: str) -> AsyncIterator[HoldRig]:
     async with hold_rig(engine_url, Grouped) as made:
-        await rig_with(made, ITEMS)
+        await rig_with(made, ITEMS, "g", "h")
         yield made
 
 
@@ -91,15 +94,16 @@ async def test_the_answered_items_are_written_and_the_others_are_not_reached(
     without an answer written as ``unknown``; an answered one left out; the ending of the run set
     by the last item of the group, or item by item; no pass note when nothing was missed."""
     async with hold_rig(engine_url, Grouped) as hold:
-        await rig_with(hold, MANY)
+        await rig_with(hold, MANY, "g", "x0", "x1", "x2", "x3", "x4")
         limit, connector = SourceLimit(hold), connector_of(hold.rig)
-        for answered in (0, 1, 100, 249, 250):
+        for round_, answered in enumerate((0, 1, 100, 249, 250)):
             job = await job_after(hold, limit, 0 if covered else 250)
             order = [item for item, _ in await by_age(hold)]
             read, rest = order[:answered], order[answered:]
-            to = "h" if hold.rig.backend.items[order[0]].principals[0].endswith("/g") else "g"
+            fewer = ["g", *(f"x{n}" for n in range(round_, 4))]  # one name less each round
+            to = [hold.rig.principal(group) for group in fewer]
             for item in read:
-                hold.rig.backend.items[item].principals = (hold.rig.principal(to),)
+                hold.rig.backend.items[item].principals = tuple(to)
             untouched, note = await hold.contents(rest), await pass_note(hold)
 
             fine = covered or answered == 250  # then the first item without an answer is covered
@@ -112,7 +116,7 @@ async def test_the_answered_items_are_written_and_the_others_are_not_reached(
             assert other not in counts
             assert await hold.contents(rest) == untouched
             for item in read[:2] + read[-2:]:
-                assert await hold.rig.current_evidence(item) == ("known", [hold.rig.principal(to)])
+                assert await hold.rig.current_evidence(item) == ("known", sorted(to))
             now = [item for item, _ in await by_age(hold)]
             assert now == rest + read  # and so the next run begins with those left out
             assert (await pass_note(hold) != note) is fine

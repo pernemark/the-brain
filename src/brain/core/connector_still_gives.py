@@ -20,6 +20,11 @@ NOT_BY_RULES = "still_gives is asked only by its rules"
 INVALID = "still_gives returned an invalid answer"
 
 
+class NoAnswer(frozenset[str]):
+    """What a call that failed gives: nobody, as an empty answer does. The core tells the two apart,
+    since content whose question failed has not been seen to move (``docs/work/M12-100.md``)."""
+
+
 def asked_ids(refs: object) -> frozenset[str]:
     """The ids of ``refs``, or ``ValueError``: a tuple of 1 to ``MAX_STILL_GIVES`` refs with
     different ids, each with a path and a source revision."""
