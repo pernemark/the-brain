@@ -59,6 +59,7 @@ async def test_never_later_than_the_minimum_over_shown_assets(aconn: AConn, role
 
 
 @pytest.mark.anyio
+@pytest.mark.usefixtures("set_read_off")
 async def test_a_visible_asset_brought_in_by_a_hidden_edge_only_lowers_it(aconn: AConn) -> None:
     """V is visible and verified in the batch, though only a hidden edge reaches it: its older
     evidence may lower the bound, never raise it (D-j, accepted in the M09-10 review)."""
@@ -75,6 +76,24 @@ async def test_a_visible_asset_brought_in_by_a_hidden_edge_only_lowers_it(aconn:
     assert [node.id for node in result.nodes] == [root.asset_id, a.asset_id]
     assert result.fresh_until is not None
     assert result.fresh_until < await exact_minimum(aconn, result)
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("set_read_on")
+async def test_with_the_set_read_a_hidden_edge_leaves_it_at_the_minimum(aconn: AConn) -> None:
+    """The set read leaves the hidden edge out before anything is verified, so V is not."""
+    graph = Graph(aconn)
+    graph.sources = [await new_enabled_source(aconn)]
+    source = graph.sources[0]
+    v = await graph.doc(source, "v", hidden_hop=1)  # the earliest read of the graph
+    root, a = await graph.doc(source, "root"), await graph.doc(source, "a")
+    h = await graph.doc(source, "h", hidden_hop=1, grant=[OTHERS])
+    graph.say(root, link(root, url("a"), a))
+    graph.say(h, link(root, url("v"), v))
+    await graph.flush()
+    result = await graph.call(root.asset_id, depth=1)
+    assert [node.id for node in result.nodes] == [root.asset_id, a.asset_id]
+    assert result.fresh_until == await exact_minimum(aconn, result)
 
 
 def test_none_for_empty() -> None:

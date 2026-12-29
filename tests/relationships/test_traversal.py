@@ -268,6 +268,7 @@ async def test_the_budget_is_cumulative_over_hops(
     assert calls[:2] == [4, 2]
 
 
+@pytest.mark.usefixtures("set_read_off")
 async def test_batches_hold_at_most_max_hits_and_no_asset_twice(
     graph: Graph, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -300,6 +301,7 @@ async def test_batches_hold_at_most_max_hits_and_no_asset_twice(
     assert len(batches) >= 4
 
 
+@pytest.mark.usefixtures("set_read_off")
 async def test_pieces_keep_every_capped_call_within_its_cap(
     graph: Graph, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -348,6 +350,100 @@ async def test_pieces_keep_every_capped_call_within_its_cap(
     assert all(n <= MAX_HITS for n in hits)
     assert sum(hits) >= 10_500
     assert all(n <= vocab.MAX_EDGES for n in reads)
+
+
+@pytest.mark.usefixtures("set_read_on")
+async def test_with_the_set_read_no_hidden_asset_reaches_a_batch(
+    graph: Graph, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    r, v = await graph.doc(), await graph.doc()
+    await graph.say(r, link(r, v))
+    alone = serialise(await graph.walk(r.asset_id))
+    hidden = await bulk_docs(graph.conn, graph.source_id, 1200, "HIDDEN-OBJECT")
+    papers = await bulk_docs(graph.conn, graph.source_id, 1200, "HIDDEN-EVIDENCE")
+    await bulk_edges(
+        graph.conn,
+        [
+            BulkEdge(r.asset_id, f"asset:{h.asset_id}", h.asset_id, [p])
+            for h, p in zip(hidden, papers, strict=True)
+        ],
+    )
+    batches: list[list[UUID]] = []
+    real = verify_hits
+
+    async def spy(conn: AConn, subject: Any, scope: Any, hits: Any, **kw: Any) -> Any:
+        batches.append([hit.asset_id for hit in hits])
+        return await real(conn, subject, scope, hits, **kw)
+
+    monkeypatch.setattr(traversal, "verify_hits", spy)
+    crowded = await graph.walk(r.asset_id)
+    assert serialise(crowded) == alone
+    assert all(len(batch) <= MAX_HITS for batch in batches)
+    every = [asset_id for batch in batches for asset_id in batch]
+    assert sorted(every) == sorted({r.asset_id, v.asset_id})
+
+    # Batches are still cut when what may be seen is more than one batch holds.
+    seen = await bulk_docs(graph.conn, graph.source_id, MAX_HITS + 100, "shown")
+    for doc in seen:
+        await grant(graph.conn, doc.asset_id, READERS)
+    await bulk_edges(
+        graph.conn,
+        [BulkEdge(r.asset_id, f"url:example.test/v/{d.asset_id}", d.asset_id, [r]) for d in seen],
+    )
+    batches.clear()
+    await graph.walk(r.asset_id)
+    assert len(batches) >= 3  # the root, then two batches at least
+    assert all(len(batch) <= MAX_HITS for batch in batches)
+    every = [asset_id for batch in batches for asset_id in batch]
+    assert len(every) == len(set(every)) == len(seen) + 2
+    assert not {d.asset_id for d in hidden + papers} & set(every)
+
+
+@pytest.mark.usefixtures("set_read_on")
+async def test_with_the_set_read_pieces_keep_their_caps_and_hidden_ids_stay_out(
+    graph: Graph, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    r, v = await graph.doc(), await graph.doc()
+    await graph.say(r, link(r, v))
+    alone = serialise(await graph.walk(r.asset_id))
+    subjects = await bulk_docs(graph.conn, graph.source_id, 3500, "HIDDEN-SUBJECT")
+    first = await bulk_docs(graph.conn, graph.source_id, 3500, "HIDDEN-FIRST")
+    second = await bulk_docs(graph.conn, graph.source_id, 3500, "HIDDEN-SECOND")
+    await bulk_edges(
+        graph.conn,
+        [
+            BulkEdge(s.asset_id, f"url:example.test/in/{n}", r.asset_id, [f, g])
+            for n, (s, f, g) in enumerate(zip(subjects, first, second, strict=True))
+        ],
+    )
+    asked: dict[str, list[list[UUID]]] = {"candidates": [], "edges": [], "current_revisions": []}
+    checked: list[list[UUID]] = []
+    real_verify = verify_hits
+
+    def spied(name: str) -> None:
+        real = getattr(store_reads, name)
+
+        async def spy(conn: AConn, asset_ids: Sequence[UUID], **kw: Any) -> Any:
+            asked[name].append(list(asset_ids))
+            return await real(conn, asset_ids, **kw)
+
+        monkeypatch.setattr(store_reads, name, spy)
+
+    async def verify_spy(conn: AConn, subject: Any, scope: Any, batch: Any, **kw: Any) -> Any:
+        checked.append([hit.asset_id for hit in batch])
+        return await real_verify(conn, subject, scope, batch, **kw)
+
+    for name in asked:
+        spied(name)
+    monkeypatch.setattr(traversal, "verify_hits", verify_spy)
+    crowded = await graph.walk(r.asset_id)
+    assert serialise(crowded) == alone
+    assert all(calls for calls in asked.values())
+    assert all(len(ids) <= vocab.MAX_EDGES for calls in asked.values() for ids in calls)
+    assert all(len(batch) <= MAX_HITS for batch in checked)
+    hidden = {d.asset_id for d in subjects + first + second}
+    reached = {i for ids in asked["current_revisions"] + checked for i in ids}
+    assert not hidden & reached
 
 
 # ---- criterion 8: current_revisions ---------------------------------------------------------

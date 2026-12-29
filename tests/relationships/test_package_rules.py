@@ -53,6 +53,7 @@ ALLOWED = {
     "brain.permissions.decision_cache": frozenset({"DecisionCache"}),
     "brain.permissions.permission_policy": frozenset({"Freshness"}),
     "brain.permissions.scope_policy": frozenset({"EffectiveScope", "answers_for"}),
+    "brain.permissions.hidden_assets": frozenset({"not_hidden"}),
 }
 
 
@@ -160,6 +161,9 @@ def test_traversal_modules_import_only_named_public_permission_symbols() -> None
         "from brain.permissions.hit_verification import Verified\n",
         "from brain.permissions.views import get_asset\n",
         "from brain.permissions.permission_policy import decide\n",
+        "from brain.permissions import hidden_assets\n",
+        "from brain.permissions.hidden_assets import _certainly_not\n",
+        "from brain.permissions.hidden_assets import Clock\n",
         "from brain import permissions\n",
         "from ..permissions.views import VisibleAsset\n",
         "from brain.permissions.views import VisibleAsset\nx = VisibleAsset._fields\n",
