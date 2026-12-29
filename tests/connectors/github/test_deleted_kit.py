@@ -39,6 +39,7 @@ from tests.connectors.github.sync_support import (
     collaborators_url,
     ok,
     record,
+    repo_url,
     teams_url,
 )
 
@@ -51,13 +52,14 @@ Z = paths.file_id(1001, b"z.md")
 DIGEST = paths.digest_id(1001, LONG)
 
 
-def api(step: int) -> list[Exchange]:
-    """The API at ``step``: the record's ``updated_at`` moves every step."""
+def api(step: int, head: str) -> list[Exchange]:
+    """The API at ``step``, the branch at ``head``: the record's ``updated_at`` moves every step."""
     value = record(1001, updated_at=f"2026-05-0{step}T10:00:00Z")
     return [
         *served(value, times=500),
         ok(collaborators_url(1001), [collaborator(7)], times=500),
         ok(teams_url(1001), [], times=500),
+        ok(repo_url(1001) + "/commits?per_page=1", [{"sha": head}], times=500),  # still_gives
     ]
 
 
@@ -69,8 +71,14 @@ def _point(remote: Path, head: str) -> None:
 
 async def test_deleted_files_pass_kit(tmp_path: Path) -> None:
     remote = tmp_path / "1001.git"
-    await repository(remote, [{b"x.md": b"x\n", b"a.md": b"a\n", LONG: b"long\n"}])
-    transport = ReplayTransport(api(1))
+    # every head the steps move to, built first: a commit's id is needed to script the steps
+    (first,) = await repository(remote, [{b"x.md": b"x\n", b"a.md": b"a\n", LONG: b"long\n"}])
+    (deleted,) = await add_commits(remote, [{b"x.md": None, LONG: None}])
+    (added,) = await add_commits(remote, [{b"x.md": b"x again\n"}])
+    _point(remote, deleted)
+    (last,) = await add_commits(remote, [{b"z.md": b"z\n"}])
+    _point(remote, first)
+    transport = ReplayTransport(api(1, first))
     made: list[tuple[Callable[[Any], GitHubClient], Ticks]] = []
 
     def capture(client: Callable[[Any], GitHubClient], ticks: Ticks) -> GitHubConnector:
@@ -81,36 +89,26 @@ async def test_deleted_files_pass_kit(tmp_path: Path) -> None:
         tmp_path, transport, {git_url(name_of(1001)): remote}, connector=capture, source_id=uuid4()
     )
     client, ticks = made[0]
-    deleted_head: list[str] = []
 
     def make() -> GitHubConnector:
         return GitHubConnector(now=ticks, client_factory=client)
 
-    def moved(step: int) -> None:
-        transport.exchanges = api(step)
+    def moved(step: int, head: str) -> Callable[[], None]:
+        def apply() -> None:
+            transport.exchanges = api(step, head)
+            _point(remote, head)
 
-    async def delete() -> None:
-        moved(2)
-        deleted_head.extend(await add_commits(remote, [{b"x.md": None, LONG: None}]))
+        return apply
 
-    async def again() -> None:
-        moved(3)
-        await add_commits(remote, [{b"x.md": b"x again\n"}])
-
-    def reset() -> None:
-        moved(4)
-        _point(remote, deleted_head[0])
-
-    async def final() -> None:
-        moved(5)
-        await add_commits(remote, [{b"z.md": b"z\n"}])
-
+    # the reset takes "added" out of the history: its commit item is not reported deleted and
+    # stays, but GitHub no longer gives it (``docs/work/M05-24.md`` decision 1)
+    gone = frozenset({paths.commit_id(1001, added)})
     steps = [
         Step("initial", lambda: None, {X: "added", A: "added"}, {X: READER, A: READER}),
-        Step("delete", delete, {X: "deleted", DIGEST: "deleted"}, {A: READER}),
-        Step("again", again, {X: "added"}, {X: READER, A: READER}),
-        Step("reset", reset, {X: "deleted"}, {A: READER}),
-        Step("final", final, {Z: "added"}, {A: READER, Z: READER}),
+        Step("delete", moved(2, deleted), {X: "deleted", DIGEST: "deleted"}, {A: READER}),
+        Step("again", moved(3, added), {X: "added"}, {X: READER, A: READER}),
+        Step("reset", moved(4, deleted), {X: "deleted"}, {A: READER}, failing=gone),
+        Step("final", moved(5, last), {Z: "added"}, {A: READER, Z: READER}, failing=gone),
     ]
     source = replace(built.source, known=KnownItems())  # the kit gives its own view
     report = await run_contract(make, Scenario(source, steps, snapshot=True))

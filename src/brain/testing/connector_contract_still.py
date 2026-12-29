@@ -13,8 +13,7 @@
   ``public``. An item without evidence is no breach.
 * ``fetch-live``, a connector without the call: an instance that has fetched an item and is asked
   for it again after the step changed its content, with nothing in between, gives the new revision
-  or an error, never the old one. :data:`FETCH_LIVE_EXCEPTION` is the one connector not yet held to
-  it.
+  or an error, never the old one.
 
 Messages name an item only as ``Checks.label`` does.
 """
@@ -23,7 +22,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import suppress
-from typing import TYPE_CHECKING, Final, cast
+from typing import TYPE_CHECKING, cast
 
 from brain.core.connector_api import (
     MAX_STILL_GIVES,
@@ -41,14 +40,11 @@ from brain.testing.connector_contract_limit import LimitSwitch, maybe_await
 if TYPE_CHECKING:
     from brain.testing.connector_contract import Step
 
-__all__ = ["FETCH_LIVE_EXCEPTION", "StillRule"]
+__all__ = ["StillRule"]
 
 STILL = "still-gives"
 ONE = "one-answer"
 LIVE = "fetch-live"
-# The one connector whose ``fetch`` reads a copy (its mirror) and that does not have the call yet.
-# M05-24 gives it the call and takes this out.
-FETCH_LIVE_EXCEPTION: Final = "github"
 _PUBLIC = frozenset({"public"})
 
 
@@ -66,7 +62,7 @@ class StillRule:
         self.has_call = getattr(probe, "still_gives", None) is not None
         if one_answer and not self.has_call:
             raise ContractFailure("scenario", "one_answer is for a connector with still_gives")
-        self.live = not self.has_call and probe.connector_type != FETCH_LIVE_EXCEPTION
+        self.live = not self.has_call
         self.given = self.not_given = self.fetched_again = 0
         self._before: dict[str, ItemRef] = {}
         self._kept: Connector | None = None

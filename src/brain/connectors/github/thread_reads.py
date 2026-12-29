@@ -91,8 +91,9 @@ async def _object(client: RestApi, path: tuple[str | int, ...]) -> dict[str, obj
     return data if type(data) is dict else None
 
 
-def _issue_url(thread: ThreadId, record: dict[str, object], api_base: str, full: str) -> object:
-    """The issue API URL of a record of ``thread``, or None when it is not bound."""
+def issue_url_of(thread: ThreadId, record: dict[str, object], api_base: str, full: str) -> object:
+    """The issue API URL of a record of ``thread`` in the repository ``full``, or None when it is
+    not bound."""
     if thread.kind == "issue":
         if "pull_request" in record:
             return None
@@ -132,7 +133,7 @@ async def bind(
     number = record.get("number")
     if not threads.number_ok(number) or number != thread.number:
         return None
-    issue_url = _issue_url(thread, record, settings.api.base, described.path)
+    issue_url = issue_url_of(thread, record, settings.api.base, described.path)
     if type(issue_url) is not str:
         return None
     return BoundThread(thread, repository, record, described.path, issue_url)

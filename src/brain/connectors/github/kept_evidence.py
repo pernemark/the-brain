@@ -17,6 +17,10 @@ before it is given again. A read is kept only if no other observation of the rep
 when it began and none began before it ended. So an item never gets evidence older than content or
 access that the platform has observed since (D13), in whatever order two calls overlap.
 
+``still_gives`` (``still_reads``, ``docs/work/M05-24.md`` decision 4) is not an observation: it
+answers for an item after its permissions were read, and neither uses nor drops the pair. Only an
+answer of it that says less (403, 404, 410, or a record that does not bind) calls :meth:`drop`.
+
 A read that raises is never kept: an unknown, a gone, a denied, a limit, any other error and a
 cancellation leave nothing. In memory only, for at most :data:`MAX_KEPT` repositories, the
 oldest dropped first. No ``repr``, log record or error holds any of it.
