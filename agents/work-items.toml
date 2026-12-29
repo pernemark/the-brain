@@ -1429,6 +1429,14 @@ depends = ["M08-24"]
 security_critical = true
 title = "perf(search): a hidden repository costs one file, and both snapshots are read once"
 
+# From the first runs of M11-4: random ids break ties. Beside M10-20. Not flagged: it orders verified hits.
+[[item]]
+key = "M08-32"
+issue = 880
+lane = "search"
+depends = ["M08-6", "M11-2"]
+title = "fix(search): the same corpus and query give the same order of hits"
+
 # ---- M09 -------------------------------------------------------------------------------
 
 [[item]]
@@ -1740,6 +1748,16 @@ shared = ["compose.yaml"]
 security_critical = true
 title = "feat(api): callers sign in with a token of their own"
 
+# From the first runs of M11-4: a passage that `search` shows is not found where it is cited. Rule (a), as M10-14.
+# Before M11-4, beside M08-32. The check of the scorecard changes with it (docs/work/M10-20.md, decision 6).
+[[item]]
+key = "M10-20"
+issue = 879
+lane = "api"
+depends = ["M10-7", "M10-8", "M10-15", "M10-17", "M11-6"]
+security_critical = true
+title = "feat(api): read gives the extracted text at the lines of a citation"
+
 # ---- M11 -------------------------------------------------------------------------------
 
 [[item]]
@@ -1772,7 +1790,7 @@ title = "test(evaluation): 20 replayable tasks with reviewer-marked essential so
 key = "M11-4"
 issue = 115
 lane = "evaluation"
-depends = ["M11-3", "M10-3", "M10-4", "M10-5", "M08-8", "M10-6", "M10-8", "M12-2"]
+depends = ["M11-3", "M10-3", "M10-4", "M10-5", "M08-8", "M10-6", "M10-8", "M12-2", "M10-20", "M08-32"]
 shared = [".github/workflows/ci.yml"]
 title = "ci: scorecard job against the public corpus"
 
