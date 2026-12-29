@@ -885,7 +885,7 @@ security_critical = true
 title = "feat(connector/jira): a rate limit ends the run with the wait the source asked for"
 
 # M06-11 to M06-20: spec amendment of 2026-12-29 (Jira and Confluence, self-hosted and in Atlassian Cloud).
-# Jira Cloud. Rules (a) and (b); the kit and the registration are not flagged.
+# Jira Cloud. Rules (a) and (b); M06-13: (b), where the settings review says that a credential goes.
 [[item]]
 key = "M06-11"
 issue = 854
@@ -908,9 +908,10 @@ issue = 856
 lane = "connector/jiracloud"
 depends = ["M04-12", "M04-19", "M06-12"]
 shared = ["src/brain/worker/connectors.py"]
+security_critical = true
 title = "test(connector/jiracloud): registration, synthetic fixtures and the contract kit"
 
-# Confluence Cloud. Rules (a) and (b); the kit and the registration are not flagged.
+# Confluence Cloud. Rules (a) and (b); M06-16 as M06-13.
 [[item]]
 key = "M06-14"
 issue = 857
@@ -934,6 +935,7 @@ issue = 859
 lane = "connector/confluencecloud"
 depends = ["M04-12", "M06-13", "M06-15"]
 shared = ["src/brain/worker/connectors.py"]
+security_critical = true
 title = "test(connector/confluencecloud): registration, synthetic fixtures and the contract kit"
 
 # Older self-hosted editions. M06-17 and M06-18: rule (b), a password. M06-19: rule (a), who may view a space.
@@ -957,7 +959,7 @@ title = "feat(connector/confluence): user name and password for a Confluence wit
 key = "M06-19"
 issue = 862
 lane = "connector/confluence"
-depends = ["M06-9"]
+depends = ["M06-9", "M12-104"]
 security_critical = true
 title = "feat(connector/confluence): the groups that may view a space, from Confluence 9.1 on"
 
