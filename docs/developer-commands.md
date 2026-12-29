@@ -3012,7 +3012,9 @@ freshness window (`BRAIN_PERMISSION_FRESHNESS_SECONDS`, a day by default, or tha
 collection of the source was retired since.
 
 **Not about access:** what was purged since is back, and its retention begins anew. Sources added since are gone, but not their entered
-credentials: replace those at their source. Commands in place of the SQL on service identities are planned as M12-85.
+credentials: replace those at their source. **Who may call is not in the database either:** the file `caller_tokens` is as it is now, so a
+caller whose line was taken out since stays out, and one that was added since has a token but perhaps no identity in the restored
+database. Commands in place of the SQL on service identities are planned as M12-85.
 
 ## Finding gaps
 
