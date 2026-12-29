@@ -106,9 +106,7 @@ async def test_every_function_of_the_schema_ends_its_path_in_pg_temp(requests_co
     assert without == set(NEEDS_NONE)
 
 
-def test_an_upgrade_with_rows_in_the_three_tables(
-    empty_database_url: str, tmp_path: Path
-) -> None:
+def test_an_upgrade_with_rows_in_the_three_tables(empty_database_url: str, tmp_path: Path) -> None:
     before = tmp_path / "migrations"
     before.mkdir()
     for path in sorted(MIGRATIONS.glob("[0-9]*.sql")):
