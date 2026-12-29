@@ -16,7 +16,7 @@ its lock is gone all the same (``docs/work/M12-62.md`` decisions 2 to 4). Nothin
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import replace
 from datetime import datetime
 from types import MappingProxyType
@@ -45,7 +45,7 @@ from brain.operations.console_answer_calc import (
     stopped_answer,
 )
 from brain.operations.console_body_policy import REFERENCES, SHOWN_STATE
-from brain.operations.console_edit_policy import settings_to_write
+from brain.operations.console_edit_policy import PersonNeeded, settings_to_write
 from brain.operations.console_reads import CredentialDirectory
 from brain.operations.console_settings_policy import stored_name, stored_settings
 from brain.operations.draft_name_policy import check_new_name
@@ -54,8 +54,13 @@ from brain.operations.onboard_source import NOT_FOUND, NOT_READY, Refused, locke
 from brain.operations.operator_access import unavailable
 from brain.operations.operator_read import OperatorReads
 from brain.operations.read_snapshot import Connection
+from brain.operations.request_answer_calc import request_answer
+from brain.operations.request_asking import Changed, ask_for_edit
+from brain.operations.request_body_policy import Refused as RequestRefused
+from brain.operations.request_writes import note
 
 ADDED: Final = 201
+ACCEPTED: Final = 202
 _NOT_READY_TEXTS: Final[Mapping[str, str]] = MappingProxyType(
     {
         MISSING: "A credential that the settings name is not stored, or cannot be checked now.",
@@ -117,8 +122,11 @@ class ConsoleWrites(Actions):
         """Replace the settings and both schedules; the switch stays as it is. Without a person
         other settings only while nobody has confirmed those of the locked row, and an edit that
         changes nothing writes nothing: else a client that repeats itself would make every page
-        that is open an old one (``docs/work/M13-40.md`` decision 3)."""
+        that is open an old one (``docs/work/M13-40.md`` decision 3). Where a person has confirmed
+        them, a client's edit is asked for in this transaction: 202 (``M13-25.md`` decision 2)."""
         body = ask.body
+        asked: list[Changed] = []
+        refused: list[RequestRefused] = []
 
         async def action(conn: Connection) -> Done:
             row = await self._settled(conn, ask)
@@ -130,13 +138,24 @@ class ConsoleWrites(Actions):
                 body["reconcile_schedule"],
             )
             check_shape(given)
-            other = settings_to_write(
-                row.connector_type,
-                row.config,
-                stored_settings(given.config, row.id),
-                unconfirmed=row.unconfirmed,
-                person=ask.person,
-            )
+            wanted = stored_settings(given.config, row.id)
+            try:
+                other = settings_to_write(
+                    row.connector_type,
+                    row.config,
+                    wanted,
+                    unconfirmed=row.unconfirmed,
+                    person=ask.person,
+                    confirmed=ask.confirmed_by_a_person,
+                )
+            except PersonNeeded:
+                try:
+                    full = replace(given, config=wanted)
+                    asked.append(await ask_for_edit(self, conn, ask, row, full))
+                except RequestRefused as error:  # rolls back, and keeps what it says
+                    refused.append(error)
+                    raise Refused(error.code, error.code) from None
+                return Done(False, self.clock())
             if not ask.person:
                 if other is not None:
                     await draft_bounds.small_enough(conn, other)
@@ -152,8 +171,16 @@ class ConsoleWrites(Actions):
             ask.audited = True
             return await self.done(conn, ask)
 
-        done = await self.write(ask, action)
-        return self.told(done)
+        try:
+            done = await self.write(ask, action)
+        except Refused:
+            if refused:
+                raise refused[0] from None
+            raise
+        if not asked:
+            return self.told(done)
+        note("asked", asked[0][0], ask.operator.name)
+        return ACCEPTED, request_answer(*asked[0])
 
     async def approve(self, ask: Ask) -> Answer:
         """Bind exactly the given names to the settings the operator saw. What a binding pins is
@@ -247,8 +274,22 @@ class ConsoleWrites(Actions):
     async def remove(self, ask: Ask) -> Answer:
         """Remove the source for good, then its files, also when it was removed before: the files
         go only after the commit, since nothing can bring them back."""
+        gone = await self.removed(ask)
+        ask.budget = self.reads.budget()
+        _, answer = await self.detail(*await self.facts(ask))
+        source: dict[str, Any] = answer["source"]
+        source["credentials_left"] = not gone  # the removal's own word, not a later listing's
+        return OK, answer
+
+    async def removed(
+        self, ask: Ask, look: Callable[[Connection], Awaitable[None]] | None = None
+    ) -> bool:
+        """The removal without its answer; False when files of the source are left. ``look`` is
+        what a step of a request looks at first in the same transaction, the digest among it."""
 
         async def action(conn: Connection) -> Done:
+            if look is not None:
+                await look(conn)
             try:
                 changed = await source_removal.remove(conn, ask.id)
             except InvalidInput:  # there is no such source: nothing else is refused
@@ -256,9 +297,4 @@ class ConsoleWrites(Actions):
             return Done(changed, self.clock())
 
         await self.write(ask, action)
-        gone = await self.directory.remove(ask.id)
-        ask.budget = self.reads.budget()
-        _, answer = await self.detail(*await self.facts(ask))
-        source: dict[str, Any] = answer["source"]
-        source["credentials_left"] = not gone  # the removal's own word, not a later listing's
-        return OK, answer
+        return await self.directory.remove(ask.id)

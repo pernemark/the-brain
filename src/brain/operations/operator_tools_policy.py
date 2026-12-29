@@ -67,13 +67,13 @@ def _never(exception: int) -> Line:
 
 _NO_ACTION: Final = Line(no_action=True)
 _SOURCE_FILE: Final = ("name", "connector_type", "settings", "schedule", "reconcile_schedule")
-_EDIT: Final = Line((Use("edit_source"), Use("edit_source", (), "M13-25", by_request=True)))
-"""At once while no person has confirmed the settings, and for the schedules alone. With M13-25 the
-other edits get the kind ``person``."""
+_EDIT: Final = Line((Use("edit_source"), Use("edit_source", by_request=True)))
+"""At once while no person has confirmed the settings, and for the schedules alone; every other
+edit is a request that a person confirms."""
 _SET_UP: Final = Use("set_up_source", ("steps",), by_request=True)
 _TEST: Final = (Use("test_source", by_request=True), _SET_UP)
 _STEP: Final = Line((_SET_UP,))
-_CHANGE: Final = _planned("M13-25", "change_operator")
+_CHANGE: Final = _by("change_operator", "name")
 _ROLES: Final = "brain.operations.database_roles "
 
 ROUTE: Final = "operator app: "
@@ -112,7 +112,7 @@ _ROUTES: Final[Mapping[str, Line]] = {
     ACTION + "unapprove": _by("unapprove_source", "source"),
     ACTION + "disable": _by("disable_source", "source"),
     ACTION + "sync": _by("sync_source", "source"),
-    ACTION + "remove": Line((Use("remove_source", (), "M13-25", by_request=True),)),
+    ACTION + "remove": Line((Use("remove_source", by_request=True),)),
     READ_API + "GET /healthz": _NO_ACTION,
     READ_API + "GET /readyz": _NO_ACTION,
 }
@@ -166,7 +166,7 @@ _COMMANDS: Final[Mapping[str, Line]] = {
     "brain.operations.retire show SOURCE": _by("get_collection", "source"),
     "brain.operations.retire show COLLECTION": _by("get_collection", "collection"),
     **{
-        f"brain.operations.retire {command}{option}": _planned("M13-25", tool, *arguments)
+        f"brain.operations.retire {command}{option}": _by(tool, *arguments)
         for command, tool in (
             ("retire", "retire_collection"),
             ("reinstate", "reinstate_collection"),
@@ -179,11 +179,13 @@ _COMMANDS: Final[Mapping[str, Line]] = {
     },
     "brain.operations.operator_identity show": _by("get_operator"),
     "brain.operations.operator_identity show NAME": _by("get_operator", "name"),
-    "brain.operations.operator_identity add": _CHANGE,
+    "brain.operations.operator_identity add": _by("change_operator", "action"),
     "brain.operations.operator_identity add NAME": _CHANGE,
-    "brain.operations.operator_identity enable": _CHANGE,
+    "brain.operations.operator_identity enable": _by("change_operator", "action"),
     "brain.operations.operator_identity enable NAME": _CHANGE,
-    "brain.operations.operator_identity disable": Line(_CHANGE.uses, exception=2),
+    "brain.operations.operator_identity disable": Line(
+        _by("change_operator", "action").uses, exception=2
+    ),
     "brain.operations.operator_identity disable NAME": Line(_CHANGE.uses, exception=2),
     _ROLES + "check": _by("check_database_roles"),
     _ROLES + "check --prefix": _by("check_database_roles", "prefix"),

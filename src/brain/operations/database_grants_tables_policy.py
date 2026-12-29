@@ -50,6 +50,7 @@ def _read(*columns: str) -> dict[str, Columns]:
 
 
 _CHANGED: Final = (SELECT, INSERT, UPDATE, DELETE)
+_RETIRES: Final = {UPDATE: ("retired_at",)}  # the console's: confirmed requests (M13-25)
 _LOCK: Final = {UPDATE: ("updated_at",)}  # to lock a row, on a column that decides nothing
 # Who carries requests out: never who confirmed one.
 _ENDS: Final = ("state", "started_at", "lease_until", "finished_at", "result", "failed_code")
@@ -69,8 +70,8 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
         API: _read("id", "source_id", "retired_at"),
         # Not ``retired_at``: the worker brings no retired collection back.
         WORKER: {**_on(SELECT), INSERT: ("source_id", "external_id", "name"), UPDATE: ("name",)},
-        CONSOLE: _read("id", "source_id", "external_id", "name", "retired_at"),
-        OPERATOR: {**_on(SELECT), UPDATE: ("retired_at",)},
+        CONSOLE: {**_read("id", "source_id", "external_id", "name", "retired_at"), **_RETIRES},
+        OPERATOR: {**_on(SELECT), **_RETIRES},
         PURGE: {**_on(SELECT, DELETE), UPDATE: ("name",)},  # a lock
     },
     "assets": {
@@ -143,7 +144,11 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
     },
     # --- identities and credentials ---------------------------------------------------------------
     "service_identities": {
-        **dict.fromkeys((API, CONSOLE, METRICS), _read("name", "enabled")),
+        **dict.fromkeys((API, METRICS), _read("name", "enabled")),
+        CONSOLE: {  # for a confirmed request (M13-25); never a DELETE
+            **{SELECT: ("name", "enabled"), INSERT: ("name", "description", "enabled")},
+            UPDATE: ("enabled",),
+        },
         # Whether the one for whom they do something still may.
         **dict.fromkeys((WORKER, PURGE), _read("name", "enabled")),
         OPERATOR: {**_on(SELECT, INSERT), UPDATE: ("enabled",)},

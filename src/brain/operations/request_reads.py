@@ -36,6 +36,7 @@ from brain.operations.request_answer_calc import (
     one_answer,
 )
 from brain.operations.request_body_policy import CHANGED, NOT_FOUND, Page, Refused
+from brain.operations.request_proposed import Proposals
 
 _SOURCES: Final = (
     "SELECT s.id, s.name, s.connector_type, s.enabled, s.removed_at, "
@@ -78,11 +79,13 @@ class RequestReads:
         clock: Callable[[], datetime],
         directory: CredentialDirectory,
         settings_named: str | None,
+        proposals: Proposals,
     ) -> None:
         self._reads = reads
         self._clock = clock
         self._directory = directory
         self._settings_named = settings_named
+        self._proposals = proposals
 
     def __repr__(self) -> str:
         return "<RequestReads>"
@@ -109,7 +112,8 @@ class RequestReads:
 
         async def action(conn: Connection) -> tuple[datetime, Found | None]:
             now = self._clock()  # after the check
-            return now, None if number is None else await self.found(conn, number)
+            found = None if number is None else await self.found(conn, number, operator.name)
+            return now, found
 
         now, found = await self._reads.read_as(operator, action)
         if found is None:
@@ -119,26 +123,31 @@ class RequestReads:
             directory = await self._directory.read([found.waits_for])
         return one_answer(found, now, directory)
 
-    async def found(self, conn: Connection, number: int) -> Found | None:
-        """What a person is shown of this request, but for the files; None when there is none.
+    async def found(self, conn: Connection, number: int, reader: str) -> Found | None:
+        """What ``reader`` is shown of this request, but for the files; None when there is none.
         ``conn`` is in one snapshot, or holds the lock of the source."""
         request = await get(conn, number)
         if request is None:
             return None
         off = not await self._reads.may_act(conn, request.asked_by)
         source_id = request.source_id
-        if source_id is None:
-            return Found(request, None, off)
-        source = (await line_sources(conn, [source_id]))[source_id]
+        source = None
+        if source_id is not None:
+            source = (await line_sources(conn, [source_id]))[source_id]
         if request.state != WAITING:
             return Found(request, source, off)
-        try:
-            facts = await read_source(conn, source_id, settings_named=self._settings_named)
-        except UnreadableSettings:  # the request can still be rejected
-            facts = None
-        bound = await secret_bindings.get_bound(conn, source_id)
-        if facts is None:
-            approved = secret_bindings.approved_at(bound, None)
-            return Found(request, source, off, approved_at=approved)
-        binding = None if bound is None else bound.binding
-        return Found(request, source, off, facts, binding, facts.overview.approved_at)
+        facts, binding, approved = None, None, None
+        if source_id is not None:
+            try:
+                facts = await read_source(conn, source_id, settings_named=self._settings_named)
+            except UnreadableSettings:  # the request can still be rejected
+                facts = None
+            bound = await secret_bindings.get_bound(conn, source_id)
+            if facts is None:
+                approved = secret_bindings.approved_at(bound, None)
+            else:
+                binding = None if bound is None else bound.binding
+                approved = facts.overview.approved_at
+        name = None if source is None else source.name
+        proposed = await self._proposals.of(conn, request, name, facts)
+        return Found(request, source, off, facts, binding, approved, reader, proposed)

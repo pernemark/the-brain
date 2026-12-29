@@ -40,6 +40,7 @@ from brain.operations.console_sync import ConsoleSync
 from brain.operations.console_writes import ConsoleWrites
 from brain.operations.onboard_source import NOT_FOUND, Refused
 from brain.operations.read_snapshot import Connection
+from brain.operations.request_body_policy import Refused as RequestRefused
 from brain.operations.test_place import Place
 
 _POSTED: Final = frozenset(
@@ -178,6 +179,9 @@ class ConsoleWriteRoutes:
             return JSONResponse(content, status_code=status)
         except HTTPException as error:
             failed = error  # one of the fixed answers, logged where it was made
+        except RequestRefused as error:  # an edit that a person has to confirm was not stored
+            status, content = error.answer(asking=True)
+            ask.log(logging.INFO, "console write refused", code=error.code)
         except Refused as error:
             status, content = rules.refusal(action, error)
             ask.source_id = ask.source_id or error.source_id

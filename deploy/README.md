@@ -507,14 +507,20 @@ and no manifest does either. The commands of the identity run in the operator po
    `source_state` is another one when somebody has stored a value again. **A secret that somebody wrote into an ordinary setting
    can be**, so look through the settings first.
 
-**What a client may change.** What nobody has confirmed yet, a client may change; what a person has confirmed, only a person changes. So it can
+**What a client may change.** What nobody has confirmed yet, a client may change; what a person has confirmed, only a person changes: for other
+settings of such a source, the removal of a source, a collection and the operator identities the client asks, and a person confirms. So it can
 add sources, which stay off and are read by nobody until a person has confirmed their settings, and change those; it can switch every source off,
 sync one that is on, take an approval away, and change the schedules of every source whose settings are not over 128 KiB. It can ask for a connection test; the
 console carries it out, and it stops when a person tests a connection or confirms a request. For a source whose settings nobody has confirmed the
 request waits, for up to 24 hours, until a person confirms or rejects it under "Requests" in the console: only there, and only while the client is
-switched on. It cannot enter or approve a credential, confirm a request, switch a source on, or remove one. It can ask a person to do the first
+switched on. It cannot enter or approve a credential, confirm a request or switch a source on. It can ask a person to do the first
 four of these for one source (`set_up_source`): the person types the credential in the console and confirms once. The limits, and what to do when a client meets the bound of 20 sources that nobody has
 confirmed: `docs/developer-commands.md`, "Operator MCP server".
+
+**The retention window at the console.** A person who confirms the retirement of a collection is told how long it can be taken back, so the
+Deployments `console` and `metrics` read `BRAIN_PURGE_RETENTION_SECONDS` from the ConfigMap `brain-purge`, as the purge does. They read it at
+their start: after a change `kubectl rollout restart -n brain deployment/console deployment/metrics`. While it is not set, the console says only
+that the process that deletes can have a window.
 
 **One client can block it.** At most 16 requests with the token are held at once, and one more is `503`. A client that does not read its
 answers holds its places without a limit of time. That blocks `/mcp` for every client, not the console. `disable` refuses the next call and
@@ -595,7 +601,8 @@ kubectl apply -n brain -k overlay -l brain.example/phase=schedules
 
 ## How to stop a confirmed request
 
-A connection test and the steps that set a source up are what the console carries out. The purge, the repair of the bucket and the rebuild of the index come with M13-33.
+A connection test, the steps that set a source up, and the confirmed changes (an edit, the removal of a source, a collection, an operator
+identity) are what the console carries out. The purge, the repair of the bucket and the rebuild of the index come with M13-33.
 
 Switching off the client that asked does not stop a request that a person has confirmed: it is carried out in the name of that person. To stop
 it, do one of these:
@@ -605,6 +612,12 @@ it, do one of these:
   with the command `python -m brain.worker.onboard disable NAME`: the switch on the page can only switch such a source on. **Do not count on it
   for any other request.** One that tests the connection goes on. One that approves the credentials can go on when you only switch the source
   off: take the approval away as well.
+- A confirmed change has its own way as well:
+  - an edit: "Save other settings for the source yourself. The request then finds that they have changed, and does nothing."
+  - retiring a collection: "It can be taken back: reinstate the collection, before the purge has deleted its copies."
+  - taking a collection back: "Retire the collection."
+  - adding or allowing an operator: "Disable that identity."
+  - removing a source, blocking an operator: only the sentence for every request. It is done in one moment.
 - For every request, whatever it does, or when you are in doubt: disable the operator that confirmed it. The page of the request names it.
   First look with `operator_identity show NAME`: `listed` must be true, `principals` and `sources` 0, else it cannot be enabled again with this
   command. Then `operator_identity disable NAME`, then `operator_identity enable NAME`. This ends everything that is under way or in the queue in
@@ -613,8 +626,9 @@ it, do one of these:
 
 What was done by then stays done.
 
-**Exit code 1 with "its requests were not ended, run this again":** the source is off, or its approval is gone, and the requests go on. An operator is disabled
-as well, but a request that is under way can have switched it on again at that moment. Somebody held a request or the whole table (a migration, an index that is
+**Exit code 1 with "its requests were not ended, run this again":** the source is off, or its approval is gone, and the requests go on. Of an operator the
+command says "Not known to be off: a request that goes on can switch it on again", and of a collection "Not known to be retired": a request that is
+under way can have switched it on, or shown it, at that moment. Somebody held a request or the whole table (a migration, an index that is
 built), or the role of the command lacks a
 right (`database_roles apply`). Run the same line again until it ends with 0: only then is it over. On the page and over MCP the same is
 `unavailable`. The page then shows the source as off, and its switch can only switch it on: repeat it with

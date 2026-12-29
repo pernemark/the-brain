@@ -24,8 +24,9 @@ export class FormCredentials {
   #fields = new Map();
 
   /** `second` and `third` are the form's cards; `entry` says whether the deployment takes
-   *  credentials here; `changed` runs when the operator types in a field; `numbered` says that a
-   *  client may have chosen the names, for as long as the form is not filled anew. */
+   *  credentials here; `changed` runs when the operator types in a field; `numbered` says that the
+   *  source is unconfirmed, for as long as the form is not filled anew: then `token` has a number
+   *  too. Every other name always has one: whoever wrote the settings chose it. */
   constructor(second, third, entry, changed, numbered) {
     this.second = second;
     this.third = third;
@@ -67,10 +68,10 @@ export class FormCredentials {
     }
     const before = this.#fields;
     this.#fields = new Map(wanted.map((name) => [name, before.get(name)
-      ?? new CredentialField(name, stored.has(nameOf(name)), this.changed, this.numbered,
-        approved, stored.get(nameOf(name)) ?? null)]));
+      ?? new CredentialField(name, stored.has(nameOf(name)), this.changed,
+        this.numbered || name !== "token", approved, stored.get(nameOf(name)) ?? null)]));
     this.fields().forEach((field, place) => {
-      if (this.numbered) field.number(place + 1, wanted.length);
+      if (field.numbered) field.number(place + 1, wanted.length);
       const there = this.second.set.children[place];
       if (there !== field.element) this.second.set.insertBefore(field.element, there ?? null);
     });

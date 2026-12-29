@@ -1,6 +1,7 @@
 """What the console's process carries out for an operator who asked for it: ``test``, the
-connection test (``docs/work/M13-29.md`` decisions 3 and 4), and with ``request_steps_setup`` the
-steps that set a source up.
+connection test (``docs/work/M13-29.md`` decisions 3 and 4), with ``request_steps_setup`` the
+steps that set a source up, and with ``request_source_steps`` and ``request_operator_steps`` the
+changes of ``docs/work/M13-25.md``.
 
 The test is the page's test, with the digest of the request, and no person acts in it: it never
 takes the mark ``unconfirmed`` away, and ``dry_run`` refuses a row that has it, on the very row
@@ -45,7 +46,18 @@ from brain.operations.dry_run import dry_run
 from brain.operations.onboard_source import REMOVED
 from brain.operations.operator_read import Operator, OperatorReads
 from brain.operations.read_snapshot import Connection
+from brain.operations.request_operator_steps import OperatorSteps
 from brain.operations.request_reads import locked_source
+from brain.operations.request_shown_policy import (
+    EDIT,
+    OPERATOR_ADD,
+    OPERATOR_DISABLE,
+    OPERATOR_ENABLE,
+    REINSTATE,
+    REMOVE,
+    RETIRE,
+)
+from brain.operations.request_source_steps import SourceSteps
 from brain.operations.request_steps_policy import (
     APPROVE,
     CREDENTIALS,
@@ -87,11 +99,19 @@ class RequestSteps:
         self._directory = directory
         self._place = place
         setup = SetupSteps(writes)
+        source, about = SourceSteps(writes), OperatorSteps(reads)
         self.actions: Mapping[str, Do] = {
             CREDENTIALS: setup.credentials,
             APPROVE: setup.approve,
             "test": self._test,
             ENABLE: setup.enable,
+            EDIT: source.edit,
+            REMOVE: source.remove,
+            RETIRE: about.retire,
+            REINSTATE: about.reinstate,
+            OPERATOR_ADD: about.add,
+            OPERATOR_ENABLE: about.enable,
+            OPERATOR_DISABLE: about.disable,
         }
 
     def __repr__(self) -> str:

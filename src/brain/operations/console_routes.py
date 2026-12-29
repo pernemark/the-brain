@@ -91,6 +91,7 @@ class ConsoleReads:
         self.clock = clock
         self.directory = CredentialDirectory(settings)
         self.settings_named = settings.embeddings_credential_ref
+        self.purge_window = settings.purge_retention_seconds
 
     def __repr__(self) -> str:
         return "<ConsoleReads>"

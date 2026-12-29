@@ -45,8 +45,8 @@ EXAMPLES: Final[Mapping[str, str]] = MappingProxyType(
 
 _AT_ONCE: Final = "This is carried out at once, without a person."
 _RULE: Final = (
-    "What nobody has confirmed yet, you may change; what a person has confirmed, only a person "
-    "changes, in the operator console."
+    "What nobody has confirmed yet, you may change; what a person has confirmed is changed only "
+    "once a person has confirmed the change in the operator console."
 )
 _NO_SECRET: Final = (
     "Never put a password, a token or any other secret into an argument. For a credential give a "
@@ -73,8 +73,8 @@ platform would read, who would see the content, and who else uses the credential
 
 It does not see whether the connector accepts the settings: only a connection test shows that, \
 which a person does in the operator console, or `test_source` once a person has confirmed the \
-settings. Nor does it say that you may change a source that is there: when a \
-person has confirmed its settings, `edit_source` answers `needs_person`. Settings over 128 KiB \
+settings. Nor does it say that a change of a source that is there goes through at once: when a \
+person has confirmed its settings, `edit_source` asks that person. Settings over 128 KiB \
 are always `too_large`, also those of a source that is there. {_NEW_NAME}
 
 {_NO_SECRET}
@@ -102,11 +102,14 @@ switched it on. Its name is taken for good, also after a removal. {_NEW_NAME}
 operator console)."""
 
 _EDIT_SOURCE: Final = f"""\
-Replace the settings and both schedules of a source. {_AT_ONCE} {_RULE} So other settings go \
-through only while the source is `unconfirmed`; else the answer is `needs_person`, also when it is \
-off or its approval was taken away. The schedules alone can be changed whoever has \
-confirmed the settings, unless these are over 128 KiB: give `settings` exactly as `get_source` \
-shows them. A schedule that you give as null is taken away.
+Replace the settings and both schedules of a source. {_RULE} So while the source is `unconfirmed` \
+they are replaced at once. Else nothing changes now: the answer is a request with a `number`, also \
+when the source is off or its approval was taken away. Tell the person the number, and that it is \
+under Requests in the operator console; look with `get_request` how it went, and do not ask again. \
+The person is shown the changes line by line and the review of the new settings. Once carried out \
+the approval is outdated, so the next request is `set_up_source`. The schedules alone are changed \
+at once whoever has confirmed the settings, unless these are over 128 KiB: give `settings` exactly \
+as `get_source` shows them. A schedule that you give as null is taken away.
 
 `expected_digest` is the `settings_digest` of the settings that you looked at. After `changed` \
 somebody else was faster: read the source again.
@@ -115,11 +118,12 @@ somebody else was faster: read the source again.
 
 {_LOOK_FIRST}
 
-{_WHOLE} {_LIMIT}
+At once: {_WHOLE[0].lower()}{_WHOLE[1:]} {_LIMIT}
 
 {DATA}
 
-{ERRORS}, {_NOT_THERE}, `changed`, `needs_person`, `too_large` (settings over 64 KiB as the \
+{ERRORS}, {_NOT_THERE}, `changed`, `already_waiting` (`number`: the request for this source that \
+waits), `too_many_requests` (`retry_after`: seconds), `too_large` (settings over 64 KiB as the \
 database writes them)."""
 
 _DISABLE_SOURCE: Final = f"""\

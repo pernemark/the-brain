@@ -6,6 +6,7 @@ import { validField, validId } from "./api.js";
 import { person, unknown } from "./client_text.js";
 import { make, within } from "./dom.js";
 import { ACTIONS, entryOf, strangeKeys } from "./request_actions.js";
+import { FORMS, isWhole } from "./request_proposed.js";
 import { CODES, OUTCOMES, SINCE, STATES, WHY_NOT } from "./request_text.js";
 import { boxed, problemsOf } from "./review_box.js";
 import { knownState } from "./source_text.js";
@@ -105,7 +106,8 @@ function ofSource(request) {
   const { source, source_detail: detail, why_not: why } = request;
   if (request.state !== "waiting" || source === null) return [];
   if (detail === null) {
-    return source.state === "removed" || why === "unreadable" || why === "asker_off" ? []
+    const unread = request.settings_digest === null && request.steps[0]?.action === "remove";
+    return unread || source.state === "removed" || why === "unreadable" || why === "asker_off" ? []
       : [line("The server gave no settings for a request that waits.")];
   }
   const found = request.credentials.filter((each) => !SINCE.has(each.settings_since))
@@ -116,8 +118,22 @@ function ofSource(request) {
   for (const { asked: wanted, field } of request.credentials) {
     if (wanted && !validField(field)) found.push(unknown("name of a credential", boxed(field)));
   }
+  const proposed = proposalOf(request);
+  if (proposed !== null && entryOf(request.steps[0])?.shows.proposed === "edit") {
+    found.push(...ofReview({ ...detail, ...proposed }));
+  }
   return [...found, ...(fits(request) ? ofNames(request) : [line(UNREADABLE)]),
     ...ofReview(detail)];
+}
+
+/** The form that `proposed` of this request has to have, or undefined when it has none. */
+const formOf = ({ steps }) => (steps.length === 1 ? entryOf(steps[0])?.shows.proposed : undefined);
+
+/** `proposed` when it has the form of its action, else null: nothing else is drawn from it. */
+export function proposalOf(request) {
+  const form = formOf(request);
+  return form !== undefined && request.proposed !== null && FORMS.get(form)(request.proposed)
+    ? request.proposed : null;
 }
 
 /** Whether the server says two things about whether this can be confirmed. It can only be when the
@@ -131,6 +147,8 @@ function unclear(request) {
   // The state in which a source was shown goes with the confirmation: none only without a source.
   const { source_state: shown } = request;
   if (confirmable && ((source === null) !== (shown === null) || shown === "")) return true;
+  const form = formOf(request);
+  if (confirmable && form !== undefined && !isWhole(form, proposalOf(request))) return true;
   return off !== (why === "asker_off") || (confirmable && (source === null
     ? steps.some((step) => entryOf(step)?.source) : source.state === "removed"));
 }
@@ -151,8 +169,10 @@ export function problemsIn(request) {
   if (unclear(request)) {
     found.push(line("The server does not say clearly whether this can be confirmed."));
   }
-  // No action of this page has something proposed: what the server proposes it cannot explain.
-  if (proposed !== null) found.push(unknown("change", boxed(proposed)));
+  // What the server proposes for an action that has no form here the page cannot explain.
+  if (proposed !== null && proposalOf(request) === null) {
+    found.push(unknown("change", boxed(proposed)));
+  }
   if (Object.hasOwn(proposed ?? {}, "changes_more") && proposed.changes_more !== 0) {
     found.push(line("There are more changes than are shown."));
   }

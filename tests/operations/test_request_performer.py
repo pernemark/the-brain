@@ -17,6 +17,7 @@ from brain.core.connector_api import ConnectorError
 from brain.operations import dry_run as dry_run_module
 from brain.operations import request_steps
 from brain.operations.operator_access import MCP_NAME
+from brain.operations.request_steps import RequestSteps
 from brain.operations.test_place import Place
 from tests.core.operator_request_support import ENABLE, TEST, put, update
 from tests.core.secret_hang_support import Held as HeldThreads
@@ -659,10 +660,19 @@ async def test_steps_that_are_not_known_do_not_end_the_performer(bench: Bench) -
     assert len(bench.connector.sources) == 1
 
 
-async def test_an_action_that_this_process_does_not_carry_out(bench: Bench) -> None:
+async def test_an_action_that_this_process_does_not_carry_out(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """One of a later version, confirmed there: it ends before the first step (M13-18)."""
     source = await bench.add("wiki", {})
     number = await confirmed(bench, source, {"action": "remove"})
+    built = RequestSteps.__init__
+
+    def older(self: RequestSteps, *arguments: Any) -> None:
+        built(self, *arguments)
+        self.actions = {name: do for name, do in self.actions.items() if name != "remove"}
+
+    monkeypatch.setattr(RequestSteps, "__init__", older)
     async with requests(bench) as rig:
         wanted = ("failed", "invalid", NOT_STARTED)
         assert await rig.outcome(number) == wanted

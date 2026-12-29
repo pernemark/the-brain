@@ -1914,8 +1914,11 @@ uv run python -m brain.operations.operator_identity enable operator
 - **`disable` ends every request that is done in that name** ("How to stop a confirmed request"), also when the identity was off already, and
   `enable` ends what is left of them before it switches on: nothing from before goes on once the name acts again. An identity that is on
   keeps its requests.
+- **A confirmed request can add or switch on an identity** (`change_operator`, M13-25). `disable` ends one that is queued or under way, also
+  for a name that no identity has yet: it is still refused as `unknown`, and says that a request to add the name was stopped.
 - Exit codes: 0 success, 2 usage, 3 refused (`not_listed`, `unknown`, `disabled`, `not_empty`), 1 anything else. **1 with "its requests were not ended":** a
-  `disable` whose requests go on, and one of them can switch the identity on again: run it again until it ends with 0. After any other 1 look with `show`. `--json` prints one
+  `disable` whose requests go on, and one of them can switch the identity on again. It then answers "Not known to be off: a request that goes
+  on can switch it on again", never that the identity is disabled: run it again until it ends with 0. After any other 1 look with `show`. `--json` prints one
   object. An unknown name is always refused, so a mistyped `disable` never looks like success.
 
 ## Operator MCP server (M13-15, M13-17, M13-29)
@@ -1961,10 +1964,32 @@ These five change something, at once and without a person. Each is the console's
 | Tool | Arguments | Does |
 |---|---|---|
 | `add_source` | as `check_source` | adds a source, switched off and `unconfirmed`. Its name has to show all of itself: no control or format character, nothing that shows nothing, only single blanks between words, Unicode NFC; else it is `invalid`, and for `check_source` too when no source has the name |
-| `edit_source` | `source`, `expected_digest`, `settings`, `schedule`, `reconcile_schedule`, all required, the schedules may be null | replaces the settings of a source that is `unconfirmed`, and the schedules of every source |
+| `edit_source` | `source`, `expected_digest`, `settings`, `schedule`, `reconcile_schedule`, all required, the schedules may be null | replaces the settings of a source that is `unconfirmed`, and the schedules of every source. Other settings of a source that a person has confirmed are asked for (below) |
 | `disable_source` | `source` | switches a source off, whoever has confirmed it |
 | `sync_source` | `source` | queues a sync of a source that is on |
 | `unapprove_source` | `source` | takes the approval of its credentials away |
+
+These four, and `edit_source` for settings that a person has confirmed, change nothing when they are called (M13-25). The answer is a
+request that a person confirms in the console; then the console carries it out in that person's name:
+
+| Tool | Arguments | Asks for |
+|---|---|---|
+| `remove_source` | `source`, `expected_digest`, both required; the digest is null only for a source whose settings cannot be read | removing the source for good: its content is hidden at once, its stored credential is deleted, the copies stay until the purge, the name stays taken |
+| `retire_collection` | `source`, `expected_digest`, `collection` (its external id); all required | hiding one collection. The purge deletes its copies once the retention window is over; only until then can it be taken back |
+| `reinstate_collection` | as `retire_collection` | showing a retired collection again |
+| `change_operator` | `name`, `action` (`add`, `enable`, `disable`); both required | adding, switching on or blocking an operator identity. Blocking also ends every request that is queued or under way in that name |
+
+- **An edit takes the approval with it.** Once it is carried out the credentials are `outdated`, as after an edit in the console: ask for the
+  approval with `set_up_source`. The person is shown the changes line by line and the review of the new settings.
+- **What cannot be shown whole cannot be confirmed:** an edit with more than 200 changes, for one. Make it in the console. Settings over
+  64 KiB are `too_large` already when they are asked for.
+- **Removing and retiring confirm no settings:** a source that was `unconfirmed` stays so.
+- **What stays with the commands, or the page:** blocking the identity `operator` or your own (`operator_identity disable`); a collection of a
+  source whose settings cannot be read (`python -m brain.operations.retire`); the purge and the rest of the deployment's commands.
+- **Switching off wins.** `operator_identity disable` and `retire retire`, and the same confirmed requests, also end what is queued or under way
+  that would switch the identity on or show the collection again ("How to stop a confirmed request").
+- **A client that does not read its answers** holds places of `/mcp`, with no time limit, and nothing of the console. Switch `operator-mcp` off,
+  and start the console again.
 
 These three ask for something that is done a moment later, or take it back ("Testing a source" and "Setting up a source" below):
 
@@ -1975,8 +2000,8 @@ These three ask for something that is done a moment later, or take it back ("Tes
 | `withdraw_request` | `number` (required) | takes back a request that waits for a person |
 
 - **What a client cannot do:** enter or approve a credential, test a source that nobody has confirmed without asking a person, switch a source on, remove one, confirm or
-  reject a request. These requests are `403` with its token. Nor can it change settings that a person has confirmed, also not after it has switched the source off or taken its
-  approval away: `needs_person`. A person changes them in the console.
+  reject a request. These requests are `403` with its token. Nor does it change settings that a person has confirmed, also not after it has
+  switched the source off or taken its approval away: it can only ask (below), and a person confirms.
 - **A source that a client added** is read by nobody until a person has confirmed its settings: "Settings that no person has confirmed" under
   "Console writes". **Its name is taken for good,** also when you remove it, as every name is: a client can use names up that you wanted.
 - **Two bounds hold for what a client adds and changes,** in the database, so a restart does not reset them; the console has neither.
@@ -2715,6 +2740,10 @@ uv run python -m brain.operations.retire reinstate SOURCE COLLECTION
 - **Copies.** Index documents of retired items are never served and leave the index when it is refreshed or rebuilt. Stored
   copies are removed only by the purge, once the collection has been retired for the retention window ("Purging deleted content").
 - **A whole source** is not retired: disable it (`sources.enabled`; the onboarding command enables only, the console of M13-6 will do both).
+- **Confirmed requests.** A person can also confirm `retire_collection` and `reinstate_collection` of a client in the console ("Operator
+  MCP server"). `retire` ends a reinstatement that is queued or under way, also when the collection is retired already. When it cannot, it
+  retires all the same and says "Not known to be retired: a request that goes on can reinstate it" with exit code 1: run it again until it
+  ends with 0.
 - **Output.** `key: value` lines on stdout (`list`: one collection per line, fields separated by TAB, then `next: ID` when a
   further page exists); `--json` prints one JSON object. Control, invisible and bidirectional characters and the backslash in
   names and ids are printed escaped (`\x1b`, `\u202e`, `\\`); to pass such an id back, take the raw value from `--json`.
@@ -2882,7 +2911,8 @@ one of these actions**, so for now it finds nothing to do.
 
 ### How to stop a confirmed request
 
-A connection test and the steps that set a source up are what the console carries out. The purge, the repair of the bucket and the rebuild of the index come with M13-33.
+A connection test, the steps that set a source up, and the confirmed changes (an edit, the removal of a source, a collection, an operator
+identity) are what the console carries out. The purge, the repair of the bucket and the rebuild of the index come with M13-33.
 
 Switching off the client that asked does not stop a request that a person has confirmed: it is carried out in the name of that person. To stop
 it, do one of these:
@@ -2892,6 +2922,12 @@ it, do one of these:
   with the command `python -m brain.worker.onboard disable NAME`: the switch on the page can only switch such a source on. **Do not count on it
   for any other request.** One that tests the connection goes on. One that approves the credentials can go on when you only switch the source
   off: take the approval away as well.
+- A confirmed change has its own way as well:
+  - an edit: "Save other settings for the source yourself. The request then finds that they have changed, and does nothing."
+  - retiring a collection: "It can be taken back: reinstate the collection, before the purge has deleted its copies."
+  - taking a collection back: "Retire the collection."
+  - adding or allowing an operator: "Disable that identity."
+  - removing a source, blocking an operator: only the sentence for every request. It is done in one moment.
 - For every request, whatever it does, or when you are in doubt: disable the operator that confirmed it. The page of the request names it.
   First look with `operator_identity show NAME`: `listed` must be true, `principals` and `sources` 0, else it cannot be enabled again with this
   command. Then `operator_identity disable NAME`, then `operator_identity enable NAME`. This ends everything that is under way or in the queue in
@@ -2900,8 +2936,9 @@ it, do one of these:
 
 What was done by then stays done.
 
-**Exit code 1 with "its requests were not ended, run this again":** the source is off, or its approval is gone, and the requests go on. An operator is disabled
-as well, but a request that is under way can have switched it on again at that moment. Somebody held a request or the whole table (a migration, an index that is
+**Exit code 1 with "its requests were not ended, run this again":** the source is off, or its approval is gone, and the requests go on. Of an operator the
+command says "Not known to be off: a request that goes on can switch it on again", and of a collection "Not known to be retired": a request that is
+under way can have switched it on, or shown it, at that moment. Somebody held a request or the whole table (a migration, an index that is
 built), or the role of the command lacks a
 right (`database_roles apply`). Run the same line again until it ends with 0: only then is it over. On the page and over MCP the same is
 `unavailable`. The page then shows the source as off, and its switch can only switch it on: repeat it with

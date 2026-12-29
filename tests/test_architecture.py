@@ -2309,7 +2309,15 @@ def check_source_confirmed(root: Path) -> list[Violation]:
 # M13-39: a step of a request is no person's act, although a person confirmed the request. The
 # operator of a confirmed request has the door of the console, and an `Ask` with that door takes
 # the mark `unconfirmed` away. M13-25 adds its modules.
-STEP_MODULES = f"{OPERATIONS}.request_steps"
+STEP_MODULES = (
+    f"{OPERATIONS}.request_steps",
+    f"{OPERATIONS}.request_source_steps",
+    f"{OPERATIONS}.request_operator_steps",
+)
+# M13-25: the one field by which a step says that a person confirmed the settings.
+CONFIRMED_FIELD = "confirmed_by_a_person"
+CONFIRMED_HOLDER = f"{OPERATIONS}.console_actions"  # which holds it, false
+CONFIRMED_SETTER = f"{OPERATIONS}.request_source_steps"
 STEP_PERFORMER = f"{OPERATIONS}.request_performer"
 
 
@@ -2343,13 +2351,34 @@ def _is_ask(node: ast.AST) -> bool:
     )
 
 
+def _sets_confirmed(tree: ast.AST, module: str) -> Iterator[int]:
+    """The lines that give the field a value that they may not: any but ``console_actions``'s
+    False and, in the step ``edit``, a value that is no literal."""
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Assign | ast.AugAssign | ast.AnnAssign):
+            continue
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        value = node.value
+        if not any(isinstance(t, ast.Attribute) and t.attr == CONFIRMED_FIELD for t in targets):
+            continue
+        literal = isinstance(value, ast.Constant)
+        false = isinstance(value, ast.Constant) and value.value is False
+        if not (module == CONFIRMED_HOLDER and false) and not (
+            module == CONFIRMED_SETTER and not literal
+        ):
+            yield node.lineno
+
+
 def check_request_steps(root: Path) -> list[Violation]:
     """``request_performer`` and the modules of its steps (``request_steps*``) make an ``Ask``
     only as a call with ``door=request.channel``, give no ``person=`` a value but ``False``, set no
-    ``door``, and do not reach ``source_confirmation``."""
+    ``door``, and do not reach ``source_confirmation``. Over all modules: ``confirmed_by_a_person``
+    is set by the step ``edit`` alone, and never to a literal."""
     found: list[Violation] = []
     for path, shown, tree in modules(root):
         module = module_name(root, path)
+        for line in _sets_confirmed(tree, module):
+            found.append(Violation(shown, line, "request-steps", f"sets {CONFIRMED_FIELD}"))
         if module != STEP_PERFORMER and not module.startswith(STEP_MODULES):
             continue
 
@@ -4398,7 +4427,16 @@ def test_scanner_never_imports_the_scanned_modules(tmp_path: Path) -> None:
 _STEP = "from brain.operations.console_actions import Ask\n"
 
 
-@pytest.mark.parametrize("module", ["request_performer", "request_steps", "request_steps_x"])
+@pytest.mark.parametrize(
+    "module",
+    [
+        "request_performer",
+        "request_steps",
+        "request_steps_x",
+        "request_source_steps",
+        "request_operator_steps",
+    ],
+)
 @pytest.mark.parametrize(
     "text",
     [
@@ -4439,6 +4477,29 @@ def test_a_step_with_the_channel_of_its_request_passes(tmp_path: Path) -> None:
         {"operations/request_steps_x.py": text, "operations/console_x.py": "Ask(o, door='x')\n"},
     )
     assert check_request_steps(root) == []
+
+
+@pytest.mark.parametrize(
+    ("module", "text"),
+    [
+        ("console_write_routes", "ask.confirmed_by_a_person = stored\n"),
+        ("request_steps_setup", "ask.confirmed_by_a_person = confirmed\n"),
+        ("request_source_steps", "ask.confirmed_by_a_person = True\n"),
+        ("console_actions", "self.confirmed_by_a_person = True\n"),
+    ],
+)
+def test_who_says_that_a_person_confirmed_is_bounded(
+    tmp_path: Path, module: str, text: str
+) -> None:
+    assert check_request_steps(build_tree(tmp_path, {f"operations/{module}.py": text}))
+
+
+def test_the_step_edit_says_that_a_person_confirmed(tmp_path: Path) -> None:
+    files = {
+        "operations/request_source_steps.py": "ask.confirmed_by_a_person = confirmed\n",
+        "operations/console_actions.py": "self.confirmed_by_a_person = False\n",
+    }
+    assert check_request_steps(build_tree(tmp_path, files)) == []
 
 
 def test_every_rule_can_fail(tmp_path: Path) -> None:

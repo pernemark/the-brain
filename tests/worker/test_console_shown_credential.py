@@ -312,7 +312,7 @@ def test_two_credentials_one_after_the_other(site: Site, chrome: Browser) -> Non
         page = someone.page
         write(page, {**two, "base_url": B["base_url"]})
         page.fill("Access token", AGAIN)
-        page.fill("Private key", SECOND)
+        page.fill("Credential 1 of 2", SECOND)
         someone.press_main()
         page.wait_text(APPROVED)
         someone.idle()

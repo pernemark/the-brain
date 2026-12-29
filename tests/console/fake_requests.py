@@ -26,6 +26,7 @@ APPROVE: dict[str, Any] = {"action": "approve", "references": ["console:token"]}
 TEST: dict[str, Any] = {"action": "test", "sample": 5, "timeout_seconds": 120}
 ENABLE: dict[str, Any] = {"action": "enable"}
 SET_UP: list[dict[str, Any]] = [CREDENTIALS, APPROVE, TEST, ENABLE]
+KEEPS = ("edit", "remove", "retire", "reinstate")  # no confirmation of the settings (M13-25)
 OVER = ("done", "failed", "rejected", "withdrawn", "expired", "lost")
 
 
@@ -252,7 +253,8 @@ class RequestConsole(FakeConsole):
             message = f"A person rejected request {asked.number}. Nothing was done."
         else:
             asked.moved("queued")
-            if asked.row is not None:
+            keeps = any(step.get("action") in KEEPS for step in asked.steps)
+            if asked.row is not None and not keeps:
                 asked.row.unconfirmed = False
             message = f"Request {asked.number} is confirmed and will be carried out."
         answer = {"now": self.now, "request": asked.line(), "message": message}
@@ -272,7 +274,8 @@ class RequestConsole(FakeConsole):
             return None if shown == (None, None) else "changed"
         if row.state == "removed":
             return "removed"
-        if not body["shown_digest"] == asked.digest == row.digest:
+        unread = asked.digest is None and body["shown_digest"] is None  # a removal (M13-25)
+        if not unread and not body["shown_digest"] == asked.digest == row.digest:
             return "changed"
         if body["shown_state"] != row.source_state:
             return "changed"

@@ -301,7 +301,7 @@ CLICKED = {"credentials", "approve", "test", "enable", "edit", "reinstate", "ope
 HELD = {"remove", "retire", "purge", "repair_content_store", "operator_disable"}
 # The page does not have these yet. An item that builds one takes it out: the list only gets
 # shorter.
-NOT_BUILT = (CLICKED | HELD) - {"credentials", "approve", "test", "enable"}
+NOT_BUILT = {"rebuild_index", "purge", "repair_content_store"}
 WAYS = (
     "[...(await import('./static/request_actions.js')).ACTIONS]"
     ".map(([action, entry]) => [action, entry.confirm ?? null])"

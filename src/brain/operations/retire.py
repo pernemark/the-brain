@@ -3,7 +3,9 @@ collection (M12-5, ``docs/developer-commands.md``, "Retiring a collection").
 
 Whoever can run it with the deployment's settings and the database password is the operator: it
 has no login of its own and serves no port. Results go to stdout; log records go to stderr, so
-that stdout holds the result alone. Exit codes: 0 success, 2 usage, 3 refused, 1 anything else.
+that stdout holds the result alone. Exit codes: 0 success, 2 usage, 3 refused, 1 anything else: also
+a ``retire`` that could not end the requests that would reinstate the collection, which says that it
+is not known to be retired.
 """
 
 from __future__ import annotations
@@ -30,6 +32,10 @@ Connect = Callable[[Settings], Awaitable[AbstractAsyncContextManager[Any]]]
 EXIT_FAILED = 1
 EXIT_REFUSED = 3
 FAILED_TEXT = "retire: the command failed"
+NOT_ENDED_TEXT = (
+    "retire: Not known to be retired: a request that goes on can reinstate it. "
+    "Run this again until it ends with 0. ({})"
+)
 REFUSALS = {
     commands.UNKNOWN_SOURCE: "unknown source",
     commands.UNKNOWN_COLLECTION: "unknown collection",
@@ -109,6 +115,9 @@ def _run(args: argparse.Namespace, connect: Connect, out: TextIO) -> int:
         text = REFUSALS[refused.code]
         print(as_json({"refused": text}) if args.json else f"refused: {text}", file=out)
         return EXIT_REFUSED
+    except commands.NotEnded as left:  # no answer says "retired"
+        print(NOT_ENDED_TEXT.format(left.error), file=sys.stderr)
+        return EXIT_FAILED
     except Exception as error:
         # The type only: exception text may hold connection data or catalog text.
         fields = {"exc_type": type(error).__name__}

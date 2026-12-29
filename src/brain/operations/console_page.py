@@ -59,6 +59,7 @@ FILES: Final = (
     "static/request_offer.js",
     "static/request_parts.js",
     "static/request_problems.js",
+    "static/request_proposed.js",
     "static/request_row.js",
     "static/request_shape.js",
     "static/request_text.js",

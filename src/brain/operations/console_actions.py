@@ -109,6 +109,9 @@ class Ask:
         # lock, directly after the digest, and the number that its records have.
         self.under_lock: Callable[[Connection, Source], Awaitable[None]] | None = None
         self.number: int | None = None
+        # Of the step ``edit`` alone (``request_source_steps``), from the stored row: a person has
+        # confirmed exactly these settings for this digest. No person acts all the same.
+        self.confirmed_by_a_person = False
 
     def __repr__(self) -> str:
         return f"<Ask {self.action}>"
