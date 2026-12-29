@@ -20,6 +20,8 @@ from brain.testing import services
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG = ROOT / "scripts" / "dev" / "tika" / "tika-config.json"
+DOCKERFILE = (ROOT / "Dockerfile").read_text()
+PACKAGES = ROOT / "scripts" / "dev" / "tika-image" / "packages.txt"
 COVERED = ("command", "environment", "tmpfs", "mem_limit")
 OOXML = "application/vnd.openxmlformats-officedocument."
 CLAIMED = {
@@ -74,12 +76,20 @@ def compose_config() -> dict[str, Any]:
     return found
 
 
-def digest(config: object, service: dict[str, Any]) -> str:
+def image_build(dockerfile: str = DOCKERFILE) -> str:
+    """The lines of the Dockerfile that make the image of `tika`: its base and its stage."""
+    base = re.findall(r"(?m)^ARG TIKA_IMAGE=.*$", dockerfile)
+    stage = re.findall(r"(?ms)^FROM \$\{TIKA_IMAGE\} AS tika\n.*?(?=^FROM |\Z)", dockerfile)
+    assert len(base) == len(stage) == 1
+    kept = [line for line in stage[0].splitlines() if line and not line.startswith("#")]
+    return "\n".join(base + kept)
+
+
+def digest(config: object, service: dict[str, Any], build: str | None = None) -> str:
     covered = {key: service.get(key) for key in COVERED}
     covered["mem_limit"] = str(covered["mem_limit"])
-    canonical = json.dumps(
-        {"config": config, "service": covered}, sort_keys=True, separators=(",", ":")
-    )
+    whole = {"config": config, "service": covered, "image": build or image_build()}
+    canonical = json.dumps(whole, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
@@ -87,7 +97,8 @@ def test_the_version_names_the_image_the_time_out_and_the_heap() -> None:
     config = json.loads(CONFIG.read_text())
     service = compose_config()["services"]["tika"]
     limits = config["parse-context"]["timeout-limits"]
-    assert service["image"] == f"apache/tika:{tika_policy.TIKA_VERSION}"
+    assert service["image"] == f"brain-tika:{tika_policy.TIKA_VERSION}"
+    assert f"ARG TIKA_IMAGE=apache/tika:{tika_policy.TIKA_VERSION}@sha256:" in DOCKERFILE
     assert limits["totalTaskTimeoutMillis"] == tika_policy.TIMEOUT_SECONDS * 1000
     assert limits["progressTimeoutMillis"] == limits["totalTaskTimeoutMillis"]
     assert limits["throwOnDeadline"] is True
@@ -106,6 +117,7 @@ def test_every_setting_that_can_change_an_answer_is_in_the_digest() -> None:
     for key, value in (
         ("tmpfs", ["/tmp:size=64m"]),
         ("environment", {"JDK_JAVA_OPTIONS": "-Xmx128m"}),
+        ("environment", {"JDK_JAVA_OPTIONS": "-Xmx256m"}),  # no thread limit
         ("command", ["-c", "/other.json"]),
         ("mem_limit", "1"),
     ):
@@ -113,6 +125,39 @@ def test_every_setting_that_can_change_an_answer_is_in_the_digest() -> None:
     changed = copy.deepcopy(config)
     changed["pipes"]["numClients"] = 2
     assert digest(changed, service) != tika_policy.TIKA_SETTINGS_DIGEST
+    build = image_build()
+    for old, new in (("tesseract-ocr-fin=", "x="), ("OMP_THREAD_LIMIT=1", "X=1")):
+        assert old in build
+        assert digest(config, service, build.replace(old, new)) != tika_policy.TIKA_SETTINGS_DIGEST
+
+
+def test_the_image_has_the_listed_packages_one_thread_and_is_never_the_last_stage() -> None:
+    build = image_build()
+    pinned = re.findall(r"(?m)^\s+(tesseract-ocr\S*=\S+) \\$", build)
+    assert pinned == PACKAGES.read_text().split()
+    names = {line.split("=")[0].removeprefix("tesseract-ocr").strip("-") for line in pinned}
+    assert names == {"", "osd", "eng", "swe", "nor", "dan", "fin"}
+    assert "--no-install-recommends" in build
+    assert "ENV OMP_THREAD_LIMIT=1" in build
+    assert compose_config()["services"]["tika"]["environment"]["OMP_THREAD_LIMIT"] == "1"
+    assert re.findall(r"(?m)^FROM \S+ AS (\S+)$", DOCKERFILE)[-1] == "runtime"
+
+
+def test_tesseract_reads_the_languages_of_the_image() -> None:
+    config = json.loads(CONFIG.read_text())
+    parser = config["engines"]["tesseract"]["tesseract-ocr-parser"]
+    assert sorted(parser["language"].split("+")) == ["dan", "eng", "fin", "nor", "swe"]
+    assert config["parse-context"]["text-recognizers"] == {"enabled": False}
+    assert config["parse-context"]["pages"] == {"text": "EXTRACT"}
+    preset = config["presets"]["ocr"]
+    render = preset["pages"]["render"]
+    assert render["maxImagePixels"] == tika_policy.MAX_IMAGE_PIXELS
+    assert render["maxWidth"] == render["maxHeight"] == tika_policy.MAX_IMAGE_SIDE
+    limits = preset["timeout-limits"]
+    assert limits["totalTaskTimeoutMillis"] == tika_policy.OCR_TIMEOUT_SECONDS * 1000
+    assert limits["throwOnDeadline"] is True
+    assert tika_policy.OCR_TIMEOUT_SECONDS < tika_policy.OCR_EXCHANGE_SECONDS
+    assert tika_policy.OCR_ONLY_AFTER_SECONDS + tika_policy.OCR_EXCHANGE_SECONDS < 300
 
 
 def test_the_worker_has_the_endpoint_and_waits_for_tika() -> None:

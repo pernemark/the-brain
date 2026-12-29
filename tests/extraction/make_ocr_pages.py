@@ -14,8 +14,8 @@ from PIL import Image, ImageDraw, ImageFont
 
 from tests.extraction.ocr_inputs import LANGUAGES, PAGES
 
-SIZE = (1400, 320)
-POINTS = 34
+SIZE = (1600, 360)
+POINTS = 44
 
 
 def main(font_file: str) -> None:
@@ -23,10 +23,8 @@ def main(font_file: str) -> None:
     PAGES.mkdir(parents=True, exist_ok=True)
     for language, (lines, _) in LANGUAGES.items():
         image = Image.new("L", SIZE, 255)
-        ImageDraw.Draw(image).multiline_text((60, 70), lines, font=font, fill=0, spacing=40)
-        image.point(lambda value: 255 if value > 140 else 0).convert("1").save(
-            PAGES / f"{language}.png", optimize=True
-        )
+        ImageDraw.Draw(image).multiline_text((60, 80), lines, font=font, fill=0, spacing=50)
+        image.save(PAGES / f"{language}.png", optimize=True)
 
 
 if __name__ == "__main__":

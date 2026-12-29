@@ -19,12 +19,13 @@ VERSION = f"3/tika-{TIKA_VERSION}/t{TIMEOUT_SECONDS}s/h{HEAP_MIB}m"
 parsing JVM's heap, as ``scripts/dev/tika/tika-config.json`` sets them."""
 
 # SHA-256 of the canonical JSON of the whole tika-config.json and the `tika` service's command,
-# environment, tmpfs and mem_limit as `docker compose config` renders them
-# (tests/extraction/test_tika_registration.py). The rule when it changes: if the change can alter
+# environment, tmpfs and mem_limit as `docker compose config` renders them, and of what builds its
+# image: the Dockerfile's TIKA_IMAGE and the stage `tika` without its comments, so Tesseract and the
+# language data too (tests/extraction/test_tika_registration.py). The rule when it changes: if the change can alter
 # what Tika answers for some document (a limit, heap, time-out, temp space, an enabled parser or
 # option), the adapter version's leading number goes up too (`2/...`); a change that cannot (a
 # port, a health check) updates the digest only, and the pull request says which.
-TIKA_SETTINGS_DIGEST = "4d7540c1ec8986f925fd49392796572580a340152e10d8a76bc152f8024c08e5"
+TIKA_SETTINGS_DIGEST = "2f98f8d238dc3877b1e62c0c1ec13c7a37620f89d23358b0b90f04fa3172b40c"
 
 VERSION_BODY = f"Apache Tika {TIKA_VERSION}".encode()
 """The exact answer of ``GET /version``."""

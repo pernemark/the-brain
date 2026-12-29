@@ -191,21 +191,33 @@ check_up() { # check_up <what>
     fail "$1: the download and the start differ"
 }
 
-up
+# With the base image of `tika` there, the one download is that of the services.
+STUB_PRESENT=1 up
 check_up "up"
 [ "$(calls_of pull)" -eq 1 ] || fail "up: $(calls_of pull) downloads"
 ok "test-services up"
-STUB_BAD=1 up
+STUB_PRESENT=1 STUB_BAD=1 up
 check_up "up, the download breaks once"
 [ "$(calls_of pull)" -eq 2 ] || fail "up: $(calls_of pull) downloads, want 2"
 ok "test-services up when the download breaks once"
-STUB_BAD=99 up
+STUB_PRESENT=1 STUB_BAD=99 up
 want_code "up, the download breaks three times" 13
 same "up, three times bad: no stdout" "$work/out"
 [ "$(calls_of pull)" -eq 3 ] || fail "three times bad: $(calls_of pull) downloads"
 [ "$(calls_of up)" -eq 0 ] || fail "three times bad: something was started"
 [ "$left" -eq 0 ] || fail "three times bad: the directory is left"
 ok "test-services up when the download breaks three times"
+# `tika` is built (M07-6): its base image by digest first, with the same tries, then the build, once.
+STUB_BAD=1 up
+want_code "up without the base image" 0
+[ "$(grep -c '^<pull><apache/tika:[0-9.]*@sha256:[0-9a-f]\{64\}>$' "$record/calls")" -eq 2 ] ||
+  fail "up without the base image: it is not downloaded by its digest, twice"
+[ "$(grep -c '^<compose>.*<build><tika>$' "$record/calls")" -eq 1 ] || fail "up: tika is not built once"
+ok "test-services up without the base image of tika"
+STUB_BAD=99 up
+want_code "up, the base image never comes" 13
+[ "$(grep -c '<build>\|<up>' "$record/calls")" -eq 0 ] || fail "no base image: something was built or started"
+ok "test-services up when the base image does not come"
 STUB_UP_BAD=1 up
 want_code "a start that fails" 1
 [ "$(calls_of up)" -eq 1 ] || fail "a failed start: compose up $(calls_of up) times"
