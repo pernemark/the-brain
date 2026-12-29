@@ -140,6 +140,7 @@ class Reader:
         self.blocks: list[Block] = []
         self.cut: Block | None = None
         self.pages = 0
+        self.ocr_pages: set[int] = set()  # pages the engine read, with text or without
         self.slides = 0
         self._characters = 0
         self._page: int | None = None
@@ -173,7 +174,10 @@ class Reader:
             self._table = _Table()
             return "table"
         if name == "div":
-            role = self._open_container(set(attrib.get("class", "").split()), attrib)
+            classes = set(attrib.get("class", "").split())
+            if "ocr" in classes and self._page is not None:
+                self.ocr_pages.add(self._page)
+            role = self._open_container(classes, attrib)
             if role is not None:
                 return role
         if name in _BLOCKS:

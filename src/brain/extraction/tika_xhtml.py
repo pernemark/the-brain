@@ -12,7 +12,8 @@ whatever its attachments hold, and an embedded document inside a PDF or a presen
 page or slide of its own. Tika 4.3.0 marks no notes of a ``.pptx`` and no slide of an ``.odp``.
 In the paged and slides layouts, text outside every page or slide is not extracted: each run of it
 is one ``unsupported`` part failure at the page or slide before it. A page of a PDF that has no
-element and no failure is ``no_text`` (``textless_pages_calc``).
+element is ``no_text`` or ``ocr_unreadable`` (``textless_pages_calc``). Text that OCR read takes
+the place of the pages that needed it (``ocr_pages_calc``).
 
 The blocks are collected first, since the layout is known only at the end. The bounds count every
 block, so before the first one that would pass them the reader stops and records the rest as one
@@ -20,6 +21,8 @@ block, so before the first one that would pass them the reader stops and records
 """
 
 from __future__ import annotations
+
+from dataclasses import replace
 
 from defusedxml.ElementTree import DefusedXMLParser
 
@@ -36,6 +39,7 @@ from brain.extraction.document_policy import (
     MAX_PART_FAILURES,
 )
 from brain.extraction.line_blocks_calc import SLICE_BYTES
+from brain.extraction.ocr_pages_calc import merge_ocr, pages_needing_ocr
 from brain.extraction.slices import breathe
 from brain.extraction.textless_pages_calc import with_textless_pages
 from brain.extraction.tika_block_calc import Block
@@ -121,8 +125,8 @@ def _element(
     return Element("text", anchor, section, block.text)
 
 
-async def read_xhtml(body: bytes, essence: str) -> Document:
-    """The document of one XHTML answer about content of type ``essence``. Raises for anything that
+async def parse_xhtml(body: bytes, essence: str) -> Reader:
+    """The blocks of one XHTML answer about content of type ``essence``. Raises for anything that
     is not plain, well-formed XML (the guard records ``extractor_error``)."""
     text = body.decode("utf-8")
     reader = Reader(numbered_layout(essence))
@@ -133,15 +137,45 @@ async def read_xhtml(body: bytes, essence: str) -> Document:
         parser.feed(text[start : start + SLICE_BYTES])
         await breathe()
     parser.close()
-    layout = "paged" if reader.pages else "slides" if reader.slides else "sections"
+    return reader
+
+
+async def _built(layout: str, blocks: list[Block], cut: Block | None) -> _Builder:
     builder = _Builder(layout)
-    for index, block in enumerate(reader.blocks, start=1):
+    for index, block in enumerate(blocks, start=1):
         builder.add(block, cut=False)
         if index % _YIELD_BLOCKS == 0:
             await breathe()
-    if reader.cut is not None:
-        builder.add(reader.cut, cut=True)
+    if cut is not None:
+        builder.add(cut, cut=True)
+    return builder
+
+
+async def document_of(reader: Reader, ocr: Reader | None = None) -> Document:
+    """The document of an answer of the ordinary route; ``ocr`` is the answer of the OCR preset,
+    or ``None``. A page of a PDF that needs OCR takes its text from ``ocr``; without it, such a
+    page is ``ocr_unreadable``."""
+    layout = "paged" if reader.pages else "slides" if reader.slides else "sections"
+    needed = pages_needing_ocr(reader) if layout == "paged" else ()
+    merged = merge_ocr(reader, needed, ocr)
+    builder = await _built(layout, merged.blocks, merged.cut)
     failures = tuple(builder.failures)
     if layout == "paged":
-        failures = with_textless_pages(builder.elements, failures, reader.pages, builder.cut_page)
+        failures = with_textless_pages(
+            builder.elements,
+            failures,
+            reader.pages,
+            builder.cut_page,
+            unread=merged.unread,
+            read=merged.read,
+        )
     return Document(layout, tuple(builder.elements), failures)
+
+
+async def image_document(reader: Reader) -> Document:
+    """The document of an image that OCR read: one page."""
+    one = [replace(block, page=1, pages_seen=1) for block in reader.blocks]
+    cut = None if reader.cut is None else replace(reader.cut, page=1, pages_seen=1)
+    builder = await _built("paged", one, cut)
+    failures = with_textless_pages(builder.elements, tuple(builder.failures), 1, builder.cut_page)
+    return Document("paged", tuple(builder.elements), failures)

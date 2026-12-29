@@ -14,7 +14,7 @@ TIKA_VERSION = "4.3.0"
 TIMEOUT_SECONDS = 240
 HEAP_MIB = 512
 NAME = "tika"
-VERSION = f"2/tika-{TIKA_VERSION}/t{TIMEOUT_SECONDS}s/h{HEAP_MIB}m"
+VERSION = f"3/tika-{TIKA_VERSION}/t{TIMEOUT_SECONDS}s/h{HEAP_MIB}m"
 """The adapter version: its own (the leading number), Tika's, Tika's per-task time-out and the
 parsing JVM's heap, as ``scripts/dev/tika/tika-config.json`` sets them."""
 
@@ -44,8 +44,21 @@ MEDIA_TYPES = frozenset(
         "application/epub+zip",
         "message/rfc822",
         "application/vnd.ms-outlook",
+        "image/png",
+        "image/jpeg",
     }
 )
+IMAGES = frozenset({"image/png", "image/jpeg"})
+
+# The one route on which the engine runs (M07-6): the preset `ocr` of tika-config.json.
+OCR_PATH = "/tika/preset/ocr/xml"
+OCR_TIMEOUT_SECONDS = 200  # the preset's task time-out, as tika-config.json sets it
+OCR_EXCHANGE_SECONDS = OCR_TIMEOUT_SECONDS + 15.0  # Tika's grace is 5 s
+OCR_ONLY_AFTER_SECONDS = 60.0  # a PDF is asked again only if the ordinary route took less
+MAX_IMAGE_PIXELS = 50_000_000
+MAX_IMAGE_SIDE = 20_000
+MIN_IMAGE_WIDTH = 200
+MIN_IMAGE_HEIGHT = 100
 # An OOXML package is a zip; one that starts like a compound file is an encrypted package.
 COMPOUND_FILE_SIGNATURE = bytes.fromhex("d0cf11e0a1b11ae1")
 
