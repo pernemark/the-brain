@@ -253,7 +253,7 @@ def test_one_that_is_missing_leaves_the_other_one_unknown(
     row = held(fake, {**WIKI, "private_key_ref": "console:private_key"}, approved=False)
     row.stored.remove("console:private_key")
     operator.edit(row)
-    page.fill("Private key", "k3y")
+    page.fill("Credential 1 of 2", "k3y")
     press(operator)
     quiet(operator)
     assert page.exists(FORM_HOLD)
@@ -415,7 +415,7 @@ def test_a_value_that_this_form_stored_is_known(
 ) -> None:
     """The approval fails: pressed again, only the approval is sent."""
     two = {**WIKI, "private_key_ref": "console:private_key"}
-    fill(operator, two, access_token="s3cret", private_key="k3y")
+    fill(operator, two, access_token="s3cret", credential_1_of_2="k3y")
     stub.once("POST", ".*/approve", Answer(503, {}))
     press(operator)
     assert operator.write_lines() == [CREATE, KEY, TOKEN, APPROVE]
