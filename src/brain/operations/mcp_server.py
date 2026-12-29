@@ -49,6 +49,12 @@ from brain.operations.mcp_answer_calc import Refused, asks, id_of, number_of
 from brain.operations.mcp_args_policy import AppCall, app_call
 from brain.operations.mcp_change_texts import CHANGE_OPERATOR, COLLECTION_TOOLS, REMOVE_SOURCE
 from brain.operations.mcp_edge import MAX_BODY_BYTES, Edge
+from brain.operations.mcp_identity_texts import (
+    CHANGE_IDENTITY,
+    DISABLE_IDENTITY,
+    SET_IDENTITY_PRINCIPALS,
+    SET_IDENTITY_SOURCES,
+)
 from brain.operations.mcp_limits import Limits, RateLimited
 from brain.operations.mcp_request_texts import SET_UP_SOURCE, TEST_SOURCE
 from brain.operations.mcp_texts import LIST_GAPS
@@ -65,8 +71,12 @@ FORWARDED: Final = frozenset({b"authorization", b"x-request-id"})
 _DONE: Final = frozenset({200, 201, 202})
 _ERRORS: Final = frozenset({404, 409, 413, 422})
 """The statuses of the operator app that are a tool error with the route's own body."""
-ASKING: Final = (TEST_SOURCE, SET_UP_SOURCE, REMOVE_SOURCE, CHANGE_OPERATOR, *COLLECTION_TOOLS)
-"""The tools whose answer is a request; that of ``edit_source`` can be one."""
+ASKING: Final = (
+    *(TEST_SOURCE, SET_UP_SOURCE, REMOVE_SOURCE, CHANGE_OPERATOR, *COLLECTION_TOOLS),
+    CHANGE_IDENTITY,
+)
+"""The tools whose answer is a request; that of :data:`SOMETIMES` can be one."""
+SOMETIMES: Final = (EDIT_SOURCE, SET_IDENTITY_SOURCES, SET_IDENTITY_PRINCIPALS)
 _SERVED: Final = served_tools()
 _SCHEMAS: Final = {tool.name: tool.input_schema for tool in mcp_texts.TOOLS if tool.name in _SERVED}
 """Given to the SDK by name. Without it the SDK asks the handler of the list inside every call and
@@ -146,6 +156,10 @@ class _Tools:
             about["source_id"] = made.source
             async with self._limits.stop(made.source):
                 return await self._ask(scope, made)
+        if params.name == DISABLE_IDENTITY:  # an emergency stop too
+            made = app_call(params.name, params.arguments)
+            async with self._limits.stop(made.body.decode("utf-8", "replace")):
+                return await self._ask(scope, made)
         with self._limits.call():
             if params.name not in _SERVED:
                 raise Refused("unknown_tool")
@@ -161,8 +175,8 @@ class _Tools:
                     written.nothing = outcome in ("error", "refused")
             if adds and outcome == "ok":
                 about["source_id"] = id_of(text)
-            edit = params.name == EDIT_SOURCE
-            if outcome == "ok" and (params.name in ASKING or (edit and asks(text))):
+            sometimes = params.name in SOMETIMES and outcome == "ok" and asks(text)
+            if outcome == "ok" and (params.name in ASKING or sometimes):
                 about["request"] = number_of(text)
             return text, outcome
 

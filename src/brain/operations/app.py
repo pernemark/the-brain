@@ -1,7 +1,8 @@
 """The operator app: ``GET /metrics`` for operators and ``GET /healthz`` (M12-1 decisions 1 to 8),
 and the console when the composition root passes the connector types: its page (M13-7,
 ``brain.operations.console_page``) and its routes (M13-5, ``brain.operations.console_routes``;
-M13-6, ``brain.operations.console_write_routes``; M13-20, ``brain.operations.fact_routes``), and
+M13-6, ``brain.operations.console_write_routes``; M13-20, ``brain.operations.fact_routes``;
+M12-85, ``brain.operations.identity_routes``), and
 the requests that are carried out later (M13-29, ``brain.operations.request_routes``), which a task
 of the lifespan does (``brain.operations.request_performer``). With a second authenticator as
 well, the operator MCP server at ``POST /mcp`` (M13-15, ``brain.operations.mcp_server``), whose
@@ -64,6 +65,7 @@ from brain.operations.console_page import add_page_routes
 from brain.operations.console_routes import ConsoleReads, add_console_routes
 from brain.operations.console_write_routes import ConsoleWriteRoutes, add_write_routes
 from brain.operations.fact_routes import add_fact_routes
+from brain.operations.identity_routes import IdentityRoutes
 from brain.operations.operator_read import ConnectionFactory, OperatorReads
 from brain.operations.operator_scrape import Clock, Collector, Scrape
 from brain.operations.read_snapshot import Connection
@@ -261,6 +263,7 @@ def create_operator_app(
         steps = RequestSteps(settings, reads, console.directory, place, console_writes.writes)
         performer = RequestPerformer(reads, steps)
         add_request_routes(app, RequestRoutes(console, performer.wake))
+        IdentityRoutes(console, clock, performer.wake).add_to(app)
         add_fact_routes(app, reads)
         add_page_routes(app)
     if connector_types is not None and mcp_authenticator is not None:

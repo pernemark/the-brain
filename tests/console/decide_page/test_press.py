@@ -297,7 +297,8 @@ def test_a_key_that_is_held_down(
 # --- by a click, or by holding --------------------------------------------------------------------
 
 CLICKED = {"credentials", "approve", "test", "enable", "edit", "reinstate", "operator_add",
-           "operator_enable", "rebuild_index"}  # fmt: skip
+           "operator_enable", "rebuild_index", "identity_add", "identity_enable",
+           "identity_set_sources", "identity_set_principals"}  # fmt: skip
 HELD = {"remove", "retire", "purge", "repair_content_store", "operator_disable"}
 # The page does not have these yet. An item that builds one takes it out: the list only gets
 # shorter.

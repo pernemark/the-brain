@@ -8,7 +8,8 @@ as it is.
 
 **Also what would switch on again** what is switched off (``docs/work/M13-25.md`` decision 7):
 the ``reinstate`` of a collection that is retired, the ``operator_add`` and ``operator_enable`` of
-an identity that is disabled.
+an identity that is disabled, the ``identity_enable`` and ``identity_set_*`` of a reading identity
+(``docs/work/M12-85.md``).
 
 **Locking and ending are two calls** in the caller's READ COMMITTED transaction, so that a step of a
 request can extend its own lease between them: it gives the number of its own request to
@@ -53,7 +54,11 @@ APPROVE: Final = "approve"
 IDENTITY: Final = "identity"
 REINSTATE: Final = "reinstate"
 OPERATOR_ADD: Final = "operator_add"
-_SWITCHES_ON: Final = (OPERATOR_ADD, "operator_enable")
+_SWITCHES_ON: Final = (
+    *(OPERATOR_ADD, "operator_enable"),
+    # A reading identity (M12-85): what would switch it on again, or give it what was taken away.
+    *("identity_enable", "identity_set_sources", "identity_set_principals"),
+)
 
 MOST_SECONDS: Final = 2.0
 LEAST_SECONDS: Final = 0.05

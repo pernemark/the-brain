@@ -15,6 +15,7 @@ from uuid import UUID
 
 from brain.core.catalog import secret_bindings, sources
 from brain.core.catalog.sources import Source
+from brain.core.operator_request_policy import CONSOLE
 from brain.core.operator_requests import count_waiting, get, list_requests
 from brain.operations.console_answer_calc import Directory
 from brain.operations.console_reads import (
@@ -112,7 +113,12 @@ class RequestReads:
 
         async def action(conn: Connection) -> tuple[datetime, Found | None]:
             now = self._clock()  # after the check
-            found = None if number is None else await self.found(conn, number, operator.name)
+            person = operator.door == CONSOLE
+            found = (
+                None
+                if number is None
+                else await self.found(conn, number, operator.name, person=person)
+            )
             return now, found
 
         now, found = await self._reads.read_as(operator, action)
@@ -123,7 +129,9 @@ class RequestReads:
             directory = await self._directory.read([found.waits_for])
         return one_answer(found, now, directory)
 
-    async def found(self, conn: Connection, number: int, reader: str) -> Found | None:
+    async def found(
+        self, conn: Connection, number: int, reader: str, *, person: bool = True
+    ) -> Found | None:
         """What ``reader`` is shown of this request, but for the files; None when there is none.
         ``conn`` is in one snapshot, or holds the lock of the source."""
         request = await get(conn, number)
@@ -149,5 +157,5 @@ class RequestReads:
                 binding = None if bound is None else bound.binding
                 approved = facts.overview.approved_at
         name = None if source is None else source.name
-        proposed = await self._proposals.of(conn, request, name, facts)
+        proposed = await self._proposals.of(conn, request, name, facts, person)
         return Found(request, source, off, facts, binding, approved, reader, proposed)

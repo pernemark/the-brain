@@ -75,6 +75,9 @@ _TEST: Final = (Use("test_source", by_request=True), _SET_UP)
 _STEP: Final = Line((_SET_UP,))
 _CHANGE: Final = _by("change_operator", "name")
 _ROLES: Final = "brain.operations.database_roles "
+_IDENTITY: Final = "brain.operations.service_identity "
+_SET_SOURCES: Final = "set_identity_sources"
+_SET_PRINCIPALS: Final = "set_identity_principals"
 
 ROUTE: Final = "operator app: "
 ACTION: Final = "console action: "
@@ -94,6 +97,11 @@ _ROUTES: Final[Mapping[str, Line]] = {
     ROUTE + "GET /api/requests": _by("list_requests"),
     ROUTE + "GET /api/requests/{number:operator_rest}": _by("get_request", "number"),
     ROUTE + "POST /api/requests": _by("test_source"),
+    ROUTE + "GET /api/identities": _by("list_service_identities"),
+    ROUTE + "GET /api/identity": _by("get_service_identity", "name"),
+    ROUTE + "POST /api/identity/disable": _by("disable_service_identity", "name"),
+    ROUTE + "PUT /api/identity/sources": _by(_SET_SOURCES, "name", "sources"),
+    ROUTE + "PUT /api/identity/principals": _by(_SET_PRINCIPALS, "name", "principals"),
     ROUTE + "POST /api/requests/{number:operator_rest}/withdraw": _by("withdraw_request", "number"),
     ROUTE + "POST /api/requests/{number:operator_rest}/confirm": _never(1),
     ROUTE + "POST /api/requests/{number:operator_rest}/reject": _never(1),
@@ -187,6 +195,22 @@ _COMMANDS: Final[Mapping[str, Line]] = {
         _by("change_operator", "action").uses, exception=2
     ),
     "brain.operations.operator_identity disable NAME": Line(_CHANGE.uses, exception=2),
+    _IDENTITY + "list": _by("list_service_identities"),
+    _IDENTITY + "show": _by("get_service_identity"),
+    _IDENTITY + "show NAME": _by("get_service_identity", "name"),
+    _IDENTITY + "add": _by("change_service_identity", "action"),
+    _IDENTITY + "add NAME": _by("change_service_identity", "name"),
+    _IDENTITY + "enable": _by("change_service_identity", "action"),
+    _IDENTITY + "enable NAME": _by("change_service_identity", "name"),
+    _IDENTITY + "enable --expected": _by("change_service_identity", "expected_digest"),
+    _IDENTITY + "disable": _by("disable_service_identity"),
+    _IDENTITY + "disable NAME": _by("disable_service_identity", "name"),
+    _IDENTITY + "set-sources": _by(_SET_SOURCES),
+    _IDENTITY + "set-sources NAME": _by(_SET_SOURCES, "name"),
+    _IDENTITY + "set-sources --source": _by(_SET_SOURCES, "sources"),
+    _IDENTITY + "set-principals": _by(_SET_PRINCIPALS),
+    _IDENTITY + "set-principals NAME": _by(_SET_PRINCIPALS, "name"),
+    _IDENTITY + "set-principals --principal": _by(_SET_PRINCIPALS, "principals"),
     _ROLES + "check": _by("check_database_roles"),
     _ROLES + "check --prefix": _by("check_database_roles", "prefix"),
     _ROLES + "apply": _never(3),

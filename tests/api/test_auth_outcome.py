@@ -1,5 +1,9 @@
 """The authentication outcome (M12-10 criterion 7): one fixed label per request, for operators
 only. Every refusal stays the same 401, byte for byte. Real PostgreSQL; synthetic data only.
+
+Since M10-19 a caller signs in with a token that has a line in the caller tokens file
+(``brain.core.caller_tokens``), which the entry points pass as the authenticator. The adapters here
+are stand-ins for one, to reach every outcome.
 """
 
 from __future__ import annotations

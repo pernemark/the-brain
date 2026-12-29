@@ -13,12 +13,22 @@ from typing import Any, Final
 from uuid import UUID
 
 from brain.core.operator_requests import Request
+from brain.core.service_identities import HeldIdentity
 from brain.operations import credential_uses, draft_bounds, gap_reads, identity_commands
+from brain.operations import service_identity_commands as readers
 from brain.operations.console_answer_calc import SourceFacts, shown_time
 from brain.operations.console_settings_policy import readable, shown_settings, stored_settings
 from brain.operations.onboard_source import Refused
 from brain.operations.read_snapshot import Connection
-from brain.operations.request_shown_policy import COLLECTIONS, EDIT, OPERATORS
+from brain.operations.request_shown_policy import (
+    COLLECTIONS,
+    EDIT,
+    IDENTITY_ADD,
+    IDENTITY_ENABLE,
+    IDENTITY_SET_SOURCES,
+    OPERATORS,
+    READERS,
+)
 from brain.operations.settings_changes_calc import changes
 from brain.permissions import collection_states
 
@@ -42,9 +52,11 @@ class Proposals:
         request: Request,
         source_name: str | None,
         facts: SourceFacts | None,
+        person: bool,
     ) -> dict[str, Any] | None:
         """``proposed`` of ``request``, whose source has this name and, when its settings can be
-        read, these facts. None for an action that has no form there."""
+        read, these facts. None for an action that has no form there. ``person``: it is shown to
+        a person in the console; only then are the principals of an identity named."""
         if len(request.steps) != 1 or not isinstance(request.steps[0], Mapping):
             return None
         step = request.steps[0]
@@ -55,7 +67,44 @@ class Proposals:
             return await self._collection(conn, step, source_name)
         if action in OPERATORS:
             return await self._identity(conn, step)
+        if action in READERS:
+            return await self._reading(conn, step, person)
         return None
+
+    async def _reading(
+        self, conn: Connection, step: Mapping[str, Any], person: bool
+    ) -> dict[str, Any] | None:
+        """The card of a change of a reading identity: what it holds, and what the step gives and
+        takes away. Without ``person`` no principal and nothing that is worked out from them, so
+        that a client cannot ask which ones are held."""
+        name = step.get("name")
+        if type(name) is not str:
+            return None
+        held, current, added, removed = await _reading_now(conn, step, name)
+        action = step["action"]
+        sources = action == IDENTITY_SET_SOURCES
+        principals = not sources and action not in (IDENTITY_ADD, IDENTITY_ENABLE)
+        known = await readers.known_sources(conn)
+
+        def change(found: frozenset[Any]) -> dict[str, Any]:
+            return {
+                "sources": readers.source_names(known, found) if sources else [],
+                "principals": (sorted(found) if principals else []) if person else None,
+            }
+
+        holds = frozenset[str]() if held is None else held.principals
+        return {
+            "reading": {
+                "name": name,
+                "state": ABSENT if held is None else "enabled" if held.enabled else "disabled",
+                "current": current and not readers.reserved(name, self._listed),
+                "principals": sorted(holds) if person else None,
+                "principal_count": len(holds),
+                "sources": [] if held is None else readers.shown_sources(known, held.sources),
+                "adds": change(added),
+                "takes": change(removed),
+            }
+        }
 
     async def _collection(
         self, conn: Connection, step: Mapping[str, Any], source_name: str
@@ -87,6 +136,30 @@ class Proposals:
         except identity_commands.Refused:
             found = {"state": ABSENT, "principals": 0, "sources": 0, "listed": name in self._listed}
         return {"identity": {"name": name, **found}}
+
+
+async def _reading_now(
+    conn: Connection, step: Mapping[str, Any], name: str
+) -> tuple[HeldIdentity | None, bool, frozenset[Any], frozenset[Any]]:
+    """What the identity holds, whether the step still fits it, and what the step would give and
+    take away."""
+    action = step["action"]
+    try:
+        held = await readers.read(conn, name)
+    except readers.Refused:
+        return None, action == IDENTITY_ADD, frozenset(), frozenset()
+    if action == IDENTITY_ADD:  # nothing to add to what is there
+        return held, not (held.enabled or held.principals or held.sources), frozenset(), frozenset()
+    current = held.digest == step["expected_digest"]
+    if action == IDENTITY_ENABLE:
+        return held, current, frozenset(), frozenset()
+    kind = readers.SOURCES if action == IDENTITY_SET_SOURCES else readers.PRINCIPALS
+    try:
+        new = await readers.wanted(conn, kind, step[kind])
+    except readers.Refused:  # a source is gone by now
+        return held, False, frozenset(), frozenset()
+    found = readers.difference(held, kind, new)
+    return held, current, found.added, found.removed
 
 
 async def _edit(

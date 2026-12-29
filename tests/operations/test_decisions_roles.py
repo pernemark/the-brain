@@ -81,12 +81,10 @@ async def test_each_of_the_two_new_rights_is_needed(
 @pytest.mark.parametrize(
     "statement",
     [
-        "INSERT INTO service_identity_principals VALUES ('reader', 'web:group/b')",
-        "INSERT INTO service_identity_sources SELECT 'reader', id FROM sources",
+        "TRUNCATE service_identity_principals",
+        "TRUNCATE service_identity_sources",
         "UPDATE service_identity_principals SET principal = 'web:group/b'",
         "UPDATE service_identity_sources SET name = 'reader'",
-        "DELETE FROM service_identity_principals",
-        "DELETE FROM service_identity_sources",
         "UPDATE service_identities SET name = 'other'",
         "DELETE FROM service_identities",
         "SELECT result FROM operator_requests",  # it reads `steps`, to end a request (M13-38)
