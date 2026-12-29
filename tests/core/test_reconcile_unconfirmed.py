@@ -52,10 +52,10 @@ from tests.core.retired_support import (
     B2,
     FRESHNESS,
     LOOSE,
+    Callless,
     HoldRig,
     hold_rig,
 )
-from tests.core.text_support import Scripted
 from tests.permissions.support import scope
 
 pytestmark = pytest.mark.anyio
@@ -456,16 +456,6 @@ async def test_a_sync_between_the_snapshot_and_the_write_wins(
 
 
 # --- criterion 9: the retry of the same job -------------------------------------------------------
-
-
-class Callless(Scripted):
-    """Without ``still_gives``: an item is asked for at once and written before the next is read.
-    With the call it waits for its group, and a limit at a later item leaves it unwritten (M12-100
-    decision 8)."""
-
-    @property
-    def still_gives(self) -> Any:
-        raise AttributeError("no such call")
 
 
 @pytest.fixture
