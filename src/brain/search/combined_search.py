@@ -50,7 +50,7 @@ from brain.search.code_search import CodeCandidate, CodeCandidates, code_candida
 from brain.search.combined_results import Piece, SearchHit, SearchResults
 from brain.search.document_results import DocumentHit
 from brain.search.document_search import search_documents
-from brain.search.fusion_calc import fused_assets
+from brain.search.fusion_calc import ItemKey, fused_assets, item_key
 from brain.search.opensearch_client import OpenSearchClient
 from brain.search.place_calc import parsed_anchors
 from brain.search.search_errors import CodeIndexUnavailable, IndexRejected
@@ -155,7 +155,13 @@ async def search(
         unavailable = True
     passages: dict[UUID, DocumentHit] = {hit.asset.id: hit for hit in found.hits}
     matches: dict[UUID, CodeCandidate] = {one.asset.id: one for one in files.ranked}
-    order = fused_assets([[(asset, 0) for asset in ranked] for ranked in (passages, matches)])
+    both = {hit.asset.id: hit.asset for hit in found.hits}
+    both |= {one.asset.id: one.asset for one in files.ranked}
+
+    def key(asset: UUID) -> ItemKey:
+        return item_key(both[asset].path, both[asset].title, asset)
+
+    order = fused_assets([[(asset, 0) for asset in ranked] for ranked in (passages, matches)], key)
     # Code search gives more candidates the more repositories there are: read in pieces (M08-14).
     facts: dict[UUID, revision_facts.RevisionFacts] = {}
     for first in range(0, len(order), revision_facts.MAX_ASSETS):

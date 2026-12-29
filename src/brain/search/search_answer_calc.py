@@ -1,13 +1,16 @@
 """Reading OpenSearch's answers to a document query (``docs/work/M08-4.md`` 2, 5, 6). Pure.
 
-Scores and totals are never read. A malformed candidate is dropped silently, as a hit that cannot
-be verified is; an answer of the wrong shape is an error with fixed text.
+Totals are never read. A score is read from the ``sort`` values of a candidate to tell equal
+scores apart from others, and is kept in :class:`Candidate` alone. A malformed candidate is dropped
+silently, as a hit that cannot be verified is; an answer of the wrong shape, a well-formed candidate
+without its score included, is an error with fixed text.
 """
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Any
 from uuid import UUID
 
@@ -26,6 +29,8 @@ class Candidate:
     asset_id: UUID
     revision_id: UUID
     chunk: int
+    score: float = field(default=0.0, compare=False)
+    """Of one request: comparable within its list only."""
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -81,6 +86,17 @@ def _candidate(entry: object) -> Candidate | None:
     return Candidate(asset_id, revision_id, chunk)
 
 
+def _scored(entry: Mapping[str, object], found: Candidate) -> Candidate:
+    """``found`` with its score, the first of the three ``sort`` values of the request."""
+    values = entry.get("sort")
+    if type(values) is not list or len(values) != 3:
+        raise IndexRejected
+    score = values[0]
+    if type(score) is not float or not math.isfinite(score):
+        raise IndexRejected
+    return replace(found, score=score)
+
+
 def _check_complete(answer: Mapping[str, Any]) -> None:
     timed_out, shards = answer.get("timed_out"), answer.get("_shards")
     failed = shards.get("failed") if type(shards) is dict else None
@@ -97,7 +113,7 @@ def candidates(answer: Mapping[str, Any], budget: int) -> list[Candidate]:
     entries = hits.get("hits") if type(hits) is dict else None
     if type(entries) is not list or len(entries) > budget:
         raise IndexRejected
-    return [found for entry in entries if (found := _candidate(entry)) is not None]
+    return [_scored(entry, found) for entry in entries if (found := _candidate(entry)) is not None]
 
 
 def _stored(doc: object, wanted: Candidate) -> Stored | None:
