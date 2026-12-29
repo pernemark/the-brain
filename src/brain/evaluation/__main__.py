@@ -1,9 +1,9 @@
 """``python -m brain.evaluation TASKS CONFIG OUT_DIR``: the tasks against a running read API.
 
 It writes into ``OUT_DIR`` the recorded run, the scorecard (JSON and Markdown) and the queries with
-a hit that did not open (``unopened.json``, always, so that a run can be scored again). Exit 0 when a
-scorecard was written, 1 when a query could not be run (the scorecard names it), 2 on a usage, task,
-configuration or corpus error. It gives no exit code for good or bad results. Every message
+a hit that did not open (``unopened.json``, always, so that a run can be scored again). Exit 0 when
+a scorecard was written, 1 when a query could not be run (the scorecard names it), 2 on a usage,
+task, configuration or corpus error. It gives no exit code for good or bad results. Every message
 is fixed text: never an exception's text, the address or a token.
 """
 
