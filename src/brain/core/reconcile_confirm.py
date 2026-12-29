@@ -26,7 +26,7 @@ from brain.core.connector_api import ItemRef
 from brain.core.content_confirm import Claim, fetched_claim
 from brain.core.content_ledger import ConnectionProvider
 from brain.core.content_writes import holds_back
-from brain.core.item_reads import ERROR, GONE, KNOWN, SKIPPED, Fetch, Read
+from brain.core.item_reads import DENIED, ERROR, GONE, KNOWN, SKIPPED, Fetch, Read
 from brain.core.item_writes import behind_source
 from brain.core.job_types import read_clock
 from brain.core.reconcile_unit import Unit, Writer
@@ -72,6 +72,10 @@ async def claims_of(
         if unit.fetch is None and text and listed == (text.source_revision, text.path):
             asked = ItemRef(ext, text.path, text.source_revision)
             claims[ext] = Claim(ref, None, unit.read, asked, text.content_hash, names)
+        elif text and unit.item.source_revision in (None, text.source_revision):
+            continue  # the held text stays the current one: the read can only take away
+        elif unit.recheck and unit.old and unit.old.revision_status == DENIED:
+            continue  # it stays denied, which nobody sees whatever is read
         elif not unit.read.at_one_moment:  # nothing to ask, but it is read twice
             claims[ext] = Claim(ref, unit.fetch, unit.read, ref, None, names)
     return claims
