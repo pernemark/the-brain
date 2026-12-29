@@ -4,7 +4,8 @@ the console's routes and the part that carries requests out. Real PostgreSQL, sy
 
 Mutations: the size not measured; the check of the settings left out before asking; the digest not
 given to ``remove``; a null digest never compared; the mark taken by the confirmation of a removal
-or a retirement; exception 2 left out at each moment; ``enable`` without the list."""
+or a retirement; exception 2 left out at each moment; ``enable`` without the list;
+the changes worked out from the stored form."""
 
 from __future__ import annotations
 
@@ -182,6 +183,28 @@ async def test_a_proposal_that_no_client_can_have_asked_for(bench: Bench, settin
             assert await bench.detail(source) == source
 
 
+async def test_the_changes_are_those_of_what_is_shown(bench: Bench) -> None:
+    """A row that was written another way holds a value under a refused key."""
+    async with requests(bench) as rig:
+        source = await bench.ready("wiki", ENTERED)
+        await bench.conn.execute(
+            "UPDATE sources SET config = config || %s::jsonb WHERE id = %s",
+            ('{"password": "canary-hidden"}', source["id"]),
+        )
+        source = await bench.detail(source)
+        number = await edit_asked(rig, source, {"token_ref": "console:other"})
+        seen = await rig.read(number)
+        told = await rig.tool("get_request", number=number)
+        assert not told.error, told.text
+        for proposed in (seen["proposed"], json.loads(told.text)["request"]["proposed"]):
+            found = {each["where"]: each for each in proposed["changes"]}
+            assert found["settings.token_ref"]["before"] == "console:token"
+            assert found["settings.token_ref"]["after"] == "console:other"
+            assert found["settings.password"]["before"] is None
+            assert "canary-hidden" not in json.dumps(proposed)
+            assert "ui." not in json.dumps(proposed["changes"])
+
+
 # --- criteria 5 and 6 -----------------------------------------------------------------------------
 
 
@@ -213,8 +236,7 @@ async def test_files_that_cannot_be_deleted(bench: Bench, monkeypatch: pytest.Mo
         removed = (await bench.detail(source))["state"] == "removed"
         assert removed, (state, code, report)
         assert bench.files() != [], (state, code, report)
-        print("REMOVAL", state, code, report)
-        assert (state, report) != ("done", None)
+        assert (state, code, report) == ("done", None, {"credentials_left": True})
 
 
 async def test_a_retirement_leaves_the_mark(bench: Bench) -> None:
@@ -368,6 +390,22 @@ async def test_what_is_refused_of_an_operator(
         await confirmed(rig, number)
         await rig.ended(number)
         assert refusal(await rig.get(number)) == ("failed", "invalid", code)
+
+
+@pytest.mark.parametrize(
+    ("action", "name", "code"),
+    [("enable", "unlisted", "not_listed"), ("add", HELPER, "disabled")],
+)
+async def test_a_disabled_identity_stays_off(
+    bench: Bench, action: str, name: str, code: str
+) -> None:
+    await operator(bench.conn, name, enabled=False)
+    async with requests(bench, operator_identities=NAMES) as rig:
+        number = await switch(rig, action, name)
+        await confirmed(rig, number)
+        await rig.ended(number)
+        assert refusal(await rig.get(number)) == ("failed", "invalid", code)
+    assert await identity(bench, name) is False
 
 
 async def test_the_operator_of_the_command_is_not_blocked_here(bench: Bench) -> None:

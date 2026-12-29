@@ -10,11 +10,12 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import pytest
 
-from brain.operations import identity_commands, retire_commands
+from brain.operations import identity_commands, request_steps_setup, retire_commands
 from tests.operations.confirmed_support import (
     HELPER,
     NAMES,
@@ -27,7 +28,6 @@ from tests.operations.confirmed_support import (
 )
 from tests.operations.console_write_support import ENTERED
 from tests.operations.request_tool_support import Bench, Json, Rig, requests
-from tests.operations.unconfirmed_support import at_the_load
 
 pytestmark = pytest.mark.anyio
 
@@ -183,6 +183,20 @@ async def test_settings_that_change_on_the_way(bench: Bench, how: str, when: str
     assert await bench.detail(source) == await bench.detail(now)
 
 
+def before_the_step(
+    monkeypatch: pytest.MonkeyPatch, change: Callable[[], Awaitable[object]]
+) -> None:
+    """Commit ``change`` once, when the step of the request has begun and has read nothing."""
+    real, todo = request_steps_setup.carried, [change]
+
+    async def carried_after(*args: Any) -> Any:
+        while todo:
+            await todo.pop()()
+        return await real(*args)
+
+    monkeypatch.setattr("brain.operations.request_source_steps.carried", carried_after)
+
+
 @pytest.mark.parametrize("how", ["edit", "remove"])
 async def test_settings_that_change_directly_before_the_step_reads_them(
     bench: Bench, how: str, monkeypatch: pytest.MonkeyPatch
@@ -192,13 +206,11 @@ async def test_settings_that_change_directly_before_the_step_reads_them(
         number = await sent_in(rig, source, how)
         await confirmed(rig, number)
     other = {"base_url": "https://c.example.org"}
-    at_the_load(monkeypatch, lambda: bench.edited(source, other))
+    before_the_step(monkeypatch, lambda: bench.edited(source, other))
     async with requests(bench) as rig:
         state, _, _ = await rig.outcome(number)
-        assert state in ("done", "failed")
         found = await bench.detail(source)
-        if state == "failed":
-            assert (found["settings"], found["state"] != "removed") == (other, True)
+        assert (state, found["settings"], found["state"] != "removed") == ("failed", other, True)
 
 
 WIKI = {"base_url": "https://wiki.example.org", "token_ref": "console:token"}
