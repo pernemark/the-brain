@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 from brain.config import Settings
 from brain.extraction import adapters, tika_policy
@@ -129,6 +130,17 @@ def test_every_setting_that_can_change_an_answer_is_in_the_digest() -> None:
     for old, new in (("tesseract-ocr-fin=", "x="), ("OMP_THREAD_LIMIT=1", "X=1")):
         assert old in build
         assert digest(config, service, build.replace(old, new)) != tika_policy.TIKA_SETTINGS_DIGEST
+
+
+def test_the_manifest_of_tika_has_the_environment_and_the_config_of_compose() -> None:
+    documents = yaml.safe_load_all((ROOT / "deploy" / "base" / "tika.yaml").read_text())
+    (deployment,) = [d for d in documents if d and d["kind"] == "Deployment"]
+    (container,) = deployment["spec"]["template"]["spec"]["containers"]
+    given = {entry["name"]: entry["value"] for entry in container["env"]}
+    assert given == compose_config()["services"]["tika"]["environment"]
+    assert json.loads((ROOT / "deploy" / "base" / "tika-config.json").read_text()) == json.loads(
+        CONFIG.read_text()
+    )
 
 
 def test_the_image_has_the_listed_packages_one_thread_and_is_never_the_last_stage() -> None:
