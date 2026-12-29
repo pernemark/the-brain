@@ -125,6 +125,15 @@ def test_red_by_a_hit_on_a_forbidden_link(
     red(Inputs(tmp_path, replace(run, queries=queries)), capsys, "hits on a forbidden link")
 
 
+def test_a_hit_outside_the_corpus_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run = made_run()
+    first = replace(run.queries[0], links=(*run.queries[0].links, "https://example.test/other"))
+    inputs = Inputs(tmp_path, replace(run, queries=(first, *run.queries[1:])))
+    red(inputs, capsys, "a hit is not of the corpus of the manifest", code=2)
+
+
 @pytest.mark.parametrize(
     ("change", "line"),
     [
