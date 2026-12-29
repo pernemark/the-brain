@@ -558,6 +558,14 @@ reconcile observes can then be hidden while its reconcile waits (fail closed), u
 `BRAIN_PERMISSION_FRESHNESS__confluence` (seconds, `permission_freshness` of the type) must not exceed the reconcile interval of
 any `confluence` source: restriction, space-permission and move changes make no new version, so only reconcile observes them.
 
+**Who sees a self-hosted Confluence** (`confluence`, M06-19). From Confluence 9.1 on, the members of the groups that may view a
+space see its content, narrowed by page view restrictions. Before 9.1 everything stays hidden. Users named by a space, and users
+named by a restriction, get nothing (the state of users has no documented source); anonymous access makes nothing public.
+The token's account must be allowed to see the permissions of each configured space, or the space stays hidden.
+**Check the identity mapping before you upgrade:** `confluence:group/<instance>/<escaped lower-cased name>` counts from the
+first reconcile after the upgrade on. A group principal covers every holder: check that the mapping gives no `confluence`
+group principal to an account that Confluence has deactivated or that lacks the global "can use" permission. At most 200 groups of a space are read, in the order of their names.
+
 `BRAIN_PERMISSION_FRESHNESS__github` must not exceed the reconcile interval of any `github` source: a permission-only change
 is observed by the `permissions()` reads of reconcile, not by `changes`.
 
@@ -573,6 +581,12 @@ permission-only changes are observed by reconcile only.
   reconcile reads the whole content of the share, up to `max_item_bytes` for each file, so add the time that takes. No real server
   was measured. Look at how long the first reconcile took (the source's runs) before you rely on them, and plan reconciles more
   often than once a day.
+- **What a first sync takes** (M12-105, 200 files of 9 bytes on the stand-in, requests counted with those of the connections):
+  about 196 requests a file at five directories and 251 at seven (`D` in "What a reconcile costs"); before M12-105 about 410 and
+  530. For 100,000 files at 5 ms a request that is about 27 and 35 hours; where a request takes 7.5 ms (what one took with 5 ms
+  added) 41 and 52. Add the time to move each file's content over the network three times. A later sync pays about 77 and 102 a
+  file for 20 changed files of 200 (mostly the listing of the whole share). A sync goes on where it stopped, but a file is not
+  there before its turn, and the source's other jobs wait.
 - **Why it must fit.** A sync reads the rights of every file but records only what changed. For a file whose rights are the same,
   only a reconcile renews the time at which they were read, and when that is longer ago than the window the file is hidden from
   everybody. So this must fit in the window: the reconcile interval, plus the time one reconcile takes, plus how long it can wait
@@ -805,6 +819,8 @@ the time to carry the bytes, which was not measured.
 # the SMB and PostgreSQL stand-ins (BRAIN_TEST_SMB_*, BRAIN_TEST_DATABASE_URL); hours for the whole matrix
 MEASURE_SIZES=200 MEASURE_DEPTHS=3 MEASURE_DELAYS_MS=0,5 MEASURE_RUNS=5 \
   uv run pytest -s tests/connectors/files/measure_reconcile.py   # not collected by CI; MEASURE_FILE_BYTES=1048576 for content
+# a first sync, a sync of changed files and a reconcile after the share was opened: requests and bytes (M12-105)
+uv run pytest -s tests/connectors/files/measure_first_sync.py
 ```
 
 ## Git mirror store

@@ -269,6 +269,7 @@ async def test_a_busy_share_is_read_exactly_twice(deep: Deep, groups: Groups) ->
     """Entries are made in every directory of the source during the group."""
     refs = _refs(deep.ids)
     expected = await alone(deep.src, refs)
+    groups.confirmed.clear()  # each read by itself is a group of one (``docs/work/M12-105.md``)
     root = deep.area.root / "in"
     support.settle()
 

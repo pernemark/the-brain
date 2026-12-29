@@ -14,6 +14,7 @@ from brain.connectors.confluence.connector import (
     Undocumented,
 )
 from brain.connectors.confluence.connector import factory as connector_factory
+from brain.connectors.confluence.space_reads import DocumentedReads
 from brain.core.connector_api import ItemRef, PermissionUnknown, Registry
 from brain.testing.fake_fetch import ReplayTransport
 
@@ -38,7 +39,13 @@ def test_factory_is_cheap() -> None:
     tree = ast.parse(Path(module.__file__).read_text("utf-8"))
     found = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "factory")
     names = {n.id for n in ast.walk(found) if isinstance(n, ast.Name)}
-    assert names == {"ConfluenceConnector", "UNDOCUMENTED", "platform_clock", "Connector"}
+    assert names == {
+        "ConfluenceConnector",
+        "DocumentedReads",
+        "UNDOCUMENTED",
+        "platform_clock",
+        "Connector",
+    }
     registry = Registry()
     registry.register("confluence", connector_factory)
     checked = registry.get("confluence")()
@@ -49,18 +56,17 @@ def test_factory_is_cheap() -> None:
     assert transport.asked == []
 
 
-def test_factory_reads_are_undocumented() -> None:
+def test_factory_reads_are_the_documented_ones() -> None:
     built = connector_factory()
     assert isinstance(built, ConfluenceConnector)
-    assert built._reads is UNDOCUMENTED
+    assert type(built._reads) is DocumentedReads
+    assert built._reads._states is UNDOCUMENTED
     assert type(UNDOCUMENTED) is Undocumented
 
 
-async def test_undocumented_reads_fail_closed() -> None:
+async def test_no_user_has_a_state() -> None:
     transport = ReplayTransport([])
     given = source(transport, "ALPHA")
-    with pytest.raises(PermissionUnknown):
-        await UNDOCUMENTED.space_grants(given, "ALPHA")
     assert tuple(await UNDOCUMENTED.user_states(given, ["u1"])) == ()
     assert transport.asked == []
 

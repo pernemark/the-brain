@@ -189,7 +189,9 @@ def _steps(world: World) -> list[Step]:
             if kind == "deleted":
                 live.pop(item_id, None)
         live.update(evidence or {})
-        return Step(name, apply, expect, principals=dict(live), too_large=big)
+        # ``still_gives`` reads no file over the limit (``docs/work/M12-105.md`` decision 3), so the
+        # kit is told that it may answer either way for it; the core never asks for one.
+        return Step(name, apply, expect, principals=dict(live), too_large=big, failing=big)
 
     first = ("a.txt", "b.txt", "c.txt", "f.txt", "g.txt", "big.bin")
     below = ("f.txt", "g.txt", "b.txt")

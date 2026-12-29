@@ -1,5 +1,6 @@
 """``FileShareConnector``: the four contract methods (``docs/work/M04-6.md`` criteria 1, 2, 12) and
-the optional ``permissions_of`` (``permission_group``, ``docs/work/M12-73.md``).
+the optional ``permissions_of`` (``permission_group``, ``docs/work/M12-73.md``) and
+``still_gives`` (``still``, ``docs/work/M12-105.md``).
 
 Building it takes no arguments and does no I/O; the configuration is read from ``source.config``
 on every call and never cached. :func:`factory` builds a new one per call (``docs/work/M04-8.md``
@@ -23,6 +24,7 @@ from brain.connectors.files import (
     passes,
     permission_group,
     permission_read,
+    still,
 )
 from brain.connectors.files.backend import open_backend
 from brain.connectors.files.errors import gone
@@ -78,6 +80,9 @@ class FileShareConnector:
 
     async def permissions_of(self, source: Source, refs: tuple[ItemRef, ...]) -> EvidenceBatch:
         return await permission_group.permissions_of(source, refs)
+
+    async def still_gives(self, source: Source, refs: tuple[ItemRef, ...]) -> frozenset[str]:
+        return await still.still_gives(source, refs, passes.HASH_BUDGET)
 
 
 def factory() -> FileShareConnector:
