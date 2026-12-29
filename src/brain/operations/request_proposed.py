@@ -9,9 +9,11 @@ None where it cannot be worked out: nobody confirms such a request
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping
+from datetime import UTC, datetime
 from typing import Any, Final
 from uuid import UUID
 
+from brain.core.operator_request_reads import last_done
 from brain.core.operator_requests import Request
 from brain.core.service_identities import HeldIdentity
 from brain.operations import credential_uses, draft_bounds, gap_reads, identity_commands
@@ -22,17 +24,22 @@ from brain.operations.onboard_source import Refused
 from brain.operations.read_snapshot import Connection
 from brain.operations.request_shown_policy import (
     COLLECTIONS,
+    DELETIONS,
     EDIT,
     IDENTITY_ADD,
     IDENTITY_ENABLE,
     IDENTITY_SET_SOURCES,
     OPERATORS,
+    PURGE,
     READERS,
+    count_holds,
 )
 from brain.operations.settings_changes_calc import changes
 from brain.permissions import collection_states
 
 ABSENT: Final = "absent"
+_EVER: Final = datetime(9999, 1, 1, tzinfo=UTC)
+"""Before this: the last of all that are done."""
 
 
 class Proposals:
@@ -69,7 +76,27 @@ class Proposals:
             return await self._identity(conn, step)
         if action in READERS:
             return await self._reading(conn, step, person)
+        if action in DELETIONS:
+            return await self._deletion(conn, action)
         return None
+
+    async def counted(self, conn: Connection, proposed: Mapping[str, Any] | None) -> bool:
+        """Whether the count in ``proposed`` lets a purge be confirmed now, by the database's
+        clock, which wrote when it ended."""
+        if proposed is None or "last_count" not in proposed:
+            return False
+        row = await (await conn.execute("SELECT clock_timestamp()")).fetchone()
+        assert row is not None  # one value
+        return count_holds(proposed["last_count"], row[0])
+
+    async def _deletion(self, conn: Connection, action: str) -> dict[str, Any]:
+        """For a purge the last count and this console's window, for a repair the last check."""
+        if action != PURGE:
+            return {"last_check": await _last_report(conn, "check_content_store")}
+        return {
+            "window_seconds": self._window,
+            "last_count": await _last_report(conn, "count_purge"),
+        }
 
     async def _reading(
         self, conn: Connection, step: Mapping[str, Any], person: bool
@@ -136,6 +163,19 @@ class Proposals:
         except identity_commands.Refused:
             found = {"state": ABSENT, "principals": 0, "sources": 0, "listed": name in self._listed}
         return {"identity": {"name": name, **found}}
+
+
+async def _last_report(conn: Connection, action: str) -> dict[str, Any] | None:
+    """The end and the report of the last request of ``action`` that is done; None when there is
+    none. One that failed does not count."""
+    found = await last_done(conn, action, _EVER)
+    if found is None or found.finished_at is None:
+        return None
+    match found.result:
+        case {"steps": [{"report": dict(report)}]}:
+            return {"finished_at": shown_time(found.finished_at), "report": report}
+        case _:
+            return None
 
 
 async def _reading_now(

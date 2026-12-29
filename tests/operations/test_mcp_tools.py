@@ -124,6 +124,8 @@ async def test_the_tools_that_are_listed(db_url: str, aconn: AConn, mode: str) -
         ),
         *("list_service_identities", "get_service_identity", "disable_service_identity"),
         *("set_identity_sources", "set_identity_principals", "change_service_identity"),
+        *("reindex_source", "check_index", "count_purge", "check_content_store", "ensure_bucket"),
+        *("rebuild_index", "purge", "repair_content_store"),
     ]
     assert [tool.name for tool in mcp_texts.TOOLS] == [tool["name"] for tool in listed]
     hints = {tool["name"]: tool["annotations"] for tool in listed}
@@ -142,6 +144,17 @@ async def test_the_tools_that_are_listed(db_url: str, aconn: AConn, mode: str) -
             **{"destructiveHint": True, "idempotentHint": False},
         },
         "withdraw_request": again,
+        **dict.fromkeys(
+            (
+                *("reindex_source", "check_index", "count_purge"),
+                *("check_content_store", "ensure_bucket"),
+            ),
+            again,
+        ),
+        **{
+            name: {**changes, "destructiveHint": True, "idempotentHint": False}
+            for name in ("rebuild_index", "purge", "repair_content_store")
+        },
         **{
             name: {**changes, "destructiveHint": True, "idempotentHint": False}
             for name in ("remove_source", "retire_collection", "reinstate_collection")
@@ -285,6 +298,11 @@ async def test_a_digest_is_given_only_with_its_settings(
         examples["set_identity_sources"] = [{**held, "sources": []}]
         examples["set_identity_principals"] = [{**held, "principals": []}]
         examples["change_service_identity"] = [{"name": "another", "action": "add"}]
+        examples["reindex_source"] = [{"source": str(seeded["on"])}]
+        for name in ("check_index", "count_purge", "check_content_store", "ensure_bucket"):
+            examples[name] = [{}]
+        examples["rebuild_index"] = examples["purge"] = [{}]
+        examples["repair_content_store"] = [{"allow_missing": False, "allow_unknown": False}]
         for tool in mcp_texts.TOOLS:
             for arguments in examples[tool.name]:
                 told = await server.call(tool.name, arguments)
@@ -403,7 +421,7 @@ async def test_a_call_is_one_request_with_two_headers_of_the_caller(
     ("name", "arguments", "text"),
     [
         ("search", {}, "unknown_tool"),
-        ("purge", {}, "unknown_tool"),
+        ("purge_all", {}, "unknown_tool"),
         ("get_source", {"source": "a" + UNKNOWN[1:].upper() + "/"}, "invalid source"),
         ("get_source", {"source": UNKNOWN, "canary": 1}, "invalid"),
         ("get_source", {}, "invalid source"),

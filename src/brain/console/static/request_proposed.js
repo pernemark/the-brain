@@ -6,6 +6,9 @@
 import { person, scheduleParts } from "./client_text.js";
 import { make, within } from "./dom.js";
 import { settingsShown, stamp } from "./format.js";
+import { card, count, facts, has, isCount, isRecord, isText, line, orNull, span,
+} from "./request_blocks.js";
+import { JOB_FORMS, isCounted } from "./request_job_parts.js";
 import { accessPart, boxed, credentialsPart, placesPart, settingsPart } from "./review_box.js";
 
 const TOO_MANY = "This request changes more than this page shows. Reject it, and make the change "
@@ -18,13 +21,6 @@ const STATES = new Map([["enabled", "Enabled"], ["disabled", "Disabled"],
   ["absent", "There is no identity of this name"]]);
 
 const SOURCE_STATES = new Map([["on", "on"], ["off", "switched off"], ["removed", "removed"]]);
-
-const isRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-const isText = (value) => typeof value === "string";
-const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
-const orNull = (check) => (value) => value === null || check(value);
-const has = (value, checks) => isRecord(value)
-  && Object.entries(checks).every(([key, check]) => Object.hasOwn(value, key) && check(value[key]));
 
 const CHANGE = { where: isText, kind: isText, before: () => true, after: () => true };
 const EDIT = {
@@ -59,32 +55,14 @@ export const FORMS = new Map([
   })],
   ["operator", (value) => has(value, { identity: (each) => has(each, IDENTITY) })],
   ["reading", (value) => has(value, { reading: (each) => has(each, READING) })],
+  ...JOB_FORMS,
 ]);
 
 /** True when what is proposed is there, and whole. */
 export const isWhole = (form, value) => value !== null && FORMS.get(form)(value)
   && !(value.changes_more > 0) && !(form === "collection" && value.collection === null)
-  && !(form === "reading" && !value.reading.current);
-
-const line = (className, ...parts) => within(make("p", className), ...parts);
-const card = (title, ...parts) => within(make("section", "card stack-small"), make("h2", "", title),
-  ...parts);
-function facts(rows) {
-  const list = make("dl", "facts");
-  for (const [name, value] of rows) {
-    within(list, make("dt", "", name), within(make("dd"), ...value));
-  }
-  return list;
-}
-
-const count = (n, unit) => `${n} ${unit}${n === 1 ? "" : "s"}`;
-/** A time span, in the largest unit that says it exactly. */
-function span(seconds) {
-  for (const [size, unit] of [[86400, "day"], [3600, "hour"], [60, "minute"]]) {
-    if (seconds > 0 && seconds % size === 0) return count(seconds / size, unit);
-  }
-  return count(seconds, "second");
-}
+  && !(form === "reading" && !value.reading.current)
+  && !(form === "purge" && !isCounted(value));
 
 const windowWords = (seconds) => (seconds === null
   ? "The purge deletes its stored copies for good when this deployment's retention window is over. "

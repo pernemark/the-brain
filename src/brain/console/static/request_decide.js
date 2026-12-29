@@ -30,6 +30,8 @@ const REFUSED = new Map([
   ["expired", { text: "This request is too old. Nothing was done." }],
   ["already_decided", { text: "This request was decided already." }],
   ["not_ready", { text: "A credential is missing.", own: true }],
+  ["not_counted", { text: "Nobody has counted in the last 24 hours what this would remove. Ask for "
+    + "a count first.", ends: true, all: true }],
   ["not_found", { text: NO_REQUEST }],
 ]);
 

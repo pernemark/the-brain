@@ -117,6 +117,10 @@ async def test_every_status_of_read(
             await read("ok", text, revision="v1", start=3, limit=7)
             await read("ok", text, revision="v1", range="lines=1")
             await read("ok", paged, range="page=1-2")
+            await read("ok", text, form="extracted")
+            await read("ok", text, revision="v1", range="lines=1", form="extracted")
+            await read("revision_unavailable", text, revision="never", form="extracted")
+            await read("unreadable", broken, form="extracted")
             await read("ok", partial)
             await read("ok", text, [*own, scope(w.source)])
             await read("ok", text, [*own, scope(w.source, uuid4())])
@@ -135,6 +139,8 @@ async def test_every_status_of_read(
                 {"start": 1},
                 {"range": "lines=2-1"},
                 {"revision": ""},
+                {"form": ""},
+                {"form": "source"},
             ]
             for wrong in refused:
                 asked = {"asset": str(text.asset), **wrong}

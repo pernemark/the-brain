@@ -29,10 +29,22 @@ from brain.core.job_types import DEAD, SUCCEEDED
 from brain.core.operator_request_loop import CarryOut
 from brain.core.operator_request_policy import WORKER
 from brain.core.operator_request_process import Own, connected
-from brain.core.operator_request_steps_policy import DONE, FAILED, Report, Steps
+from brain.core.operator_request_steps_policy import (
+    DONE,
+    FAILED,
+    UNAVAILABLE,
+    UNKNOWN,
+    Report,
+    Steps,
+)
 from brain.core.operator_requests import Request
 from brain.search import reindex_job
-from brain.search.search_errors import IndexBusy, RebuildBusy
+from brain.search.search_errors import (
+    EmbeddingsUnavailable,
+    IndexBusy,
+    IndexUnavailable,
+    RebuildBusy,
+)
 from brain.worker import rebuild_index, reindex
 
 logger = logging.getLogger(__name__)
@@ -120,7 +132,9 @@ ACTIONS: Final[Mapping[str, Action]] = {
 
 
 def carrying_out(own: Own) -> CarryOut:
-    """The steps in order; the first that fails ends the request."""
+    """The steps in order; the first that fails ends the request. A search index or an embedding
+    service that does not answer is no mistake of the platform: ``unavailable``, and what became
+    of the step is unknown (``docs/work/M13-33.md``, amendment of 2026-12-25)."""
 
     async def carry_out(request: Request, ended: Steps) -> str | None:
         for step in request.steps:
@@ -128,6 +142,9 @@ def carrying_out(own: Own) -> CarryOut:
                 code, report = await ACTIONS[step["action"]](own, request, step)
             except (IndexBusy, RebuildBusy):
                 code, report = BUSY, None
+            except (IndexUnavailable, EmbeddingsUnavailable):
+                ended(UNKNOWN, UNAVAILABLE)
+                return UNAVAILABLE
             ended(DONE if code is None else FAILED, code, report)
             if code is not None:
                 return code

@@ -77,7 +77,9 @@ def test_a_tool_that_reads_the_list_sends_no_query() -> None:
     assert not app_call("list_sources", {"after": "a", "limit": 1}).query
 
 
-@pytest.mark.parametrize("name", ["", "search", "read", "LIST_SOURCES", "list_sources ", "purge"])
+@pytest.mark.parametrize(
+    "name", ["", "search", "read", "LIST_SOURCES", "list_sources ", "purge_all"]
+)
 def test_an_unknown_tool_is_refused(name: str) -> None:
     assert refusal(name, {}) == "unknown_tool"
 

@@ -41,7 +41,7 @@ def marked(reader: Reader, page: Page, number: int = 42) -> str:
 
 STEPS: list[tuple[Any, str]] = [
     ({"action": ODD, "x": ODD}, f"action: {SHOWN}"),
-    ({"action": "purge"}, "action: purge"),
+    ({"action": "purge_all"}, "action: purge_all"),
     ({"x": 1}, 'action: {"x":1}'),
     (None, "action: null"),
     ({"action": "enable", ODD: ODD}, f"part of a step: {SHOWN}"),
@@ -219,9 +219,9 @@ def test_names_of_the_steps_and_of_the_settings(
     held.shown = {"credentials": [{**one, "asked": True}]}
     assert marked(reader, page, 45) == f"{unclear}console:token{CANNOT}"
     # With a step that is not known the server says `asked` for none.
-    held.steps = [CREDENTIALS, {"action": "purge"}]
+    held.steps = [CREDENTIALS, {"action": "purge_all"}]
     held.shown = {"credentials": [{**one, "asked": False}]}
-    assert marked(reader, page, 45) == f"{UNKNOWN}action: purge{SERVER}{CANNOT}"
+    assert marked(reader, page, 45) == f"{UNKNOWN}action: purge_all{SERVER}{CANNOT}"
 
 
 ORDER = "The request names steps twice, or steps that do not go together in this order."

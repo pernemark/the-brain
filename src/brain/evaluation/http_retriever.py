@@ -24,7 +24,7 @@ from brain.core import h11_patterns as h11_patterns  # httpx brings h11 in (M12-
 from brain.evaluation.retriever import RetrievedHit
 from brain.evaluation.tasks import Query
 
-__all__ = ["HttpRetriever"]
+__all__ = ["HttpRetriever", "takes_address"]
 
 INCOMPLETE: Final = frozenset({"scope_incomplete", "partial_source"})
 RATE_LIMITED_TRIES: Final = 4
@@ -111,6 +111,15 @@ def _results(body: dict[str, object]) -> tuple[list[object], bool]:
     return results, any(code in warnings for code in INCOMPLETE)
 
 
+def takes_address(address: str) -> bool:
+    """Whether the client takes ``address``; ``http://a:b`` and ``http://[::`` it does not."""
+    try:
+        url = httpx.URL(address)
+        return bool(url.host) and (url.port is None or 0 < url.port <= 65535)
+    except (httpx.InvalidURL, ValueError):
+        return False
+
+
 class HttpRetriever:
     def __init__(self, address: str, tokens: dict[str, str], *, timeout: float = 30.0) -> None:
         self._tokens = dict(tokens)
@@ -168,22 +177,23 @@ class HttpRetriever:
         return [RetrievedHit(hit.link) for hit in hits]
 
     async def _open(self, caller: str, hit: _Hit) -> None:
-        """Read the hit at its revision and anchor; the passage that search showed is in that
-        text, or else in the whole of that revision. ``lines=`` of an HTML page gives its source,
-        with the markup that the extracted text of a passage does not have, and the whole page
-        gives the extracted text."""
-        opened = await self._text(caller, hit, hit.anchor)
+        """Read the hit at its revision and anchor, which has to work. The passage that search
+        showed stands in that text, or else in the extracted text at the same anchor
+        (``form=extracted``): a passage of a document is extracted text, and the source at the
+        anchor holds its markup too. It is looked for nowhere else."""
+        opened = await self._text(caller, hit, {})
         passage = None if hit.excerpt is None else hit.excerpt.strip()
         if passage is None or passage in opened:
             return
-        if hit.anchor is None or passage not in await self._text(caller, hit, None):
+        if passage not in await self._text(caller, hit, {"form": "extracted"}):
             raise ExcerptNotInText
 
-    async def _text(self, caller: str, hit: _Hit, anchor: str | None) -> str:
-        """The text of the hit's revision at ``anchor``, in all its pieces."""
-        asked = {"revision": hit.revision}
-        if anchor is not None:
-            asked["range"] = anchor
+    async def _text(self, caller: str, hit: _Hit, more: dict[str, str]) -> str:
+        """The text of the hit's revision at its anchor, asked with ``more``, in all its
+        pieces."""
+        asked = {"revision": hit.revision} | more
+        if hit.anchor is not None:
+            asked["range"] = hit.anchor
         text: list[str] = []
         start = 0
         for _ in range(MAX_PIECES):

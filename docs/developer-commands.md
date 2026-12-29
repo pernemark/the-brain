@@ -273,7 +273,7 @@ one list of these rights, with the rows of the tables and their columns in `data
 | `brain_console` | the console, and what its process answers over MCP. Since M13-20 it also reads what the gap report, the collections and the extraction stalls need: names of collections, states and reasons of items, no title, path or hash. Since M13-29 it adds and carries out requests (`operator_requests`), and cannot write who confirmed one. Run `apply` with the upgrade: without these rights those routes are 503, and the tool `check_database_roles` says which are missing |
 | `brain_metrics` | the metrics listener (`python -m brain.operations`): reads only |
 | `brain_operator` | the commands a person runs: `brain.worker.onboard`, `reindex` and `rebuild_index`, `brain.operations.retire`, `gaps` and `operator_identity` |
-| `brain_purge` | the purge and the bucket check, by their commands and by the request runner. Since M13-22 it reads the requests of an operator and the service identities' names and states, and writes how a request goes on: run `apply` with the upgrade |
+| `brain_purge` | the purge and the bucket check, by their commands and by the request runner. Since M13-22 it reads the requests of an operator and the service identities' names and states, and writes how a request goes on: run `apply` with the upgrade. Whoever holds its login (the two scheduled jobs and the runner) can write a false result of `count_purge`, take queued requests out and withdraw a waiting one; he cannot confirm one, nor bring a waiting one to `queued` |
 
 Once, as a user who may create roles (PostgreSQL 16 or later). The prefix `brain` can be another one, `[a-z][a-z0-9_]{0,30}`, for
 several deployments on one server:
@@ -497,7 +497,7 @@ minutes (`deploy/base/worker.yaml`); a second signal ends it after about 14 seco
 - The locks and the open transaction of the killed worker go as soon as PostgreSQL goes on.
 - What an operator asked for is not carried out a second time; it has to be asked for again.
 
-**What an operator asked for** (M13-21; nobody can ask for it before M13-33). Beside its jobs the worker looks every 30 seconds for a queued
+**What an operator asked for** (M13-21; over MCP since M13-33, "Operator MCP server"). Beside its jobs the worker looks every 30 seconds for a queued
 request to reindex a source, or to check or rebuild the index. Its records:
 
 - `operator request`, with `event` `started`, `ended` or `lost`, the number, the actions, the source id and the code; never a source's name.
@@ -1033,7 +1033,8 @@ with an error of the database or with `IndexUnavailable`, run `rebuild` again.
 **An unused index on a full disk.** A purge or a rebuild deletes an unused index in a request that names the live one too. While
 OpenSearch blocks changes to the live index because its disk is nearly full (`cluster_block_exception`; from 95 % by default), it refuses
 that request: the command ends with `IndexBlocked` and deletes nothing. If you can free space in another way, do that and run the command
-again. If not, delete the unused index by hand, when no `rebuild` or purge runs (suspend their schedule) and none ended in
+again. If not, delete the unused index by hand, when no `rebuild` or purge runs (suspend their schedule), no request `rebuild_index` or
+`purge` is queued or running (a suspended schedule holds back neither), and none ended in
 the last minutes with `IndexUnavailable` or an error of the database, or was killed: its switch can still arrive.
 As the user with the role `brain_index`, with the names of the example above:
 
@@ -1558,6 +1559,7 @@ longer than `BRAIN_EMBEDDINGS_TIMEOUT_SECONDS`; without an answer the search goe
 | `range` | A place: `lines=10-20`, `page=2-3`, `slide=4`, `slide=4/notes`, `section=2.1`, `sheet=Data!A1:C9`. Default: the whole item |
 | `start` | Offset in characters at which to go on, default 0. Above 0 it needs `revision` |
 | `limit` | At most this many characters, 1 to 100000, default 20000 |
+| `form` | Only `extracted`: the text of the stored extraction, never the source (M10-20, below). Default: as below |
 
 Any other or repeated parameter, or a value that is not exactly of its form, is a `400`. **`range` must be percent-encoded** (as
 `revision` must): a sheet name can hold `&`, `#`, `+` and `%`, and `%` in an anchor is itself written `%25` in the address.
@@ -1587,7 +1589,16 @@ An item that does not exist, that the caller may not see, or that cannot be cite
 - **Lines are source text.** `lines=` gives the exact lines of the source, line ends included. For an HTML page that is everything
   the extracted text leaves out too: tags and their attribute values, comments, scripts, styles and the head. Without a range an
   HTML page gives its extracted text; plain text, source code and Markdown give the whole source text.
-- **Long texts.** While `next` is a number, ask again with `start` = `next` and the `revision` of the citation. If the file is
+- **A passage of `search`** (M10-20). A passage of a document is its extracted text, so ask with the citation's `revision` and
+  `anchor` and `form=extracted` and it stands there word for word; the source at `lines=` of a Markdown or HTML item does not hold
+  it. Matching lines of code are the source: ask those without `form`. With `form=extracted`, `lines=` gives every element that
+  overlaps the lines, whole, so `citation.anchor` can be wider than the range asked for, and without a range it gives the whole
+  extracted text, of a text, code or Markdown file too. The states are those of the extraction (`not_ready`, `unreadable` also
+  for a file searched as code only that has no extractor, `too_large`, `no_such_range`); it never falls back to the source. It
+  changes nothing of who may read what. A file that a newer extractor reads differently can differ from its passage until the
+  index has followed.
+- **Long texts.** While `next` is a number, ask again with `start` = `next`, the `revision` of the citation and, if you gave it,
+  `form` again. If the file is
   extracted again by a newer extractor in between, an offset can point elsewhere in an extracted text; the citation stays right.
 - **`missing`** names the parts at that place that could not be read (at most 100), each with its anchor and a fixed reason.
 - **Untrusted.** `title`, `path`, `content`, a citation's `link` and `revision`, and the sheet name in an anchor are text of the
@@ -1644,7 +1655,7 @@ tools works with any well-formed token, because the list is a constant.
 | Tool | Arguments (the first is required) | The route |
 |---|---|---|
 | `search` | `query`, `limit`, `sources` | `GET /search` |
-| `read` | `asset`, `revision`, `range`, `start`, `limit`, `sources` | `GET /read/{asset}` |
+| `read` | `asset`, `revision`, `range`, `start`, `limit`, `form`, `sources` | `GET /read/{asset}` |
 | `related` | `asset`, `types` (a list), `depth`, `limit`, `sources` | `GET /related/{asset}` |
 
 - **Connecting.** Streamable HTTP, `POST` only, JSON answers, no session: the protocol version `2026-07-28` and the older ones
@@ -2049,11 +2060,36 @@ request that a person confirms in the console; then the console carries it out i
   64 KiB are `too_large` already when they are asked for.
 - **Removing and retiring confirm no settings:** a source that was `unconfirmed` stays so.
 - **What stays with the commands, or the page:** blocking the identity `operator` or your own (`operator_identity disable`); a collection of a
-  source whose settings cannot be read (`python -m brain.operations.retire`); the purge and the rest of the deployment's commands.
+  source whose settings cannot be read (`python -m brain.operations.retire`); and the deployment's commands that no tool above names.
 - **Switching off wins.** `operator_identity disable` and `retire retire`, and the same confirmed requests, also end what is queued or under way
   that would switch the identity on or show the collection again ("How to stop a confirmed request").
 - **A client that does not read its answers** holds places of `/mcp`, with no time limit, and nothing of the console. Switch `operator-mcp` off,
   and start the console again.
+
+These eight are for the index, the purge and the bucket (M13-33). Each asks for one request with one step, which the worker or the request
+runner carries out ("The request runner"): the answer is the number of the request, never a result, and `get_request` says how it went. The
+first five need no person:
+
+| Tool | Arguments | Asks for | Carried out by |
+|---|---|---|---|
+| `reindex_source` | `source` (required) | the source indexed anew from what is stored; `done` once the job is queued, `busy` while an earlier one has not ended | worker |
+| `check_index` | none | the search index compared with what is stored | worker |
+| `count_purge` | none | what a purge would remove now | runner |
+| `check_content_store` | none | the records of the stored files compared with the bucket | runner |
+| `ensure_bucket` | none | the bucket made when it is not there | runner |
+
+A person confirms these three in the console, and nothing is done until then:
+
+| Tool | Arguments | Asks for | Carried out by |
+|---|---|---|---|
+| `rebuild_index` | `lock_wait_seconds` (1 to 86400, default 600), `grace_seconds` (0 to 3600 or null) | the whole search index built anew | worker |
+| `purge` | none | what is due removed for good. It can be confirmed only while a count of the last 24 hours says what it would remove: `count_purge` first | runner |
+| `repair_content_store` | `allow_missing`, `allow_unknown`, both required | the records changed to match the bucket | runner |
+
+**A request that stays `queued`:** nobody is carrying it out. For `reindex_source`, `check_index` and `rebuild_index` look whether a worker
+runs, and at its log for `operator request loop` or `worker_requests_crashed`; for the other five whether `request-runner` runs ("The request
+runner"; in a cluster it is off until somebody switches it on). After 24 hours it is `expired`: nothing was done, and it has to be asked for
+again. A second ask for the same direct action meanwhile is `already_waiting` with the number of the first.
 
 These three ask for something that is done a moment later, or take it back ("Testing a source" and "Setting up a source" below):
 
@@ -2243,7 +2279,10 @@ connection" does. The console's process carries it out, one after the other, by 
   - one that waits for a person stays, and nobody can confirm it while the client is off;
   - one that a person has confirmed goes on ("How to stop a confirmed request");
   - with its name taken off `BRAIN_OPERATOR_IDENTITIES` instead, which needs a restart, one in the queue ends with `not_allowed` at its turn;
-  - **taking the token away alone stops no request.** Disable the identity as well.
+  - **taking the token away alone stops no request.** Disable the identity as well;
+  - **for what the worker and the runner carry out** (the eight above) disabling is the way too: what a client asked for, and nobody had to
+    confirm, is not carried out once the client is disabled, and what a person has confirmed goes on. Taking its name off
+    `BRAIN_OPERATOR_IDENTITIES` alone does not stop these two processes.
 - **After a restore of the database** the queue of the backup is there again: `python -m brain.operations.decisions sources-off` empties it before
   anything is started ("After a restore of the database" in [deploy/README.md](../deploy/README.md)).
 - **Without the rights** of the role `brain_console` for `operator_requests` (an upgrade without `database_roles apply`) these five tools are
@@ -2320,6 +2359,10 @@ commands of the identity; on one that is not, they end with an error and change 
    out, also when you enable the identity again. One that waits for a person cannot be confirmed while the client is off; one that a
    person has confirmed goes on ("How to stop a confirmed request").
 
+   It is the same for what the worker and the request runner carry out: what the client asked for and nobody had to confirm is not carried
+   out either, and what a person has confirmed goes on. Taking the name off `BRAIN_OPERATOR_IDENTITIES` alone does not stop those two
+   processes.
+
    For good, and against a client that floods: empty the file as well, in place. Everything is `401` then, `initialize` too, and no body is read
    any more, from the next request on. This alone stops no request that was asked for before, so disable the identity too:
 
@@ -2354,6 +2397,8 @@ Tests: `uv run pytest tests/operations/test_mcp_*.py tests/operations/test_draft
 `uv run pytest tests/operations/test_request_tools.py tests/operations/test_request_answers.py tests/operations/test_request_performer.py tests/operations/test_request_quiet.py tests/operations/test_request_confirm.py tests/operations/test_request_decisions.py tests/operations/test_request_place.py tests/operations/test_off_ends_requests.py tests/operations/test_off_ends_requests_commands.py tests/worker/test_off_ends_requests.py tests/worker/test_console_requests.py tests/worker/test_console_confirm.py`
 are those of the requests, and need PostgreSQL; the last two need the `BRAIN_TEST_S3_*` variables too, and the last one Chrome.
 `uv run pytest tests/operations/test_manifests_operator_mcp.py` needs nothing; it holds the commands above to those of the script.
+`uv run pytest tests/operations/test_mcp_jobs.py tests/operations/test_request_jobs.py` are those of the eight tools, and need PostgreSQL,
+the object store and OpenSearch.
 
 ## Console API (M13-5, M13-6)
 
@@ -2445,12 +2490,12 @@ The console process ("Operator console", above) serves these routes: `create_ope
 - **It takes in which credential is stored** (M13-41): it is another one after each credential that somebody stores, also when the text is
   the same, and `references` says in `stored_at` since when each is stored. So a value that somebody else has entered since you looked is
   neither approved nor sent to an address that you typed: 409 `changed`. The directory is listed for this while the source is locked, for at
-  most a second; when it cannot be read then, approving a credential that was entered in the console is 409 `credential_entry_off`, and
-  other requests are `changed` once, until the source is read again. Switching off and removing are committed without a look. An answer whose state is not the last one
+  most a second; when it cannot be read then, storing a credential and approving one that was entered in the console are 409
+  `credential_entry_off`, and other requests are `changed` once, until the source is read again. Switching off and removing are committed without a look. An answer whose state is not the last one
   that you got means that somebody else was there: read the source again before you go on.
-- **`changed` each time, also after you read the source again,** with nobody else at work: the secrets volume needs more than a second to
-  list the directory, and less than the five that reading a source has. Each edit, store and switch-on is refused then, for a source without a
-  credential too. The log of the console says `credential directory not readable` with `TimeoutError` for each. Reading it again does not
+- **`credential_entry_off` for a store and an approval, `changed` for an edit and a switch-on, each time,** also after you read the source
+  again, with nobody else at work: the secrets volume needs more than a second to list the directory, and less than the five that reading a
+  source has. A source without a credential is refused too, and an approval of references to files only is `changed`. The log of the console says `credential directory not readable` with `TimeoutError` for each. Reading it again does not
   help; make the volume faster (its server, the network, a full disk), then send the request again. Switching off goes through meanwhile.
 - **"Switch off" while a secrets volume hangs.** The switch itself waits for no volume. The answer reads the directory after it is
   committed, so it can take up to five seconds more. It can also be 503: the second is for one request; requests for one source wait for
@@ -2973,8 +3018,8 @@ uv run python -m brain.core.content_check [--json]
 ## The request runner
 
 `python -m brain.operations.request_runner` (M13-22) carries out what an operator asked for and that needs the rights of the purge. It
-takes no arguments and has no listener: it looks into the queue twice a minute, one request at a time. **Until M13-33 nobody can ask for
-one of these actions**, so for now it finds nothing to do.
+takes no arguments and has no listener: it looks into the queue twice a minute, one request at a time. A client asks for these over MCP
+("Operator MCP server").
 
 | Action | The same as | Needs a person's confirmation |
 |---|---|---|
@@ -3003,7 +3048,7 @@ one of these actions**, so for now it finds nothing to do.
 ### How to stop a confirmed request
 
 A connection test, the steps that set a source up, and the confirmed changes (an edit, the removal of a source, a collection, an operator
-identity) are what the console carries out. The purge, the repair of the bucket and the rebuild of the index come with M13-33.
+identity) are what the console carries out; a purge and a repair of the bucket the request runner; a rebuild of the index the worker.
 
 Switching off the client that asked does not stop a request that a person has confirmed: it is carried out in the name of that person. To stop
 it, do one of these:
@@ -3019,6 +3064,11 @@ it, do one of these:
   - taking a collection back: "Retire the collection."
   - adding or allowing an operator: "Disable that identity."
   - removing a source, blocking an operator: only the sentence for every request. It is done in one moment.
+  - a purge: "Stop the process `request-runner`. What was deleted by then cannot be brought back."
+  - a repair of the bucket: "Stop the process `request-runner`. What was changed by then stays changed."
+  - a rebuild of the index: only the sentence for every request. The search goes on with the index that is in use.
+- **A purge or a repair:** disable the operator that confirmed it, and enable it again (as below) before `request-runner` is started, so
+  that nothing of it is left in the queue. That alone is enough as well; stopping the process is only faster.
 - For every request, whatever it does, or when you are in doubt: disable the operator that confirmed it. The page of the request names it.
   First look with `operator_identity show NAME`: `listed` must be true, `principals` and `sources` 0, else it cannot be enabled again with this
   command. Then `operator_identity disable NAME`, then `operator_identity enable NAME`. This ends everything that is under way or in the queue in
@@ -3035,8 +3085,9 @@ right (`database_roles apply`). Run the same line again until it ends with 0: on
 `unavailable`. The page then shows the source as off, and its switch can only switch it on: repeat it with
 `python -m brain.worker.onboard disable NAME`.
 
-**The request runner's own.** A purge, or a repair of the bucket: stop the process `request-runner`. It ends within 30 seconds. A rebuild of the index: disable the operator that
-confirmed it; it ends within about two minutes, and the search goes on with the index that is in use.
+**The request runner's own.** A purge, or a repair of the bucket: stop the process `request-runner`. It ends within 30 seconds. A rebuild of
+the index is the worker's: disable the operator that confirmed it; it ends within about two minutes, and the search goes on with the index
+that is in use.
 
 Before you start `request-runner` again, make sure that nothing of it is left in the queue: else it goes on with the next request.
 
