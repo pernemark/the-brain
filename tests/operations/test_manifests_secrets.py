@@ -43,6 +43,7 @@ READS = {
     "prepare-store": {*STORE},
     "operator": {OWN, *STORE, "search_password"},
     "tika": set(),
+    "office-extractor": set(),
     "zoekt": set(),
 }
 

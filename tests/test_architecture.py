@@ -5107,6 +5107,54 @@ def test_the_office_service_takes_little_of_the_core() -> None:
     assert office_core_imports(ast.parse("from brain.core import db")) == ["brain.core.db"]
 
 
+# --- M07-17 decision 4: only the service's modules import docling ------------------------------
+
+# Who may import each module of the parser, by file under ``src/brain``. Only the service starts
+# the child, so nothing that the worker runs in its own process group parses an Office file.
+DOCLING_IMPORTERS = {
+    "docling": ("docling_child.py", "docling_word.py"),
+    "docling_core": ("docling_child.py", "docling_word.py"),
+    "brain.extraction.docling_word": ("docling_child.py",),
+    "brain.extraction.docling_child": (),
+    "brain.extraction.docling_extractor": ("office_service.py",),
+}
+
+
+def check_docling_imports(root: Path) -> list[Violation]:
+    found: list[Violation] = []
+    for path, shown, tree in modules(root):
+        parts = path.relative_to(root).parts
+        for ref in imports_of(tree, package_of(root, path)):
+            for module, importers in DOCLING_IMPORTERS.items():
+                if ref.name is None or not under(ref.name, module):
+                    continue
+                if parts not in {("extraction", name) for name in importers}:
+                    found.append(Violation(shown, ref.line, "docling", f"imports {ref.name}"))
+    return found
+
+
+def test_only_the_service_imports_docling() -> None:
+    assert check_docling_imports(SRC_ROOT) == []
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import docling\n",
+        "from docling.document_converter import DocumentConverter\n",
+        "def read():\n    from docling_core.types.doc.labels import GroupLabel\n",
+        "from brain.extraction import docling_child\n",
+        "from brain.extraction.docling_word import MarkingWordBackend\n",
+        "from brain.extraction.docling_extractor import start_child\n",
+        "from .docling_extractor import CHILD_COMMAND\n",
+        "import importlib\nimportlib.import_module('docling')\n",
+    ],
+)
+def test_an_import_of_docling_outside_the_service_is_found(source: str, tmp_path: Path) -> None:
+    root = build_tree(tmp_path, {"extraction/adapters.py": source})
+    assert [each.rule for each in check_docling_imports(root)] == ["docling"]
+
+
 # --- M05-7 decision 1: one core module starts processes ---------------------------------------
 
 GIT_BAD = {

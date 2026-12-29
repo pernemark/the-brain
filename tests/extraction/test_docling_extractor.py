@@ -35,10 +35,11 @@ from brain.extraction import (
 )
 from brain.extraction import docling_extractor as parent
 from brain.extraction import docling_wire as wire
-from brain.extraction.docling_extractor import DoclingExtractor
 from brain.extraction.extract_job import EXTRACT_TIMEOUT, build_handler
 from tests.extraction import docling_inputs as inputs
 from tests.extraction.adapter_support import Row, Turns, lost, result_of, rows, texts
+from tests.extraction.child_adapter import DoclingExtractor
+from tests.extraction.child_adapter import production_extractors as with_child
 from tests.extraction.job_support import World, job
 
 pytestmark = pytest.mark.anyio
@@ -116,8 +117,11 @@ def unvisited(server: socket.socket) -> None:
 
 
 def test_docling_follows_the_line_adapters_and_precedes_tika() -> None:
-    plain = adapters.production_extractors(Settings())
-    with_tika = adapters.production_extractors(Settings(tika_endpoint=TIKA))
+    at = "http://office-extractor:8000"
+    plain = adapters.production_extractors(Settings(office_extractor_endpoint=at))
+    with_tika = adapters.production_extractors(
+        Settings(office_extractor_endpoint=at, tika_endpoint=TIKA)
+    )
     for media_type in (wire.DOCX, wire.PPTX, wire.XLSX):
         [only] = plain.candidates(media_type)
         assert (only.name, only.family, only.version) == ("docling", "office", wire.VERSION)
@@ -359,12 +363,6 @@ async def test_a_limit_that_cannot_be_set_ends_the_child(body: str, tmp_path: Pa
     assert await reason_of(b"x", wire.DOCX, adapter) == "extractor_error"
 
 
-def test_the_production_adapter_starts_the_child_command() -> None:
-    [selected] = adapters.production_extractors(Settings()).candidates(wire.DOCX)
-    assert type(selected.adapter) is DoclingExtractor
-    assert selected.adapter._command == parent.CHILD_COMMAND
-
-
 TEXT_PARTS = [(wire.DOCX, False), (wire.PPTX, False), (wire.XLSX, False), (wire.XLSX, True)]
 PART_IDS = ["docx", "pptx", "xlsx inline", "xlsx shared"]
 
@@ -497,7 +495,7 @@ async def test_the_same_bytes_give_the_same_encoding(
     script.write_text(
         "import asyncio, sys\n"
         "from brain.extraction import ExtractionRequest, Extractors, encode, run\n"
-        "from brain.extraction.docling_extractor import DoclingExtractor\n"
+        "from tests.extraction.child_adapter import DoclingExtractor\n"
         "async def main():\n"
         "    content = open(sys.argv[1], 'rb').read()\n"
         "    [one] = Extractors((DoclingExtractor(),)).candidates(sys.argv[2])\n"
@@ -510,7 +508,7 @@ async def test_the_same_bytes_give_the_same_encoding(
     found = {
         subprocess.run(
             [sys.executable, str(script), str(source), media_type],
-            env={**os.environ, "PYTHONHASHSEED": seed},
+            env={**os.environ, "PYTHONHASHSEED": seed, "PYTHONPATH": str(Path.cwd())},
             capture_output=True,
             check=True,
         ).stdout
@@ -586,7 +584,7 @@ async def test_the_extract_job_stores_what_the_adapter_gives(world: World) -> No
         media_type: await world.add(source, name, content, media_type=media_type)
         for name, (media_type, content) in zip("abc", contents.items(), strict=True)
     }
-    handler = build_handler(world.env, adapters.production_extractors(world.settings))
+    handler = build_handler(world.env, with_child(world.settings))
     await handler(job(source))
 
     links = await world.links()

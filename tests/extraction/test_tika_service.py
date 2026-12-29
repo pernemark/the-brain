@@ -7,9 +7,8 @@ import httpx
 import pytest
 
 from brain.config import Settings
-from brain.extraction import adapters, extract_job
+from brain.extraction import extract_job
 from brain.extraction.anchor_calc import anchor_text
-from brain.extraction.docling_extractor import DoclingExtractor
 from brain.extraction.document_codec import encode
 from brain.extraction.extractor import ExtractionRequest, Extractor, Extractors
 from brain.extraction.extractor_guard import run
@@ -18,6 +17,8 @@ from brain.extraction.result import ExtractionFailure, ExtractionResult
 from brain.extraction.text_extractors import TextExtractor
 from brain.extraction.tika_extractor import TikaExtractor
 from brain.testing import services
+from tests.extraction.child_adapter import DoclingExtractor
+from tests.extraction.child_adapter import production_extractors as with_child
 from tests.extraction.job_support import PLAIN, World, job
 from tests.extraction.tika_inputs import (
     EMAIL,
@@ -161,7 +162,7 @@ async def test_an_embedded_document_adds_no_page_or_slide(
 
 async def test_the_job_extracts_with_the_production_adapters(world: World) -> None:
     world.settings = Settings(tika_endpoint=url())
-    extractors = adapters.production_extractors(world.settings)
+    extractors = with_child(world.settings)
     made = inputs()
     revisions = {}
     source = await world.source()

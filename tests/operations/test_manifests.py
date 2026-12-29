@@ -39,6 +39,7 @@ OBJECTS = {
     "request-runner": ("request-runner", "request-runner"),
     "console": ("console", "console"),
     "tika": ("tika", "tika"),
+    "office-extractor": ("office-extractor", "office-extractor"),
     "zoekt": ("zoekt", "webserver"),
     "zoekt-indexer": ("zoekt", "indexer"),
 }
@@ -63,6 +64,7 @@ DIFFERENCES = {
         (service, "probe"): "HTTP probes: /healthz for liveness, /readyz for readiness"
         for service in ("brain", "mcp")
     },
+    ("office-extractor", "probe"): "over HTTP: what a command starts inside, its sweep kills",
     ("zoekt-indexer", "command"): "the spool is the subdirectory that the init container makes",
     **{
         (service, "cpu"): "a Python process: a request is enough, and an operator can set a limit"
@@ -246,7 +248,7 @@ def _restricted(obj: dict[str, Any]) -> None:
 def test_every_pod_is_restricted(name: str) -> None:
     objects = build(DEPLOY / name) + build(DEPLOY / "tools")
     found = [each for each in objects if each["kind"] in POD_KINDS]
-    assert len(found) == 13
+    assert len(found) == 14
     for each in found:
         _restricted(each)
 

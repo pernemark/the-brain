@@ -1,4 +1,5 @@
-# Every process of The Brain and its two code search processes and Tika (M12-11). Not applied on its
+# Every process of The Brain, its two code search processes, Tika and the service for Office files
+# (M12-11, M07-17). Not applied on its
 # own: use deploy/kubernetes or deploy/openshift. See deploy/README.md.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -14,6 +15,7 @@ resources:
   - metrics.yaml
   - zoekt.yaml
   - tika.yaml
+  - office-extractor.yaml
   - jobs.yaml
   - schedules.yaml
   - request-runner.yaml

@@ -244,3 +244,7 @@ The authenticator of the callers of the read API and of the reading MCP server (
 - The service takes from the core only `brain.core.http_reads.LISTENER`, `brain.core.h11_patterns` and `brain.core.log.configure`, and reads `brain.config` only for the log's defaults (`tests/test_architecture.py`). It has no database, store or secret.
 - Rule `git`: unchanged in what it allows. The service starts the same child through `extraction/docling_extractor.py` (`start_child`), which stays the only module of the package that starts a process. `office_sweep` signals processes (`os.kill`) and starts none.
 - Rule `network`: the client opens a connection with `httpx`, as `tika_extractor` does.
+
+### 2026-12-29 (M07-17)
+
+The worker starts no child any more (`docs/work/M07-17.md` decision 4): only `brain.extraction.office_service` does, through `extraction/docling_extractor.py`, which keeps the rule `git`'s second path as it was. Rule `docling`: under `src/brain` only `extraction/docling_child.py` and `extraction/docling_word.py` import `docling` or `docling_core`, only the child imports `docling_word`, nothing imports `docling_child`, and only the service imports `docling_extractor`. So nothing that the worker runs in its own process group parses an Office file.

@@ -23,9 +23,9 @@ from docx.oxml.ns import nsdecls, qn
 from brain.extraction import Document
 from brain.extraction import docling_wire as wire
 from brain.extraction.docling_blocks_calc import lost_table
-from brain.extraction.docling_extractor import DoclingExtractor
 from brain.extraction.docling_word import MarkingWordBackend
 from tests.extraction.adapter_support import encoded, lost, rows, texts
+from tests.extraction.child_adapter import DoclingExtractor
 from tests.extraction.test_docling_extractor import document_of, outcome_of, stubbed
 
 pytestmark = pytest.mark.anyio

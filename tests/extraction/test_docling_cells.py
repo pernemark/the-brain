@@ -24,7 +24,7 @@ from tests.extraction import docling_inputs as inputs
 
 _PARENT = """
 import asyncio, sys
-from brain.extraction.docling_extractor import DoclingExtractor
+from tests.extraction.child_adapter import DoclingExtractor
 from brain.extraction.extractor import ExtractionRequest, Extractors
 from brain.extraction.extractor_guard import run
 
