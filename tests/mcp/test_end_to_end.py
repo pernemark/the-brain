@@ -122,6 +122,12 @@ async def test_a_client_searches_reads_and_follows(
         (given,) = read["results"]
         assert hit["content"].strip() in given["content"]
         assert given["citation"] == cited
+        form = {**place, "form": "extracted"}
+        extracted = await call("read", f"/read/{page}", form, asset=page, **form)
+        assert extracted["status"] == "ok"
+        assert hit["content"] in extracted["results"][0]["content"]
+        refused = await mcp.call_tool("read", {"asset": page, "format": "extracted"})
+        assert refused.is_error
         related = await call("related", f"/related/{page}", {}, asset=page)
         (edge,) = related["edges"]
         assert (edge["subject"], edge["predicate"], edge["object"]) == (page, "links_to", other)
