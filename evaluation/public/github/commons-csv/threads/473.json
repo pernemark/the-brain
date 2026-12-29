@@ -1,0 +1,20 @@
+{
+ "number": 473,
+ "kind": "pull",
+ "title": "Replaced BufferedReader without synchronization blocks",
+ "body": "Replaced the BufferedReader from java.io package by a modified BufferedReader from the Apache Harmany project.\n\nAll synchronized blocks are removed from the BufferedReader in order to reach a better performance since in Java 15 the synchronisation optimization is deprecated and in Java 18 the optimization is removed.\n\nI added a jmh file for performance test results.\n\n[jmh-result.json](https://github.com/user-attachments/files/16940825/jmh-result.json)",
+ "comments": [
+  "This PR should be put in the \"draft\" state for now IMO.",
+  "@person-0192 @person-0215 \n\nI checked the proposal without BufferedReader and I extended the ExtendedBufferedReader from Reader.\nUnfortunately this solution is still slower as before in my use case.\nAnd the UT failed because mark() and reset() are not implemented in ExtendedBufferedReader and Reader.",
+  "@person-0208,\n\nRegarding the tests don't worry: `ExtendedBufferedReader` is **not** a public class, so we can drop the `mark()` and `reset()` methods (and relative tests) without any problem.",
+  "@person-0215 \nThe ExtendedBufferedReader calls reset() and mark() methods, we cannot remove the calls. \nI think it is not possible to extend the ExtendedBufferedReader from Reader, the implementations for reset() and mark() are missing. Or I missunderstand your proposal.",
+  "> @person-0215 The ExtendedBufferedReader calls reset() and mark() methods, we cannot remove the calls. I think it is not possible to extend the ExtendedBufferedReader from Reader, the implementations for reset() and mark() are missing. Or I missunderstand your proposal.\n\nNo, you didn't misunderstand. Effectively, looking at the code, the task is larger than I expected, so you'll need to add some methods to `ExtendedBufferedReader` if you refactor it as direct derivative class of `Reader`. Please, provide a **minimal** implementation: if `Lexer` does not need a method, don't implement it, because it will be dead code.\n\nIn your current approach you copied and refactored the entire `BufferedReader` class. `Lexer` does not need all of that.",
+  "Let's do this through Commons IO where I added `UnsynchronizedBufferedReader` and `UnsynchronizedReader`, such that `ExtendedBufferedReader` can extend `UnsynchronizedBufferedReader`. \n\nOn Java 8 on Windows 10, running `PerformanceTest` a few times and picking best runs, shows an improvement from:\n```\nBest time out of 10 is 1,290 milliseconds.\n```\nto:\n```\nBest time out of 10 is 1,023 milliseconds.\n```\nor ~20% improvement\n\nI push an RC for Commons IO in the coming week or so, then we can pick it up here.",
+  "@person-0203 \nCC: @person-0215 \n\nPlease test git master which now uses an unsynchronized reader.",
+  "Ping @person-0203",
+  "@person-0192 \nI checked the changes on git master. Now my use case is so fast as before. Thank you.",
+  "@person-0203 \nTY for your feedback. \nOK to close this ticket then or do see any more changes needed?",
+  "@person-0192 \nNo changes from my point of view anymore. You can close the ticket.\nI will delete my fork branch and the PR.",
+  "Closing after review and agreement from @person-0203 \nTY!"
+ ]
+}

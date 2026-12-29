@@ -104,30 +104,16 @@ printf '%s %s\n' "$(tr -d '\n' < secrets/reader.token | sha256sum | cut -c1-64)"
 - The file is read for every request. A token grants nothing by itself: the identity must be stored and enabled, else `403`, and it
   reads only what its sources and principals allow.
 
-**The identity** has no command yet (M12-85), except `disable`. In the Compose stack, as the owner of the tables (the name
-`team-wiki` is the source that it may read):
+**The identity** is made with its own command ("Service identities that read content" below). It is added switched off and empty,
+given what it reads, looked at, and only then switched on. In the Compose stack (`team-wiki` is the source that it may read, and
+the principals are as the source names them; without any, the identity reads what is public):
 
 ```bash
-BRAIN_UID=$(id -u) docker compose run --rm --no-deps -T migrate python - <<'EOF'
-import asyncio
-
-import psycopg
-
-from brain.config import Settings
-from brain.core import db, service_identities
-
-
-async def main() -> None:
-    async with await psycopg.AsyncConnection.connect(**db.connection_kwargs(Settings()), autocommit=True) as conn:
-        await service_identities.upsert(conn, "reader")
-        rows = await (await conn.execute("SELECT id FROM sources WHERE name = ANY(%s)", (["team-wiki"],))).fetchall()
-        await service_identities.set_sources(conn, "reader", [row[0] for row in rows])
-        # Principals as the source names them; without any, the identity reads what is public.
-        await service_identities.set_principals(conn, "reader", [])
-
-
-asyncio.run(main())
-EOF
+in_stack() { BRAIN_UID=$(id -u) docker compose run --rm --no-deps operator-identity python -m brain.operations.service_identity "$@"; }
+in_stack add reader
+in_stack set-sources reader --source team-wiki
+in_stack show reader                              # what it would read, and its digest
+in_stack enable reader --expected DIGEST          # the digest that `show` has printed
 ```
 
 **Try it** (`401` without a listed token, `403` while the identity is missing or off, `200` otherwise, with no result while the
@@ -141,7 +127,7 @@ curl -s -o /dev/null -w '%{http_code}\n' -H @<(printf 'Authorization: Bearer %s'
 **Replacing and withdrawing a token.** To take access away **at once**, switch the identity off in the database first:
 
 ```bash
-BRAIN_UID=$(id -u) docker compose run --rm --no-deps operator-identity python -m brain.operations.operator_identity disable reader
+BRAIN_UID=$(id -u) docker compose run --rm --no-deps operator-identity python -m brain.operations.service_identity disable reader
 ```
 
 | What | How | From when |
@@ -149,7 +135,7 @@ BRAIN_UID=$(id -u) docker compose run --rm --no-deps operator-identity python -m
 | Replace | put the new digest in the place of the old | the next request after the process sees the file; the old one fails from the same moment |
 | Without a gap | a second identity with the same scope, move the client, then remove the first | as above |
 | Withdraw the token | remove the line; **in Compose restart `brain` and `mcp` afterwards** | as above on Kubernetes; in Compose from the restart |
-| Withdraw at once | switch the identity off in the database (`operator_identity disable NAME`, or `service_identities.set_enabled`) | the next request; a run that is under way ends within its own bound, 10 seconds |
+| Withdraw at once | switch the identity off in the database (`service_identity disable NAME`) | the next request; a run that is under way ends within its own bound, 10 seconds |
 
 - **When the process sees the file.** On Kubernetes the kubelet renews a mounted secret with a delay, up to a minute or more (its
   documentation; not tried here). In Compose a secret is the mount of one file: a file written in place counts at the next
@@ -164,7 +150,7 @@ BRAIN_UID=$(id -u) docker compose run --rm --no-deps operator-identity python -m
   docker compose --profile mcp restart mcp      # when you run it
   ```
 
-  A switched-off identity is switched on again with `service_identities.set_enabled(conn, "reader", True)`, in the script above.
+  A switched-off identity is switched on again with `service_identity show` and `enable`, as above.
 
 ## Kubernetes and OpenShift manifests (M12-11)
 
@@ -1673,6 +1659,26 @@ tools works with any well-formed token, because the list is a constant.
 
 Tests: `uv run pytest tests/mcp` needs PostgreSQL, the object store, OpenSearch, Zoekt with its indexer, and Tika.
 
+### The public corpus held open for a client (M10-9)
+
+`tests/mcp/planning/hold.py` puts the platform over `evaluation/public` on loopback: the five
+connectors against the fakes, synced once (about two minutes), and the MCP server. It needs the
+`BRAIN_TEST_DATABASE_URL`, `BRAIN_TEST_OPENSEARCH_URL`, `BRAIN_TEST_S3_*`, `BRAIN_TEST_TIKA_URL`,
+`BRAIN_TEST_ZOEKT_URL` and `BRAIN_TEST_ZOEKT_SPOOL_DIR` of "Backend tests against real services".
+
+```bash
+dir=$(mktemp -d)                                      # outside the repository
+uv run python -m tests.mcp.planning.hold "$dir" &     # prints "ready <url>"; --caller intern
+uv run python -m tests.mcp.planning.call "$dir" tools                          # the tools' own texts
+uv run python -m tests.mcp.planning.call "$dir" search '{"query": "lock"}'     # one call
+uv run python -m tests.mcp.planning.check "$dir" plan.json                     # check a plan made by hand
+kill %1                                               # SIGTERM: removes what it made
+```
+
+`$dir/token` is the caller's token (mode 0600, made up, good for six hours), `$dir/calls.jsonl` has
+the name and arguments of every tool call, and the checker's own calls are in it too: count the lines
+before you check a plan.
+
 ## Operator metrics
 
 The operator app (`brain.operations`, M12-1) is a separate app on its own listener. It serves `GET /metrics` (Prometheus text
@@ -1926,6 +1932,28 @@ uv run python -m brain.operations.operator_identity enable operator
   on can switch it on again", never that the identity is disabled: run it again until it ends with 0. After any other 1 look with `show`. `--json` prints one
   object. An unknown name is always refused, so a mistyped `disable` never looks like success.
 
+### Service identities that read content (M12-85)
+
+```bash
+uv run python -m brain.operations.service_identity list
+uv run python -m brain.operations.service_identity show NAME           # principals, sources (on, off, removed) and the digest
+uv run python -m brain.operations.service_identity add NAME            # switched off and empty; repeating it is no error
+uv run python -m brain.operations.service_identity set-sources NAME --source SOURCE --source OTHER
+uv run python -m brain.operations.service_identity set-principals NAME --principal 'PRINCIPAL'
+uv run python -m brain.operations.service_identity enable NAME --expected DIGEST
+uv run python -m brain.operations.service_identity disable NAME
+```
+
+- **A set replaces the whole set,** and prints what it took away and added. With no `--source` or `--principal` the identity holds none:
+  no source is never every source. A removed source is refused; one that is switched off can be named.
+- **`enable` takes the digest of what `show` printed,** so what is switched on is what you looked at. The digest is made from
+  random values of the stored rows, so nothing that is held can be worked out from it, and a set that is written again gives another one.
+- **An operator's name is given nothing:** `operator`, `operator-mcp` and every name in `BRAIN_OPERATOR_IDENTITIES` can only be looked at.
+- **A new identity signs in only with a line for it in the caller tokens file** ("Caller tokens").
+- `disable`, and a set that takes away, also end the requests that would give it back ("How to stop a confirmed request").
+- Exit codes: 0 success, 1 failed (with "could not be ended": run it again until it ends with 0), 2 usage, 3 refused. `--json` prints
+  one object.
+
 ## Operator MCP server (M13-15, M13-17, M13-29)
 
 The console's process ("Operator console" above) serves a second MCP server at `POST /mcp`, on a port of its own, for a client that
@@ -1959,6 +1987,8 @@ where your deployment does not take it from here, and the new address in each cl
 | `get_operator` | `name` (required) | `GET /api/operator`: a service identity's state, how many principals and sources it holds, and whether it is listed |
 | `check_database_roles` | `prefix` (default `brain`) | `GET /api/database-roles`: what `database_roles check` finds; `apply` stays a command |
 | `list_stalls` | `source` (its id), `after` (a revision id), `limit` (1 to 500, default 100) | `GET /api/stalls`: the revisions set aside ("Extraction stalls") |
+| `list_service_identities` | none | `GET /api/identities`: every service identity that is stored, its state and numbers |
+| `get_service_identity` | `name` (required) | `GET /api/identity`: its sources, the number of its principals (never the principals) and its digest, from which no principal can be worked out |
 | `check_source` | `name`, `connector_type`, `settings`; `schedule`, `reconcile_schedule` | `POST /api/sources/check`: what `add_source` would refuse, and what a person would have to look at. Stores nothing |
 | `list_requests` | `state`, `before` (a number), `limit` (1 to 100, default 50) | `GET /api/requests`: what was asked for, the newest first ("Testing a source" below) |
 | `get_request` | `number` (required) | `GET /api/requests/{number}`: one request, its steps, and how each ended |
@@ -1973,6 +2003,8 @@ These five change something, at once and without a person. Each is the console's
 | `disable_source` | `source` | switches a source off, whoever has confirmed it |
 | `sync_source` | `source` | queues a sync of a source that is on |
 | `unapprove_source` | `source` | takes the approval of its credentials away |
+| `disable_service_identity` | `name` | switches a reading identity off, and ends what would switch it on again |
+| `set_identity_sources`, `set_identity_principals` | `name`, `expected_digest`, `sources` or `principals`, all required | the whole new set. One that only takes away is made at once; one that gives anything, also beside taking away, waits for a person |
 
 These four, and `edit_source` for settings that a person has confirmed, change nothing when they are called (M13-25). The answer is a
 request that a person confirms in the console; then the console carries it out in that person's name:
@@ -1983,6 +2015,7 @@ request that a person confirms in the console; then the console carries it out i
 | `retire_collection` | `source`, `expected_digest`, `collection` (its external id); all required | hiding one collection. The purge deletes its copies once the retention window is over; only until then can it be taken back |
 | `reinstate_collection` | as `retire_collection` | showing a retired collection again |
 | `change_operator` | `name`, `action` (`add`, `enable`, `disable`); both required | adding, switching on or blocking an operator identity. Blocking also ends every request that is queued or under way in that name |
+| `change_service_identity` | `name`, `action` (`add`, `enable`); `expected_digest` for `enable` | adding a reading identity, switched off and empty, or switching it on with what the digest stands for |
 
 - **An edit takes the approval with it.** Once it is carried out the credentials are `outdated`, as after an edit in the console: ask for the
   approval with `set_up_source`. The person is shown the changes line by line and the review of the new settings.
@@ -2554,6 +2587,33 @@ uv run python -m brain.worker.onboard disable team-wiki               # switch i
 - **Exit codes.** 0 success; 2 usage; 3 refused (validation, an unknown or removed source, the enable gate); 4 the dry run did not pass;
   1 anything else, with fixed text on stderr.
 
+### A self-hosted Jira without access tokens (M06-17)
+
+Use a personal access token (`token_ref`) where there is one: Jira Server and Data Center have them from 8.14 on. Before 8.14
+there is none, and a source of type `jira` then signs in with HTTP basic:
+
+```toml
+[config]
+base_url = "https://jira.example.org"
+username = "brain-reader"
+password_ref = "brain_jira_password"   # the name of a secret file, or console:password
+projects = [{ key = "EXAMPLE" }]
+```
+
+- The settings have `token_ref`, or `username` and `password_ref`; both, one of the two alone or none is refused. A password
+  goes over `https` only, also where `BRAIN_FETCH_ALLOW` allows a token without encryption. `username` is visible ASCII without
+  `:`. It is an ordinary setting and is shown with the settings; the password is a secret.
+- **Give it an account of its own with few rights:** read access to the projects and what the permission reads need. A password
+  can do everything that its account can do.
+- **A wrong password can lock the account.** One attempt of a job sends a refused password once and then nothing more, but a
+  job is tried up to five times and the next scheduled run begins anew. Jira can then ask for a CAPTCHA and refuses every
+  request with a password, the right one too, so a source with a wrong password can lock its account within one run. The run
+  records `sign_in` or `sign_in_locked`. Switch the source off, sign in to Jira once in a browser with that account to lift the
+  lock, store the right password, and switch the source on again.
+- **Older versions.** The resources the connector reads were compared with the REST reference of Jira 8.5 and 8.13, from the
+  documentation only: no installation was tried. Where a version does not give the state of a user, no user is named by name;
+  groups and project roles with groups work. Content with a security level stays hidden, as with every self-hosted Jira.
+
 ### Exclude rules of a web source (M12-47, M12-55, M12-59)
 
 `exclude` of a `web` source is a list of rules, each with at least one of `host` and `path_prefix`, and optionally `scheme`, `port` and
@@ -3038,8 +3098,9 @@ and every source is off until a person has looked at it. Whoever stops halfway h
      could use at once, and those that read content (`decisions save` lists them all).
      Look with `operator_identity show` at each name in `BRAIN_OPERATOR_IDENTITIES`: an older backup brings back one that was disabled since.
      `operator-mcp` stays disabled.
-     `operator_identity disable NAME` for each that was switched off, or had sources or principals taken away. To take those away again,
-     and to switch such an identity on after that, there is only SQL, as the **owner of the tables** (step 7 too).
+     `operator_identity disable NAME` for each that was switched off, or had sources or principals taken away. For one that reads content,
+     look with `service_identity show NAME`, put its whole sets right with `set-sources` and `set-principals`, and only then
+     `enable NAME --expected DIGEST` ("Service identities that read content").
    - **Then start the console.** For every source, in this order:
      - whether it was removed: remove it again, and nothing else is to be done for it;
      - the settings: scope, exclude rules, what counts as public, addresses. **No connection test and no `dry-run` before they are right:**
@@ -3079,7 +3140,7 @@ collection of the source was retired since.
 **Not about access:** what was purged since is back, and its retention begins anew. Sources added since are gone, but not their entered
 credentials: replace those at their source. **Who may call is not in the database either:** the file `caller_tokens` is as it is now, so a
 caller whose line was taken out since stays out, and one that was added since has a token but perhaps no identity in the restored
-database. Commands in place of the SQL on service identities are planned as M12-85.
+database.
 
 ## Finding gaps
 

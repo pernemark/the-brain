@@ -272,3 +272,18 @@ Word, PowerPoint and Excel files are read by Docling in a child process in the w
 - **What remains:** code that survives in one of the two services can read the files that come after, and write what it read into the text of a file that the attacker may open. It reaches no password, database or source. The item closes this for the Office service if it can be done at a bearable speed; if not, it says so and this sentence stands.
 
 The design is in `docs/work/M07-16.md` and `docs/work/M07-17.md`.
+
+### 2026-12-29: Jira and Confluence, self-hosted and in Atlassian Cloud
+
+Decided by the owner in chat on 2026-12-29 (UTC): both forms are supported, the self-hosted one and Atlassian Cloud. The sections above stand; this amendment adds to them. How it is done was chosen by the Architect.
+
+- **Section 3, two sources added:** Jira Cloud and Confluence Cloud, each a connector of its own beside the one for the self-hosted edition, as section 3 has it, with a type and principals of its own (`jiracloud`, `confluencecloud`). They synchronise what the self-hosted ones do.
+- **Who may see it (D1, D5):** the rights are read from the documented Cloud interface. People are known by their account id and groups by their group id, never by a name or an e-mail address. What the vendor does not document counts as unknown, and unknown means no access: projects managed by their team, service projects, and a Confluence site that is changing over to space roles are hidden. Nothing becomes public.
+- **Limits:** the wait that the vendor asks for is kept (D13 and the limits of the other connectors).
+- **D12:** both are tested on synthetic answers in the documented shapes. There is no container for a Cloud service and no test reaches one. **A check on a real site belongs to the owner's gate for Integration verified,** and to nothing before it.
+- **Section 6, M06, added to "done when":** the Cloud connectors pass the contract kit on those answers.
+- **Older self-hosted editions** use the same connectors as Data Center. The connectors sign in with an access token, which exists from Jira 8.14 and Confluence 7.9 on. For older ones a user name with a password is added, over https alone. The rights in Confluence are documented from version 9.1 on; with an older one its content stays hidden.
+
+Atlassian Cloud is an external service that the operator adds as a source; nothing is sent there but the requests that read it. No component, dependency, contract change or setting of the platform is added.
+
+The design is in `docs/work/M06-11.md` to `docs/work/M06-20.md`.

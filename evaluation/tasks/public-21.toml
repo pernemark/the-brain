@@ -1,0 +1,42 @@
+# PUBLIC CORPUS: an invented planning request over the public benchmark corpus (M11-3).
+# Essential sources were marked by an agent (agent-marker-a), not by a person.
+format = 1
+id = "public-21"
+title = "Rely on the default dependency collector"
+origin = "public-corpus"
+corpus = "public-resolver"
+caller = "planner"
+work_item = "A team's nightly build of a very large project spends much of its time working out the dependency graph, and one of its projects once never finished that step. The team wants to rely on whatever maven-resolver now does by default. Say which way of collecting is used unless configured otherwise, how to go back to the earlier one, what users reported when they tried the newer one and what is known about the step that never finished."
+
+[[queries]]
+text = "breadth-first collector as the default"
+
+[[queries]]
+text = "collector enters an endless loop on a dependency"
+
+[[queries]]
+text = "speed gains users reported with parallel descriptor downloads"
+
+[[essential]]
+link = "https://github.com/apache/maven-resolver/blob/dc9471ce4b5e409850ad21f9fb3e08ca17b4cad6/src/site/markdown/upgrading-resolver.md"
+source_type = "github"
+marked_by = "agent-marker-a"
+note = "Without it the plan lacks the rule: the breadth-first collector is the default and `aether.dependencyCollector.impl=df` restores the earlier one. `how-resolver-works.md` and `release-highlights.md` repeat the default, but do not give the way back."
+
+[[essential]]
+link = "https://jira.example.test/jira/browse/MRESOLVER-324"
+source_type = "jira"
+marked_by = "agent-marker-a"
+note = "Without it the plan lacks what users reported on trying the BF collector (in the comments: much shorter build time, far smaller download set, about 250,000 builds a day with no issues found)."
+
+[[essential]]
+link = "https://jira.example.test/jira/browse/MRESOLVER-316"
+source_type = "jira"
+marked_by = "agent-marker-a"
+note = "Without it the plan lacks the step that never finished: the DF collector looping endlessly on `org.webjars.npm:musquette:1.1.1`, where BF instead reports an unresolvable version conflict at once, and that the issue is resolved as Fixed."
+
+[[essential]]
+link = "https://jira.example.test/jira/browse/MRESOLVER-321"
+source_type = "jira"
+marked_by = "agent-marker-a"
+note = "Without it the plan would wrongly place the whole hang in the collector: this says that in that case the endless loop is in the `DependencyVisitor` walking the nodes, and that the thread cannot be interrupted."

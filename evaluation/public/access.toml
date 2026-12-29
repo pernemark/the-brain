@@ -1,0 +1,11 @@
+# SYNTHETIC: made up for the replay. An anonymous reader of a public system gets no groups,
+# members, security levels or restrictions, so this says nothing about the permissions of any real
+# installation. Two callers: "planner" may read everything; "intern" may not read the part below.
+format = 1
+
+# Confluence pages that only the made-up group "leads" may see, with what is under them.
+restricted_pages = ["74685249"]
+# Jira issues with a made-up security level that only the made-up group "devs" holds.
+restricted_issues = ["MRESOLVER-307", "MRESOLVER-308", "MRESOLVER-309"]
+# The whole file share is the planner's alone: the files connector names a file's owner.
+restricted_file_share = true

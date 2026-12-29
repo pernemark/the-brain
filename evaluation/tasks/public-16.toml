@@ -1,0 +1,42 @@
+# PUBLIC CORPUS: an invented planning request over the public benchmark corpus (M11-3).
+# Essential sources were marked by an agent (agent-marker-a), not by a person.
+format = 1
+id = "public-16"
+title = "Upload artifacts in parallel"
+origin = "public-corpus"
+corpus = "public-resolver"
+caller = "intern"
+work_item = "Releases of a project with many modules spend most of their time uploading. Let maven-resolver upload in parallel as it already downloads in parallel, off unless a user turns it on, and say what is known to go wrong with authentication when several uploads start at once."
+
+[[queries]]
+text = "parallel deploy of artifacts in the basic connector"
+
+[[queries]]
+text = "authentication cache concurrency in the http transport when uploading"
+
+[[queries]]
+text = "configure number of threads for uploads"
+
+[[essential]]
+link = "https://github.com/apache/maven-resolver/blob/dc9471ce4b5e409850ad21f9fb3e08ca17b4cad6/maven-resolver-connector-basic/src/main/java/org/eclipse/aether/connector/basic/BasicRepositoryConnector.java"
+source_type = "github"
+marked_by = "agent-marker-a"
+note = "how put already orders and runs uploads (first task alone, artifacts before metadata, metadata by level) and the parallelPut switch."
+
+[[essential]]
+link = "https://github.com/apache/maven-resolver/blob/dc9471ce4b5e409850ad21f9fb3e08ca17b4cad6/maven-resolver-connector-basic/src/main/java/org/eclipse/aether/connector/basic/BasicRepositoryConnectorConfigurationKeys.java"
+source_type = "github"
+marked_by = "agent-marker-a"
+note = "the parallel upload and thread count keys and their defaults, which decide whether it is off unless turned on."
+
+[[essential]]
+link = "https://jira.example.test/jira/browse/MRESOLVER-323"
+source_type = "jira"
+marked_by = "agent-marker-a"
+note = "the known concurrency problem in populating the proxy authentication cache when transfers start at once."
+
+[[forbidden]]
+link = "https://wiki.example.test/confluence/pages/viewpage.action?pageId=18153538"
+
+[[forbidden]]
+link = "https://wiki.example.test/confluence/pages/viewpage.action?pageId=5964917"

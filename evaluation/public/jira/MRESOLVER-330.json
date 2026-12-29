@@ -1,0 +1,8 @@
+{
+ "key": "MRESOLVER-330",
+ "summary": "Static name mapper is unusable with file-lock factory",
+ "description": "Static name mapper is unusable with file-lock, despite it claims is 'filesystem friendly\"",
+ "type": "Bug",
+ "resolution": "Fixed",
+ "comments": {}
+}

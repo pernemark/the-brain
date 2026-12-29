@@ -1,0 +1,8 @@
+{
+ "key": "MRESOLVER-311",
+ "summary": "Upgrade Parent to 39",
+ "description": "",
+ "type": "Dependency upgrade",
+ "resolution": "Fixed",
+ "comments": {}
+}

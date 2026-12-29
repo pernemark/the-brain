@@ -1,6 +1,8 @@
 """The Jira source configuration (M06-6 decision 1).
 
-The config is exactly a mapping with the keys ``base_url``, ``token_ref`` and ``projects``:
+The config is exactly a mapping with the keys ``base_url``, ``projects`` and one of two ways to
+sign in: ``token_ref``, or ``username`` with ``password_ref`` (``docs/work/M06-17.md``). Both, one
+of the last two alone and neither are refused.
 
 - ``base_url``: an ``http`` or ``https`` URL with a host, an optional port and an optional context
   path; no user information, query or fragment; :func:`instance_key` must accept it; the context
@@ -8,6 +10,9 @@ The config is exactly a mapping with the keys ``base_url``, ``token_ref`` and ``
   ``.`` or ``..`` segment;
 - ``token_ref``: the secret name of a Data Center personal access token (read later with
   ``source.secret("token_ref")``, never here);
+- ``username``: 1 to 255 visible ASCII characters or spaces, no ``:``, no space first or last (a
+  Basic credential carries no other); ``password_ref``: the secret name of that account's password.
+  With a password the ``base_url`` is ``https`` only, whatever the operator's fetch settings allow;
 - ``projects``: 1 to 1000 objects ``{"key": <key>}``, each key matching ``[A-Z][A-Z0-9_]{0,254}``,
   no key twice.
 
@@ -25,7 +30,11 @@ from brain.connectors.jira.errors import JiraConfigError
 from brain.connectors.jira.instance import instance_key
 from brain.core.connector_api import InvalidValue
 
-KEYS = frozenset({"base_url", "token_ref", "projects"})
+TOKEN_KEYS = frozenset({"base_url", "token_ref", "projects"})
+PASSWORD_KEYS = frozenset({"base_url", "username", "password_ref", "projects"})
+KEYS = TOKEN_KEYS | PASSWORD_KEYS
+# Visible ASCII and space without ``:`` (0x3A), no space at either end.
+_USERNAME = re.compile(r"[!-9;-~](?:[ -9;-~]{0,253}[!-9;-~])?")
 MAX_PROJECTS = 1000
 PROJECT_KEY = re.compile(r"[A-Z][A-Z0-9_]{0,254}", re.ASCII)
 _PATH = re.compile(r"[A-Za-z0-9._~!$&'()*+,;=:@/-]*", re.ASCII)
@@ -35,12 +44,14 @@ _DEFAULT_PORTS = MappingProxyType({"http": 80, "https": 443})
 @dataclass(frozen=True, repr=False)
 class JiraConfig:
     """The checked config: the base URL in normal form (no trailing ``/``), its origin, the
-    instance key and the configured project keys in the configured order."""
+    instance key, the configured project keys in the configured order, and the user name when the
+    source signs in with a password (None: with a token)."""
 
     base_url: str
     origin: str
     instance: str
     projects: tuple[str, ...]
+    username: str | None = None
 
     def __repr__(self) -> str:
         return f"<JiraConfig {len(self.projects)} projects>"
@@ -97,13 +108,26 @@ def _projects(value: object) -> tuple[str, ...]:
     return tuple(keys)
 
 
+def _secret_name(value: object) -> None:
+    if type(value) is not str or not value:
+        raise JiraConfigError("config")
+
+
 def parse_config(raw: object) -> JiraConfig:
     """The checked config of a Jira source; raise :class:`JiraConfigError` otherwise."""
     config = _mapping(raw)
-    if set(config) != KEYS:
-        raise JiraConfigError("config")
-    token_ref = config["token_ref"]
-    if type(token_ref) is not str or not token_ref:
+    username: str | None = None
+    if set(config) == TOKEN_KEYS:
+        _secret_name(config["token_ref"])
+    elif set(config) == PASSWORD_KEYS:
+        _secret_name(config["password_ref"])
+        given = config["username"]
+        if type(given) is not str or _USERNAME.fullmatch(given) is None:
+            raise JiraConfigError("config")
+        username = given
+    else:
         raise JiraConfigError("config")
     base_url, origin, instance = _base(config["base_url"])
-    return JiraConfig(base_url, origin, instance, _projects(config["projects"]))
+    if username is not None and not origin.startswith("https://"):
+        raise JiraConfigError("config")
+    return JiraConfig(base_url, origin, instance, _projects(config["projects"]), username)

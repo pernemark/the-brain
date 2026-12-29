@@ -1,0 +1,9 @@
+{
+ "number": 1631,
+ "kind": "issue",
+ "title": "Support request timeout for Java HTTP Client",
+ "body": "### Affected version\n\n2.0.11\n\n### Bug description\n\nAlthough Java HTTP client currently lacks support for request timeouts (https://bugs.openjdk.org/browse/JDK-8208693), this is provided through https://mizosoft.github.io/methanol/api/latest/methanol/com/github/mizosoft/methanol/Methanol.BaseBuilder.html#requestTimeout(java.time.Duration). As Methanol is already used in the context of #1620 it is easy to also implement request timeout now.",
+ "comments": [
+  "Not sure yet, how Methanol really implements the request timeout, raised https://github.com/person/methanol/issues/154 to get clarification."
+ ]
+}

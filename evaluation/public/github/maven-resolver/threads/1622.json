@@ -1,0 +1,9 @@
+{
+ "number": 1622,
+ "kind": "issue",
+ "title": "Support preemptive auth with Java HTTP Client",
+ "body": "### Affected version\n\n2.0.11\n\n### Bug description\n\nCurrently preemptive authentication is only supported with Apache HTTP Client (https://github.com/apache/maven-resolver/blob/7e442f322e78ec422fb71dd9700a2956dae27fd6/maven-resolver-transport-apache/src/main/java/org/eclipse/aether/transport/apache/ApacheTransporter.java#L521) but not yet for the Java one, although there is no limitation mentioned in https://maven.apache.org/resolver/configuration.html for configuration `aether.transport.http.preemptiveAuth` or `aether.transport.http.preemptivePutAuth`",
+ "comments": [
+  "I hit https://bugs.openjdk.org/browse/JDK-8326949 which makes tests fail with JDK [17-24)."
+ ]
+}

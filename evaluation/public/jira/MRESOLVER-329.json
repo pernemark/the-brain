@@ -1,0 +1,12 @@
+{
+ "key": "MRESOLVER-329",
+ "summary": "Make IO in DefaultTrackingFileManager more robust",
+ "description": "There are couple of spots where implementation naively assumes is alone running process on this world. Several user reports suggests this is not the case, like MRESOLVER-325 or MNG-7705. Fix these spots.\n\nStill, something is fishy, as it seems these files (all that are handled by DefaultTrackingFileManager) are not subject to locking? This needs investigation.",
+ "type": "Improvement",
+ "resolution": "Fixed",
+ "comments": {
+  "17693707": "I'd like to supersede this with MRESOLVER-331.",
+  "17693894": "[~person], any objections to close this out?",
+  "17695574": "Not for 1.9.6, we need deeper analysis."
+ }
+}

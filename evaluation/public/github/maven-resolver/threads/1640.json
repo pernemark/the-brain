@@ -1,0 +1,9 @@
+{
+ "number": 1640,
+ "kind": "issue",
+ "title": "On server side errors (5xx) dump headers",
+ "body": "### New feature, improvement proposal\n\nTo ease debugging, in case of server side errors, Resolver should provide option to dump full request and full server response (w/ headers, no content).",
+ "comments": [
+  "Unsure: allegedly, this would \"help Cloudflare\" to track down reasons for often seen HTTP 50x responses."
+ ]
+}

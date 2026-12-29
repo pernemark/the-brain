@@ -39,7 +39,7 @@ One TOML file `<id>.toml` per task, all keys required unless marked optional, no
 ## Adding tasks
 
 The 20 benchmark tasks go under `evaluation/tasks/` with `origin = "public-corpus"` and the corpus
-label of the public benchmark corpus (an owner-gated item). `load_tasks(Path("evaluation/tasks"))`
+label of the public benchmark corpus, `public-resolver`. `load_tasks(Path("evaluation/tasks"))`
 must load them.
 
 Embedding models are evaluated on English and Nordic text with the same task files plus a set
@@ -82,3 +82,38 @@ their right answer. `tests/evaluation/test_synthetic_end_to_end.py` runs the who
 extraction, index, search, read and the scorecard. It shows nothing about how good search is on real
 text: the texts and tasks were written together, and the embedder is a stand-in. Its scorecard says
 `not judged` instead of a verdict, and no gate of spec section 7 moves on it.
+
+## The public corpus
+
+`evaluation/public/` holds the public benchmark corpus `public-resolver` (M11-2): parts of two
+Apache projects and articles of one EU regulation in five languages, recorded as files with their
+sources and licences. Its `README.md` says whose the texts are, what was changed and what is made
+up, the rights of its two callers among it. `tests/evaluation/test_public_corpus_end_to_end.py`
+runs all of it through the five real connectors.
+
+### The tasks over the public corpus
+
+`evaluation/tasks/` holds 20 tasks (M11-3) with `corpus = "public-resolver"`: invented planning
+requests, each with two or three queries and the sources a plan could not do without.
+`tests/evaluation/test_public_tasks.py` checks their form; no service is needed.
+
+**Who wrote and marked them: agents, no person.** One agent wrote the work items, callers, queries
+and forbidden links. The essential sources were marked by agents in contexts of their own, which saw
+only the ids, callers, work items and the files of `public/` (`marked_by = "agent-marker-a"`); their
+lists are comments on issue #114 and were copied unchanged. Two tasks (`public-09`, `public-11`)
+were replaced by `public-21` and `public-22` before the merge because the marks missed the required
+spread over source types; a second marker context marked the two new ones.
+
+**What this is worth.** It is weaker than marks by a person who knows the work: writer and markers
+may be the same model and share its blind spots, and nobody measures how well two markers agree.
+Nobody who wrote or marked a task ran The Brain's search on this corpus or saw a result of it. That
+is a rule for agents, not something a test can show. 20 tasks are few, and nothing is measured yet.
+
+**Fixed after the merge.** No question, query or mark is changed because of a result. An error of
+fact (a link that names the wrong item) is corrected in a pull request of its own, with a dated line
+here, and the task is marked anew.
+
+**No questions across languages.** A query is in the language of the text it seeks. A question in
+English about a text in Norwegian is left out, because the stand-in embedder of CI compares words,
+not meaning, and could find it only by chance. Such tasks belong to a set for a real model, which is
+the owner's choice; these tasks say nothing about that ability.

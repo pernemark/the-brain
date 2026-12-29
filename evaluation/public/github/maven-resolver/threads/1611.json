@@ -1,0 +1,9 @@
+{
+ "number": 1611,
+ "kind": "pull",
+ "title": "Revert \"Demote JDK transport (#1599)\"",
+ "body": "This reverts commit 2ca95ee0b88fe57c216fa7b3edaad555b80de51e.\n\nFixes #1608",
+ "comments": [
+  "\"Internal server error\" (for macOS runner) :disappointed:"
+ ]
+}

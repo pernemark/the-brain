@@ -1,0 +1,14 @@
+{
+ "key": "MRESOLVER-304",
+ "summary": "DirectoryUtils should consider interpolation",
+ "description": "As currently it cannot be interpolated.",
+ "type": "Improvement",
+ "resolution": "Won't Fix",
+ "comments": {
+  "17701888": "It is possible this issue becomes fluke if MNG-6303 is enough to cover all...",
+  "17705333": "i'd like to see this case explicitly handled. while something like `${CWD}/.mvn/.remoteRepositoryFilters` would work if MNG-6303 was resolved, it breaks if you're not at the top level of the project.\n\ni'll also take what i can get just so i can check these files in w/ the project itself and not need an absolute path.",
+  "17705335": "MNG-6303 has PRs in progress, high hopes to make them delivered in 3.9.2 of Maven...",
+  "17717510": "Maven 3.9.2 targeted issue and related work in MNG-7774 solves this.",
+  "17721666": "This is now a reality with 3.9.2, so closing this issue out. DirectoryUtils lack context anyway, and proper solution is like refd MNG-7774, to do this on Maven level."
+ }
+}

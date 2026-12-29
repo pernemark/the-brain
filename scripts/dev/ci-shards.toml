@@ -153,6 +153,7 @@ paths = [
   "tests/core/test_confirmed_walks_call.py",
 ]
 ignore = [
+  "tests/connectors/github/test_public_removed_file.py",  # `corpus` runs it (M11-2)
   "tests/worker/test_console_end.py",
   "tests/worker/test_console_requests.py",  # `ghwork` runs it (M13-29)
   "tests/worker/test_console_confirm.py",  # `ghwork` runs it (M13-18)
@@ -209,8 +210,10 @@ ignore = [
 slug = "conn"
 paths = [
   "tests/connectors/confluence",
+  "tests/connectors/confluencecloud",  # M06-14, no service; about 10 s
   "tests/connectors/files",
   "tests/connectors/jira",
+  "tests/connectors/jiracloud",
   "tests/connectors/web",
   "tests/console/test_review_dialog.py",  # from `pgfree`, which had no room (M13-19)
   # A store that refuses writes (M12-95): `core`, where they would land, had no room.
@@ -310,7 +313,10 @@ paths = [
   # From `ghcyc` (M12-101).
   "tests/search/test_code_index_repair.py",
 ]
-ignore = ["tests/mcp/leak"]  # `page` runs it (M10-8)
+ignore = [
+  "tests/mcp/leak",  # `page` runs it (M10-8)
+  "tests/mcp/test_public_plan.py",  # `corpus` runs it (M10-9)
+]
 
 # Extraction without the files of `exfree`, some files of the core and a search file. The lists
 # name files of tests/core one by one: a new file there lands in `core`, and a new extraction file
@@ -644,6 +650,7 @@ paths = [
   "tests/core/test_confirmed_asking.py",
 ]
 ignore = [
+  "tests/evaluation/test_public_corpus_end_to_end.py",  # `corpus` runs it (M11-2)
   "tests/api/leak",
   "tests/api/test_read_end_to_end.py",  # `page` runs it (M12-83)
   "tests/api/test_read_parts_real.py",  # `page` runs it (M12-83)
@@ -790,4 +797,15 @@ ignore = [
 ]
 deselect = [
   "tests/extraction/test_docling_extractor.py::test_the_extract_job_stores_what_the_adapter_gives",
+]
+
+[[shard]]
+slug = "corpus"
+# The public corpus (M11-2), about 160 s of tests: `rest` (567 s by medians) and `github` (547) had
+# no room under the 575 s of M12-115.
+paths = [
+  "tests/evaluation/test_public_corpus_end_to_end.py",
+  "tests/connectors/github/test_public_removed_file.py",
+  # An MCP client plans against the same corpus (M10-9), about 120 s.
+  "tests/mcp/test_public_plan.py",
 ]

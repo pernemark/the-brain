@@ -1,0 +1,36 @@
+# PUBLIC CORPUS: an invented planning request over the public benchmark corpus (M11-3).
+# Essential sources were marked by an agent (agent-marker-a), not by a person.
+format = 1
+id = "public-12"
+title = "Bring old plugin code up to date"
+origin = "public-corpus"
+corpus = "public-resolver"
+caller = "planner"
+work_item = "An old build plugin still imports the original repository library from before it moved between foundations. Plan the port to the current maven-resolver coordinates and packages, including which version of the build tool the plugin should require and which version of the resolver it should be compiled against."
+
+[[queries]]
+text = "replace org.sonatype.aether dependencies with current group ids"
+
+[[queries]]
+text = "prerequisite version for plugins using the newer aether packages"
+
+[[queries]]
+text = "which resolver version should a plugin compile against"
+
+[[essential]]
+link = "https://wiki.example.test/confluence/pages/viewpage.action?pageId=148648083"
+source_type = "confluence"
+marked_by = "agent-marker-a"
+note = "the mapping of old group ids, artifacts and packages to the current ones, including classes that moved or vanished."
+
+[[essential]]
+link = "https://github.com/apache/maven-resolver/blob/dc9471ce4b5e409850ad21f9fb3e08ca17b4cad6/src/site/markdown/using-resolver-in-maven-plugins.md"
+source_type = "github"
+marked_by = "agent-marker-a"
+note = "which resolver version to compile against (the line of the oldest supported Maven, provided scope), newer than the version the migration page shows."
+
+[[essential]]
+link = "https://wiki.example.test/confluence/pages/viewpage.action?pageId=155749857"
+source_type = "confluence"
+marked_by = "agent-marker-a"
+note = "that the required Maven version should be 3.1.1, not 3.1.0, when moving off the old library."

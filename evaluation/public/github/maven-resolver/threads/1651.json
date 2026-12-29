@@ -1,0 +1,7 @@
+{
+ "number": 1651,
+ "kind": "pull",
+ "title": "Fix automatic module names",
+ "body": "They were generated as illegal. See:\nhttps://github.com/person/modules/blob/main/doc/suspicious/illegal-automatic-module-names.txt\n\nThis goes along with coordinate change of `-jdk8` and `-jdk11` constituents, but hopefully nothing addresses those (at least in Maven), as everything should use the `-jdk` MR-JAR instead. Also, by reordering m-dependency-p invocation, it is not overwriting now the bnd generated manifest, and it also fixes its module name as well.",
+ "comments": []
+}

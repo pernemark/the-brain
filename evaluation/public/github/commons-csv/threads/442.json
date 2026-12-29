@@ -1,0 +1,9 @@
+{
+ "number": 442,
+ "kind": "pull",
+ "title": "Fix JavaDoc",
+ "body": "(no comment)",
+ "comments": [
+  "Hello @person-0138 \nThank you for your PR. \nI fixed this using imports instead of FQCNs.\nYou are credited in `changes.xml`.\nClosing"
+ ]
+}

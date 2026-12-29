@@ -1,0 +1,10 @@
+{
+ "number": 487,
+ "kind": "pull",
+ "title": "Update maven.yml remove java versions",
+ "body": "(no comment)",
+ "comments": [
+  "It is sensible to test a well used library against all LTS version of Java. You may not use Java 8, but others may do.",
+  "-1, I agree with @person-0017. We build to the Java 8 target."
+ ]
+}

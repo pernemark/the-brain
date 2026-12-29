@@ -1,0 +1,30 @@
+# PUBLIC CORPUS: an invented planning request over the public benchmark corpus (M11-3).
+# Essential sources were marked by an agent (agent-marker-a), not by a person.
+format = 1
+id = "public-02"
+title = "Erasure function with Swedish help text"
+origin = "public-corpus"
+corpus = "public-resolver"
+caller = "planner"
+work_item = "A web shop gets a button with which a customer asks to have their account data removed. Say when the data must be removed, when it may be kept and whom the shop has to tell afterwards. The help text shown to customers is Swedish and has to follow the Swedish wording of Regulation (EU) 2016/679."
+
+[[queries]]
+text = "när ska personuppgifter raderas utan onödigt dröjsmål"
+
+[[queries]]
+text = "undantag då behandlingen fortfarande är nödvändig"
+
+[[queries]]
+text = "underrätta mottagare om radering av personuppgifter"
+
+[[essential]]
+link = "https://docs.example.test/sv/art-17"
+source_type = "web"
+marked_by = "agent-marker-a"
+note = "the Swedish wording of when data must be erased, when it may be kept and the duty to inform other controllers."
+
+[[essential]]
+link = "https://docs.example.test/sv/art-19"
+source_type = "web"
+marked_by = "agent-marker-a"
+note = "the duty to notify each recipient of the erasure and to tell the customer who they are."

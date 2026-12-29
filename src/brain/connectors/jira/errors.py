@@ -14,6 +14,8 @@ ERROR_REASONS = MappingProxyType(
     {
         "config": "the Jira source configuration is not valid",
         "project": "a configured Jira project is missing, archived or of an unsupported type",
+        "sign_in": "Jira refused the user name and password",
+        "sign_in_locked": "Jira refuses the password of this account until someone signs in there",
         "status": "Jira answered with an unexpected status",
         "server_error": "Jira answered with a server error",
         "malformed": "Jira answered with a malformed response",

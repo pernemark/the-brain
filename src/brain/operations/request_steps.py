@@ -47,9 +47,14 @@ from brain.operations.onboard_source import REMOVED
 from brain.operations.operator_read import Operator, OperatorReads
 from brain.operations.read_snapshot import Connection
 from brain.operations.request_operator_steps import OperatorSteps
+from brain.operations.request_reader_steps import ReaderSteps
 from brain.operations.request_reads import locked_source
 from brain.operations.request_shown_policy import (
     EDIT,
+    IDENTITY_ADD,
+    IDENTITY_ENABLE,
+    IDENTITY_SET_PRINCIPALS,
+    IDENTITY_SET_SOURCES,
     OPERATOR_ADD,
     OPERATOR_DISABLE,
     OPERATOR_ENABLE,
@@ -100,6 +105,7 @@ class RequestSteps:
         self._place = place
         setup = SetupSteps(writes)
         source, about = SourceSteps(writes), OperatorSteps(reads)
+        reading = ReaderSteps(reads)
         self.actions: Mapping[str, Do] = {
             CREDENTIALS: setup.credentials,
             APPROVE: setup.approve,
@@ -112,6 +118,10 @@ class RequestSteps:
             OPERATOR_ADD: about.add,
             OPERATOR_ENABLE: about.enable,
             OPERATOR_DISABLE: about.disable,
+            IDENTITY_ADD: reading.add,
+            IDENTITY_ENABLE: reading.enable,
+            IDENTITY_SET_SOURCES: reading.set_sources,
+            IDENTITY_SET_PRINCIPALS: reading.set_principals,
         }
 
     def __repr__(self) -> str:

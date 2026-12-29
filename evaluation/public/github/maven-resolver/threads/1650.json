@@ -1,0 +1,7 @@
+{
+ "number": 1650,
+ "kind": "pull",
+ "title": "ScopeManager: do not interfere with session graph transformer",
+ "body": "Just assume integrator (ie Maven) knows what is doing, as IF integrator wants to use ScopeManager, it needs to tie it into proper components (see suppliers).\n\nOtherwise this is really just a nasty issue/bug on integrator side.\n\nFixes #1648",
+ "comments": []
+}

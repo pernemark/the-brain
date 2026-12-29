@@ -1,0 +1,11 @@
+{
+ "id": "199532934",
+ "title": "Maven Missing APIs",
+ "ancestors": [
+  "2329841",
+  "5964567",
+  "181305684"
+ ],
+ "version": 6,
+ "body": "<p>Here we should gather &quot;missing APIs&quot;, collection of APIs we stumble upon while working with plugins/shared components and are implemented in them, instead offered by Maven Core (or whatever else, central place). Ultimate (maybe idealistic) goal is to hide Resolver, as we cannot afford to repeat the <code>org.sonatype</code>  vs <code>org.eclipse</code>  fiasco again. In short, Maven Plugins should NOT depend on any Resolver bits, while shared components should concentrate as much as possible in this layer, instead to have them sprayed across many projects (and repeated over and over again).</p><h2>MNG-7397: getPluginDescriptor</h2><p>Invoking <code>maven-core:org.apache.maven.plugin.MavenPluginManager#getPluginDescriptor</code>  method is not possible without using Maven Resolver classes (RemoteRepository, RepositorySystemSession). It should be encapsulated into some method like: <code>PluginDescriptor getPluginDescriptor( Plugin plugin, MavenSession session )</code> .</p><p><ac:structured-macro ac:name=\"jira\" ac:schema-version=\"1\" ac:macro-id=\"4a7511b8-540f-4500-a509-d3ed2a90690c\"><ac:parameter ac:name=\"server\">ASF JIRA</ac:parameter><ac:parameter ac:name=\"serverId\">5aa69414-a9e9-3523-82ec-879b028fb15b</ac:parameter><ac:parameter ac:name=\"key\">MNG-7397</ac:parameter></ac:structured-macro></p><h2>maven-artifact-transfer + dependency-tree</h2><p>The APIs of those two will need to be ingested (and improved) as they are a bit overlapping, but m-a-t seems unfinished.</p><h2>Idea: look into m2e</h2><p>As AFAIR it has advanced version of dependency-tree, that can show much more info about transitive dependencies.</p>"
+}

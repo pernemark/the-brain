@@ -1,10 +1,11 @@
 """Entry point: ``python -m brain.operations`` serves the operator app with uvicorn.
 
 It listens on ``BRAIN_OPERATOR_HTTP_HOST`` (default ``127.0.0.1``) and ``BRAIN_OPERATOR_HTTP_PORT``
-(default 8081), never the caller-facing port. No authenticator is passed, as ``python -m brain.api``
-passes none: every scrape is 401 until a deployment supplies one (an owner decision). The listener
-has no limit before authentication, so it stays on loopback until M12-11's network policy is in
-place. uvicorn's proxy-header handling is off; nothing here reads a forwarded address.
+(default 8081), never the caller-facing port. No authenticator for scrapes is passed: the callers'
+token file (M10-19) is read by ``python -m brain.api`` and the MCP server alone, so every scrape is
+401 until a deployment supplies one (an owner decision). The listener has no limit before
+authentication, so it stays on loopback until M12-11's network policy is in place. uvicorn's
+proxy-header handling is off; nothing here reads a forwarded address.
 """
 
 from __future__ import annotations

@@ -1,0 +1,9 @@
+{
+ "number": 1620,
+ "kind": "issue",
+ "title": "Support HTTP compression",
+ "body": "### New feature, improvement proposal\n\nRetrieving both metadata and pom XMLs may benefit from response compression. Maven Central is now on Cloudflare CDN which supports different compression algorithms (https://developers.cloudflare.com/speed/optimization/content/compression/). This should be optionally supported by the different HTTP transports by\na) setting according request headers\nb) decompressing the response",
+ "comments": [
+  "This seems to be automatically leveraged by Apache HTTP Client (https://hc.apache.org/httpcomponents-client-4.5.x/current/httpclient/apidocs/org/apache/http/impl/client/HttpClientBuilder.html#disableContentCompression()) unless explicitly disabled."
+ ]
+}

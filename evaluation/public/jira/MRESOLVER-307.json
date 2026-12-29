@@ -1,0 +1,10 @@
+{
+ "key": "MRESOLVER-307",
+ "summary": "Support listing of workspace artifacts",
+ "description": "Currently the WorkspaceReader has a way to list versions or resolve the file for an artifact, but there is no way of really get a list of workspace artifacts itself.\n\nThe javadoc states:\n\n{quote}Manages a repository backed by the IDE workspace, a build session or a similar ad-hoc collection of artifacts.{quote}\n\nso the goal is to have a way getting hold of the \"collection of artifacts\" this Workspacereader manages.",
+ "type": "Improvement",
+ "resolution": "Won't Fix",
+ "comments": {
+  "17678992": "Can someone with more JIRA power than me please close this?"
+ }
+}

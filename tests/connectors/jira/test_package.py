@@ -61,6 +61,7 @@ MODULES = {
     "principal_policy.py",
     "reads_policy.py",
     "retry_after_policy.py",
+    "sign_in_policy.py",
     "sync.py",
     "user_reads.py",
     "value_check.py",

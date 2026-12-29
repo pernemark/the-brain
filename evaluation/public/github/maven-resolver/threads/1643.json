@@ -1,0 +1,9 @@
+{
+ "number": 1643,
+ "kind": "issue",
+ "title": "rrf: Prefix does not get resolved",
+ "body": "### Affected version\n\n2.x from Maven 4.0.0-rc-4\n\n### Bug description\n\nCreating a project relative file:\n\n`.mvn/rrf/groupId-mycompany.txt` (for a repository ID 'mycompany').\n\nWhen putting in:\n\n```\nde.my\n```\n\nThen the artifact with the groupId `de.my.plugins` will not be resolved againsnt this repository 'mycompany', but it should: https://maven.apache.org/resolver/remote-repository-filtering.html\n\ncitation:\n```\norg.apache.maven            (3)\n```\n\n> Line 3 means “allow org.apache.maven G and below”.",
+ "comments": [
+  "Docs were too up to date, applies to rc-5 or master or later."
+ ]
+}

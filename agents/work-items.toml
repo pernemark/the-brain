@@ -884,6 +884,100 @@ depends = ["M06-7", "M12-25"]
 security_critical = true
 title = "feat(connector/jira): a rate limit ends the run with the wait the source asked for"
 
+# M06-11 to M06-21: spec amendment of 2026-12-29 (Jira and Confluence, self-hosted and in Atlassian Cloud).
+# Jira Cloud. Rules (a) and (b); M06-13: (b), where the settings review says that a credential goes.
+[[item]]
+key = "M06-11"
+issue = 854
+lane = "connector/jiracloud"
+depends = ["M06-5", "M06-21"]
+security_critical = true
+title = "feat(connector/jiracloud): permission schemes and issue security of Jira Cloud to principals"
+
+[[item]]
+key = "M06-12"
+issue = 855
+lane = "connector/jiracloud"
+depends = ["M04-1", "M06-6", "M06-10", "M06-11", "M12-104"]
+security_critical = true
+title = "feat(connector/jiracloud): Jira Cloud REST client and project, issue, comment, link sync"
+
+[[item]]
+key = "M06-13"
+issue = 856
+lane = "connector/jiracloud"
+depends = ["M04-12", "M04-19", "M06-12"]
+shared = ["src/brain/worker/connectors.py"]
+security_critical = true
+title = "test(connector/jiracloud): registration, synthetic fixtures and the contract kit"
+
+# Confluence Cloud. Rules (a) and (b); M06-16 as M06-13.
+[[item]]
+key = "M06-14"
+issue = 857
+lane = "connector/confluencecloud"
+depends = ["M06-1", "M06-21"]
+security_critical = true
+title = "feat(connector/confluencecloud): space grants and content restrictions of Confluence Cloud to principals"
+
+[[item]]
+key = "M06-15"
+issue = 858
+lane = "connector/confluencecloud"
+depends = ["M04-1", "M06-2", "M06-9", "M06-14", "M12-104"]
+security_critical = true
+title = "feat(connector/confluencecloud): Confluence Cloud REST client and space, page, attachment sync"
+
+# After M06-13: both change the same files of the console and the operator's tools.
+[[item]]
+key = "M06-16"
+issue = 859
+lane = "connector/confluencecloud"
+depends = ["M04-12", "M06-13", "M06-15"]
+shared = ["src/brain/worker/connectors.py"]
+security_critical = true
+title = "test(connector/confluencecloud): registration, synthetic fixtures and the contract kit"
+
+# Older self-hosted editions. M06-17 and M06-18: rule (b), a password. M06-19: rule (a), who may view a space.
+[[item]]
+key = "M06-17"
+issue = 860
+lane = "connector/jira"
+depends = ["M06-10"]
+security_critical = true
+title = "feat(connector/jira): user name and password for a Jira without access tokens"
+
+[[item]]
+key = "M06-18"
+issue = 861
+lane = "connector/confluence"
+depends = ["M06-17", "M06-19"]
+security_critical = true
+title = "feat(connector/confluence): user name and password for a Confluence without access tokens"
+
+[[item]]
+key = "M06-19"
+issue = 862
+lane = "connector/confluence"
+depends = ["M06-9", "M12-104"]
+security_critical = true
+title = "feat(connector/confluence): the groups that may view a space, from Confluence 9.1 on"
+
+[[item]]
+key = "M06-20"
+issue = 863
+lane = "relationships"
+depends = ["M06-13", "M09-8"]
+title = "feat(relationships): an issue key in a text also leads to an issue in Jira Cloud"
+
+# Before M06-11 and M06-14: lanes.toml may change only in the pull request of an item that is on main.
+[[item]]
+key = "M06-21"
+issue = 867
+lane = "agents"
+depends = []
+title = "build(agents): lanes for the Jira Cloud and Confluence Cloud connectors"
+
 # ---- M07 -------------------------------------------------------------------------------
 
 [[item]]
@@ -1544,6 +1638,7 @@ security_critical = true
 title = "test(mcp): leak suite extended to the MCP surface"
 
 [[item]]
+# Not beside M11-4: both change tests/evaluation/public_world.py (docs/work/M10-9.md).
 key = "M10-9"
 issue = 111
 lane = "mcp"
@@ -1660,10 +1755,10 @@ issue = 113
 lane = "evaluation"
 depends = ["M09-1", "M04-5", "M05-6", "M06-7"]
 # The owner allowed the public texts on 2026-12-29 (docs/work/M11-2.md). Nothing internal or private, ever.
-# The work files of M11-3, M11-4 and M10-9 are written when this has merged.
 title = "test(evaluation): public benchmark corpus recorded as labelled fixtures"
 
 [[item]]
+# The sources are marked by an agent in a context of its own, not by a person (docs/work/M11-3.md).
 key = "M11-3"
 issue = 114
 lane = "evaluation"

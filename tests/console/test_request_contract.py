@@ -820,6 +820,13 @@ GOOD: list[list[dict[str, Any]]] = [
         for action in ("operator_add", "operator_enable", "operator_disable")
         for each in ("a", "a-1" + "b" * 29)
     ],
+    [_step("identity_add", name="a")],
+    [_step("identity_enable", name="a", expected_digest="0" * 64)],
+    *[
+        [_step("identity_set_sources", name="a", expected_digest="f" * 64, sources=each)]
+        for each in ([], ["a"], [f"s{number}" for number in range(256)])
+    ],
+    [_step("identity_set_principals", name="a", expected_digest="a" * 64, principals=["user:a"])],
     [_step("edit", settings={"a": [1, 1.5, True, None, "x"]}, schedule="", reconcile_schedule="x")],
 ]
 

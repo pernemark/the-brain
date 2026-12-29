@@ -1,0 +1,8 @@
+{
+ "key": "MRESOLVER-301",
+ "summary": "Resolver should handle signatures in same way as checksums",
+ "description": "",
+ "type": "New Feature",
+ "resolution": "Fixed",
+ "comments": {}
+}

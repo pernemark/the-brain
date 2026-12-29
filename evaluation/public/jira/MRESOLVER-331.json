@@ -1,0 +1,10 @@
+{
+ "key": "MRESOLVER-331",
+ "summary": "Make DefaultTrackingFileManager write directly to tracking files",
+ "description": "Resolver recently introduced file collocation that is write to an adjecent temp file and then atomically move to the target file. It turned out that on Windows, when the target file is written with a high frequency the system fails to move in time and it causes an {{AccessDeniedException}}, there is no known workaround with current Java code.\nSince tracking files are written very often for the same artifact this creates a bottleneck. We need to resort to write to the file directly for now, although it just affects Windows.\n\nPending: Report to the OpenJDK team",
+ "type": "Task",
+ "resolution": "Fixed",
+ "comments": {
+  "17693893": "Issue logged: https://bugs.openjdk.org/browse/JDK-8303225"
+ }
+}

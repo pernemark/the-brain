@@ -1,0 +1,9 @@
+{
+ "number": 1644,
+ "kind": "issue",
+ "title": "Locking issues",
+ "body": "### Affected version\n\nmaster, 1.9.x\n\n### Bug description\n\nSeems that multiple remote repositories adds to locking issues, at least we see similar pattern between artifacts and metadata. Related issues:\n* https://github.com/apache/maven-mvnd/issues/836\n* https://github.com/apache/maven/issues/11116\n* https://github.com/apache/maven/issues/9049",
+ "comments": [
+  "These all should be addressed in both, 1.9.25 and (upcoming) 2.0.14. Closing this out"
+ ]
+}

@@ -1,0 +1,10 @@
+{
+ "number": 412,
+ "kind": "pull",
+ "title": "MongoDBCsv empty first column parsing fix",
+ "body": "when printed a record with an empty first column is printed with MongoDBCsv predefined format, the csv file cannot be then parsed with the same MongoDBCsv predefined format.\n\nthis is due to the conflict between 'escape' and 'quote' character branches in Lexer. They are both set to ' \" ' for MongoDBCsv.\n\nfix: in Lexer reordered 'escape' and 'quote' branches.",
+ "comments": [
+  "TY @person-0197 for your PR. Merged. Please note the changes I made to the test to convert it into a proper JUnit test; there is no need to handle exceptions \"manually\": https://github.com/apache/commons-csv/commit/70c9418e71c32a6a8248f9b2e62aad6b3892a485",
+  "@person-0192 , thanks !) the proper test is way better :)"
+ ]
+}

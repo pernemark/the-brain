@@ -215,10 +215,25 @@ def _is_operator(value: Any) -> bool:
     return type(value) is str and _OPERATOR.fullmatch(value) is not None
 
 
+def _is_digest(value: Any) -> bool:
+    return type(value) is str and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+
+def _scope(value: Any) -> bool:
+    return (
+        type(value) is list
+        and len(value) <= 256
+        and all(type(each) is str and each != "" and _storable(each) for each in value)
+        and len(set(value)) == len(value)
+    )
+
+
 Arguments = dict[str, tuple[Callable[[Any], bool], Any]]
 _FLAG: tuple[Callable[[Any], bool], Any] = (_is_flag, NO_DEFAULT)
 _COLLECTION: Arguments = {"collection": (_external_id, NO_DEFAULT)}
 _NAME: Arguments = {"name": (_is_operator, NO_DEFAULT)}
+# An identity's name has the form of an operator's; ``expected_digest``: of what it held.
+_AS_READ: Arguments = {**_NAME, "expected_digest": (_is_digest, NO_DEFAULT)}
 STEPS: dict[str, Arguments] = {
     "credentials": {"fields": (_name_list(is_field), NO_DEFAULT)},
     "approve": {"references": (_name_list(_is_reference), NO_DEFAULT)},
@@ -235,6 +250,10 @@ STEPS: dict[str, Arguments] = {
     "operator_add": _NAME,
     "operator_enable": _NAME,
     "operator_disable": _NAME,
+    "identity_add": _NAME,
+    "identity_enable": _AS_READ,
+    "identity_set_sources": {**_AS_READ, "sources": (_scope, NO_DEFAULT)},
+    "identity_set_principals": {**_AS_READ, "principals": (_scope, NO_DEFAULT)},
     "reindex": {},
     "check_index": {},
     "rebuild_index": _numbers("lock_wait_seconds", "grace_seconds"),
@@ -593,6 +612,46 @@ def _operator_proposed(value: dict[str, Any]) -> list[str]:
     return found or _keys(value["identity"], of, "proposed.identity")
 
 
+READER_ACTIONS = (
+    *("identity_add", "identity_enable", "identity_set_sources", "identity_set_principals"),
+)
+READER_REFUSALS = (
+    *("unknown", "operator", "exists", "changed", "removed", "no_source", "invalid"),
+)
+
+
+def _texts(value: Any) -> str | None:
+    ok = type(value) is list and all(type(each) is str for each in value)
+    return None if ok else "is not a list of texts"
+
+
+def _reading_proposed(value: dict[str, Any]) -> list[str]:
+    found = _keys(value, {"reading": obj}, "proposed")
+    if found:
+        return found
+    reading = value["reading"]
+    of: dict[str, Check] = {
+        "name": filled,
+        "state": _one_of(("enabled", "disabled", "absent")),
+        "current": flag,
+        "principals": _or_null(_texts),
+        "principal_count": _count,
+        "sources": console.array,
+        "adds": obj,
+        "takes": obj,
+    }
+    found = _keys(reading, of, "proposed.reading")
+    if found:
+        return found
+    source: dict[str, Check] = {"name": text, "state": _one_of(("on", "off", "removed"))}
+    for place, each in enumerate(reading["sources"]):
+        found += _keys(each, source, f"proposed.reading.sources[{place}]")
+    for side in ("adds", "takes"):
+        of_side: dict[str, Check] = {"sources": _texts, "principals": _or_null(_texts)}
+        found += _keys(reading[side], of_side, f"proposed.reading.{side}")
+    return found
+
+
 def _proposal(detail: dict[str, Any]) -> list[str]:
     """``proposed``, of the form of the one action of a request that has it; and nothing is
     confirmable that is not there whole (``docs/work/M13-25.md`` decisions 3 and 4)."""
@@ -602,13 +661,20 @@ def _proposal(detail: dict[str, Any]) -> list[str]:
         "edit": _proposed,
         **dict.fromkeys(COLLECTION_ACTIONS, _collection_proposed),
         **dict.fromkeys(OPERATOR_ACTIONS, _operator_proposed),
+        **dict.fromkeys(READER_ACTIONS, _reading_proposed),
     }
     if action not in forms:
         return [] if value is None else ["proposed is given for a request that has no form"]
     found = [] if value is None else forms[action](value)
     if found or not detail["confirmable"]:
         return found
-    if value is None or value.get("changes_more", 0) > 0 or value.get("collection", ()) is None:
+    reading = None if value is None else value.get("reading")
+    if (
+        value is None
+        or value.get("changes_more", 0) > 0
+        or value.get("collection", ()) is None
+        or (reading is not None and not reading["current"])
+    ):
         found.append("confirmable is true for a request that is not shown whole")
     return found
 
@@ -621,7 +687,7 @@ def _report(action: str, result: dict[str, Any], now: str) -> list[str]:
     report, outcome, code = result["report"], result["outcome"], result["code"]
     if code == "error":
         return _keys(report, {"error_class": _class_name}, "report")
-    if action in (*COLLECTION_ACTIONS, *OPERATOR_ACTIONS, "remove", "edit"):
+    if action in (*COLLECTION_ACTIONS, *OPERATOR_ACTIONS, *READER_ACTIONS, "remove", "edit"):
         return _changed_report(action, report, outcome)
     if action not in TOGETHER:
         return []  # M13-33 adds its forms: any object or null
@@ -644,6 +710,10 @@ def _changed_report(action: str, report: Any, outcome: str) -> list[str]:
         checks = {"changed": flag, "state": _one_of(("enabled", "disabled"))}
     elif action in OPERATOR_ACTIONS and outcome == "failed":
         checks = {"refused": _one_of(("not_listed", "unknown", "disabled", "not_empty"))}
+    elif action in READER_ACTIONS and outcome == "done":
+        checks = {"changed": flag, "state": _one_of(("enabled", "disabled"))}
+    elif action in READER_ACTIONS and outcome == "failed":
+        checks = {"refused": _one_of(READER_REFUSALS)}
     elif action == "remove" and outcome == "done":
         checks = {"credentials_left": flag}
     else:

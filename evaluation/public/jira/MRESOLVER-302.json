@@ -1,0 +1,10 @@
+{
+ "key": "MRESOLVER-302",
+ "summary": "Introduce onSession close",
+ "description": "The on session close callback, revisited.",
+ "type": "New Feature",
+ "resolution": "Fixed",
+ "comments": {
+  "17784208": "MNG-7653 will integrate these changes into Maven"
+ }
+}

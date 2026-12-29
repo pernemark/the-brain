@@ -1,0 +1,7 @@
+{
+ "number": 1648,
+ "kind": "issue",
+ "title": "ScopeManager replaces user set graph transformer",
+ "body": "### Affected version\n\nmaster\n\n### Bug description\n\nScopeManager simply replaces user set graph transformer.",
+ "comments": []
+}
