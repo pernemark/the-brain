@@ -60,6 +60,8 @@ def fill(bench: Bench) -> None:
     group = f"{bench.type}:group/readers"
     bench.backend.add("one", "docs/one.txt", b"synthetic", principals=[group])
     bench.connector.clock = lambda: NOW
+    # a clock that stands: a second read would be taken for a kept answer (M12-104)
+    bench.backend.at_one_moment = True
 
 
 # --- criterion 11: sync ---------------------------------------------------------------------------

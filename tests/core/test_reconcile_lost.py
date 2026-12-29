@@ -192,6 +192,10 @@ def other_bytes(hold: HoldRig, _: str) -> None:
     hold.connector.edit_fetched = other
 
 
+# content that was fetched is read twice before the question (M12-104)
+TWICE = ("fetch", "permissions", "permissions")
+
+
 @dataclasses.dataclass(frozen=True)
 class End:
     """What the fetch ends as. ``counts`` are those of the two items together, but for
@@ -210,17 +214,17 @@ class End:
 KEPT = partial(End, counts={"unconfirmed": 2, "held_back": 2}, seen_by=[], kept=True)
 WRITTEN = {"changed": 2, "fetched": 2}
 ENDS = {
-    "the stored revision": End(gives(1), WRITTEN),
-    "a revision never held": End(moves_on(3), WRITTEN),
+    "the stored revision": End(gives(1), WRITTEN, reads=TWICE),
+    "a revision never held": End(moves_on(3), WRITTEN, reads=TWICE),
     # read twice, since the source never gives it (decision 5); then ``stale``
-    "an older revision": KEPT(gives(0), reads=("fetch", "permissions") * 2, lost_turns_stale=True),
+    "an older revision": KEPT(gives(0), reads=TWICE * 2, lost_turns_stale=True),
     "failed": KEPT(fails(ConnectorError("no answer"))),
     "contract violation": KEPT(fails(ContractViolation("violation"))),
     # its permissions are not asked for, and the text is ``stale`` (amendment 1)
     "denied": End(fails(ItemDenied("denied")), {"unconfirmed": 2}, [], True, ("fetch",), True),
     "too large": KEPT(fails(ItemTooLarge("too large"))),
     "gone": End(fails(ItemGone("gone")), {"deleted": 2}, [], reads=("fetch",)),
-    "other bytes": End(other_bytes, {"failed": 2}, []),
+    "other bytes": End(other_bytes, {"failed": 2}, [], reads=TWICE),
 }
 
 

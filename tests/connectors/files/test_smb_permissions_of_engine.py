@@ -65,8 +65,10 @@ async def test_a_directory_narrowed_during_the_group_of_a_reconcile(
         groups = Groups(monkeypatch, smb_support.count_wires(monkeypatch))
         groups.when("\\z\\last", DESCRIBE, lambda: area.grant("d", GROUP))
         await rig.reconcile()
-        assert (calls.groups, calls.singles) == ([len(FILES)], [])
-        assert groups.confirmed[-1] is False
+        # The two files below ``d`` name somebody new: they are read a second time, together
+        # (M12-104).
+        assert (calls.groups, calls.singles) == ([len(FILES), 2], [])
+        assert False in groups.confirmed  # the second read is a later group, confirmed
         for name, ext in ids.items():
             assert await _sees(rig, ext, EVERYONE) is not name.startswith("d/"), name
             assert await _sees(rig, ext, GROUP) is name.startswith("d/"), name
@@ -92,7 +94,8 @@ async def test_a_connection_lost_in_the_middle_hides_nothing(
         groups.when("\\d\\b", DESCRIBE, lost)
         await rig.reconcile()
         assert calls.groups == [len(FILES)]
-        assert sorted(str(path) for path in calls.singles) == sorted(FILES)
+        # ``a`` names somebody new: it is read a second time (M12-104).
+        assert sorted(str(path) for path in calls.singles) == sorted([*FILES, "a"])
         for name, ext in ids.items():
             rows = await rig.evidence_rows(ext)
             assert {status for status, _, _ in rows[before[name] - 1 :]} == {"known"}

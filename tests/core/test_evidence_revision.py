@@ -114,6 +114,7 @@ async def test_two_entries_of_one_item_in_one_batch(
     ``recorded_at``. Mutation: the last one is told by ``recorded_at``."""
     rig.add("a", ONE, "g")
     rig.backend.rename("a", "docs/moved.txt")
+    rig.backend.at_one_moment = True  # one read for each entry (M12-104 has its own tests)
     asked: list[str] = []
 
     async def rights(ext: str) -> None:

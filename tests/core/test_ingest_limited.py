@@ -46,8 +46,9 @@ from tests.permissions.support import scope
 
 pytestmark = pytest.mark.anyio
 METHODS = ("fetch", "permissions")
-# what a changed item costs without the call: the second fetch is its question (M12-100 decision 2)
-COSTS = (*METHODS, "fetch")
+# what a changed item costs without the call: its permissions are read twice (M12-104) and the
+# second fetch is its question (M12-100 decision 2)
+COSTS = (*METHODS, "permissions", "fetch")
 STORED = [f"s{n}-LIVE-CANARY-{n}" for n in range(8)]
 
 
@@ -274,7 +275,7 @@ async def test_attempts_advance_through_a_batch_with_stable_keys(
         hold.edit(item)
     entries = [change(hold, item, f"k-{item}") for item in items]
     for attempt in range(3):
-        limit.reset(budget=6)  # two items: a fetch, a permission read and the question each
+        limit.reset(budget=8)  # two items: a fetch, two permission reads and the question each
         if attempt < 2:
             await limited_sync(hold, batch(*entries))
         else:
@@ -313,7 +314,7 @@ async def test_chained_keys_never_apply_a_wrong_state_and_complete_once_the_budg
 
     monkeypatch.setattr(hold.connector, "changes", chained)
     for _ in range(3):
-        limit.reset(budget=6)
+        limit.reset(budget=8)
         with pytest.raises(RateLimited):
             await hold.rig.sync()
         assert limit.answered == [(method, item) for item in items[:2] for method in COSTS]
@@ -323,7 +324,7 @@ async def test_chained_keys_never_apply_a_wrong_state_and_complete_once_the_budg
             assert await hold.rig.current_revision(item) == old[item]
             assert await hold.seen_by(item) == ALL
         assert await hold.deleted(removed)
-    limit.reset(budget=15)
+    limit.reset(budget=20)
     await hold.rig.sync()
     assert [await is_current(hold, item) for item in items[:5]] == [True] * 5
     assert await hold.seen_by(revoked) == ONLY_H

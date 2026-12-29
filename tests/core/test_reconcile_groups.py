@@ -102,7 +102,8 @@ async def test_a_connector_without_the_call_is_asked_item_by_item(engine_url: st
         hold.quietly(partial(hold.edit, ITEMS[2]))
         await run_reconcile(hold, "r1")
     asked = [("permissions", item) for item in ITEMS]
-    assert calls == [*asked[:2], ("fetch", ITEMS[2]), *asked[2:]]
+    # what was fetched is read again, after the last first read and before the question (M12-104)
+    assert calls == [*asked[:2], ("fetch", ITEMS[2]), *asked[2:], asked[2]]
 
 
 # --- criterion 3: bound to its id -----------------------------------------------------------------
@@ -240,6 +241,7 @@ async def test_the_rights_of_an_item_with_new_content_are_read_after_it(hold: Ho
         ("fetch", item),
         ("permissions", item),
         ("group", *ITEMS[4:]),
+        ("permissions", item),  # read again (M12-104)
     ]
     assert await hold.seen_by(item) == ONLY_H
     assert len(await hold.rig.evidence_rows(item)) == 2
@@ -276,6 +278,8 @@ def failing(hold: HoldRig, how: str, then: Callable[[], object]) -> Grouped:
 
 
 EACH = [("group", *ITEMS), *(("permissions", item) for item in ITEMS)]
+# the items whose first read names somebody new are read again (M12-104), in one call which fails
+AGAIN = (ITEMS[0], ITEMS[3], ITEMS[5])
 
 
 @pytest.mark.parametrize("how", FAILURES)
@@ -293,7 +297,7 @@ async def test_nothing_of_a_failed_call_counts_and_each_item_is_asked_once(
 
     connector = failing(hold, how, narrow_all)
     await run_reconcile(hold, "r1")
-    assert connector.calls == EACH
+    assert connector.calls == [*EACH, ("group", *AGAIN), *(("permissions", i) for i in AGAIN)]
     for item in ITEMS:
         rows = await hold.rig.evidence_rows(item)
         assert [row[1] for row in rows[1:]] == [[hold.rig.principal("h")]]
@@ -542,7 +546,7 @@ async def test_the_retired_question_is_asked_once_for_a_group(
     await run_reconcile(hold, "r1")
     assert asked == [ITEMS[0], ITEMS[1], ITEMS[2:4], ITEMS[4], ITEMS[5]]
     assert connector.groups == [ITEMS[2:4]]
-    assert connector.singles == [ITEMS[0], ITEMS[4], ITEMS[5]]
+    assert connector.singles == [ITEMS[0], ITEMS[4], ITEMS[5], ITEMS[4]]  # fetched: twice
     assert await hold.seen_by(ITEMS[1]) == []
 
     await hold.retire("C")

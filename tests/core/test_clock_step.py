@@ -76,6 +76,8 @@ def read_next(rig: Rig, at: datetime, age: timedelta = SECOND) -> None:
     async def after(_: str) -> None:
         rig.clock.set(at + age)
 
+    # One read at that time: a second would be of the same moment, a kept answer (M12-104).
+    rig.backend.at_one_moment = True
     rig.clock.set(at - SECOND)
     rig.connector.hooks.update(permissions=before, permissions_read=after)
 

@@ -53,6 +53,8 @@ from brain.core.engine_counts import Counts, class_name
 from brain.core.item_reads import FETCHED, KNOWN, Content, Fetch, Read
 from brain.core.job_types import Clock, read_clock
 
+HELD_BACK = "held_back"  # items whose read was not recorded as it was
+
 logger = logging.getLogger(__name__)
 
 
@@ -128,9 +130,17 @@ async def set_collection(
     await coverage.record(conn, asset_id, (policy.Step(policy.NEWER_SEEN),), now)
 
 
+def count_held_back(counts: Counts) -> None:
+    """Once for an item: ``counts`` are those of one item."""
+    if not counts.get(HELD_BACK):
+        counts.add(HELD_BACK)
+
+
 async def record_read(
     conn: psycopg.AsyncConnection[Any], asset_id: UUID, read: Read, counts: Counts
 ) -> None:
+    if read.left_out:
+        count_held_back(counts)
     if read.status == KNOWN:
         assert read.read_at is not None
         recorded = await evidence.record_known(
@@ -151,6 +161,8 @@ async def record_withdrawal(
     recorded = await evidence_withdrawal.record_withdrawal(
         conn, asset_id, read.status, read.principals, read.read_at, read.now
     )
+    if read.left_out:
+        count_held_back(counts)
     if recorded is None:
         return False
     if read.status != KNOWN:

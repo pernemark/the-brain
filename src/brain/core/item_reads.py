@@ -127,6 +127,8 @@ class Read:
     now: datetime
     principals: tuple[str, ...] = ()
     read_at: datetime | None = None
+    at_one_moment: bool = False  # as the evidence says it: then one read is enough (M12-104)
+    left_out: bool = False  # two reads differ and somebody was left out for it (M12-104)
 
 
 @dataclass(frozen=True)
@@ -186,7 +188,13 @@ async def read_permissions(
         return Read(UNKNOWN, read_clock(clock))
     except Exception:  # any other failure of the read is error evidence (criterion 5)
         return Read(ERROR, read_clock(clock))
-    return Read(KNOWN, read_clock(clock), tuple(evidence.principal_strings()), evidence.read_at)
+    return Read(
+        KNOWN,
+        read_clock(clock),
+        tuple(evidence.principal_strings()),
+        evidence.read_at,
+        evidence.at_one_moment,
+    )
 
 
 async def read_each(
@@ -225,5 +233,24 @@ async def read_group(
         return await read_each(connector, source, refs, clock)
     now = read_clock(clock)
     answers = checked.answers.items()
-    found = {ext: Read(a.status, now, a.principals, a.read_at) for ext, a in answers}
+    found = {
+        ext: Read(a.status, now, a.principals, a.read_at, a.at_one_moment) for ext, a in answers
+    }
     return Reads(found, checked.limit)
+
+
+class ReadCalls(GroupCalls, Protocol):
+    @property
+    def answers_groups(self) -> bool: ...
+
+
+async def read_many(
+    connector: ReadCalls,
+    source: Source,
+    refs: tuple[ItemRef, ...],
+    clock: Callable[[], datetime],
+) -> Reads:
+    """The permissions of ``refs``: one call for several items, where the connector has it."""
+    if connector.answers_groups and len(refs) > 1:
+        return await read_group(connector, source, refs, clock)
+    return await read_each(connector, source, refs, clock)

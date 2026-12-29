@@ -59,6 +59,9 @@ async def test_the_next_sync_runs_when_the_server_has_noticed(tmp_path: Path) ->
             cut.add("a")
             cut.add("b")
             other.add("c")
+            # its clock is not the one of the worker's environment (``cut``'s): a second read
+            # would look older than the first and be taken for a kept answer (M12-104)
+            other.backend.at_one_moment = True
             asked = Pause()
             cut.connector.hooks["changes"] = asked
             store = FakeContentStore(used.connection)

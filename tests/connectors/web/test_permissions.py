@@ -88,6 +88,7 @@ def site(**config: object) -> Web:
 
 def assert_public(evidence: connector_api.PermissionEvidence) -> None:
     assert type(evidence) is connector_api.PermissionEvidence
+    assert evidence.at_one_moment is True  # one answer says all of it (M12-104)
     assert principals(evidence) == PUBLIC
     connector_api.check_namespaces(evidence, frozenset())
     check_evidence(evidence, "page", frozenset(), PUBLIC, denied=False)

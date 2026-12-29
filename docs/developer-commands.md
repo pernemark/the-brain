@@ -661,6 +661,12 @@ permissions, then the question. It is asked where somebody could get what they h
 that names somebody new), of up to 50 items at once by a connector that can answer, else by one more `fetch` of each item, whose
 content is not stored. Its bytes cross the network all the same and count as fetched.
 
+- **Read twice (M12-104).** Directly before the question the permissions are read a second time, and only those whom both reads
+  name are recorded, unless the connector says that a read was true at one moment (the web connector, and GitHub where its items
+  made it so). So a first sync costs one more read of the permissions for each item: by the figures of `docs/work/M12-104.md`
+  (computed) about half as many requests again on Confluence and Jira as with M12-100, and about a quarter for a file over SMB.
+  A reconcile that writes nothing and lets nobody in costs nothing more. An item without content is read twice too: where
+  it is written, and at rest where its read names somebody new.
 - **The content moved** (a no for content that was just fetched): the item is read once more. Without a yes then either, the new
   content is not written; the item keeps its old revision, path and title for those whom the old and the new read both name, and is
   `stale` (`newer_revision`) until the next event or reconcile.

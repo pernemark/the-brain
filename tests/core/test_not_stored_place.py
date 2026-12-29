@@ -320,6 +320,8 @@ async def test_a_new_reader_does_not_see_the_old_text_after_a_reconcile_under_wa
     old = await for_h(hold)
     hold.quietly(lambda: redacted_opened_moved(hold))
     hold.relist(B1, listed)
+    # one read, older than the sync's: a second would be made after it (M12-104)
+    hold.rig.backend.at_one_moment = True
 
     async def placed() -> None:
         hold.relist(B1, "A")
