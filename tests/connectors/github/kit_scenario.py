@@ -118,7 +118,9 @@ class World:
 @dataclass
 class Plan:
     """One step: ``apply`` changes the model, ``head`` names ``alpha``'s new head; the rest is
-    what must then hold."""
+    what must then hold. ``rewritten`` names heads of ``alpha`` whose commit the history of the
+    new head no longer has: their items are not reported deleted and their evidence stands, but
+    the source no longer gives them (``docs/work/M05-24.md`` decision 1)."""
 
     name: str
     apply: Callable[[World], None] = lambda w: None
@@ -128,6 +130,10 @@ class Plan:
     unknown: int | None = None
     denied: int | None = None
     too_large: tuple[str, ...] = ()
+    rewritten: tuple[str, ...] = ()
+
+
+_REWRITTEN = ("big", "again")  # gone once "main" is forced back to "edit"
 
 
 def _initial_items(w: World) -> list[str]:
@@ -197,9 +203,15 @@ PLANS = (
         added=lambda w: [GONE, *_commit_of("again")(w)],
         too_large=(BIG,),
     ),
-    Plan("reset", head="edit", deleted=(GONE, BIG)),
-    Plan("rule 18", _rule_18, added=_rule_18_items),
-    Plan("final", head="final", added=_commit_of("final"), deleted=(alpha_file("added.md"),)),
+    Plan("reset", head="edit", deleted=(GONE, BIG), rewritten=_REWRITTEN),
+    Plan("rule 18", _rule_18, added=_rule_18_items, rewritten=_REWRITTEN),
+    Plan(
+        "final",
+        head="final",
+        added=_commit_of("final"),
+        deleted=(alpha_file("added.md"),),
+        rewritten=_REWRITTEN,
+    ),
 )
 APP_PLANS = (
     INITIAL,
@@ -247,6 +259,8 @@ def _step(world: World, expected: World, plan: Plan) -> Step:
         unknown=frozenset(unknown),
         denied=frozenset(denied),
         too_large=frozenset(plan.too_large),
+        # the kit's one way to say that still_gives may answer either way
+        failing=frozenset(world.commit(ALPHA, world.remotes.alpha[n]) for n in plan.rewritten),
     )
 
 

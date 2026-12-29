@@ -37,6 +37,7 @@ Building the connector does no I/O and reads no secret.
   (``changes_pass``, ``pass_policy``).
 - ``fetch``: by id form (``item_ids_policy``; ``item_fetch``, or ``thread_reads.fetch_thread``
   for a thread).
+- ``still_gives``: ``still_reads`` (``docs/work/M05-24.md``); it observes nothing.
 - ``permissions``: for a thread, ``thread_reads.thread_permissions`` (bound to its repository
   first); for a ``repo`` id, :func:`repository_permissions`, always read, and only when the ref's
   revision states the access facts of the record read (``docs/work/M05-18.md`` decision 2); for
@@ -80,6 +81,7 @@ from brain.connectors.github.mirror_sync import remove_mirror
 from brain.connectors.github.pass_policy import START
 from brain.connectors.github.presence_reads import Presence
 from brain.connectors.github.principal_ids_policy import CONNECTOR_TYPE, NAMESPACE
+from brain.connectors.github.still_reads import still_given
 from brain.connectors.github.sync_config_policy import SyncSettings, parse_settings
 from brain.connectors.github.sync_errors import (
     ListingUnavailable,
@@ -217,6 +219,11 @@ class GitHubConnector:
             if thread is not None:
                 return await fetch_thread(source, client, settings, thread, self._now)
             return await fetch_item(source, client, settings, item, item_ref, self._now)
+
+    async def still_gives(self, source: Source, refs: tuple[ItemRef, ...]) -> frozenset[str]:
+        settings = parse_settings(source.config)
+        client = self._client_factory(source)
+        return await still_given(self._evidence, source.mirrors, client, settings, refs)
 
     async def permissions(self, source: Source, item_ref: ItemRef) -> PermissionEvidence:
         settings = parse_settings(source.config)

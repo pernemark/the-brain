@@ -72,6 +72,8 @@ async def test_private_users_and_nested_teams() -> None:
         f"{API}/repositories/1001/teams?per_page=100",
         f"{API}/orgs/synthetic-org",
         f"{API}/orgs/synthetic-org/teams?per_page=100",
+        f"{API}/orgs/synthetic-org/teams?per_page=100",  # read twice (M05-24 decision 7)
+        f"{API}/repositories/1001/teams?per_page=100",
     ]
     assert evidence.principal_strings() == sorted(teams(10, 11, 12) + users(7, 8, 9))
     assert evidence.read_at == START
@@ -135,7 +137,7 @@ async def test_read_at_before_first_request() -> None:
     assert direct.calls == 1
     assert direct.log == [0]
     assert evidence.read_at == START
-    assert len(again.urls()) == 6
+    assert len(again.urls()) == 8
 
 
 async def _unknown(exchanges: list[Exchange], message: str | None = None) -> Any:

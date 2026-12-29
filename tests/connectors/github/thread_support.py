@@ -115,7 +115,15 @@ def pull(
         "body": f"Synthetic pull request body {number}",
         "user": {"login": "synthetic-user-2", "id": 2},
         "labels": [],
-        "base": {"ref": "main", "repo": {"id": repository_id}},
+        "base": {
+            "ref": "main",
+            "repo": {
+                "id": repository_id,
+                "full_name": f"{owner}/{name}",
+                "owner": {"login": owner, "id": ORG_ID},
+                "disabled": False,
+            },
+        },
         "issue_url": f"{base}/issues/{number}",
         "url": f"{base}/pulls/{number}",
         "html_url": f"https://example.test/{owner}/{name}/pull/{number}",
