@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import re
 import stringprep
+import unicodedata
 from dataclasses import dataclass
 from encodings import idna
 from typing import Any, Final
@@ -24,6 +25,7 @@ from brain.core.fetch_policy import normal_host, parse_origin, split_authority
 WEB: Final = "web"
 CONFLUENCE: Final = "confluence"
 JIRA: Final = "jira"
+JIRACLOUD: Final = "jiracloud"
 GITHUB: Final = "github"
 FILES: Final = "files"
 READ: Final = "read"  # the platform reads from there
@@ -118,7 +120,7 @@ def parsed(connector_type: str, text: str) -> tuple[str, str, int]:
     if found is None or REFUSED.search(trimmed):
         raise FetchRefused("url")
     scheme, authority = found[1].lower(), found[2]
-    if connector_type in (CONFLUENCE, JIRA):  # their connectors read `:0443` as 443
+    if connector_type in (CONFLUENCE, JIRA, JIRACLOUD):  # their connectors read `:0443` as 443
         authority = re.sub(r":0+([1-9][0-9]*)$", r":\1", authority)
     if scheme not in ("http", "https"):
         raise FetchRefused("scheme")
@@ -138,6 +140,44 @@ def url(connector_type: str, value: object, where: str, use: str = READ) -> Addr
         else:
             return Address(use, written, where, scheme=scheme, host=host, port=port)
     return Address(use, written, where, understood=False)
+
+
+# The Jira Cloud connector's rule for ``api_base_url`` (its ``https_url`` and path rule).
+_CLOUD_HOST: Final = re.compile(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?")
+_CLOUD_PATH: Final = re.compile(r"[A-Za-z0-9._~!$&'()*+,;=:@/-]*")
+_CLOUD_PORT: Final = re.compile(r"[0-9]{1,5}")
+_MAX_INSTANCE: Final = 128
+
+
+def _blank(char: str) -> bool:
+    return char.isspace() or unicodedata.category(char)[0] in ("C", "Z")
+
+
+def _cloud_api_taken(text: str) -> bool:
+    if any(_blank(char) or char in "?#" for char in text) or text[:8].lower() != "https://":
+        return False
+    authority, slash, rest = text[8:].partition("/")
+    path = (slash + rest).rstrip("/")
+    host, colon, port = authority.partition(":")
+    host = host.lower()
+    if not host.isascii() or _CLOUD_HOST.fullmatch(host) is None or ".." in host:
+        return False
+    if colon and (_CLOUD_PORT.fullmatch(port) is None or not is_port(int(port))):
+        return False
+    if _CLOUD_PATH.fullmatch(path) is None or "//" in path or {".", ".."} & set(path.split("/")):
+        return False
+    shown = host if not colon or int(port) == 443 else f"{host}:{int(port)}"
+    # The connector keys an instance on it: a path's ``/`` and ``,`` take three characters each.
+    return len(shown) + len(path) + 2 * (path.count("/") + path.count(",")) <= _MAX_INSTANCE
+
+
+def cloud_api(value: object, where: str) -> Address:
+    """``api_base_url`` of a Jira Cloud source, where the credential goes: what the connector would
+    refuse is not understood, so nothing is ever ``known`` of it."""
+    found = url(JIRACLOUD, value, where)
+    if found.understood and _cloud_api_taken(found.written):
+        return found
+    return Address(READ, found.written, where, understood=False)
 
 
 def path_ok(value: object, *, absolute: bool) -> bool:

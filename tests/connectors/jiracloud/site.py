@@ -141,6 +141,7 @@ class Site:
     hidden_from_first: set[str] = field(default_factory=set)
     throttle: Callable[[int], tuple[tuple[str, str], ...] | None] | None = None
     requests: int = 0
+    dated: bool = False  # honour ``updated >=`` of a search (the contract kit needs it)
 
     # --- what a request is answered with -------------------------------------------------
 
@@ -278,6 +279,14 @@ class Site:
         found = [(i, s) for i, s in self.issues.items() if s.pid in wanted]
         if fields != "id":
             found = [(i, s) for i, s in found if i not in self.hidden_from_first]
+        since = re.search(r'updated >= "([^"]+)"', jql)
+        if self.dated and since is not None:
+            floor = datetime.strptime(since[1], "%Y-%m-%d %H:%M").replace(tzinfo=UTC)
+            found = [
+                (i, s)
+                for i, s in found
+                if datetime.strptime(s.updated, "%Y-%m-%dT%H:%M:%S.%f%z") >= floor
+            ]
         start = int(query.get("nextPageToken", "t0")[1:])
         size = min(int(query["maxResults"]), self.page)
         chunk = found[start : start + size]

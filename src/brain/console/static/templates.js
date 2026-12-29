@@ -26,6 +26,12 @@ const TEMPLATES = new Map([
     token_ref: "console:token",
     projects: [{ key: "EXAMPLE" }],
   }],
+  ["jiracloud", {
+    base_url: "https://site.example.org",
+    account: "bot@example.org",
+    token_ref: "console:token",
+    projects: [{ key: "EXAMPLE" }],
+  }],
 ]);
 const HINTS = new Map([
   ["github", "For github.com the host of api_url is api.github.com, without a path. "
@@ -33,6 +39,9 @@ const HINTS = new Map([
   ["files", "root is a directory that this deployment allows as a local root."],
   ["jira", "A Jira without access tokens (before 8.14) takes username and password_ref in place "
     + "of token_ref, over https only. Write console:password to enter the password here."],
+  ["jiracloud", "A Jira in Atlassian Cloud; a self-hosted Jira is the type jira. account is the "
+    + "account that the token belongs to. A token with scopes needs api_base_url, the address of "
+    + "Atlassian's gateway: the token is then sent there, and base_url is only the link."],
 ]);
 
 /** The template of `type` as text; an empty object for a type the page does not know. */

@@ -22,7 +22,7 @@ from tests.console.stub import Answer, Request, refusal
 
 NOW = "2026-12-22T14:39:00Z"
 STORED = "2026-12-22T14:35:00.250000Z"  # what a test puts there
-TYPES = ["confluence", "files", "github", "jira", "web"]
+TYPES = ["confluence", "files", "github", "jira", "jiracloud", "web"]
 PASSED = {
     "passed": True,
     "failed_call": None,

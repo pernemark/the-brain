@@ -38,6 +38,8 @@ EXAMPLES: Final[Mapping[str, str]] = MappingProxyType(
         '"anonymous_public": false, "organisations": [{"login": "example-org", "id": 1}]}',
         "jira": '{"base_url": "https://issues.example.org", "token_ref": "console:token", '
         '"projects": [{"key": "EXAMPLE"}]}',
+        "jiracloud": '{"base_url": "https://site.example.org", "account": "bot@example.org", '
+        '"token_ref": "console:token", "projects": [{"key": "EXAMPLE"}]}',
         "web": '{"seeds": [{"url": "https://docs.example.org/"}]}',
     }
 )
