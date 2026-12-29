@@ -577,6 +577,23 @@ def test_who_sees_the_content(
     assert [(each["code"], each["where"]) for each in access(kind, settings)] == codes
 
 
+def test_the_look_at_a_jira_with_a_password_never_holds_the_user_name() -> None:
+    """M06-17 criterion 5: the host is what is looked at; the user name is not in it."""
+    settings = {
+        "base_url": SITE,
+        "username": "JIRA-CANARY-200",
+        "password_ref": "jira_password",
+        "projects": [{"key": "OPS"}],
+    }
+    assert jira.parse_config(settings).username == "JIRA-CANARY-200"
+    found = [each.as_dict() for each in addresses("jira", settings)]
+    assert [(each["host"], each["where"]) for each in found] == [
+        ("docs.example.org", "settings.base_url")
+    ]
+    assert access("jira", settings) == []
+    assert "CANARY" not in json.dumps([found, access("jira", settings)])
+
+
 @pytest.mark.parametrize("kind", [*sorted(TABLES), "future"])
 @pytest.mark.parametrize("value", [None, 0, "", [], {}, [[]], {"url": []}], ids=json.dumps)
 def test_settings_of_any_form_give_a_look_that_keeps_to_the_contract(

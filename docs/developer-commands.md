@@ -2549,6 +2549,33 @@ uv run python -m brain.worker.onboard disable team-wiki               # switch i
 - **Exit codes.** 0 success; 2 usage; 3 refused (validation, an unknown or removed source, the enable gate); 4 the dry run did not pass;
   1 anything else, with fixed text on stderr.
 
+### A self-hosted Jira without access tokens (M06-17)
+
+Use a personal access token (`token_ref`) where there is one: Jira Server and Data Center have them from 8.14 on. Before 8.14
+there is none, and a source of type `jira` then signs in with HTTP basic:
+
+```toml
+[config]
+base_url = "https://jira.example.org"
+username = "brain-reader"
+password_ref = "brain_jira_password"   # the name of a secret file, or console:password
+projects = [{ key = "EXAMPLE" }]
+```
+
+- The settings have `token_ref`, or `username` and `password_ref`; both, one of the two alone or none is refused. A password
+  goes over `https` only, also where `BRAIN_FETCH_ALLOW` allows a token without encryption. `username` is visible ASCII without
+  `:`. It is an ordinary setting and is shown with the settings; the password is a secret.
+- **Give it an account of its own with few rights:** read access to the projects and what the permission reads need. A password
+  can do everything that its account can do.
+- **A wrong password can lock the account.** One attempt of a job sends a refused password once and then nothing more, but a
+  job is tried up to five times and the next scheduled run begins anew. Jira can then ask for a CAPTCHA and refuses every
+  request with a password, the right one too, so a source with a wrong password can lock its account within one run. The run
+  records `sign_in` or `sign_in_locked`. Switch the source off, sign in to Jira once in a browser with that account to lift the
+  lock, store the right password, and switch the source on again.
+- **Older versions.** The resources the connector reads were compared with the REST reference of Jira 8.5 and 8.13, from the
+  documentation only: no installation was tried. Where a version does not give the state of a user, no user is named by name;
+  groups and project roles with groups work. Content with a security level stays hidden, as with every self-hosted Jira.
+
 ### Exclude rules of a web source (M12-47, M12-55, M12-59)
 
 `exclude` of a `web` source is a list of rules, each with at least one of `host` and `path_prefix`, and optionally `scheme`, `port` and
