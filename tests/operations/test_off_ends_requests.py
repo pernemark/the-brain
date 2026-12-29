@@ -196,7 +196,7 @@ async def test_a_request_that_was_taken_just_before(
 
     async with requests(bench) as rig:
         await rig.idle()
-        # That step comes with M13-39; until then nothing begins for a request that has one.
+        # Nothing begins for the step after the one that switching off stopped.
         rig.performer._steps.actions = {**rig.performer._steps.actions, "enable": never}
         number = await confirmed(bench, source, TEST, ENABLE)
         rig.time.go_on(30)

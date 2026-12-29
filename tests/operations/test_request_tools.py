@@ -149,7 +149,7 @@ STEPS: dict[str, Json] = {
 
 def test_every_action_of_the_table_is_tried() -> None:
     assert set(STEPS) == set(steps_policy.ACTIONS)
-    assert {"test"} == CARRIED_OUT
+    assert {"credentials", "approve", "test", "enable"} == CARRIED_OUT
 
 
 async def test_what_nobody_carries_out_is_refused(bench: Bench) -> None:
@@ -160,6 +160,8 @@ async def test_what_nobody_carries_out_is_refused(bench: Bench) -> None:
     assert fresh["unconfirmed"] is True
     async with requests(bench) as rig:
         for action, arguments in STEPS.items():
+            if action in CARRIED_OUT - {"test"}:
+                continue  # those are asked for in ``test_setup_steps.py``
             own = {"action": action, **arguments}
             about_nothing = {"source": None, "expected_digest": None}
             for about in (rig.about(source), rig.about(fresh), about_nothing):

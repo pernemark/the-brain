@@ -1408,15 +1408,20 @@ process answers nobody else while a piece is parsed, and that is before any toke
   body in chunks, or one of very many lines, with a wrong token can see a reset connection in place of the `401`,
   and behind a proxy that passes a request on before it has all of it, a `502`.
 - **At most 2 KiB are read at once,** and some 10 KiB of a body before the server asks for it; of a body in many small chunks 2 to 4 KiB.
-- **What that leaves.** It bounds what one connection costs, not how many there are: whoever opens connections without end stops a listener,
-  the health routes included, also with 16 at a time that leave at once and come again
-  (against those only a bound on new connections or requests in a second helps). Bound the connections of each client and of all in front of it. The log is not bounded either: a client
-  without a token causes a record for each request, hundreds to some thousands a second, at every listener. Let what keeps the logs rotate
-  them (Kubernetes does; Docker's default `json-file` does not unless it is told). A process that has no file descriptor left writes thousands of
-  records in a few seconds, until files are free again.
+- **The queue** of the connections that wait to be taken in (`backlog`) is 64 at every listener and 16 at the port of the operator MCP server
+  (`docs/work/M12-109.md`). Of more callers that arrive at the same moment some wait a second or more, until their systems try again.
+- **What that leaves.** A few clients that open connections and leave at once no longer stop a listener: in trials with 16 to 2,000 that
+  wait when the queue is full, a caller and the health routes were answered. **Clients that open connections faster than the listener takes
+  them in, without waiting for one, still keep others out:** with 256 of them calls waited many seconds and some were lost. Each connection
+  that is taken in costs processor time whatever the queue, so bound the rate of new connections and requests of each client in front, and
+  the connections of all. A rate for each client does not stop many addresses, and a proxy protects only what passes through it: `/metrics`
+  and the health routes are not published there, so for callers inside the cluster the queue and the network policy are the protection.
+  The log is not bounded either: a client without a token causes a record for each request, hundreds to some thousands a second, at every
+  listener. Let what keeps the logs rotate them (Kubernetes does; Docker's default `json-file` does not unless it is told). A process that
+  has no file descriptor left writes thousands of records in a few seconds, until files are free again.
 
 `tests/test_architecture.py` is red for a listener without these bounds (the rule `listeners`). Tests: `uv run pytest
-tests/core/test_http_reads.py tests/core/test_http_reads_again.py -q` needs no service, and `tests/worker/test_listeners.py` a database.
+tests/core/test_http_reads.py tests/core/test_http_reads_again.py -q` needs no service, and `tests/worker/test_listeners.py` a database. That file also counts the queue at each process.
 
 ## API limits and the run hold bound
 
@@ -1630,10 +1635,9 @@ tools works with any well-formed token, because the list is a constant.
     asked.
   - **What is left:** the token is not verified before the parse. So whoever opens connections faster and in greater number than the server
     can take them can keep out the calls over 2 KiB of everybody else, and slow down or stop this server altogether, the health routes
-    included, until the ingress bounds the connections. What one connection costs is bounded ("What a listener reads before the token"), so
+    included, until the ingress bounds the connections and the rate of new ones. What one connection costs is bounded ("What a listener reads before the token"), so
     the 20 that the nginx example in [deploy/README.md](../deploy/README.md) leaves to one client can be felt and hold nobody up for long.
-  - The process lets the system hold 64 new connections (its `backlog`); of more that come at the same moment some wait a second, until
-    their systems try again.
+  - The queue of new connections is that of every listener ("What a listener reads before the token").
 - **A client that goes away** does not end its call: it runs to its end, at most `BRAIN_API_RUN_TIMEOUT_SECONDS` after it got its place, and keeps its connection and its place among the searches or reads until then. A search or a read may wait for that place first, up to a quarter of that time. A client with a shorter time limit of its own that asks again at once can so hold both places of `read`, those of `search`, and with `related` the connections of the whole MCP process, for up to that limit.
 - **Logs.** The process logs no query, argument, title or text. **A proxy before it must not log request or answer bodies**: they
   hold what people ask and what they may read. Logger `mcp` stays at `WARNING`, because at `DEBUG` the SDK logs bodies that it
@@ -1939,12 +1943,13 @@ These five change something, at once and without a person. Each is the console's
 | `sync_source` | `source` | queues a sync of a source that is on |
 | `unapprove_source` | `source` | takes the approval of its credentials away |
 
-These two ask for something that is done a moment later, and take it back ("Testing a source" below):
+These three ask for something that is done a moment later, or take it back ("Testing a source" and "Setting up a source" below):
 
 | Tool | Arguments | Does |
 |---|---|---|
 | `test_source` | `source`, `expected_digest`, both required; `sample` (1 to 20 items, default 5), `timeout_seconds` (1 to 900, default 120) | asks for a connection test. When nobody has confirmed the settings of the source, it waits for a person. The answer is the number of the request, never a result |
-| `withdraw_request` | `number` (required) | takes back a request that waits for a person: a test of a source whose settings nobody has confirmed |
+| `set_up_source` | `source`, `expected_digest`, `steps`, all required | asks a person to carry out one to four of `credentials` (`fields`), `approve` (`references`), `test` (`sample`, `timeout_seconds`) and `enable`, in this order. The answer is the number of the request, never a result |
+| `withdraw_request` | `number` (required) | takes back a request that waits for a person |
 
 - **What a client cannot do:** enter or approve a credential, test a source that nobody has confirmed without asking a person, switch a source on, remove one, confirm or
   reject a request. These requests are `403` with its token. Nor can it change settings that a person has confirmed, also not after it has switched the source off or taken its
@@ -1969,7 +1974,7 @@ These two ask for something that is done a moment later, and take it back ("Test
   of the network should give it none: see "Whoever reaches the console's port" below.
 - **What leaves.** The client sends what a tool answers to the provider of its model: names of sources, their settings and addresses, names and external ids of
   collections, the names of operator identities that are asked for, names of the database's roles, login users and objects, names of
-  adapters, error classes, counts, times, the revision ids of stalled items, and of the requests who confirmed or rejected each. `check_database_roles` tells the provider how the
+  adapters, error classes, counts, times, among them when a credential was stored (`stored_at`, of a source and of a request), the revision ids of stalled items, and of the requests who confirmed or rejected each. `check_database_roles` tells the provider how the
   database's users are called, and some can be persons. It also names objects of the whole database, outside the platform's schema too, says what weakens it (extra
   attributes, rights given to a user by name), and answers for each `prefix` in the same PostgreSQL. No password is among it. The name and the external id of
   a collection can be the address of a site or the name of a person, for a personal space. The counts of `list_gaps` include items that nobody may see: they are for
@@ -2088,7 +2093,6 @@ connection" does. The console's process carries it out, one after the other, by 
   - **Confirming confirms the settings too,** those on the screen and no others: when the source, its approval, a stored credential or the
     request has changed since, it is `changed`, and nothing is confirmed. From then on the test is done in the name of who confirmed it.
   - **While the client is switched off, nobody can confirm what it asked for** (`asker_off`). Rejecting works.
-  - Until M13-39 a connection test is all that a client can ask for, and so all that can be confirmed.
 - **The settings are those that the client looked at.** When they, or a schedule, were changed before the test read them, it ends with `changed`. Look again and
   ask again.
 - **A person goes first.** When somebody tests a connection in the console, a client's test that is at work is stopped and ends with `gave_way`; ask
@@ -2119,7 +2123,8 @@ connection" does. The console's process carries it out, one after the other, by 
   with the credential and the address that it began with, until it ends, up to its `timeout_seconds`, 15 minutes at most. To end it: "Test
   connection" of any source on the page, at once, or disable `operator-mcp`, within about two minutes. **One that a person confirmed** gives
   way to nobody and does not end with `operator-mcp`: it ends within about two minutes when the operator who confirmed it is disabled
-  ("How to stop a confirmed request"), and not when the source is switched off.
+  ("How to stop a confirmed request"), and not when the source is switched off. A set-up whose
+  later step would switch the source on, or approve its credentials, is ended by switching off, or by taking the approval away.
 - **Switching the client off** with `operator_identity disable operator-mcp`:
   - a test that is at work ends within about two minutes, with `not_allowed`, or with `stopped` when the identity was enabled again meanwhile;
   - one in the queue is ended at once, and shown as `lost`. It is not carried out, also when the identity is enabled again;
@@ -2129,8 +2134,33 @@ connection" does. The console's process carries it out, one after the other, by 
   - **taking the token away alone stops no request.** Disable the identity as well.
 - **After a restore of the database** the queue of the backup is there again: `python -m brain.operations.decisions sources-off` empties it before
   anything is started ("After a restore of the database" in [deploy/README.md](../deploy/README.md)).
-- **Without the rights** of the role `brain_console` for `operator_requests` (an upgrade without `database_roles apply`) these four tools are
+- **Without the rights** of the role `brain_console` for `operator_requests` (an upgrade without `database_roles apply`) these five tools are
   `unavailable`, and the log has `operator request loop` with `InsufficientPrivilege` every 30 seconds. Everything else works.
+
+### Setting up a source (M13-39)
+
+A client that added a source asks with `set_up_source` for what a person has to do next, and **one confirmation in the console sets the source
+up.** It tells the person the number of the request, and reads with `get_request` what became of it.
+
+1. **The client asks** with the `settings_digest` that it got. `credentials` names fields, each written in the settings as `console:<field>`;
+   `approve` names every credential that the settings name, no more and no fewer; a name that is the platform's own is `invalid`. When this server has
+   no directory for entered credentials, `credentials` is `credential_entry_off`. Nothing is stored by asking. A request with more than a
+   test waits for a person, as a test of settings that nobody has confirmed does ("Testing a source" for the 24 hours and the bounds).
+2. **A person opens it** under "Requests", types the credential there and stores it, and confirms. **The value is never given to the client or
+   its model.** Confirming looks again that each field of the request is stored (`not_ready`, or `credential_entry_off`), and it confirms the
+   settings on the screen, as for a test.
+3. **The console carries the steps out** one after the other, in the name of who confirmed. `credentials` stores nothing: it looks that the
+   files are there. `approve` and `enable` are the page's, with the digest of the request; their records have the number of the request and
+   `channel` `mcp`. The first step that does not work ends the request: what was done stays done, the rest is `not_started`.
+
+- **`failed_code` of a set-up**, besides those of a test: `changed` (the settings or a schedule are others), `changed_since` (the source was
+  changed after the confirmation, also when it was changed back: a person's edit, or switching off a source that was on), `not_ready` (a
+  credential is not stored, or is being stored), `credential_entry_off`, `invalid` (a name has become the platform's own), `removed`,
+  `not_allowed`, `stopped` and `unavailable` (the step is `unknown`: nobody knows whether it was done). Ask again for what is left; a step
+  that is done already changes nothing.
+- **A request that a person rejects leaves a credential that was typed for it stored,** and unapproved: nothing reads it. A person removes
+  it with the source, or stores another.
+- **A request with `lost`** says nothing about its steps. Look at the source, and ask again.
 
 ### On, off and a new token in the Compose stack (M13-23)
 
@@ -2829,7 +2859,7 @@ one of these actions**, so for now it finds nothing to do.
 
 ### How to stop a confirmed request
 
-Until M13-39 a connection test is all that can be confirmed. The purge, the repair of the bucket and the rebuild of the index come with M13-33.
+A connection test and the steps that set a source up are what the console carries out. The purge, the repair of the bucket and the rebuild of the index come with M13-33.
 
 Switching off the client that asked does not stop a request that a person has confirmed: it is carried out in the name of that person. To stop
 it, do one of these:

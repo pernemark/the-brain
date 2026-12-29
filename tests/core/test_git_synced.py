@@ -21,6 +21,7 @@ from tests.core.git_support import GIT, SOURCE, RecordingRunner, git, subcommand
 pytestmark = pytest.mark.usefixtures("git")
 URL = "https://git.test/org/repo.git"
 SYNCED = "refs/brain/synced"
+HISTORY = "refs/brain/history/"
 A, B = "refs/heads/a", "refs/heads/b"
 ZERO = "0" * 40
 related = pytest.mark.parametrize("related", [False, True], ids=["default", "require_related"])
@@ -69,7 +70,9 @@ class Mirrors:
 
     def refs(self) -> dict[str, str]:
         out = _git(self.path, "for-each-ref", "--format=%(refname) %(objectname)")
-        return dict(line.split(" ") for line in out.splitlines())
+        refs = dict(line.split(" ") for line in out.splitlines())
+        # The history's name has tests of its own (test_git_history.py, M12-108).
+        return {ref: sha for ref, sha in refs.items() if not ref.startswith(HISTORY)}
 
     def transactions(self) -> list[list[str]]:
         """The commands of every ``update-ref`` of the last sync, without the transaction's own."""
@@ -80,7 +83,7 @@ class Mirrors:
                 assert call.stdin is not None
                 lines = call.stdin.decode("ascii").splitlines()
                 assert (lines[0], lines[-2:]) == ("start", ["prepare", "commit"])
-                found.append(lines[1:-2])
+                found.append([line for line in lines[1:-2] if HISTORY not in line])
         return found
 
 

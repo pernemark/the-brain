@@ -49,6 +49,8 @@ ALREADY_DECIDED: Final = "already_decided"
 NOT_YOURS: Final = "not_yours"
 ASKER_OFF: Final = "asker_off"
 TOO_LARGE: Final = "too_large"
+ENTRY_OFF: Final = "credential_entry_off"
+NOT_READY: Final = "not_ready"
 INVALID: Final = "invalid"
 
 _STATUS: Final[Mapping[str, int]] = MappingProxyType(
@@ -56,6 +58,7 @@ _STATUS: Final[Mapping[str, int]] = MappingProxyType(
         NOT_FOUND: 404,
         **dict.fromkeys((CHANGED, REMOVED, ALREADY_WAITING, TOO_MANY), 409),
         **dict.fromkeys((EXPIRED, ALREADY_DECIDED, NOT_YOURS, ASKER_OFF), 409),
+        **dict.fromkeys((ENTRY_OFF, NOT_READY), 409),
         TOO_LARGE: 413,
         INVALID: 422,
     }
@@ -73,6 +76,8 @@ _TEXTS: Final[Mapping[str, str]] = MappingProxyType(
         ASKER_OFF: "Whoever asked for this request may not act now.",
         TOO_LARGE: "The request is too large.",
         INVALID: "The request is not one that is understood here.",
+        ENTRY_OFF: "Credentials cannot be entered or read here now.",
+        NOT_READY: "A credential that the steps name is not stored.",
     }
 )
 _NO_SOURCE: Final = "There is no such source."

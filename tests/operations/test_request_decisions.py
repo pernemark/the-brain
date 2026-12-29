@@ -20,7 +20,7 @@ from brain.operations.operator_read import OperatorReads
 from brain.operations.request_answer_calc import CONFIRMABLE
 from brain.operations.request_writes import CARRIED_OUT
 from tests.core.operator_request_support import ENABLE, TEST, put
-from tests.operations.console_write_support import ENTERED, make_bench
+from tests.operations.console_write_support import ENTERED, VALUE, make_bench, shown
 from tests.operations.request_tool_support import (
     REQUESTS,
     Bench,
@@ -238,7 +238,7 @@ def bench_steps() -> Any:
     from brain.operations.request_steps import RequestSteps
     from brain.operations.test_place import Place
 
-    return RequestSteps(Settings(), None, None, Place()).actions  # type: ignore[arg-type]
+    return RequestSteps(Settings(), None, None, Place(), None).actions  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("action", sorted(set(STEPS) - CONFIRMABLE))
@@ -280,6 +280,9 @@ async def test_the_steps_of_the_answer_are_those_of_the_row(bench: Bench) -> Non
     ]
     async with requests(bench, performs=False) as rig:
         source = await draft(rig, config={**A, **ENTERED})
+        stored = {**shown(await bench.detail(source)), "value": VALUE}  # confirming looks for it
+        await bench.ok("PUT", f"/{source['id']}/credentials/token", stored)
+        source = await bench.detail(source)
         number = await by_hand(bench, source, *steps)
         seen = await rig.read(number)
         assert (seen["steps"], seen["confirmable"]) == (steps, True)

@@ -93,6 +93,8 @@ class ConsoleWrites(Actions):
         under the lock: a store made after it finds the lock taken, and then other settings."""
         row = await locked(conn, ask.id)
         if self.under_way(row.id):
+            if ask.under_lock is not None:  # a step of a request: nothing is done, and it says so
+                raise Refused(NOT_READY, "a credential of the source is still being stored")
             raise StoreUnderWay("a credential of the source is still being stored")
         return await self.same(conn, row, ask)
 
@@ -159,9 +161,13 @@ class ConsoleWrites(Actions):
 
         async def action(conn: Connection) -> Done:
             row = await self._settled(conn, ask)
-            names = [
-                stored_name(name, row.id, REFERENCES, REFERENCES) for name in ask.body[REFERENCES]
-            ]
+            names = (
+                # A step of a request: the names are those of the locked row, never ones that
+                # were stored with the request.
+                sorted(referenced_secrets(row.config))
+                if ask.under_lock is not None
+                else [stored_name(n, row.id, REFERENCES, REFERENCES) for n in ask.body[REFERENCES]]
+            )
             pinned = config_digest(row.connector_type, row.config)
             try:
                 await onboard.bind(

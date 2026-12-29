@@ -13,7 +13,8 @@ That blob is an answer and writes no log record (``docs/work/M12-61.md``); a fai
 ``limit`` is: ``cat-file -t``, ``rev-list --first-parent`` and one ``cat-file --batch`` fed only
 the checked ids of ``rev-list``. A broken or short chain is an error, never a shorter window.
 ``synced()`` (``docs/work/M05-14.md``) gives the head the mirror's last sync installed for the one
-branch it named.
+branch it named. ``history(head)`` (``docs/work/M12-108.md``) gives the name of that branch's
+history, for the synced head only.
 ``read_path`` reads only the regular-file modes ``git_object_policy.REGULAR_FILE_MODES``.
 """
 
@@ -22,6 +23,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
+from brain.core import git_history
 from brain.core.connector_errors import InvalidValue, MirrorFailed, ResponseTooLarge
 from brain.core.git_context import Context, checked_binary, guarded
 from brain.core.git_object_policy import (
@@ -89,6 +91,16 @@ class Mirror:
         the remote, or no sync has recorded one. None as well when the ref names something that is
         not a commit of this mirror. A malformed ref listing is ``MirrorFailed("integrity")``."""
         return await self._guard("synced", self._synced)
+
+    async def history(self, head: str) -> str | None:
+        """The name of the history that ``head`` belongs to: 32 hex digits, the same for as long
+        as every head synced under it is still in the branch, another one after a rewrite, a lost
+        mirror or an unrelated history. None, to be taken as closed, unless ``head`` is what
+        :meth:`synced` gives and the mirror holds exactly one well-formed name."""
+        checked = check_sha(head)
+        return await self._guard(
+            "history", lambda: git_history.of_head(self._context, self._path, checked)
+        )
 
     async def has_commit(self, sha: str) -> bool:
         checked = check_sha(sha)

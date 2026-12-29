@@ -186,6 +186,7 @@ def test_a_listener_has_these_options() -> None:
         "http": ReadsOnDemand,
         "ws": "none",
         "h11_max_incomplete_event_size": 32 * 1024,
+        "backlog": 64,
     }
     assert http_reads.LONG_HEAD_BYTES == 2 * HEAD
 

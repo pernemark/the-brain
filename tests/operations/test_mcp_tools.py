@@ -17,7 +17,7 @@ from brain.core.secret_refs import Secret
 from brain.core.source_secrets import store
 from brain.operations import mcp_texts
 from brain.operations.mcp_turns import Turns
-from tests.core.operator_request_support import DIGEST, TEST, put
+from tests.core.operator_request_support import DIGEST, ENABLE, TEST, put
 from tests.mcp.support import LEGACY, MODERN, MODES, Told
 from tests.operations.console_support import (
     LIST,
@@ -109,7 +109,14 @@ async def test_the_tools_that_are_listed(db_url: str, aconn: AConn, mode: str) -
         *("list_sources", "get_source", "get_metrics", "list_gaps", "list_collections"),
         *("get_collection", "get_operator", "check_database_roles", "list_stalls"),
         *("check_source", "add_source", "edit_source", "disable_source", "sync_source"),
-        *("unapprove_source", "test_source", "list_requests", "get_request", "withdraw_request"),
+        *(
+            "unapprove_source",
+            "test_source",
+            "set_up_source",
+            "list_requests",
+            "get_request",
+            "withdraw_request",
+        ),
     ]
     assert [tool.name for tool in mcp_texts.TOOLS] == [tool["name"] for tool in listed]
     hints = {tool["name"]: tool["annotations"] for tool in listed}
@@ -122,6 +129,10 @@ async def test_the_tools_that_are_listed(db_url: str, aconn: AConn, mode: str) -
         "test_source": {
             **{"openWorldHint": True, "readOnlyHint": False},  # it reaches the source
             **{"destructiveHint": False, "idempotentHint": False},
+        },
+        "set_up_source": {
+            **{"openWorldHint": True, "readOnlyHint": False},  # it reaches the source
+            **{"destructiveHint": True, "idempotentHint": False},
         },
         "withdraw_request": again,
     }.items():
@@ -219,6 +230,9 @@ async def test_a_digest_is_given_only_with_its_settings(
         ready = (await server.console.detail(seeded["ready"]))["source"]
         examples["test_source"] = [
             {"source": ready["id"], "expected_digest": ready["settings_digest"]}
+        ]
+        examples["set_up_source"] = [
+            {"source": off["id"], "expected_digest": off["settings_digest"], "steps": [ENABLE]}
         ]
         for tool in mcp_texts.TOOLS:
             for arguments in examples[tool.name]:

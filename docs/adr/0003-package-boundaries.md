@@ -214,6 +214,12 @@ No listener of the platform reads a request without the bounds of `brain.core.ht
 
 The rule reads the text of the code: it catches mistakes, not a hostile author, and does not see an option that is changed in a dictionary later. `tests/worker/test_listeners.py` looks at the running processes for that.
 
+### 2026-12-29 (M12-109)
+
+A listener also has a small accept queue: with uvicorn's 2048, clients that leave at once stop it (`docs/work/M12-109.md` decisions 1 and 2).
+
+`listeners` asks of each use of `uvicorn.run` and `uvicorn.Config`, and of what the two `server_options` return, for the queue as well as the class: `LISTENER`, or `backlog` given as `brain.core.http_reads.BACKLOG` or `brain.worker.console_listeners.BACKLOG`, by name. A number, another name, no queue, or options spread behind that could take it away are red. `LISTENER` itself has both. `loop.create_server` and `listen` are not looked at: `tests/worker/test_listeners.py` sees the queue of each running process.
+
 ### 2026-12-26 (M13-38)
 
 What ends the requests that would undo a switching off (`docs/work/M13-38.md` decisions 1 and 8).
@@ -244,6 +250,14 @@ The authenticator of the callers of the read API and of the reading MCP server (
 - The service takes from the core only `brain.core.http_reads.LISTENER`, `brain.core.h11_patterns` and `brain.core.log.configure`, and reads `brain.config` only for the log's defaults (`tests/test_architecture.py`). It has no database, store or secret.
 - Rule `git`: unchanged in what it allows. The service starts the same child through `extraction/docling_extractor.py` (`start_child`), which stays the only module of the package that starts a process. `office_sweep` signals processes (`os.kill`) and starts none.
 - Rule `network`: the client opens a connection with `httpx`, as `tika_extractor` does.
+
+### 2026-12-28 (M13-39)
+
+A step of a request is no person's act, although a person confirmed the request (`docs/work/M13-39.md` decision 6). The operator of a confirmed request has the door `console`, and an `Ask` with that door takes the mark `unconfirmed` away.
+
+`request-steps`: `brain.operations.request_performer` and the modules `brain.operations.request_steps*` make an `Ask` only as a call with `door=request.channel`, or use the class as a type; they give no `person=` a value but `False`, set no `door` or `person`, call no `setattr` or `replace`, and do not reach `source_confirmation`. M13-25 adds its modules.
+
+The rule reads the text of the code: it catches mistakes, not a hostile author. It does not see what a function outside these modules does with an `Ask` that they give it.
 
 ### 2026-12-29 (M07-17)
 

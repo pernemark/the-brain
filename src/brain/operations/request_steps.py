@@ -1,9 +1,10 @@
 """What the console's process carries out for an operator who asked for it: ``test``, the
-connection test (``docs/work/M13-29.md`` decisions 3 and 4).
+connection test (``docs/work/M13-29.md`` decisions 3 and 4), and with ``request_steps_setup`` the
+steps that set a source up.
 
-It is the page's test, with the digest of the request, and no person acts in it: it never takes the
-mark ``unconfirmed`` away, and ``dry_run`` refuses a row that has it, on the very row that the
-connector is built from. Nothing else here compares the settings.
+The test is the page's test, with the digest of the request, and no person acts in it: it never
+takes the mark ``unconfirmed`` away, and ``dry_run`` refuses a row that has it, on the very row
+that the connector is built from. Nothing else here compares the settings.
 
 **A test that nobody confirmed gives way** to a request that a person confirmed, as it does to the
 page's button; one that a person confirmed gives way to nobody (``docs/work/M13-18.md`` decision 7).
@@ -18,7 +19,6 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
 from typing import Any, Final
 
 from fastapi import HTTPException
@@ -34,44 +34,35 @@ from brain.core.operator_request_steps_policy import (
     STOPPED,
     UNAVAILABLE,
     UNKNOWN,
-    Report,
 )
 from brain.core.operator_requests import Request, confirmed_queued, extend
 from brain.core.source_secret_names_policy import field_of
 from brain.operations import onboard_source
 from brain.operations.console_body_policy import CHANGED, ENTRY_OFF
 from brain.operations.console_reads import CredentialDirectory
+from brain.operations.console_writes import ConsoleWrites
 from brain.operations.dry_run import dry_run
 from brain.operations.onboard_source import REMOVED
 from brain.operations.operator_read import Operator, OperatorReads
 from brain.operations.read_snapshot import Connection
 from brain.operations.request_reads import locked_source
+from brain.operations.request_steps_policy import (
+    APPROVE,
+    CREDENTIALS,
+    ENABLE,
+    PERFORMER,
+    NotBegun,
+    Outcome,
+)
+from brain.operations.request_steps_setup import SetupSteps
 from brain.operations.test_place import Busy, GaveWay, Place
 
 _log: Final = logging.getLogger("brain.operations.requests")
 
-PERFORMER: Final = "console"
 TEST_FAILED: Final = "test_failed"
 BUSY: Final = "busy"
 GAVE_WAY: Final = "gave_way"
 _REFUSALS: Final = frozenset({CHANGED, REMOVED, INVALID})
-
-
-class NotBegun(Exception):
-    """The step did nothing, and the request ends with ``code``."""
-
-    def __init__(self, code: str) -> None:
-        super().__init__(code)
-        self.code = code
-
-
-@dataclass(frozen=True)
-class Outcome:
-    """How a step that began ended."""
-
-    outcome: str
-    code: str | None = None
-    report: Report | None = None
 
 
 Begun = Callable[[], None]
@@ -88,13 +79,20 @@ class RequestSteps:
         reads: OperatorReads,
         directory: CredentialDirectory,
         place: Place,
+        writes: ConsoleWrites,
     ) -> None:
         # A function, not the settings: no `repr` of what this object holds shows a path.
         self._settings: Callable[[], Settings] = lambda: settings
         self._reads = reads
         self._directory = directory
         self._place = place
-        self.actions: Mapping[str, Do] = {"test": self._test}
+        setup = SetupSteps(writes)
+        self.actions: Mapping[str, Do] = {
+            CREDENTIALS: setup.credentials,
+            APPROVE: setup.approve,
+            "test": self._test,
+            ENABLE: setup.enable,
+        }
 
     def __repr__(self) -> str:
         return "<RequestSteps>"

@@ -1,5 +1,6 @@
 """One HTTP/1.1 connection that costs little before anybody has looked at its token
-(``docs/work/M13-36.md``, second amendment of 2026-12-26, and ``docs/work/M12-98.md``).
+(``docs/work/M13-36.md``, second amendment of 2026-12-26, and ``docs/work/M12-98.md``), and how
+many wait to be taken in (:data:`BACKLOG`, ``docs/work/M12-109.md``).
 
 uvicorn parses a connection on the event loop, everything of a read at once, and asyncio's read has
 up to 256 KiB. That many bytes can be thousands of header lines or of chunks of one byte, which hold
@@ -48,6 +49,12 @@ LONG_HEAD_BYTES: Final = 32 * 1024
 """For every other listener: the longest search has a head of 16 KB, and a proxy adds to it."""
 HEAD_LINES: Final = 100
 UNASKED_BYTES: Final = 8 * 1024
+BACKLOG: Final = 64
+"""The connections that the system holds until the process takes them, and as many are taken in one
+round of the event loop (``docs/work/M12-109.md``). With uvicorn's 2048 clients that open a
+connection and leave at once stop the server, its health routes included. With 16 some of 60
+clients that come at once would wait a second, until their systems try again. The port of the
+operator MCP server has a number of its own (``brain.worker.console_listeners``)."""
 
 
 class ReadsOnDemand(H11Protocol, asyncio.BufferedProtocol):
@@ -123,6 +130,7 @@ LISTENER: Final[Mapping[str, Any]] = MappingProxyType(
         "http": ReadsOnDemand,  # by its class: "auto" takes another parser if one is installed
         "ws": "none",  # an upgrade would hand the connection to a protocol without these bounds
         "h11_max_incomplete_event_size": LONG_HEAD_BYTES,
+        "backlog": BACKLOG,
     }
 )
 """uvicorn's options that every listener of the platform has."""

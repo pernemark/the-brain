@@ -256,8 +256,9 @@ def create_operator_app(
         console = ConsoleReads(settings, reads, connector_types, clock)
         add_console_routes(app, console)
         place = Place()  # for the page's test and for those of requests
-        add_write_routes(app, ConsoleWriteRoutes(settings, console, place))
-        steps = RequestSteps(settings, reads, console.directory, place)
+        console_writes = ConsoleWriteRoutes(settings, console, place)
+        add_write_routes(app, console_writes)
+        steps = RequestSteps(settings, reads, console.directory, place, console_writes.writes)
         performer = RequestPerformer(reads, steps)
         add_request_routes(app, RequestRoutes(console, performer.wake))
         add_fact_routes(app, reads)

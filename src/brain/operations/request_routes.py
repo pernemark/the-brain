@@ -89,7 +89,13 @@ class RequestRoutes:
         self._shown = RequestReads(
             console.reads, console.clock, console.directory, console.settings_named
         )
-        self._writes = RequestWrites(console.reads, console.clock, wake)
+        self._writes = RequestWrites(
+            console.reads,
+            console.clock,
+            wake,
+            settings_named=console.settings_named,
+            configured=console.directory.configured,
+        )
         self._decisions = RequestDecisions(
             console.reads, console.clock, wake, self._shown, console.directory
         )
