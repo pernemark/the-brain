@@ -13,11 +13,13 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import subprocess
 import time
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
@@ -110,6 +112,9 @@ class GitHubModel:
         self.once: dict[int, int] = {}  # the status of the record's next answer
         self.broken_listing: str | None = None  # its second page answers 404
         self.minted: list[str] = []
+        # the bare repository of each id (``org_git.build``), and what a comparison answers
+        self.git: dict[int, Path] = {}
+        self.compared: Answer | None = None
 
     def touch(self) -> None:
         """Move ``updated_at`` of every repository and thread (M05-6 decision 4)."""
@@ -151,7 +156,10 @@ class GitHubModel:
             given["body"] = thread.body
         given |= thread.fields
         if thread.kind == "pull":
-            return pull(number, repo.id, **names, **given)
+            value = pull(number, repo.id, **names, **given)
+            stated = {"owner": {"login": repo.owner, "id": self.org_ids[repo.owner]}}
+            value["base"]["repo"] |= stated | {"disabled": repo.disabled}
+            return value
         return issue(number, **names, **given)
 
     def _listed_issues(self, repo: Repo) -> list[dict[str, Any]]:
@@ -204,6 +212,12 @@ class GitHubModel:
             if repo.id in self.record_403:
                 return 403, {}
             return 200, self.record(repo) | self.record_changed.get(repo.id, {})
+        if rest == "/commits":
+            tip = self.tip(repo)
+            # as GitHub: a repository without a commit is a conflict, not a listing
+            return (409, {}) if tip is None else (200, [{"sha": tip}])
+        if rest.startswith("/compare/"):
+            return self.compared or self._compare(repo, rest.removeprefix("/compare/"))
         if rest == "/collaborators":
             return [collaborator(user) for user in repo.collaborators]
         if rest == "/teams":
@@ -227,6 +241,36 @@ class GitHubModel:
         if found.group(3):
             return self._comments(repo, number)
         return 200, self._thread(repo, number)
+
+    # --- history ------------------------------------------------------------------------------
+
+    def _git(self, repo: Repo, *args: str) -> tuple[int, str]:
+        env = {"PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1", "HOME": "/nonexistent"}
+        command = ["/usr/bin/git", f"--git-dir={self.git[repo.id]}", *args]
+        done = subprocess.run(command, env=env, capture_output=True, check=False)
+        return done.returncode, done.stdout.decode().strip()
+
+    def tip(self, repo: Repo) -> str | None:
+        """The head of the default branch in the real repository, None when it has none."""
+        ref = f"refs/heads/{repo.default_branch}^{{commit}}"
+        status, sha = self._git(repo, "rev-parse", "--verify", "--quiet", ref)
+        return sha if status == 0 else None
+
+    def _compare(self, repo: Repo, names: str) -> Answer:
+        """``base...head`` as GitHub words it, worked out from the real commits."""
+        base, dots, head = names.partition("...")
+        if not dots:
+            return 404, {}
+        for sha in (base, head):
+            if self._git(repo, "cat-file", "-e", f"{sha}^{{commit}}")[0]:
+                return 404, {}
+        if base == head:
+            return 200, {"status": "identical"}
+        if not self._git(repo, "merge-base", "--is-ancestor", base, head)[0]:
+            return 200, {"status": "ahead"}
+        if not self._git(repo, "merge-base", "--is-ancestor", head, base)[0]:
+            return 200, {"status": "behind"}
+        return 200, {"status": "diverged"}
 
     def mint(self) -> Answer:
         token = f"synthetic-installation-token-{len(self.minted) + 1:04d}"

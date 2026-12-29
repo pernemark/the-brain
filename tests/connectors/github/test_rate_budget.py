@@ -36,7 +36,7 @@ pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("git")]
 ITEM = f"repo/{ALPHA}"
 TEAM = team(10)
 FILES = [f"many/f{n:03d}.md".encode() for n in range(100)]
-PRIVATE_FILE = 6  # requests of a file of a private repository with teams
+PRIVATE_FILE = 8  # requests of a file of a private repository whose team has a team below it
 OWN = 4 + 1 + 2  # a pass's own: two organisations, the check after the sync, the thread listings
 
 
@@ -86,7 +86,7 @@ async def test_a_hundred_changed_files(
     old = {name: await rig.current_revision(file(name)) for name in FILES}
     reads.clear()
     # the inventory and the check are read before the first Git batch
-    budget = Budget(rig, size=100 * PRIVATE_FILE + 5, left=300)
+    budget = Budget(rig, size=100 * PRIVATE_FILE + 5, left=50 * PRIVATE_FILE)
     rig.transport.limited = budget.meets
     rest = [file(name) for name in FILES[60:]]
     unread = await stored(rig, *rest)

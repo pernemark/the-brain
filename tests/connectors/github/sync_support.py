@@ -189,6 +189,12 @@ def tree_team(team_id: int, parent: int | None = None) -> dict[str, Any]:
     return entry
 
 
+def inherited(teams: list[dict[str, Any]], tree: list[dict[str, Any]]) -> bool:
+    """A team that reads the repository has a team below it in the organisation's ``tree``."""
+    reading = {team["id"] for team in teams if team["permissions"]["pull"]}
+    return any((entry["parent"] or {}).get("id") in reading for entry in tree)
+
+
 def permission_exchanges(
     repository_id: int,
     value: dict[str, Any],
@@ -209,6 +215,8 @@ def permission_exchanges(
             ok(org_url(login, api), org_object(login, org_id)),
             ok(tree_url(login, api), tree),
         ]
+        if inherited(teams, tree):  # read twice (M05-24 decision 7)
+            found += [ok(tree_url(login, api), tree), ok(teams_url(repository_id, api), teams)]
     return found
 
 

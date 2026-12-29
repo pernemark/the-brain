@@ -7,6 +7,11 @@ Unknown: a tree of another organisation than the repository's owner, an entry wi
 ``parent``, one team listed twice with different parents, a parent missing from the tree, and a
 cycle (a team that cannot be reached from a root, a self-parent included). The walk is iterative
 and bounded by the tree's size: no recursion.
+
+**What a team inherits is read twice** (``docs/work/M05-24.md`` decision 7): the repository's teams
+and the tree are two listings, so a team can lose the repository while another is put below it in
+between. Where a repository team that reads :func:`inherits`, the tree and then the repository's
+teams are listed again, and only what both readings say counts (:func:`in_both`).
 """
 
 from __future__ import annotations
@@ -14,14 +19,17 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from brain.connectors.github import unknown_policy as fail
+from brain.connectors.github.access_policy import team_answers
 from brain.connectors.github.principal_ids_policy import valid_id
 from brain.connectors.github.records_policy import (
+    Listing,
     TeamTree,
     as_object,
     entries_of,
     required,
     required_id,
 )
+from brain.core.connector_api import PermissionUnknown
 
 
 def _parent(entry: dict[str, object]) -> int | None:
@@ -69,6 +77,26 @@ def _reachable(starts: Iterable[int], children: dict[int, list[int]]) -> set[int
         seen.add(team_id)
         pending.extend(children[team_id])
     return seen
+
+
+def inherits(teams: Listing, tree: TeamTree, owner_id: int) -> bool:
+    """A repository team with read has a team below it. False for listings that cannot be read:
+    the evidence made from them is unknown."""
+    try:
+        children = read_tree(tree, owner_id)
+        return any(children.get(team) for team, read in team_answers(teams).items() if read)
+    except PermissionUnknown:
+        return False
+
+
+def in_both(
+    first: dict[int, tuple[int, ...]], second: dict[int, tuple[int, ...]]
+) -> dict[int, tuple[int, ...]]:
+    """The teams of ``first``, each with those children that ``second`` gives it too."""
+    return {
+        team: tuple(kid for kid in kids if kid in second.get(team, ()))
+        for team, kids in first.items()
+    }
 
 
 def with_descendants(teams: Iterable[int], children: dict[int, tuple[int, ...]]) -> set[int]:
