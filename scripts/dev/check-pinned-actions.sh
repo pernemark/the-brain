@@ -10,6 +10,10 @@ dir="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/.github}"
 
 # A `uses` key, however it is written; a full comment line is not one.
 key='(^|[[:space:]{,-])["'\'']?uses["'\'']?[[:space:]]*:'
+# The explicit key (`? uses`, its value on a later line), with a tag or an anchor before it or not,
+# and a `uses` alone on its line (below a `?` of its own).
+explicit='\?[[:space:]]+([!&][^[:space:]]*[[:space:]]+)*["'\'']?uses["'\'']?([[:space:],}]|$)'
+alone='^[[:space:]]*(-[[:space:]]+)?([!&][^[:space:]]*[[:space:]]+)*["'\'']?uses["'\'']?[[:space:]]*(#.*)?$'
 comment='^[[:space:]]*#'
 start='^[[:space:]]*(-[[:space:]]+)?uses: '
 local_path="$start"'\./[^[:space:]#]*([[:space:]]+#.*)?$'
@@ -25,7 +29,7 @@ while IFS= read -r file; do
     number=$((number + 1))
     line="${line%$'\r'}"
     [[ "$line" =~ $comment ]] && continue
-    [[ "$line" =~ $key ]] || continue
+    [[ "$line" =~ $key || "$line" =~ $explicit || "$line" =~ $alone ]] || continue
     seen=$((seen + 1))
     if ! [[ "$line" =~ $local_path || "$line" =~ $pinned ]]; then
       echo "unpinned action: $file:$number: $line" >&2
