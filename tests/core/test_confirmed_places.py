@@ -76,16 +76,17 @@ async def test_a_move_whose_fetch_fails_writes_nothing_of_it(
     assert await seen(rig) == "gh"
 
 
+@pytest.mark.parametrize("path", [OLD_PATH, NEW_PATH], ids=["same path", "new path"])
 @pytest.mark.parametrize("error", ERRORS)
 async def test_a_deleted_item_that_comes_back_without_content_stays_deleted(
-    rig: Rig, error: type[Exception]
+    rig: Rig, error: type[Exception], path: str
 ) -> None:
     """Mutation: brought back without content."""
     rig.add("a", SECRET, "g")
     await rig.sync()
     rig.backend.delete("a")
     await rig.sync()
-    rig.add("a", SECRET, "g", "h", path=NEW_PATH)
+    rig.add("a", SECRET, "g", "h", path=path)
     rig.connector.fail_fetch["a"] = error("synthetic")
     for run in (rig.sync, rig.reconcile, rig.reconcile):
         await run()
@@ -93,7 +94,7 @@ async def test_a_deleted_item_that_comes_back_without_content_stays_deleted(
         assert await seen(rig) == ""
     rig.connector.fail_fetch.clear()
     await rig.reconcile()
-    assert (await rig.asset("a"))[1:3] == (NEW_PATH, False)
+    assert (await rig.asset("a"))[1:3] == (path, False)
     assert await seen(rig) == "gh"
 
 
