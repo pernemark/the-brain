@@ -2754,14 +2754,20 @@ projects = [{ key = "EXAMPLE" }]
 - **Where the token goes.** To `base_url`, or to `api_base_url` when the key is there: then `base_url` is only the link. A token
   with scopes is used on Atlassian's gateway, so it needs `api_base_url`. The settings review shows the address that the token
   goes to; `account` is shown like any other setting and the review never holds its value.
-- **The account and its rights** (`docs/work/M06-12.md` decision 10). Give it an account of its own that browses the configured
-  projects, sees every issue in them, and may read their permission schemes, security levels and their members, project roles,
-  groups and users. A right that is missing hides what depends on it at the next reconcile.
+- **The account and its rights** (`docs/work/M06-12.md` decision 10). Give it an account of its own, used for nothing else.
+  It browses the configured projects and sees every issue in them. It **administers those projects** (for their permission
+  schemes and roles; without this their content stays hidden) and has **Administer Jira** (for the members of a security
+  level; without this, secured issues stay hidden and the others work). A right that is taken away hides what depends on it
+  at the next reconcile.
+- **Use a token with read scopes only,** and so set `api_base_url`. *Administer Jira* is a wide right, and a token without
+  scopes has all of the account's rights: the connector sends only `GET`, but whoever gets hold of such a token can
+  administer the whole site. Which scopes the reads need has not been tried on a real site.
 - **The token expires**, within a year at most. The source then fails with a sign-in error, and its content disappears from
   results once the freshness window has passed. Store the new token before that.
 - **Projects that are not read:** team-managed projects and service projects (also business types other than `software` and
-  `business`) are refused: the run fails with a configuration error. A project that becomes team-managed stays visible to its
-  former readers until the freshness window has passed.
+  `business`) are refused: the run of the whole source fails with a configuration error. A project that becomes team-managed
+  stays visible to its former readers until the freshness window has passed; the source's other projects are not renewed
+  either, so their content is then hidden too. Take that project out of `projects`.
 - **Freshness.** Set `BRAIN_PERMISSION_FRESHNESS__jiracloud` no longer than the reconcile interval.
 - **Identities** (`docs/work/M06-11.md` decision 9). Readers are named by account id and group id: the identity mapping must
   give a caller the `jiracloud:` principals of their own account and groups, and remove them when the membership ends.
