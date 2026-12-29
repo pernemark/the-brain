@@ -34,6 +34,13 @@ ONLY_NAMED = acl(0, 0, 0, mask=4, users=[(5001, 4)])  # its own owner may not re
 INCOMPLETE = pytest.mark.parametrize("incomplete", [False, True], ids=["walk", "sweep"])
 
 
+def _readable(path: Path) -> bool:
+    """Whether the platform can read the file: a user that no mode stops can, another cannot. A
+    file that it cannot read is denied, so its evidence is ``error`` (``docs/work/M12-100.md``,
+    amendment, point 1), whatever its permissions say."""
+    return os.access(path, os.R_OK)
+
+
 @pytest.fixture
 def engine_url() -> Iterator[str]:
     with temporary_database(services.database_url()) as url:
@@ -99,22 +106,29 @@ async def test_a_grant_against_a_read_that_names_nobody(
     engine_url: str, open_root: Path, monkeypatch: pytest.MonkeyPatch, incomplete: bool
 ) -> None:
     """The file grants one named user only and the closed directory its owner only: known evidence
-    without principals. It grants nothing, so it is no grant of the catalog's."""
+    without principals. It grants nothing, so it is no grant of the catalog's. Where the platform
+    cannot read the file, nobody sees it, the named user neither (:func:`_readable`)."""
     needs_known_evidence()
     ext = tree(open_root, "d/f.txt", "x/g")["d/f.txt"]
     set_acl(open_root / "d/f.txt", ONLY_NAMED)
     (open_root / "d").chmod(0o700)
     async with files_rig(engine_url, open_root, monkeypatch) as rig:
         await rig.sync()
-        assert await rig.current_evidence(ext) == ("known", [])
+        readable = _readable(open_root / "d/f.txt")
+        held: tuple[str, list[str]] = ("known" if readable else "error", [])
+        assert await rig.current_evidence(ext) == held
         (open_root / "d").chmod(0o755)
         await rig.reconcile()
-        assert await sees(rig, ext, NAMED)
+        assert await sees(rig, ext, NAMED) is readable
         (open_root / "d").chmod(0o700)
         _seam(monkeypatch, incomplete)
         reports = Reports(monkeypatch)
-        _only(await reports.of(rig), ext)
-        assert await rig.current_evidence(ext) == ("known", [])
+        found = await reports.of(rig)
+        if readable:
+            _only(found, ext)
+        else:  # ``error`` grants nothing, so closing the directory takes nothing away
+            assert found == []
+        assert await rig.current_evidence(ext) == held
         assert not await sees(rig, ext, NAMED)
         assert await reports.of(rig) == []
 
@@ -295,8 +309,8 @@ async def test_an_unchanged_tree_is_quiet(
         assert owner in held["d/known"][1]
         assert owner in held["d/large"][1]
         assert [held[f"d/{name}"] for name in ("nobody", "unknown", "error")] == [
-            ("known", []),
-            ("unknown", []),
+            ("known", []) if _readable(open_root / "d/nobody") else ("error", []),
+            ("unknown", []) if _readable(open_root / "d/unknown") else ("error", []),
             ("error", []),
         ]
         seam = _seam(monkeypatch, incomplete)

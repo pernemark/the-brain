@@ -22,10 +22,12 @@ STATUSES = ("known", "unknown", "error")
 
 @dataclass(frozen=True)
 class RecordedEvidence:
-    """``is_current`` is False when a newer read of the asset's evidence already applies."""
+    """``is_current`` is False when a newer read of the asset's evidence already applies.
+    ``narrowed`` says that less than the read was recorded (``evidence_withdrawal``)."""
 
     id: UUID
     is_current: bool
+    narrowed: bool = False
 
 
 @dataclass(frozen=True)
@@ -74,5 +76,7 @@ def checked_read_at(read_at: datetime) -> datetime:
 
 def lacks_a_principal(read: Collection[str], held: Collection[str]) -> bool:
     """Whether ``held`` has a principal that ``read`` does not. Whole strings, no meaning: also
-    ``public`` is only a string here, and who sees what is not decided."""
+    ``public`` is only a string here, and who sees what is not decided. It is used to save or to
+    add a question (``docs/work/M12-100.md``, amendment 4); what is recorded takes ``public`` for
+    everybody (``brain.core.principals.in_both``)."""
     return not set(held) <= set(read)

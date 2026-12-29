@@ -31,7 +31,7 @@ from tests.core.limit_support import (
     pass_note,
     run_reconcile,
 )
-from tests.core.retired_support import A1, A2_PUBLIC, B1, HoldRig, hold_rig
+from tests.core.retired_support import A1, A2_PUBLIC, B1, Callless, HoldRig, hold_rig
 from tests.permissions.support import scope
 
 pytestmark = pytest.mark.anyio
@@ -44,7 +44,8 @@ REVOKED, GONE, MET, LATER, REFUSED, MISSING, MOVED = (
 @pytest.fixture
 async def hold(engine_url: str) -> AsyncIterator[HoldRig]:
     """The rig, with items listed in this order after the rig's own; ``MOVED`` is public."""
-    async with hold_rig(engine_url) as made:
+    # without the call each question is asked at once, so what was read before a limit is written
+    async with hold_rig(engine_url, Callless) as made:
         for item in (REVOKED, GONE, MET, LATER, REFUSED, MISSING):
             made.add(item, "B", "g")
         made.add(MOVED, "B", "public")

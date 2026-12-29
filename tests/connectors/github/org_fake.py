@@ -114,6 +114,7 @@ class GitHubModel:
         self.minted: list[str] = []
         # the bare repository of each id (``org_git.build``), and what a comparison answers
         self.git: dict[int, Path] = {}
+        self.tip_changed: dict[str, Any] = {}  # of the first commit; None: left out
         self.compared: Answer | None = None
 
     def touch(self) -> None:
@@ -215,7 +216,11 @@ class GitHubModel:
         if rest == "/commits":
             tip = self.tip(repo)
             # as GitHub: a repository without a commit is a conflict, not a listing
-            return (409, {}) if tip is None else (200, [{"sha": tip}])
+            if tip is None:
+                return 409, {}
+            url = f"https://api.github.com/repos/{repo.owner}/{repo.name}/commits/{tip}"
+            entry = {"sha": tip, "url": url} | self.tip_changed
+            return 200, [{k: v for k, v in entry.items() if v is not None}]
         if rest.startswith("/compare/"):
             return self.compared or self._compare(repo, rest.removeprefix("/compare/"))
         if rest == "/collaborators":

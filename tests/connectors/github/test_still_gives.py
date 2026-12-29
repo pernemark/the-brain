@@ -436,3 +436,68 @@ async def test_no_name_path_or_sha_is_logged(rig: Rig) -> None:
     assert text  # the client's records of the two failed calls
     for word in ("synthetic-org", "alpha", "README", "api.github.com", rig.remotes.alpha["first"]):
         assert word not in text
+
+
+def _moved(how: str) -> Callable[[Rig], None]:
+    def apply(rig: Rig) -> None:
+        if how == "renamed":
+            rig.model.repos[ALPHA].name = "renamed"
+        else:
+            rig.model.repos[ALPHA].owner = ELSEWHERE
+
+    return apply
+
+
+def _files(rig: Rig) -> tuple[str, str, str]:
+    return README, LONG_ID, rig.commit_ref(rig.remotes.alpha["first"])
+
+
+@pytest.mark.parametrize("how", ["renamed", "transferred"])
+@pytest.mark.parametrize("ahead", [False, True], ids=["tip is head", "tip ahead"])
+async def test_a_file_of_a_moved_repository_is_not_given_at_its_old_path(
+    rig: Rig, how: str, ahead: bool
+) -> None:
+    names = _files(rig)
+    if ahead:
+        point(rig.remotes.paths[ALPHA], rig.remotes.alpha["edit"])
+    assert await rig.given(*names) == set(names)
+    _moved(how)(rig)
+    assert await rig.given(*names, OTHER) == {OTHER}
+    full = f"{rig.model.repos[ALPHA].owner}/{rig.model.repos[ALPHA].name}"
+    for name in names:
+        ref = rig.refs[name]
+        assert ref.path is not None
+        rest = ref.path.split("/", 2)[2]
+        new = ItemRef(name, f"{full}/{rest}", ref.source_revision)
+        assert await rig.given(new) == {name}
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        None,
+        7,
+        "https://api.github.com/repos/synthetic-org/alpha/commits/" + "0" * 40,
+        "https://other.test/repos/synthetic-org/alpha/commits/{sha}",
+    ],
+    ids=["missing", "number", "other sha", "other host"],
+)
+async def test_a_first_commit_that_does_not_name_the_repository(rig: Rig, url: object) -> None:
+    names = _files(rig)
+    if isinstance(url, str):
+        url = url.replace("{sha}", rig.remotes.alpha["first"])
+    rig.model.tip_changed = {"url": url}
+    assert await rig.given(*names, ISSUE) == {ISSUE}
+
+
+async def test_the_kept_pair_is_dropped_for_a_moved_repository(rig: Rig) -> None:
+    await rig.connector.permissions(rig.built, rig.refs[README])
+    since = len(rig.transport.sent)
+    await rig.connector.permissions(rig.built, rig.refs[README])
+    assert len(rig.transport.sent) == since
+    _moved("renamed")(rig)
+    assert await rig.given(README) == set()
+    rig.model.repos[ALPHA].name = "alpha"
+    since = len(rig.transport.sent)
+    await rig.connector.permissions(rig.built, rig.refs[README])
+    assert len(rig.transport.sent) > since

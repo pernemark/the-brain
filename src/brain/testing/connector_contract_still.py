@@ -5,7 +5,9 @@
   reported so far are asked together in three orders, each in the revision last reported. A live one
   must be given and a deleted one (asked with its last ref) must not; the answer never names another
   id. An item whose content the step changed is then asked in the revision of before, beside the
-  others, and must not be given. An item the step lists in ``denied`` or ``failing`` may be answered
+  others, and must not be given. After the last step every live item is asked at another path than
+  its own, at its revision, and must not be given: the core relies on the path being compared
+  (M12-100). An item the step lists in ``denied`` or ``failing`` may be answered
   either way. With the scenario's rate limit on the call raises ``RateLimited``, and with it off it
   answers as before.
 * ``one-answer`` in its place, for a scenario with ``one_answer``: every ref asked for is given, a
@@ -67,6 +69,7 @@ class StillRule:
         self._before: dict[str, ItemRef] = {}
         self._kept: Connector | None = None
         self._second: dict[str, str] = {}  # id -> the revision the second fetch gave
+        self._either: frozenset[str] = frozenset()  # of the last step
 
     def _live_refs(self) -> dict[str, ItemRef]:
         return {
@@ -122,7 +125,9 @@ class StillRule:
     def _check_live(self, step: Step) -> None:
         for external_id, old in sorted(self._changed().items()):
             second = self._second.get(external_id)
-            if second is not None and second == old.source_revision:
+            if second is None:  # it ended in an error: nothing was checked
+                continue
+            if second == old.source_revision:
                 raise ContractFailure(
                     LIVE,
                     f"step {step.name!r}: a second fetch of {self.checks.label(external_id)} "
@@ -138,7 +143,7 @@ class StillRule:
         }
         if not refs:
             return
-        either = step.denied | step.failing
+        either = self._either = step.denied | step.failing
         live = {key for key in refs if self.checks.last_kind[key] != "deleted"}
         ordered = tuple(refs[key] for key in sorted(refs))
         half = len(ordered) // 2
@@ -177,6 +182,21 @@ class StillRule:
                     rule, f"{self.checks.label(wrong[0])} is given, deleted or as it was before"
                 )
 
+    async def _elsewhere(self) -> None:
+        """Every live item at another path than its own is not given."""
+        moved = tuple(
+            ItemRef(key, f"{ref.path}-elsewhere", ref.source_revision)
+            for key, ref in sorted(self._live_refs().items())
+            if ref.path is not None and ref.source_revision is not None and key not in self._either
+        )
+        connector = self.make()
+        for start in range(0, len(moved), MAX_STILL_GIVES):
+            answer = await self._asked(connector, moved[start : start + MAX_STILL_GIVES])
+            if wrong := sorted(answer):
+                raise ContractFailure(
+                    STILL, f"{self.checks.label(wrong[0])} is given at another path than its own"
+                )
+
     async def _asked(self, connector: Connector, refs: tuple[ItemRef, ...]) -> frozenset[str]:
         rule = ONE if self.one_answer else STILL
         answer: object = None
@@ -204,7 +224,10 @@ class StillRule:
             raise ContractFailure(ONE, f"evidence of {label} does not name exactly public")
 
     async def end(self, switch: LimitSwitch | None) -> None:
-        """The scenario's rate limit: the call raises it, and answers as before without it."""
+        """Another path is not given. The scenario's rate limit: the call raises it, and answers as
+        before without it."""
+        if self.has_call and not self.one_answer:
+            await self._elsewhere()
         if not self.has_call or switch is None:
             return
         refs = tuple(

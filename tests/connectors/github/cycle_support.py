@@ -24,14 +24,16 @@ from brain.core import connector_api, engine_source
 from brain.core.catalog import secret_bindings, sources
 from brain.core.connector_api import Change, ChangeBatch, Checkpoint, Registry, Source
 from brain.core.engine_env import Env
+from brain.core.fetch_adapters import Hop
 from brain.core.secret_binding_policy import config_digest
 from brain.testing.fake_connector import FakeBackend
 from brain.testing.fake_content_store import FakeContentStore
-from brain.testing.fake_fetch import ReplayTransport, replay_fetcher
+from brain.testing.fake_fetch import Exchange, Replayed, ReplayTransport, replay_fetcher
 from brain.testing.fake_git import local_mirrors
 from tests.connectors.github.git_support import git_url, name_of, served
-from tests.connectors.github.rest_support import SECRET_NAME, TOKEN, Clock, ok
+from tests.connectors.github.rest_support import SECRET_NAME, TOKEN, Clock, answer, ok
 from tests.connectors.github.sync_support import (
+    API,
     collaborator,
     collaborators_url,
     config,
@@ -63,12 +65,13 @@ class Cycle:
     rig: Rig
     spied: Spied
     remote: Path
-    transport: ReplayTransport
+    transport: CycleTransport
     heads: list[str] = field(default_factory=list)
 
     def default_branch(self, branch: str) -> None:
         """Switch the repository's default branch at the source's API."""
         self.transport.exchanges[:] = exchanges(branch).exchanges
+        self.transport.branch = branch
 
     def point(self, head: str | None) -> None:
         """Push (or force-push, or delete) ``main`` at the source."""
@@ -111,16 +114,52 @@ class Cycle:
         return revision[1] == "fetched" and stored == sha256(content).hexdigest()
 
 
-def exchanges(default_branch: str = "main") -> ReplayTransport:
+class CycleTransport(ReplayTransport):
+    """The replayed API, but for the newest commit of the default branch, which is that of the real
+    remote when it is asked: ``still_gives`` asks for it (M12-100)."""
+
+    def __init__(self, exchanges: list[Exchange], remote: Path | None, branch: str) -> None:
+        super().__init__(exchanges)
+        self.remote, self.branch = remote, branch
+
+    async def send(self, hop: Hop) -> Replayed:
+        value = record(REPO)
+        url = f"{API}/repositories/{REPO}/commits?per_page=1"
+        if hop.url.text == url and self.remote is not None:
+            ref = f"refs/heads/{self.branch}^{{commit}}"
+            command = [
+                "/usr/bin/git",
+                f"--git-dir={self.remote}",
+                "rev-parse",
+                "--verify",
+                "-q",
+                ref,
+            ]
+            env = {"PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1", "HOME": str(self.remote)}
+            found = subprocess.run(command, env=env, capture_output=True, check=False)
+            sha = found.stdout.decode().strip()
+            entry = {
+                "sha": sha,
+                "url": f"{API}/repos/{value['owner']['login']}/{value['name']}/commits/{sha}",
+            }
+            # as GitHub: a branch without a commit is a conflict, not a listing
+            said = ok(url, [entry]) if not found.returncode else answer(url, 409)
+            self.exchanges.insert(0, said)
+        return await super().send(hop)
+
+
+def exchanges(default_branch: str = "main", remote: Path | None = None) -> CycleTransport:
     value = record(REPO, default_branch=default_branch)
-    return ReplayTransport(
+    return CycleTransport(
         [
             *served(value, times=MANY),
             ok(collaborators_url(REPO), [collaborator(7)], times=MANY),
             ok(teams_url(REPO), [], times=MANY),
             ok(org_url(), org_object(), times=MANY),
             ok(tree_url(), [], times=MANY),
-        ]
+        ],
+        remote,
+        default_branch,
     )
 
 
@@ -133,7 +172,7 @@ async def cycle(url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> As
     (secrets / SECRET_NAME).chmod(0o600)
     root = tmp_path / "mirrors"
     root.mkdir()
-    transport = exchanges()
+    transport = exchanges(remote=remote)
     ticks = Clock()
 
     def client(built: Source) -> GitHubClient:

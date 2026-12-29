@@ -70,6 +70,15 @@ class Known(HookedConnector):
         return await super().permissions(source, item_ref)
 
 
+class KnownCallless(Known):
+    """Without ``still_gives``: an item is written before the next one's permissions are read. With
+    the call it waits for its group (``docs/work/M12-100.md`` decision 3)."""
+
+    @property
+    def still_gives(self) -> Any:
+        raise AttributeError("no such call")
+
+
 class Counting:
     """Counts the pool connections held at once and the connections taken."""
 

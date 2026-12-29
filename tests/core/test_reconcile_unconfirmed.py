@@ -45,7 +45,17 @@ from tests.core.limit_support import (
     log,
     run_reconcile,
 )
-from tests.core.retired_support import A1, A2_PUBLIC, B1, B2, FRESHNESS, LOOSE, HoldRig, hold_rig
+from tests.core.retired_support import (
+    A1,
+    A2_PUBLIC,
+    B1,
+    B2,
+    FRESHNESS,
+    LOOSE,
+    Callless,
+    HoldRig,
+    hold_rig,
+)
 from tests.permissions.support import scope
 
 pytestmark = pytest.mark.anyio
@@ -79,8 +89,9 @@ async def make_stale(hold: HoldRig, item: str) -> None:
 
 
 async def make_failed(hold: HoldRig, item: str) -> None:
-    """The item was renamed at the same revision and its ``fetch`` failed once."""
-    hold.rig.backend.rename(item, f"docs/renamed-{item}.txt")
+    """A change named the stored revision at its path and its ``fetch`` failed once. A rename
+    would not do: nothing of one that brought no content is written (M12-100, amendment 7)."""
+    hold.rig.backend.change(item, hold.rig.backend.items[item].content)
     hold.connector.fail_fetch[item] = ConnectorError("a passing error")
     await hold.rig.sync()
     del hold.connector.fail_fetch[item]
@@ -239,7 +250,11 @@ async def test_a_confirmed_or_replaced_item_is_indexed(
     await with_history(hold, B1)
     await STATES[name](hold, B1)
     if served == R3:
-        hold.connector.lagging[B1] = R3  # ``fetch`` is ahead of the listing
+
+        async def moved_on(*_: str) -> None:  # the source moves on after its listing
+            hold.rig.backend.items[B1].content = R3
+
+        hold.connector.hooks["discovered"] = moved_on
     changes = await log(hold, B1)
     only_h(hold, B1)
     hold.forget_reads()
@@ -292,7 +307,11 @@ async def test_an_item_the_source_does_not_confirm_is_kept_with_the_new_evidence
     hold: HoldRig, name: str, outcome: str
 ) -> None:
     """Mutations: write the outcome of a failed fetch; apply content behind the listing; skip the
-    evidence of a kept item."""
+    evidence of a kept item.
+
+    What is recorded takes away and gives nobody anything: a ``fetch`` that brought nothing is a
+    no, and ``h`` was not let in by any read that was confirmed (M12-100 decisions 4 a, 5 and
+    amendment 7)."""
     await with_history(hold, B1)
     await STATES[name](hold, B1)
     served = OUTCOMES[outcome]
@@ -303,12 +322,26 @@ async def test_an_item_the_source_does_not_confirm_is_kept_with_the_new_evidence
     before, coverage = await kept_part(hold, B1), await state_of(hold.rig, B1)
     only_h(hold, B1)
     order = record_order(hold, B1)
+    # A denied text that is held is ``stale`` (amendment 1), and so is one whose content the
+    # source no longer gives (decision 5): there the coverage row alone changes.
+    turns_stale = name == "failed" and outcome in ("denied", "an older revision")
+    if turns_stale:
+        coverage = STALE
+
+    def but_coverage(part: tuple[Any, ...]) -> tuple[Any, ...]:
+        tables, asset = part
+        skip = "coverage_items" if turns_stale else None
+        return {name: rows for name, rows in tables.items() if name != skip}, asset
+
     for run in (1, 2):  # the next reconcile fetches again
         await hold.rig.reconcile()
-        assert await kept_part(hold, B1) == before
-        assert await hold.seen_by(B1) == ONLY_H
-        assert await newer_at_source(hold, B1) is (name == "stale")
-        assert order == ["fetch", "permissions"] * run
+        assert but_coverage(await kept_part(hold, B1)) == but_coverage(before)
+        assert await hold.seen_by(B1) == []
+        assert (await hold.rig.current_evidence(B1))[0] == "error"
+        # A denied item's permissions are not asked for (amendment 1); content that the source
+        # no longer gives is read once more (decision 5).
+        each = ["fetch"] if outcome == "denied" else ["fetch", "permissions"]
+        assert order == each * (2 if outcome == "an older revision" else 1) * run
         counts = await hold.counts()
         assert counts["unconfirmed"] == 1
         assert not {"changed", "failed", "denied", "skipped", "fetched"} & set(counts)
@@ -400,6 +433,8 @@ async def test_a_sync_between_the_snapshot_and_the_write_wins(
     await make_stale(hold, B1)
     if not confirmed:
         hold.connector.fail_fetch[B1] = ConnectorError("no answer")
+    """The read was made for the content of before: of what the sync recorded it only takes away
+    (M12-100 decision 7)."""
     left: list[Any] = []
 
     async def between() -> None:
@@ -417,10 +452,16 @@ async def test_a_sync_between_the_snapshot_and_the_write_wins(
     assert (status, counts["skipped_concurrent"]) == ("succeeded", 1)
     assert "unconfirmed" not in counts
     assert [await kept_part(hold, B1)] == left
-    assert await hold.seen_by(B1) == ONLY_H
+    assert await hold.seen_by(B1) == []  # ``h`` was not let in by the sync's read
 
 
 # --- criterion 9: the retry of the same job -------------------------------------------------------
+
+
+@pytest.fixture
+async def callless(engine_url: str) -> AsyncIterator[HoldRig]:
+    async with hold_rig(engine_url, Callless) as made:
+        yield made
 
 
 async def first_attempt(hold: HoldRig) -> None:
@@ -440,7 +481,8 @@ async def retry(hold: HoldRig) -> None:
     assert (await last_run(hold))[0] == "succeeded"
 
 
-async def test_a_retry_leaves_a_confirmed_item_as_it_is(hold: HoldRig) -> None:
+async def test_a_retry_leaves_a_confirmed_item_as_it_is(callless: HoldRig) -> None:
+    hold = callless
     await make_stale(hold, B1)
     await first_attempt(hold)
     before = await kept_part(hold, B1)
@@ -453,10 +495,13 @@ async def test_a_retry_leaves_a_confirmed_item_as_it_is(hold: HoldRig) -> None:
 
 
 @pytest.mark.parametrize("served", ["nothing", "a revision never held", "the stored revision"])
-async def test_a_retry_after_a_sync_made_the_item_stale_again(hold: HoldRig, served: str) -> None:
+async def test_a_retry_after_a_sync_made_the_item_stale_again(
+    callless: HoldRig, served: str
+) -> None:
     """The key is logged, so the retry changes no catalog row and ends no state. The read is
     recorded only when the new fetch confirms what is stored. Mutation: record the read in a
     retried run whose key is logged."""
+    hold = callless
     await make_stale(hold, B1)
     await first_attempt(hold)
     await make_stale(hold, B1)
@@ -473,59 +518,28 @@ async def test_a_retry_after_a_sync_made_the_item_stale_again(hold: HoldRig, ser
     assert await hold.seen_by(B1) == (ONLY_H if served == "the stored revision" else [])
 
     hold.connector.fail_fetch.clear()
+    hold.connector.lagging.clear()
     await run_reconcile(hold, "r2")  # new keys
     assert await state_of(hold.rig, B1) == INDEXED
     assert await hold.seen_by(B1) == ONLY_H
 
 
-async def renamed_by_the_first_attempt(hold: HoldRig) -> None:
-    """The reconcile itself applies a rename whose fetch fails: the run's own key is logged and the
-    coverage is ``failed``, with the content unchanged and no sync in between."""
+async def test_a_rename_whose_fetch_fails_is_not_written(hold: HoldRig) -> None:
+    """Path, title and link of an item that holds text are of one ``fetch`` (M12-100 amendment 7):
+    nothing of a rename that brought no content is written, so no key of it is logged."""
+    before = await hold.rig.asset(B1)
     hold.quietly(partial(hold.rig.backend.rename, B1, "docs/renamed.txt"))
     hold.connector.fail_fetch[B1] = ConnectorError("no answer")
-    await first_attempt(hold)
-    assert (await log(hold, B1))[-1][0] == "renamed"
-    assert await state_of(hold.rig, B1) == FAILED
-    assert await hold.seen_by(B1) == ALL
-
-
-async def test_a_rename_whose_fetch_fails_again_in_the_retry_is_hidden(hold: HoldRig) -> None:
-    """Decision 4 is stricter here than its reason: nothing changed between the attempts, but the
-    run cannot tell, so it fails closed. The next reconcile, under new keys, shows the item even if
-    its fetch still fails. Mutation: as above."""
-    await renamed_by_the_first_attempt(hold)
-    before = await kept_part(hold, B1)
-    await retry(hold)
-    assert await kept_part(hold, B1) == before
-    assert await hold.seen_by(B1) == []
-
-    await run_reconcile(hold, "r2")
-    assert await kept_part(hold, B1) == before
-    assert await hold.seen_by(B1) == ALL
+    for key in ("r1", "r2"):
+        await run_reconcile(hold, key)
+        assert (await hold.rig.asset(B1))[:4] == before[:4]
+        assert await state_of(hold.rig, B1) == STALE
+        assert await hold.seen_by(B1) == ALL
 
     hold.connector.fail_fetch.clear()
     await run_reconcile(hold, "r3")
     assert await state_of(hold.rig, B1) == INDEXED
-    assert await hold.seen_by(B1) == ALL
-
-
-@pytest.mark.parametrize("title", ["follows the path", "is the stored one"])
-async def test_a_rename_whose_fetch_works_in_the_retry(hold: HoldRig, title: str) -> None:
-    """The replayed key does not store what the fetch brought: the item is shown only if that is no
-    difference (M12-20 decision 5); its state ends in the next reconcile."""
-    [stored] = await hold.rig.rows(
-        "SELECT title FROM assets WHERE source_id = %s AND external_id = %s", hold.rig.source_id, B1
-    )
-    await renamed_by_the_first_attempt(hold)
-    hold.connector.fail_fetch.clear()
-    if title == "is the stored one":
-        hold.connector.edit_fetched = lambda found: dataclasses.replace(found, title=stored[0])
-    before = await kept_part(hold, B1)
-    await retry(hold)
-    assert await kept_part(hold, B1) == before
-    assert await hold.seen_by(B1) == (ALL if title == "is the stored one" else [])
-    await run_reconcile(hold, "r2")
-    assert await state_of(hold.rig, B1) == INDEXED
+    assert (await hold.rig.asset(B1))[1] == "docs/renamed.txt"
     assert await hold.seen_by(B1) == ALL
 
 
@@ -548,14 +562,15 @@ async def test_a_rate_limit_leaves_the_item_untouched(
 
 
 async def test_denied_and_skipped_items_are_not_fetched_again(hold: HoldRig) -> None:
-    """Items denied or skipped from the start, and ones whose content is held. Only the item
-    denied from the start is fetched (``docs/work/M12-26.md`` decision 1). Mutation: check
+    """Items denied or skipped from the start, and ones whose content is held. Only the denied
+    ones are fetched (``docs/work/M12-26.md`` decision 1; a held text that was denied is ``stale``,
+    M12-100 amendment 1). Mutation: check
     ``skipped`` revisions, or ``denied`` and ``skipped`` coverage, again."""
     new_denied, new_skipped = "denied-LIVE-CANARY-8", "skipped-LIVE-CANARY-9"
     for item in (new_denied, new_skipped):
         hold.add(item, "B", "g")
     for item in (B1, LOOSE):
-        hold.rig.backend.rename(item, f"docs/renamed-{item}.txt")
+        hold.rig.backend.change(item, hold.rig.backend.items[item].content)
     for item in (new_denied, B1):
         hold.connector.fail_fetch[item] = ItemDenied("denied")
     for item in (new_skipped, LOOSE):
@@ -565,13 +580,12 @@ async def test_denied_and_skipped_items_are_not_fetched_again(hold: HoldRig) -> 
     states = {item: (await state_of(hold.rig, item) or ("",))[0] for item in hold.rig.backend.items}
     assert states == {
         A1: "indexed", A2_PUBLIC: "indexed", B2: "indexed",
-        new_denied: "denied", B1: "denied", new_skipped: "skipped", LOOSE: "skipped",
+        new_denied: "denied", B1: "stale", new_skipped: "skipped", LOOSE: "skipped",
     }  # fmt: skip
     assert (await hold.rig.current_revision(B1))[1] == "fetched"
     hold.forget_reads()
     await hold.rig.reconcile()
-    assert hold.connector.fetched == [new_denied]
-    assert "unconfirmed" not in await hold.counts()
+    assert sorted(hold.connector.fetched) == sorted([B1, new_denied])
     hold.forget_reads()
     await hold.rig.reconcile()
     assert hold.connector.fetched == []

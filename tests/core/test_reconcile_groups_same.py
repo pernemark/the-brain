@@ -161,6 +161,8 @@ async def play(hold: HoldRig, seed: int) -> list[tuple[Counter[str], Any]]:
     hold.connector.fail_permissions.clear()
     hold.connector.fail_fetch.clear()
     hold.connector.without_revision.clear()
+    # a deleted item listed ``skipped`` stays deleted and uncovered (M12-100 amendment 7)
+    hold.connector.edit_discovery = None
     for name in hold.rig.backend.items:
         happen(hold, name, "rights", ("g",))
     job = Reconcile(hold, limit)

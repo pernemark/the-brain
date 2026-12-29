@@ -5,7 +5,7 @@ claims are named here, and another name needs the word of an Architect review:
 
 * the connector types whose evidence ever says ``at_one_moment`` (M12-104 adds the web, M05-24
   GitHub, M12-105 the file share);
-* the connector types whose kit scenario declares ``one_answer`` (M12-100 adds the web).
+* the connector types whose kit scenario declares ``one_answer`` (the web, since M12-100).
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ def test_the_connector_types_that_say_at_one_moment() -> None:
 
 def test_the_connector_types_that_declare_one_answer() -> None:
     assert naming(ROOT / "src/brain/connectors", "one_answer") == set()
-    assert naming(ROOT / "tests/connectors", "one_answer") == set()
+    assert naming(ROOT / "tests/connectors", "one_answer") == {"web"}
 
 
 def test_a_name_would_be_seen(tmp_path: Path) -> None:

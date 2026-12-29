@@ -187,6 +187,10 @@ async def test_an_item_that_returns_is_the_same_item(hold: HoldRig, mode: str) -
     await hold.rig.reconcile()
     assert await ids(hold) == before
     for item, (kinds, revisions) in logs.items():
+        if mode == "group" and revisions:  # it holds text: stays deleted (M12-100 amendment 7)
+            assert await hold.deleted(item), item
+            assert not await hold.seen_by(item), item
+            continue
         returned = (NEW, "fetched", None) if mode == "fetch" else (NEW, "skipped", SKIPPED)
         assert await held(hold, item) == Item(
             path=f"docs/{NEW}/{item}.txt",
@@ -198,7 +202,9 @@ async def test_an_item_that_returns_is_the_same_item(hold: HoldRig, mode: str) -
             evidence=("known", [hold.rig.principal("g")]),
             seen_by=ALL,
         ), item
-    assert await hold.counts() == {"restored": 5} | ({"fetched": 5} if mode == "fetch" else {})
+    assert await hold.counts() == (
+        {"restored": 5, "fetched": 5} if mode == "fetch" else {"restored": 2}
+    )
     if mode == "fetch":
         assert {call[1] for call in connector.calls if call[0] == "fetch"} == set(logs)
     else:
@@ -231,7 +237,12 @@ async def test_an_item_deleted_by_the_attempt_before_returns_in_the_next(
         hold.rig.source_id,
     )
     assert kind == "reconcile"
-    assert (counts["restored"], counts.get("skipped_concurrent")) == (2, None)
+    assert counts.get("skipped_concurrent") is None
+    if mode == "group":  # both hold text and have none to come back with: they stay deleted
+        assert counts.get("restored") is None
+        assert [await hold.deleted(item) for item in items] == [True, True]
+        return
+    assert counts["restored"] == 2
     for item in items:
         assert (await hold.rig.changes(item))[1:] == [
             ("deleted", f"reconcile:{run}:deleted"),

@@ -41,7 +41,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -80,6 +80,19 @@ INVISIBLE_CODE_POINTS = frozenset(
 
 class InvalidPrincipal(ValueError):
     """A value is not a principal. The message is fixed text and never contains the value."""
+
+
+def in_both(held: Collection[str], read: Collection[str]) -> set[str]:
+    """Those whom two sets of names both name (``docs/work/M12-100.md`` decision 4 a). Whole
+    strings, with no meaning, but for ``public``, which names everybody: in the other set, all are
+    in both. ``catalog.evidence_values.lacks_a_principal`` keeps ``public`` a string, since it only
+    saves a question or asks one too many; what is recorded comes from here alone. A pure function
+    on two sets of names, which says nothing about a caller."""
+    if PUBLIC in read:
+        return set(held)
+    if PUBLIC in held:
+        return set(read)
+    return set(held) & set(read)
 
 
 def is_name(value: str) -> bool:

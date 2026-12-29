@@ -104,8 +104,11 @@ async def test_revocation_between_a_sync_that_read_a_grant_and_a_reconcile_that_
     await reconcile_between(rig, "permissions_read", between)  # reads the revocation at t1
     assert (await last_counts(rig))["skipped_concurrent"] == 1
     assert reconcile_keys(await rig.changes("x")) == []
-    assert await rig.current_evidence("x") == ("known", [rig.principal("h")])
+    # M12-100 decision 7: the reconcile's read only takes away, and nobody is in both
+    assert await rig.current_evidence("x") == ("error", [])
     assert not await rig.sees("x", "g")
+    assert not await rig.sees("x", "h")
+    await rig.reconcile()
     assert await rig.sees("x", "h")
 
 
@@ -303,8 +306,10 @@ async def test_an_asset_purged_and_re_created_gets_reconciles_revocation_on_its_
 
     await reconcile_between(rig, "discovered", between)
     assert (await rig.asset("x"))[0] != old_id
-    assert await rig.current_evidence("x") == ("known", [rig.principal("h")])
+    # M12-100 decision 7: the reconcile's read only takes away, and nobody is in both
+    assert await rig.current_evidence("x") == ("error", [])
     assert not await rig.sees("x", "g")
+    assert not await rig.sees("x", "h")
     assert (await last_counts(rig))["skipped_concurrent"] == 1
     assert (await rig.runs())[-1][1] == "succeeded"
 

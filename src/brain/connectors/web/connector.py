@@ -10,7 +10,10 @@ so far is not complete (``report_calc``; M04-22) or left a new page out because 
 normal form, in the current scope, allowed by robots, whose latest observation on this instance
 (by the pass, ``fetch`` or ``permissions``) is an anonymous 2xx answer; a newer request always
 replaces an older observation (decision 10). Every other case raises ``PermissionUnknown``,
-``ItemGone`` or ``ItemDenied``.
+``ItemGone`` or ``ItemDenied``. ``still_gives`` answers every ref of a URL in normal form within the
+scope, without a request (``docs/work/M12-100.md`` decision 9): a page's content and its evidence,
+``public``, come from an answer to somebody who had not signed in, so whoever it names could read
+that text.
 
 State lives on the instance for one source and its settings: the pass in progress, the site (polite
 fetcher and robots rules) of the latest pass or call, the observations of that pass (one per step,
@@ -187,6 +190,12 @@ class WebConnector:
         if type(url) is not WebUrl or url.text != external_id:
             return None
         return url if settings.crawl.scope.check(url) is None else None
+
+    async def still_gives(
+        self, source: connector_api.Source, refs: tuple[connector_api.ItemRef, ...]
+    ) -> frozenset[str]:
+        settings = parse_web_config(source.config)
+        return frozenset(ref.external_id for ref in refs if self._url(ref, settings) is not None)
 
     async def _robots(
         self, source: connector_api.Source, settings: WebSettings, url: WebUrl
