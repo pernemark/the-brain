@@ -33,7 +33,14 @@ from tests.core.limit_support import (
     run_sync,
 )
 from tests.core.retired_support import A1, B1, B2, LOOSE, Callless, HoldRig, hold_rig
-from tests.core.store_refusal_support import HANDLERS, Refusing, Tries, grant, kept_but_place
+from tests.core.store_refusal_support import (
+    HANDLERS,
+    Refusing,
+    Tries,
+    grant,
+    kept_but_place,
+    principals,
+)
 from tests.core.text_support import Scripted
 
 pytestmark = pytest.mark.anyio
@@ -77,7 +84,7 @@ def limit_at(hold: HoldRig, point: str, handler: str) -> SourceLimit:
         async def met(*_: Any) -> None:
             raise RateLimited(RETRY_AFTER)
 
-        hold.connector.still_gives = met  # type: ignore[method-assign]
+        hold.connector.still_gives = met  # type: ignore[assignment,method-assign]
     else:
         method, _, earlier = point.partition(" ")
         limit.reset((method, before_of(handler) if earlier else B1))
@@ -110,7 +117,7 @@ async def test_retiring_the_new_collection_hides_the_item_at_once(
 
     def moved() -> None:
         hold.move(B1, "A")
-        hold.rig.backend.items[B1].principals = [hold.rig.principal(g) for g in ("g", "h")]
+        hold.rig.backend.items[B1].principals = principals(hold, "g", "h")
 
     hold.quietly(moved)
     entries: tuple[Change, ...] = (change(hold, B1, "k1"),)
