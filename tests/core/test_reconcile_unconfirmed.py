@@ -268,7 +268,7 @@ async def test_a_confirmed_or_replaced_item_is_indexed(
     assert after[:-1] == changes
     assert after[-1][0] == "changed"
     assert hold.connector.fetched == [B1]
-    assert order == ["fetch", "permissions"]
+    assert order == ["fetch", "permissions", "permissions"]  # read twice (M12-104)
     assert await hold.seen_by(B1) == ONLY_H
     counts = await hold.counts()
     assert (counts["changed"], counts["fetched"]) == (1, 1)
@@ -341,7 +341,9 @@ async def test_an_item_the_source_does_not_confirm_is_kept_with_the_new_evidence
         # A denied item's permissions are not asked for (amendment 1); content that the source
         # no longer gives is read once more (decision 5).
         each = ["fetch"] if outcome == "denied" else ["fetch", "permissions"]
-        assert order == each * (2 if outcome == "an older revision" else 1) * run
+        if outcome == "an older revision":  # content came: read twice (M12-104), and once more
+            each = ["fetch", "permissions", "permissions"] * 2
+        assert order == each * run
         counts = await hold.counts()
         assert counts["unconfirmed"] == 1
         assert not {"changed", "failed", "denied", "skipped", "fetched"} & set(counts)

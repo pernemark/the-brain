@@ -307,7 +307,7 @@ jobs:
         run: uv run mypy
       # scripts/dev is outside `testpaths`, so its test is named here.
       - name: Shard map and smoke script tests
-        run: uv run python -m pytest scripts/dev/test_ci_shards.py scripts/dev/test_console_stack.py -q
+        run: uv run python -m pytest scripts/dev/test_ci_shards.py scripts/dev/test_console_stack.py scripts/dev/test_scorecard_gate.py -q
       # Every test id of the whole suite is in exactly one shard of the map (M01-10).
       - name: Every test is in exactly one shard
         run: uv run python scripts/dev/ci_shards.py check
@@ -402,6 +402,8 @@ jobs:
       - name: Pytest
         env:
           SHARD_ARGS: ${{ matrix.args }}
+          # Where the run over the public corpus is left for the job `scorecard` (M11-4).
+          SCORECARD_RUN_DIR: ${{ runner.temp }}/scorecard-run
         run: |
           set -euo pipefail
           : "${SHARD_ARGS:?the shard has no pytest selection}"
@@ -412,6 +414,12 @@ jobs:
         with:
           name: junit-${{ matrix.slug }}
           path: ${{ runner.temp }}/junit-${{ matrix.slug }}.xml
+          retention-days: 14
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        if: always() && matrix.slug == 'corpus'
+        with:
+          name: scorecard-run
+          path: ${{ runner.temp }}/scorecard-run
           retention-days: 14
       # Without a checkout there is no script and nothing to remove (M12-82); the job is red by the
       # step that failed, and is not made red a second time by this one.
@@ -452,13 +460,56 @@ jobs:
           path: ${{ runner.temp }}/junit/junit-*.xml
           retention-days: 14
 
+  # The scorecard over the public corpus (M11-4): the shard `corpus` made the run, this judges it,
+  # with the results of the leak suites from the JUnit files. Red unless the verdict is `pass`. It
+  # needs no service and starts after the shards.
+  scorecard:
+    name: scorecard
+    needs: [tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
+        with:
+          python-version: "3.12"
+      - name: Install uv
+        run: python -m pip install "uv==0.11.32"
+      - name: Sync locked dependencies
+        run: uv sync --locked
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
+        with:
+          name: scorecard-run
+          path: ${{ runner.temp }}/scorecard-run
+      # Each artifact in a directory of its own.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
+        with:
+          pattern: junit-*
+          path: ${{ runner.temp }}/junit
+      - name: Score
+        run: >-
+          uv run python scripts/dev/scorecard_gate.py
+          "$RUNNER_TEMP/scorecard-run" "$RUNNER_TEMP/junit" "$RUNNER_TEMP/scorecard"
+      - name: Summary
+        if: always()
+        run: |
+          set -euo pipefail
+          card="$RUNNER_TEMP/scorecard/scorecard.md"
+          if [ -f "$card" ]; then cat "$card"; else echo "No scorecard was written."; fi >>"$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        if: always()
+        with:
+          name: scorecard
+          path: ${{ runner.temp }}/scorecard
+          retention-days: 14
+
   # The gate: the one check named `ci` that branch protection and the merge gate read. It runs even
   # when a needed job failed, was cancelled or was skipped, and is green only if every one of them
   # succeeded (a skipped `ci` would pass for a required check).
   ci:
     name: ci
     if: always()
-    needs: [plan, static, tests, plain, compose-smoke]
+    needs: [plan, static, tests, plain, compose-smoke, scorecard]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -468,4 +519,4 @@ jobs:
         run: |
           set -euo pipefail
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          echo "$NEEDS" | jq -e 'length == 5 and all(.[]; .result == "success")' >/dev/null
+          echo "$NEEDS" | jq -e 'length == 6 and all(.[]; .result == "success")' >/dev/null

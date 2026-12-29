@@ -123,7 +123,8 @@ async def test_two_entries_of_one_item_are_written_in_their_order(rig: Rig, seco
 
 
 async def test_each_attempt_records_what_it_has_confirmed(engine_url: str) -> None:
-    """A source with room for 70 permission reads in an attempt, and 130 items that were opened.
+    """A source with room for 140 permission reads in an attempt, two for an item that was opened
+    (M12-104), and 130 items that were opened.
     Mutation: asked once at the end of a slice."""
     async with make_rig(engine_url, connector_cls=Calling) as rig:
         names = await stored(rig, 130)
@@ -131,7 +132,7 @@ async def test_each_attempt_records_what_it_has_confirmed(engine_url: str) -> No
         job = make_job("reconcile", rig.source_id)
         job = dataclasses.replace(job, created_at=rig.clock())
         for attempt in range(1, 6):
-            left = 70
+            left = 140
 
             async def limited(external_id: str) -> None:
                 nonlocal left

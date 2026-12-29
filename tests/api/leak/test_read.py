@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from uuid import uuid4
 
 import pytest
@@ -128,6 +128,32 @@ STATUSES: dict[str, Status] = {
     "no such page of one": Status("no_such_range", report("none"), FAKE, {"range": "page=7"}),
     "a lost part": Status("not_ready", report("lost"), FAKE, spoil=_lose_part),
 }
+# The same items asked for their extracted text (M10-20). Where the source gives the answer without
+# ``form``, the extraction of the same bytes gives it with it.
+# The older revision was never extracted: the job ran when the newer one was the current one.
+EXTRACTED_STATUS = {"an older revision": "not_ready"}
+STATUSES |= {
+    f"{name}, extracted": replace(
+        case,
+        status=EXTRACTED_STATUS.get(name, case.status),
+        content=case.content + b" \n",
+        params={**case.params, "form": "extracted"},
+    )
+    for name, case in list(STATUSES.items())
+    if name
+    in {
+        "a whole text",
+        "lines of a text",
+        "lines of a page",
+        "an older revision",
+        "a revision that never existed",
+        "a revision that was not fetched",
+        "not extracted",
+        "a damaged result",
+        "no extractor",
+        "no such line",
+    }
+}
 
 
 async def test_every_status_beside_a_hidden_item_with_the_same_bytes(
@@ -146,8 +172,10 @@ async def test_every_status_beside_a_hidden_item_with_the_same_bytes(
         if case.extract:
             await w.extract()
     # What is not extracted is in the source that the job does run for: so its link is taken away.
-    bare = items["not extracted"]
-    await w.execute("DELETE FROM revision_extractions WHERE revision_id = %s", bare.revision_id)
+    for name in ("not extracted", "not extracted, extracted"):
+        await w.execute(
+            "DELETE FROM revision_extractions WHERE revision_id = %s", items[name].revision_id
+        )
 
     questions = {name: read(items[name].asset, **case.params) for name, case in STATUSES.items()}
     for name, case in STATUSES.items():
@@ -198,9 +226,14 @@ async def test_every_status_beside_a_hidden_item_with_the_same_bytes(
 
 def forms(item: Item, revision: str) -> list[Question]:
     places: list[dict[str, str]] = [{}, {"range": "lines=1"}, {"range": "slide=1"}]
+    places += [{**place, "form": "extracted"} for place in places]
     named: list[dict[str, str]] = [{}, {"revision": item.revision}, {"revision": revision}]
     made = [read(item.asset, **place, **name) for place in places for name in named]
-    return [*made, read(item.asset, revision=item.revision, start="1"), related(item.asset)]
+    later = [
+        read(item.asset, revision=item.revision, start="1", **form)
+        for form in ({}, {"form": "extracted"})
+    ]
+    return [*made, *later, related(item.asset)]
 
 
 async def test_a_revision_named_by_a_hash_tells_no_known_blob(w: ItemWorld) -> None:
@@ -228,7 +261,15 @@ async def test_a_revision_named_by_a_hash_tells_no_known_blob(w: ItemWorld) -> N
         assert {seen.answer for seen in answers} == {answers[2].answer}
         assert {seen.lines for seen in answers} == {answers[2].lines}
         assert json.loads(answers[0].answer.body)["status"] == "revision_unavailable"
+        extracted = [
+            await watch.ask(ALICE, read(mine.asset, revision=revision, form="extracted"))
+            for revision in (label, other.key, unknown, uuid4().hex)
+        ]
+        assert {seen.answer for seen in extracted} == {answers[2].answer}
         for revision in (label, unknown):
+            assert missing(
+                await watch.ask(ALICE, read(other.asset, revision=revision, form="extracted"))
+            )
             assert missing(await watch.ask(ALICE, read(other.asset, revision=revision)))
             assert missing(await watch.ask(ALICE, read(NEVER, revision=revision)))
         assert len(w.store.gets) == gets

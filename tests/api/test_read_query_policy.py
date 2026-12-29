@@ -43,10 +43,18 @@ BAD: list[Pairs] = [
     [("range", "section=" + "1" * MAX_ANCHOR_TEXT)],
     *(
         [(name, value), (name, value)]
-        for name, value in (("revision", "v"), ("range", "page=1"), ("start", "0"), ("limit", "1"))
+        for name, value in (
+            ("revision", "v"),
+            ("range", "page=1"),
+            ("start", "0"),
+            ("limit", "1"),
+            ("form", "extracted"),
+        )
     ),
     [("anchor", "page=1")],
     [("Limit", "1")],
+    *([("form", value)] for value in ("", "source", "Extracted", " extracted", "extracted ")),
+    [("Form", "extracted")],
     [("", "")],
 ]
 
@@ -67,3 +75,12 @@ def test_what_is_refused_with_a_fixed_text(items: Pairs) -> None:
 
 def test_the_bounds() -> None:
     assert (DEFAULT_LIMIT, MAX_LIMIT) == (20_000, 100_000)
+
+
+@pytest.mark.parametrize(("items", "expected"), GOOD)
+def test_the_form_is_accepted_beside_every_other_parameter(
+    items: Pairs, expected: tuple[object, ...]
+) -> None:
+    plain, asked = parse(items), parse([*items, ("form", "extracted")])
+    assert (plain.extracted, asked.extracted) == (False, True)
+    assert (asked.revision, asked.anchor, asked.start, asked.limit) == expected

@@ -32,7 +32,14 @@ from brain.search import document_query_policy as policy
 from brain.search import place_calc
 from brain.search import search_answer_calc as answers
 from brain.search.document_results import DocumentHit, DocumentResults, Passage
-from brain.search.fusion_calc import Chunk, fused_assets, passage_chunks
+from brain.search.fusion_calc import (
+    Chunk,
+    ItemKey,
+    fused_assets,
+    item_key,
+    ordered,
+    passage_chunks,
+)
 from brain.search.opensearch_client import OpenSearchClient
 from brain.search.search_answer_calc import Candidate
 
@@ -138,7 +145,11 @@ async def search_documents(
         subject,
         scope,
         [
-            Hit(candidate.asset_id, candidate.revision_id, (number, candidate.chunk))
+            Hit(
+                candidate.asset_id,
+                candidate.revision_id,
+                (number, candidate.score, candidate.chunk),
+            )
             for number, candidates in enumerate(ranked)
             for candidate in candidates
         ],
@@ -147,13 +158,18 @@ async def search_documents(
         clock=clock,
     )
     # From here on only verified hits exist: every rank, position and count is taken from these.
-    lists: list[list[Chunk]] = [[] for _ in ranked]
+    scored: list[list[tuple[float, Chunk]]] = [[] for _ in ranked]
     assets: dict[UUID, VisibleAsset] = {}
     for hit in verified.hits:
-        number, chunk = hit.payload
-        lists[number].append((hit.asset.id, chunk))
+        number, score, chunk = hit.payload
+        scored[number].append((score, (hit.asset.id, chunk)))
         assets[hit.asset.id] = hit.asset
-    order = fused_assets(lists)
+
+    def key(asset: UUID) -> ItemKey:
+        return item_key(assets[asset].path, assets[asset].title, asset)
+
+    lists = [ordered(found, key) for found in scored]
+    order = fused_assets(lists, key)
     if not order:
         return DocumentResults((), False, verified.fresh_until)
     chunks = passage_chunks(lists, MAX_PASSAGES)

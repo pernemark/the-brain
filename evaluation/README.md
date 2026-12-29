@@ -52,9 +52,11 @@ read API and writes `run.json` (the recorded run), `scorecard.json` and `scoreca
 `OUT_DIR`. `run.json` lists under `unopened` the queries that the check of their hits turned down, so
 scoring it again fails them too. It overwrites none. Every hit is opened through `read` with its citation; a hit that
 does not open or does not hold the passage that search showed, an incomplete or failed answer is a
-failed task. The passage is looked for in what `read` gives at the citation's anchor and, if it is
-not there (the lines of an HTML page are its source, with the markup), in the whole text of that
-revision. Exit codes: 0 a scorecard was written, 1 a task could not be run, 2 usage or
+failed task. The hit is read at its revision and anchor, which has to work. The passage is looked
+for there and, if it is not there (the lines of a Markdown or HTML item are its source, with the
+markup), in the extracted text of the same revision at the same anchor (`form=extracted`). It is
+looked for nowhere else, so it has to stand where it is cited, character for character (but for
+blanks at its ends). Exit codes: 0 a scorecard was written, 1 a task could not be run, 2 usage or
 configuration. A good or bad result changes no exit code.
 
 `CONFIG` is TOML; paths are relative to its directory:
@@ -105,10 +107,21 @@ lists are comments on issue #114 and were copied unchanged. Two tasks (`public-0
 were replaced by `public-21` and `public-22` before the merge because the marks missed the required
 spread over source types; a second marker context marked the two new ones.
 
+**Running them over the public corpus locally** (with the `BRAIN_TEST_*` services of
+`docs/developer-commands.md`): `SCORECARD_RUN_DIR=<empty directory> uv run pytest
+tests/evaluation/test_public_scorecard.py` syncs the corpus, runs the command and then measures the
+ingestion lag (`lag.json`). Green says that the run was made, nothing about its result. The result
+is judged as the CI job `scorecard` judges it: `uv run python scripts/dev/scorecard_gate.py
+<that directory> <directory of JUnit files> <output directory>`, which writes `scorecard.json` and
+`scorecard.md` and exits 0 only on `pass`. The JUnit files are those of the two leak suites (`uv run
+pytest tests/api/leak tests/mcp/leak --junitxml=<directory>/junit-leak.xml`); without a case of
+every module of both, or with one skipped, the verdict is `incomplete`.
+
 **What this is worth.** It is weaker than marks by a person who knows the work: writer and markers
-may be the same model and share its blind spots, and nobody measures how well two markers agree.
+may be the same model and share its blind spots. How well two markers agree was only sampled (the same
+sources in 4 of 5 sampled tasks, 11 of 12 marks matched).
 Nobody who wrote or marked a task ran The Brain's search on this corpus or saw a result of it. That
-is a rule for agents, not something a test can show. 20 tasks are few, and nothing is measured yet.
+is a rule for agents, not something a test can show. 20 tasks are few. The first figures are in `docs/status.md` (M11-4).
 
 **Fixed after the merge.** No question, query or mark is changed because of a result. An error of
 fact (a link that names the wrong item) is corrected in a pull request of its own, with a dated line
