@@ -146,11 +146,12 @@ def test_the_order() -> None:
 
 @pytest.fixture
 async def hold(engine_url: str) -> AsyncIterator[HoldRig]:
-    """The rig with ten items alone, listed in the order of ``ITEMS``; ``g`` and ``h`` see them."""
+    """The rig with ten items alone, listed in the order of ``ITEMS``; ``g`` and ``h`` see them.
+    Both are named, so a read of ``h`` alone only takes away and needs no question (M12-100)."""
     async with hold_rig(engine_url) as made:
         made.quietly(*(partial(made.rig.backend.remove, i) for i in list(made.rig.backend.items)))
         for item in ITEMS:
-            made.add(item, "B", "g")
+            made.add(item, "B", "g", "h")
         await made.rig.sync()
         made.forget_reads()
         yield made
@@ -394,9 +395,11 @@ async def test_a_limit_at_an_item_that_is_not_covered_fails_the_run(
     else:
         await CHECKED[why](hold, item)
         assert (await state_of(hold.rig, item) or ("",))[0] == why
-        assert (await hold.rig.current_evidence(item))[0] == "known"
+        # a denied item is seen by nobody (M12-100 amendment 1)
+        evidence = "error" if why == "denied" else "known"
+        assert (await hold.rig.current_evidence(item))[0] == evidence
     if why != "error":
-        assert await hold.seen_by(item) == ALL
+        assert await hold.seen_by(item) == ([] if why == "denied" else ALL)
     limit = SourceLimit(hold)
     job.limit = limit
     note = await pass_note(hold)
