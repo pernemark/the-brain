@@ -3,7 +3,7 @@
 # service answers (needs curl and Docker; M04-9). After `eval "$(scripts/dev/test-services.sh up)"`,
 # or after the dev stack and `eval "$(scripts/dev/test-env.sh)"`:
 #   scripts/dev/check-test-env.sh [--no-zoekt-index]
-# - Tika: GET /version answers 200;
+# - Tika: GET /version answers 200 (not with --no-zoekt-index: the dev stack's Tika publishes no port);
 # - Zoekt: GET /healthz answers 200 (and BRAIN_TEST_ZOEKT_INDEX_DIR is a directory and
 #   BRAIN_TEST_ZOEKT_SPOOL_DIR, the indexer's spool, a directory of yours with mode 0700, not a link,
 #   unless --no-zoekt-index: the dev stack keeps both in named volumes and has no such variables);
@@ -36,9 +36,9 @@ fail() {
 }
 
 names=(BRAIN_TEST_SMB_HOST BRAIN_TEST_SMB_PORT BRAIN_TEST_SMB_SHARE BRAIN_TEST_SMB_USER
-  BRAIN_TEST_SMB_PASSWORD_FILE BRAIN_TEST_TIKA_URL BRAIN_TEST_ZOEKT_URL)
+  BRAIN_TEST_SMB_PASSWORD_FILE BRAIN_TEST_ZOEKT_URL)
 if [ "$need_index" = true ]; then
-  names+=(BRAIN_TEST_ZOEKT_INDEX_DIR BRAIN_TEST_ZOEKT_SPOOL_DIR BRAIN_TEST_SMB_SHARE_DIR BRAIN_TEST_OPENSEARCH_SECURE_URL
+  names+=(BRAIN_TEST_TIKA_URL BRAIN_TEST_ZOEKT_INDEX_DIR BRAIN_TEST_ZOEKT_SPOOL_DIR BRAIN_TEST_SMB_SHARE_DIR BRAIN_TEST_OPENSEARCH_SECURE_URL
     BRAIN_TEST_OPENSEARCH_SECURE_CA_FILE BRAIN_TEST_OPENSEARCH_SECURE_USERNAME BRAIN_TEST_OPENSEARCH_SECURE_PASSWORD_FILE)
 fi
 for name in "${names[@]}"; do
@@ -47,10 +47,12 @@ done
 [ "$failed" -eq 0 ] || exit 1
 
 [ "$BRAIN_TEST_SMB_HOST" = 127.0.0.1 ] || fail "BRAIN_TEST_SMB_HOST is not 127.0.0.1"
-case "$BRAIN_TEST_TIKA_URL$BRAIN_TEST_ZOEKT_URL" in
-  http://127.0.0.1:*http://127.0.0.1:*) ;;
-  *) fail "a service URL is not on 127.0.0.1" ;;
-esac
+for url in "$BRAIN_TEST_ZOEKT_URL" ${BRAIN_TEST_TIKA_URL:+"$BRAIN_TEST_TIKA_URL"}; do
+  case "$url" in
+    http://127.0.0.1:*) ;;
+    *) fail "a service URL is not on 127.0.0.1" ;;
+  esac
+done
 [ -s "$BRAIN_TEST_SMB_PASSWORD_FILE" ] || fail "BRAIN_TEST_SMB_PASSWORD_FILE is not a non-empty file"
 if [ "$need_index" = true ]; then
   if [ -L "$BRAIN_TEST_SMB_SHARE_DIR" ] || [ ! -d "$BRAIN_TEST_SMB_SHARE_DIR" ]; then
@@ -70,7 +72,7 @@ if [ "$need_index" = true ]; then
 fi
 [ "$failed" -eq 0 ] || exit 1
 
-curl -fsS -m 10 -o /dev/null "$BRAIN_TEST_TIKA_URL/version" || fail "Tika does not answer /version"
+[ "$need_index" = false ] || curl -fsS -m 10 -o /dev/null "$BRAIN_TEST_TIKA_URL/version" || fail "Tika does not answer /version"
 curl -fsS -m 10 -o /dev/null "$BRAIN_TEST_ZOEKT_URL/healthz" || fail "Zoekt does not answer /healthz"
 if [ "$need_index" = true ]; then
   secure_status() { # secure_status [curl options]: the HTTP status, or 000 (TLS or connection failure)

@@ -1,0 +1,65 @@
+# The service for Office files (M07-16, M07-17). It has NO authentication; only the worker reaches it,
+# and it reaches nothing (deploy/base/network.yaml). No secret, no setting and no volume but /tmp, in
+# memory. It must be the first process of its container, so the pod shares no process namespace, and
+# its probes ask over HTTP: what a command probe would start inside, the service's sweep kills.
+apiVersion: v1
+kind: Service
+metadata:
+  name: office-extractor
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: setup}
+spec:
+  selector: {app.kubernetes.io/name: brain, app.kubernetes.io/component: office-extractor}
+  ports: [{name: http, port: 8000, targetPort: 8000}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: office-extractor
+  labels: {app.kubernetes.io/name: brain, brain.example/phase: processes}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: brain, app.kubernetes.io/component: office-extractor}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: brain, app.kubernetes.io/component: office-extractor}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: office-extractor
+          image: brain:set-your-tag
+          args: [python, -m, brain.extraction.office_service]
+          ports: [{name: http, containerPort: 8000}]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: 1, memory: 768Mi}
+          startupProbe:
+            httpGet: {path: /healthz, port: 8000}
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          livenessProbe:
+            httpGet: {path: /healthz, port: 8000}
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 12
+          readinessProbe:
+            httpGet: {path: /healthz, port: 8000}
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 12
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {medium: Memory, sizeLimit: 64Mi}

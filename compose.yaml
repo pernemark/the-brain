@@ -19,6 +19,12 @@
 # Ports are published on the loopback interface only. `opensearch` publishes none: `worker` and `brain`
 # reach it inside the network over https, as a user with a password (M08-17).
 #
+# M07-17: `tika` and `office-extractor` read files that anybody may have written. Both are only in the
+# network `extraction` (see `networks` at the end), which has no way out, not even to the host, and
+# neither publishes a port. `worker` is in that network and in the default one.
+# It needs Docker Engine 28.0 or later: 27 refuses to create the network, and 26 and older do not know
+# the gateway option and create it with a way to the host (deploy/README.md, "The extraction services").
+#
 # M04-9 adds three stand-ins for the file share, extraction and code search work: `samba`, `tika` and
 # `zoekt` (and the one-shot `zoekt-index` tool, profile `tools`, not started by `up`). The item that
 # first uses each adds the dependency (the worker uses `tika` since M07-4). Agents on a shared machine
@@ -74,7 +80,7 @@
 # runner", and how to stop it, "How to stop a confirmed request".
 # Resource limits (every long-running service) are sized for a 4-CPU, 16 GB machine shared by several
 # agents' stacks: the memory limits of the long-running services of the default stack add up to
-# 8576 MiB, no service has more than 2 CPUs. A service over its memory limit is killed by the kernel,
+# 9344 MiB, no service has more than 2 CPUs. A service over its memory limit is killed by the kernel,
 # not slowed down.
 
 name: brain
@@ -204,6 +210,43 @@ services:
       postgres:
         condition: service_healthy
 
+  # The service for Office files (M07-16, M07-17): `brain` with another command, in the closed network
+  # alone, with no secret, volume, published port or variable. It reads one file at a time and the
+  # worker does not queue: with BRAIN_WORKER_CONCURRENCY 1, the default, at most one extract job asks
+  # it at a time. With more, a second file waits 10 s, is then answered 503 and is tried again later.
+  # - No `init`: it must be PID 1, since after each file it kills every other process it may signal.
+  # - That kill ends a healthcheck that runs at that moment (it is a process of the same user). Compose
+  #   has no HTTP probe, so one check of `retries` fails then; only that many in a row count, and only
+  #   the worker's start waits for this health. The manifests probe over HTTP.
+  # - It ends itself (exit 1) when something of a file cannot be removed: `restart` brings it back.
+  office-extractor:
+    build:
+      context: .
+    image: brain:dev
+    user: "${BRAIN_UID:-10001}:0"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    command: ["python", "-m", "brain.extraction.office_service"]
+    restart: unless-stopped
+    # The child that reads a file is bounded to 768 MiB of address space, inside this limit.
+    mem_limit: 768m
+    cpus: 1
+    networks: [extraction]
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -c
+        - 'exec 3<>/dev/tcp/127.0.0.1/8000 && printf "GET /healthz HTTP/1.0\r\nHost: localhost\r\n\r\n" >&3 && head -n 1 <&3 | grep -q " 200 "'
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
   # The worker (M04-12): the scheduler, the job worker and queue maintenance, no published port. Same
   # image, user, hardening and secrets as `brain`. It mounts the spool read-write (it writes the index
   # requests; group 0 and the setgid directory make them group 0, so the indexer can read and delete
@@ -223,14 +266,15 @@ services:
     security_opt:
       - no-new-privileges:true
     command: ["python", "-m", "brain.worker"]
-    # Up to 768 MiB for the `docling` child and 768 MiB for the worker (M07-5 decision 10):
-    # one answer being decoded at a time, as with the default BRAIN_WORKER_CONCURRENCY of 1.
+    # One extraction answer being decoded at a time, as with the default BRAIN_WORKER_CONCURRENCY of 1
+    # (M07-5 decision 10): alone the worker was measured at up to 1306 MiB.
     mem_limit: 1536m
     cpus: 1
     environment:
       BRAIN_DATABASE_HOST: postgres
       BRAIN_CONTENT_STORE_ENDPOINT: http://s3:8333
       BRAIN_TIKA_ENDPOINT: http://tika:9998
+      BRAIN_OFFICE_EXTRACTOR_ENDPOINT: http://office-extractor:8000
       BRAIN_GIT_MIRROR_DIR: /data/git-mirrors
       BRAIN_SOURCE_SECRETS_DIR: /data/source-credentials
       BRAIN_ZOEKT_URL: http://zoekt:6070
@@ -278,10 +322,14 @@ services:
         condition: service_completed_successfully
       tika:
         condition: service_healthy
+      office-extractor:
+        condition: service_healthy
       git-mirrors-init:
         condition: service_completed_successfully
       source-credentials-init:
         condition: service_completed_successfully
+    # The default network, and the closed one for `tika` and `office-extractor`.
+    networks: [default, extraction]
 
   # The request runner (M13-22): what an operator asked for and a person confirmed, and that needs the
   # rights of the purge: the purge of deleted content, the check and the repair of the bucket. Until M13-33
@@ -837,8 +885,9 @@ services:
 
   # Apache Tika server: the extraction fallback (spec section 4, used by the worker's `tika`
   # adapter). Its configuration and the settings below are part of that adapter's record key
-  # (brain.extraction.tika_policy.TIKA_SETTINGS_DIGEST). The server has no authentication; it
-  # is reachable only from the Compose network and the loopback port. Configuration is the committed
+  # (brain.extraction.tika_policy.TIKA_SETTINGS_DIGEST; its network is not). The server has no
+  # authentication; it is in the closed network `extraction` alone and publishes no port (M07-17).
+  # A test that needs it on the host takes scripts/dev/test-services.sh. Configuration is the committed
   # scripts/dev/tika/tika-config.json: no fetchers, emitters or pipes (`allowPipes` false, so /pipes is
   # 404), no per-request configuration, and the forked parsing JVM has -Xmx512m. The server process
   # itself is limited to 256 MiB by JDK_JAVA_OPTIONS (set here because the image's entrypoint takes no
@@ -858,8 +907,7 @@ services:
       JDK_JAVA_OPTIONS: "-Xmx256m"
     mem_limit: 1024m
     cpus: 2
-    ports:
-      - "127.0.0.1:${BRAIN_TIKA_PORT:-9998}:9998"
+    networks: [extraction]
     volumes:
       - ./scripts/dev/tika:/etc/tika:ro
     healthcheck:
@@ -978,6 +1026,17 @@ services:
     depends_on:
       spool-init:
         condition: service_completed_successfully
+
+# `internal` alone leaves a way to the host, through the address of the network's gateway; with the
+# gateway mode `isolated` the bridge has no address. IPv6 is off here: whoever turns it on sets
+# com.docker.network.bridge.gateway_mode_ipv6 to isolated too.
+networks:
+  default: {}
+  extraction:
+    internal: true
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
 
 secrets:
   postgres_password:

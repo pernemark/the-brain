@@ -46,6 +46,7 @@ from brain.testing.postgres import temporary_database
 from brain.worker import registry as worker_registry
 from tests.connectors.web.sync_support import bucket
 from tests.core.content_store_support import provider
+from tests.extraction import child_adapter
 from tests.search import query_support as q
 from tests.search.code_support import SPOOL_DIR, CodeWorld
 from tests.search.sources import feeds
@@ -72,7 +73,8 @@ class World:
 
     def settings(self, feed: feeds.Feed | None = None) -> Settings:
         own = {} if feed is None else feed.settings
-        return Settings.model_validate(own | self.values)
+        office = {"office_extractor_endpoint": child_adapter.ENDPOINT}
+        return Settings.model_validate(own | office | self.values)
 
     def store(self, settings: Settings) -> S3ContentStore:
         return S3ContentStore(settings, provider(self.url))
@@ -99,7 +101,8 @@ class World:
         env = Env(settings, self.pool.connection, self.store(settings), lambda: datetime.now(UTC))
         with feed.seams():
             async with contextlib.AsyncExitStack() as held:
-                handlers = await worker_registry.job_handlers(env, held)
+                with child_adapter.child_in_place_of_the_service():
+                    handlers = await worker_registry.job_handlers(env, held)
                 stop = asyncio.Event()
                 worker = asyncio.create_task(
                     engine.run_worker(

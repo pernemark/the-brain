@@ -56,6 +56,7 @@ def test_the_example_values_of_each_process_are_valid(
             if component == "worker":
                 assert engine.check_pool(settings) == 1
                 assert settings.tika_endpoint
+                assert settings.office_extractor_endpoint
                 assert settings.zoekt_url
                 assert settings.zoekt_spool_dir
             # The operator MCP server is the console's; the metrics listener has none (M13-23).

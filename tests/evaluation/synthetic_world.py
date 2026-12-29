@@ -66,6 +66,7 @@ from tests.connectors.jira import server as jira_server
 from tests.connectors.jira import site as jira_site
 from tests.connectors.web.crawl_support import ROBOTS_OPEN, SiteTransport, html, status
 from tests.core.content_store_support import S3Backdoor, new_bucket_name
+from tests.extraction import child_adapter
 from tests.mcp.support import listening
 from tests.search.code_support import SPOOL_DIR, CodeWorld
 
@@ -304,7 +305,8 @@ async def _finished(url: str, count: int) -> None:
 async def _ingest(env: Env, url: str, ids: list[UUID]) -> None:
     stop = asyncio.Event()
     async with contextlib.AsyncExitStack() as resources:
-        handlers = await registry.job_handlers(env, resources)
+        with child_adapter.child_in_place_of_the_service():
+            handlers = await registry.job_handlers(env, resources)
         worker = asyncio.create_task(
             engine.run_worker(env, stop, extra=handlers, poll_seconds=0.02, lease_seconds=3600)
         )
@@ -372,7 +374,8 @@ async def synthetic_world(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Worl
             "database_name": str(parts["dbname"]),
             "database_user": str(parts["user"]),
         }
-        settings = Settings.model_validate(fields | WIDE_LIMITS)
+        office = {"office_extractor_endpoint": child_adapter.ENDPOINT}
+        settings = Settings.model_validate(fields | office | WIDE_LIMITS)
 
         transports: dict[str, ReplayTransport] = {
             "web": _web(items["web"]),

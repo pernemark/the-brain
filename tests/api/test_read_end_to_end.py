@@ -29,15 +29,14 @@ from brain.core.catalog.assets import Change
 from brain.core.catalog.revisions import RevisionInput
 from brain.core.engine_env import Env
 from brain.core.s3_content_store import S3ContentStore
+from brain.extraction import docling_wire as wire
 from brain.extraction import (
-    adapters,
     extract_job,
     extraction_for,
     load_document,
     parse_anchor,
     stands_at,
 )
-from brain.extraction import docling_wire as wire
 from brain.testing import services
 from brain.testing.fake_git import add_commits
 from brain.testing.fake_identity import FakeMappingProvider
@@ -48,6 +47,7 @@ from tests.connectors.github.org_engine_support import org_rig
 from tests.connectors.github.org_fake import ALPHA
 from tests.core.conftest import S3Env
 from tests.extraction import docling_inputs, tika_inputs
+from tests.extraction.child_adapter import production_extractors as with_child
 from tests.extraction.job_support import job
 from tests.search.combined_support import Both
 from tests.search.conftest import both, world, zoekt
@@ -101,7 +101,7 @@ class Library:
         """The ``extract`` job with the production adapters, then the ``index`` job."""
         settings = Settings(tika_endpoint=services.require(services.TIKA_URL))
         env = Env(settings, self.world.connect, self.store, lambda: datetime.now(UTC))
-        handler = extract_job.build_handler(env, adapters.production_extractors(settings))
+        handler = extract_job.build_handler(env, with_child(settings))
         await handler(job(source))
         await self.both.index(source)
 

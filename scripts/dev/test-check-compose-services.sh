@@ -16,7 +16,7 @@ failures=0
 good_template='
 {
   "name": "brain",
-  "networks": {"default": {"name": "brain_default", "ipam": {}}},
+  "networks": {"default": {"name": "brain_default", "ipam": {}}, "extraction": {"name": "brain_extraction", "ipam": {}, "internal": true, "enable_ipv6": false, "driver_opts": {"com.docker.network.bridge.gateway_mode_ipv4": "isolated"}}},
   "services": {
     "brain": {"cap_drop":["ALL"],"cpus":1,"command":null,"entrypoint":null,"environment":{"BRAIN_DATABASE_HOST":"postgres"},"image":"brain:dev","mem_limit":"402653184","networks":{"default":null},"read_only":true,"secrets":[{"source":"postgres_password","target":"database_password"},{"source":"s3_access_key","target":"content_store_access_key"},{"source":"s3_secret_key","target":"content_store_secret_key"},{"source":"opensearch_password","target":"search_password"},{"source":"opensearch_ca","target":"search_ca.pem"},{"source":"caller_tokens","target":"caller_tokens"}],"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp"],"user":"10001:0","build":{"context":"@ROOT@","dockerfile":"Dockerfile"},"depends_on":{"opensearch":{"condition":"service_healthy"},"postgres":{"condition":"service_healthy"},"s3":{"condition":"service_healthy"},"s3-init":{"condition":"service_completed_successfully"}},"healthcheck":{"test":["CMD","true"],"interval":"5s"},"ports":[{"mode":"ingress","host_ip":"127.0.0.1","target":8000,"published":"8000","protocol":"tcp"}]},
     "migrate": {"restart":"no","cap_drop":["ALL"],"cpus":1,"command":["true"],"entrypoint":null,"environment":{"BRAIN_DATABASE_HOST":"postgres"},"image":"brain:dev","mem_limit":"268435456","networks":{"default":null},"read_only":true,"secrets":[{"source":"postgres_password","target":"database_password"}],"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp"],"user":"10001:0","build":{"context":"@ROOT@","dockerfile":"Dockerfile"},"depends_on":{"postgres":{"condition":"service_healthy"}}},
@@ -28,8 +28,9 @@ good_template='
     "s3-init": {"restart":"no","cap_drop":["ALL"],"cpus":1,"command":["true"],"entrypoint":null,"environment":{},"image":"brain:dev","mem_limit":"134217728","networks":{"default":null},"read_only":true,"secrets":[{"source":"s3_access_key","target":"content_store_access_key"},{"source":"s3_secret_key","target":"content_store_secret_key"}],"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp"],"user":"10001:0","build":{"context":"@ROOT@","dockerfile":"Dockerfile"},"depends_on":{"s3":{"condition":"service_healthy"}}},
     "samba": {"cap_add":["CHOWN","FOWNER","SETUID","SETGID","DAC_OVERRIDE"],"cap_drop":["ALL"],"cpus":1,"command":["true"],"entrypoint":["/etc/samba-dev/entrypoint.sh"],"image":"quay.io/samba.org/samba-server:v0.10","mem_limit":"536870912","networks":{"default":null},"secrets":[{"source":"smb_password","target":"/run/secrets/smb_password"}],"security_opt":["no-new-privileges:true"],"volumes":[{"type":"bind","source":"@ROOT@/scripts/dev/samba","target":"/etc/samba-dev","read_only":true,"bind":{}},{"type":"volume","source":"samba-share","target":"/share","volume":{}}],"healthcheck":{"test":["CMD","true"],"interval":"5s"},"ports":[{"mode":"ingress","host_ip":"127.0.0.1","target":445,"published":"1445","protocol":"tcp"}]},
     "spool-init": {"restart":"no","cap_drop":["ALL"],"cpus":0.5,"command":["true"],"entrypoint":null,"image":"ghcr.io/sourcegraph/zoekt:0.0.0-20261211025200-273b279f1963","mem_limit":"33554432","networks":{"default":null},"read_only":true,"security_opt":["no-new-privileges:true"],"user":"0:0","volumes":[{"type":"volume","source":"zoekt-spool","target":"/data/spool","volume":{}},{"type":"bind","source":"@ROOT@/scripts/zoekt-indexer","target":"/etc/zoekt-indexer","read_only":true,"bind":{}}]},
-    "tika": {"cap_drop":["ALL"],"cpus":2,"command":["true"],"entrypoint":null,"environment":{"JDK_JAVA_OPTIONS":"-Xmx256m"},"image":"apache/tika:4.3.0","mem_limit":"1073741824","networks":{"default":null},"read_only":true,"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp:size=128m"],"volumes":[{"type":"bind","source":"@ROOT@/scripts/dev/tika","target":"/etc/tika","read_only":true,"bind":{}}],"healthcheck":{"test":["CMD","true"],"interval":"5s"},"ports":[{"mode":"ingress","host_ip":"127.0.0.1","target":9998,"published":"9998","protocol":"tcp"}]},
-    "worker": {"cap_drop":["ALL"],"cpus":1,"command":["true"],"entrypoint":null,"environment":{"BRAIN_DATABASE_HOST":"postgres","BRAIN_GIT_MIRROR_DIR":"/data/git-mirrors","BRAIN_SOURCE_SECRETS_DIR":"/data/source-credentials"},"image":"brain:dev","mem_limit":"402653184","networks":{"default":null},"read_only":true,"secrets":[{"source":"postgres_password","target":"database_password"},{"source":"s3_access_key","target":"content_store_access_key"},{"source":"s3_secret_key","target":"content_store_secret_key"},{"source":"opensearch_password","target":"search_password"},{"source":"opensearch_ca","target":"search_ca.pem"}],"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp"],"user":"10001:0","volumes":[{"type":"volume","source":"zoekt-spool","target":"/data/spool","volume":{}},{"type":"volume","source":"git-mirrors","target":"/data/git-mirrors","volume":{}},{"type":"volume","source":"source-credentials","target":"/data/source-credentials","read_only":true,"volume":{}}],"build":{"context":"@ROOT@","dockerfile":"Dockerfile"},"depends_on":{"migrate":{"condition":"service_completed_successfully"},"postgres":{"condition":"service_healthy"},"s3":{"condition":"service_healthy"},"s3-init":{"condition":"service_completed_successfully"},"spool-init":{"condition":"service_completed_successfully"}},"healthcheck":{"test":["CMD","true"],"interval":"5s"}},
+    "office-extractor": {"cap_drop":["ALL"],"cpus":1,"command":["true"],"entrypoint":null,"build":{"context":"@ROOT@","dockerfile":"Dockerfile"},"image":"brain:dev","mem_limit":"805306368","networks":{"extraction":null},"read_only":true,"restart":"unless-stopped","security_opt":["no-new-privileges:true"],"tmpfs":["/tmp:size=64m"],"user":"10001:0","healthcheck":{"test":["CMD","true"],"interval":"5s"}},
+    "tika": {"cap_drop":["ALL"],"cpus":2,"command":["true"],"entrypoint":null,"environment":{"JDK_JAVA_OPTIONS":"-Xmx256m"},"image":"apache/tika:4.3.0","mem_limit":"1073741824","networks":{"extraction":null},"read_only":true,"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp:size=128m"],"volumes":[{"type":"bind","source":"@ROOT@/scripts/dev/tika","target":"/etc/tika","read_only":true,"bind":{}}],"healthcheck":{"test":["CMD","true"],"interval":"5s"}},
+    "worker": {"cap_drop":["ALL"],"cpus":1,"command":["true"],"entrypoint":null,"environment":{"BRAIN_DATABASE_HOST":"postgres","BRAIN_GIT_MIRROR_DIR":"/data/git-mirrors","BRAIN_SOURCE_SECRETS_DIR":"/data/source-credentials"},"image":"brain:dev","mem_limit":"402653184","networks":{"default":null,"extraction":null},"read_only":true,"secrets":[{"source":"postgres_password","target":"database_password"},{"source":"s3_access_key","target":"content_store_access_key"},{"source":"s3_secret_key","target":"content_store_secret_key"},{"source":"opensearch_password","target":"search_password"},{"source":"opensearch_ca","target":"search_ca.pem"}],"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp"],"user":"10001:0","volumes":[{"type":"volume","source":"zoekt-spool","target":"/data/spool","volume":{}},{"type":"volume","source":"git-mirrors","target":"/data/git-mirrors","volume":{}},{"type":"volume","source":"source-credentials","target":"/data/source-credentials","read_only":true,"volume":{}}],"build":{"context":"@ROOT@","dockerfile":"Dockerfile"},"depends_on":{"migrate":{"condition":"service_completed_successfully"},"postgres":{"condition":"service_healthy"},"s3":{"condition":"service_healthy"},"s3-init":{"condition":"service_completed_successfully"},"spool-init":{"condition":"service_completed_successfully"}},"healthcheck":{"test":["CMD","true"],"interval":"5s"}},
     "console": {"cap_drop":["ALL"],"cpus":1,"command":["true"],"entrypoint":null,"environment":{"BRAIN_DATABASE_HOST":"postgres","BRAIN_GIT_MIRROR_DIR":"/data/git-mirrors","BRAIN_OPERATOR_HTTP_HOST":"0.0.0.0","BRAIN_SOURCE_SECRETS_DIR":"/data/source-credentials"},"image":"brain:dev","mem_limit":"402653184","networks":{"default":null},"read_only":true,"secrets":[{"source":"postgres_password","target":"database_password"},{"source":"operator_token","target":"/run/secrets/operator_token"},{"source":"operator_mcp_token","target":"/run/secrets/operator_mcp_token"}],"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp"],"user":"10001:0","build":{"context":"@ROOT@","dockerfile":"Dockerfile"},"depends_on":{"postgres":{"condition":"service_healthy"}},"init":true,"stop_grace_period":"15s","volumes":[{"type":"volume","source":"git-mirrors","target":"/data/git-mirrors","volume":{}},{"type":"volume","source":"source-credentials","target":"/data/source-credentials","volume":{}}],"ports":[{"mode":"ingress","host_ip":"127.0.0.1","target":8081,"published":"8081","protocol":"tcp"},{"mode":"ingress","host_ip":"127.0.0.1","target":8082,"published":"8082","protocol":"tcp"}],"healthcheck":{"test":["CMD","true"],"interval":"5s"}},
     "operator-identity": {"restart":"no","cap_drop":["ALL"],"cpus":1,"command":["true"],"entrypoint":null,"environment":{"BRAIN_DATABASE_HOST":"postgres","BRAIN_OPERATOR_IDENTITIES":"[\"operator\"]"},"image":"brain:dev","mem_limit":"268435456","networks":{"default":null},"read_only":true,"secrets":[{"source":"postgres_password","target":"database_password"}],"security_opt":["no-new-privileges:true"],"tmpfs":["/tmp"],"user":"10001:0","build":{"context":"@ROOT@","dockerfile":"Dockerfile"},"depends_on":{"postgres":{"condition":"service_healthy"}}},
     "source-credentials-init": {"restart":"no","cap_add":["CHOWN","FOWNER"],"cap_drop":["ALL"],"cpus":0.5,"command":["true"],"entrypoint":null,"image":"brain:dev","mem_limit":"33554432","networks":{"default":null},"read_only":true,"security_opt":["no-new-privileges:true"],"user":"0:0","build":{"context":"@ROOT@","dockerfile":"Dockerfile"},"volumes":[{"type":"volume","source":"source-credentials","target":"/data/source-credentials","volume":{}}]},
@@ -44,13 +45,14 @@ good_template='
 '
 # `mcp` is `brain` with another command and port, in a profile of its own (M12-37), and
 # `operator-mcp-identity` is `operator-identity` with another command, in one too (M13-23). `request-runner`
-# is `worker` without the entered credentials, with variables and a stop of its own (M13-22).
+# is `worker` without the entered credentials, with variables and a stop of its own (M13-22), in the
+# default network alone.
 good="$(printf '%s' "$good_template" | jq -c --arg root "$root" '
   walk(if type == "string" then sub("^@ROOT@"; $root) else . end)
   | .services.mcp = (.services.brain + {"profiles": ["mcp"], "command": ["python", "-m", "brain.mcp"]})
   | .services.mcp.ports[0].published = "8001"
   | .services["operator-mcp-identity"] = (.services["operator-identity"] + {"profiles": ["operator-mcp"]})
-  | .services["request-runner"] = (.services.worker + {"stop_grace_period": "30s",
+  | .services["request-runner"] = (.services.worker + {"stop_grace_period": "30s", "networks": {"default": null},
       "environment": {"BRAIN_DATABASE_HOST": "postgres", "BRAIN_CONTENT_STORE_ENDPOINT": "http://s3:8333",
         "BRAIN_GIT_MIRROR_DIR": "/data/git-mirrors", "BRAIN_ZOEKT_URL": "http://zoekt:6070",
         "BRAIN_ZOEKT_SPOOL_DIR": "/data/spool", "BRAIN_SEARCH_URL": "https://opensearch:9200",
@@ -178,7 +180,7 @@ expect fail "tika adds any capability" "$(mutate '.services.tika.cap_add = ["CHO
 expect fail "brain adds SYS_ADMIN" "$(mutate '.services.brain.cap_add = ["SYS_ADMIN"]')" "brain: adds capability SYS_ADMIN"
 expect fail "spool-init adds CHOWN" "$(mutate '.services["spool-init"].cap_add = ["CHOWN"]')" "spool-init: adds capability CHOWN"
 expect pass "samba with a smaller cap_add" "$(mutate '.services.samba.cap_add = ["CHOWN"]')"
-for svc in tika samba zoekt-index brain mcp s3-init migrate worker console operator-identity operator-mcp-identity source-credentials-init git-mirrors-init spool-init zoekt zoekt-indexer opensearch opensearch-secure; do
+for svc in tika office-extractor samba zoekt-index brain mcp s3-init migrate worker console operator-identity operator-mcp-identity source-credentials-init git-mirrors-init spool-init zoekt zoekt-indexer opensearch opensearch-secure; do
   expect fail "$svc without cap_drop" "$(printf '%s' "$good" | jq -c --arg s "$svc" 'del(.services[$s].cap_drop)')" "$svc: cap_drop does not include ALL"
   expect fail "$svc without no-new-privileges" "$(printf '%s' "$good" | jq -c --arg s "$svc" 'del(.services[$s].security_opt)')" "$svc: no-new-privileges is not set"
 done
@@ -189,7 +191,7 @@ expect fail "security_opt label=disable" "$(mutate '.services["zoekt-indexer"].s
 expect fail "security_opt on a service that has none" "$(mutate '.services.zoekt.security_opt = ["seccomp=unconfined"]')" "zoekt: security_opt other than"
 expect fail "no-new-privileges false" "$(mutate '.services.samba.security_opt = ["no-new-privileges:false"]')" "samba: no-new-privileges is not set"
 expect fail "no-new-privileges spelt with =" "$(mutate '.services.tika.security_opt = ["no-new-privileges=true"]')" "tika: security_opt other than"
-for svc in brain mcp s3-init migrate worker console operator-identity operator-mcp-identity source-credentials-init git-mirrors-init spool-init tika zoekt zoekt-index zoekt-indexer; do
+for svc in brain mcp s3-init migrate worker console operator-identity operator-mcp-identity source-credentials-init git-mirrors-init spool-init office-extractor tika zoekt zoekt-index zoekt-indexer; do
   expect fail "$svc root file system writable" "$(printf '%s' "$good" | jq -c --arg s "$svc" 'del(.services[$s].read_only)')" "$svc: root file system is not read-only"
 done
 expect fail "tika switched to the -full image" "$(mutate '.services.tika.image = "apache/tika:4.3.0-full"')" "tika: image is a -full variant"
@@ -348,15 +350,46 @@ expect fail "BRAIN_OTHER_SECRETS_DIR with the path of the credentials" "$(mutate
 expect fail "a hardened service under profile x with a writable root" "$(mutate '.services["zoekt-index"].profiles = ["x"] | del(.services["zoekt-index"].read_only)')" "zoekt-index: root file system is not read-only"
 expect fail "an unlisted service under profile x with a writable root" "$(mutate '.services.extra = {"profiles": ["x"], "restart": "no", "image": "example/img:1.0.0", "networks": {"default": null}}')" "extra: service is not in the mount table"
 
-# Networks: the default network only.
-expect pass "no networks at all" "$(mutate 'del(.networks) | del(.services[].networks)')"
-expect fail "a service on the external host network" "$(mutate '.networks["host-net"] = {"name": "host", "external": true} | .services.tika.networks = {"host-net": null}')" "tika: networks is not only the default network"
-expect fail "a service on the host network only by its key" "$(mutate '.services.tika.networks = {"host-net": null}')" "tika: networks is not only the default network"
-expect fail "a second network of a service" "$(mutate '.services.worker.networks.other = null')" "worker: networks is not only the default network"
-expect fail "options on the default network of a service" "$(mutate '.services.worker.networks.default = {"aliases": ["x"]}')" "worker: networks is not only the default network"
-expect fail "a top-level external network" "$(mutate '.networks["host-net"] = {"name": "host", "external": true}')" "configuration: top-level networks must be only the default network"
-expect fail "the default network as an external one" "$(mutate '.networks.default = {"name": "host", "external": true}')" "configuration: top-level networks must be only the default network"
-expect fail "a driver on the default network" "$(mutate '.networks.default.driver = "bridge"')" "configuration: top-level networks"
+# Networks: the default one, and `extraction` with the two extraction services and the worker (M07-17).
+top="configuration: top-level networks must be exactly the default network and the closed network extraction"
+expect fail "no networks at all" "$(mutate 'del(.networks) | del(.services[].networks)')" "$top"
+for svc in tika office-extractor; do
+  expect fail "$svc in the default network too" "$(mutate ".services[\"$svc\"].networks.default = null")" "$svc: networks are not those of its row"
+  expect fail "$svc in the default network alone" "$(mutate ".services[\"$svc\"].networks = {\"default\": null}")" "$svc: networks are not those of its row"
+  expect fail "$svc with no networks key" "$(mutate "del(.services[\"$svc\"].networks)")" "$svc: networks are not those of its row"
+done
+for svc in brain postgres zoekt console; do
+  expect fail "$svc as a third service in extraction" "$(mutate ".services[\"$svc\"].networks.extraction = null")" "$svc: networks are not those of its row"
+done
+expect fail "the worker outside extraction" "$(mutate 'del(.services.worker.networks.extraction)')" "worker: networks are not those of its row"
+expect fail "the worker outside the default network" "$(mutate 'del(.services.worker.networks.default)')" "worker: networks are not those of its row"
+expect fail "a service on the external host network" "$(mutate '.networks["host-net"] = {"name": "host", "external": true} | .services.tika.networks = {"host-net": null}')" "tika: networks are not those of its row"
+expect fail "a service on the host network only by its key" "$(mutate '.services.brain.networks = {"host-net": null}')" "brain: networks are not those of its row"
+expect fail "another network of the worker" "$(mutate '.services.worker.networks.other = null')" "worker: networks are not those of its row"
+expect fail "options on the default network of a service" "$(mutate '.services.worker.networks.default = {"aliases": ["x"]}')" "worker: networks are not those of its row"
+expect fail "extraction not internal" "$(mutate '.networks.extraction.internal = false')" "$top"
+expect fail "extraction without internal" "$(mutate 'del(.networks.extraction.internal)')" "$top"
+expect fail "extraction without the gateway option" "$(mutate 'del(.networks.extraction.driver_opts)')" "$top"
+expect fail "another gateway mode" "$(mutate '.networks.extraction.driver_opts["com.docker.network.bridge.gateway_mode_ipv4"] = "nat"')" "$top"
+expect fail "one more driver option" "$(mutate '.networks.extraction.driver_opts["com.docker.network.bridge.gateway_mode_ipv6"] = "nat"')" "$top"
+expect fail "IPv6 on" "$(mutate '.networks.extraction.enable_ipv6 = true')" "$top"
+expect fail "IPv6 left to the daemon" "$(mutate 'del(.networks.extraction.enable_ipv6)')" "$top"
+expect fail "a top-level external network" "$(mutate '.networks["host-net"] = {"name": "host", "external": true}')" "$top"
+expect fail "the default network as an external one" "$(mutate '.networks.default = {"name": "host", "external": true}')" "$top"
+expect fail "a driver on the default network" "$(mutate '.networks.default.driver = "bridge"')" "$top"
+
+# The service for Office files is given nothing, and comes back after it has ended itself (M07-17).
+for policy in '"no"' '"on-failure"'; do
+  expect fail "office-extractor restart $policy" "$(mutate ".services[\"office-extractor\"].restart = $policy")" "office-extractor: restart is not unless-stopped"
+done
+expect fail "office-extractor without a restart policy" "$(mutate 'del(.services["office-extractor"].restart)')" "office-extractor: restart is not unless-stopped"
+expect fail "office-extractor with init" "$(mutate '.services["office-extractor"].init = true')" "office-extractor: key init is not in its key set"
+expect fail "office-extractor with a variable" "$(mutate '.services["office-extractor"].environment = {"BRAIN_LOG_LEVEL": "DEBUG"}')" "office-extractor: key environment is not in its key set"
+expect fail "office-extractor with a secret" "$(mutate '.services["office-extractor"].secrets = [{"source": "opensearch_ca", "target": "ca.pem"}]')" "office-extractor: secret opensearch_ca is not on its allowlist"
+expect fail "office-extractor with a volume" "$(mutate '.services["office-extractor"].volumes = [{"type": "volume", "source": "zoekt-spool", "target": "/data/spool", "volume": {}}]')" "office-extractor: mount at /data/spool is not on its allowlist"
+expect fail "office-extractor with a port" "$(mutate '.services["office-extractor"].ports = []')" "office-extractor: key ports is not in its key set"
+expect fail "office-extractor with an unbounded /tmp" "$(mutate '.services["office-extractor"].tmpfs = ["/tmp"]')" "office-extractor: tmpfs target is not on its allowlist"
+expect fail "tika with a port" "$(mutate '.services.tika.ports = []')" "tika: key ports is not in its key set"
 
 # Top-level keys and secrets.
 expect fail "a top-level configs entry" "$(mutate '.configs = {"c": {"name": "brain_c", "file": "/etc/passwd"}}')" "configuration: top-level key configs is not allowed"
