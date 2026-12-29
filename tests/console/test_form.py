@@ -101,7 +101,7 @@ def test_a_new_source_with_one_credential(
 
 
 def test_two_credentials_in_order(operator: Operator, page: Page, fake: FakeConsole) -> None:
-    fill(operator, APP, private_key="the key", access_token="the token")
+    fill(operator, APP, credential_1_of_2="the key", access_token="the token")
     press(operator)
     page.wait_text("approved.")
     assert operator.write_lines() == [CREATE, KEY, TOKEN, APPROVE]
@@ -209,7 +209,7 @@ FAILURES = {
 def test_a_failing_call_and_pressing_again(
     failing: int, how: str, operator: Operator, page: Page, stub: Stub
 ) -> None:
-    fill(operator, APP, private_key="the key", access_token="the token")
+    fill(operator, APP, credential_1_of_2="the key", access_token="the token")
     method, path = SCRIPT[failing].split(" ")
     pattern = path.replace("{id}", "[^/]+")
     stub.once(method, pattern, FAILURES[how])
@@ -220,9 +220,9 @@ def test_a_failing_call_and_pressing_again(
     stub.forget()
     # The credentials that were sent are gone from the form; the others are kept.
     sent = {1: ["", "the token"], 2: ["", ""], 3: ["", ""]}.get(failing, ["the key", "the token"])
-    assert [page.value("Private key"), page.value("Access token")] == sent
+    assert [page.value("Credential 1 of 2"), page.value("Access token")] == sent
     if failing in (1, 2):
-        field = "Private key" if failing == 1 else "Access token"
+        field = "Credential 1 of 2" if failing == 1 else "Access token"
         assert page.js("document.activeElement.labels[0].textContent") == field
         press(operator)  # an empty field that is not stored sends nothing
         assert operator.write_lines() == []
@@ -364,7 +364,7 @@ def test_a_change_elsewhere_stops_the_sequence(
     fake.rows.append(row)
     operator.edit(row)
     page.fill("Access token", "for-the-old-address")
-    page.fill("Key", "another")
+    page.fill("Credential 1 of 2", "another")
     if when != "after-load":
         page.fill("Sync schedule", "5 5 * * *")
 

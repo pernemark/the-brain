@@ -12,6 +12,8 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Any, Final
 
+from brain.operations.mcp_change_texts import SCHEMAS as _CHANGE_SCHEMAS
+from brain.operations.mcp_change_texts import TOOLS as _CHANGE_TOOLS
 from brain.operations.mcp_request_texts import SCHEMAS as _REQUEST_SCHEMAS
 from brain.operations.mcp_request_texts import TOOLS as _REQUEST_TOOLS
 from brain.operations.mcp_text_parts import (
@@ -266,7 +268,7 @@ _READ: Final[Mapping[str, Mapping[str, Any]]] = MappingProxyType(
 )
 
 SCHEMAS: Final[Mapping[str, Mapping[str, Any]]] = MappingProxyType(
-    {**_READ, **_WRITE_SCHEMAS, **_REQUEST_SCHEMAS}
+    {**_READ, **_WRITE_SCHEMAS, **_REQUEST_SCHEMAS, **_CHANGE_SCHEMAS}
 )
 
 TOOLS: Final = (
@@ -281,4 +283,5 @@ TOOLS: Final = (
     tool(LIST_STALLS, "Extraction stalls", _LIST_STALLS, SCHEMAS, READING),
     *_WRITE_TOOLS,
     *_REQUEST_TOOLS,
+    *_CHANGE_TOOLS,
 )

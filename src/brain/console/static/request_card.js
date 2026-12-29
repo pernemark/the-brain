@@ -4,6 +4,7 @@
 import { askFirst } from "./confirm_dialog.js";
 import { isOff, make, setOff, setText, within } from "./dom.js";
 import { holdToConfirm } from "./motion.js";
+import { entryOf } from "./request_actions.js";
 import { doesSentence } from "./request_offer.js";
 
 const QUIET = 1000;
@@ -82,7 +83,8 @@ export function decisionCard(number, { confirm, reject }) {
   function tell(request, way) {
     const texts = way === null ? [] : [
       ["", doesSentence(request)],
-      request.source_detail?.unconfirmed === true ? ["", CONFIRMS] : null,
+      request.source_detail?.unconfirmed === true
+        && !request.steps.some((step) => entryOf(step)?.keeps) ? ["", CONFIRMS] : null,
       ["", IN_YOUR_NAME],
       way.first ? ["is-warning", FIRST] : null,
       way.elsewhere ? ["is-alarm", ELSEWHERE] : null,

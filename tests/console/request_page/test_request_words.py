@@ -46,10 +46,22 @@ SENTENCES = {
     "enable": "Switch onSwitch the source on. If it was never read, its first sync starts shortly; "
     "from then on it is read by its schedule. What is read can be found by everybody who may see "
     "it.",
+    "edit": "Change settingsChange the settings of the source as shown below.",
+    "remove": "Remove a sourceRemove the source. Its content is hidden at once and its stored "
+    "credential is deleted. Stored copies stay until the retention purge. The name stays taken. "
+    "This cannot be undone.",
+    "retire": "Retire a collectionRetire this collection. Its content is hidden at once.",
+    "reinstate": "Take a collection backTake this collection back. Its content can be found again. "
+    "What the purge has deleted does not come back by it.",
+    "operator_add": "Add an operatorAdd an operator identity with this name. From then on it may "
+    "act as an operator of this platform. It reads nothing through the read API.",
+    "operator_enable": "Allow an operatorAllow this operator identity again. From then on it may "
+    "act as an operator of this platform.",
+    "operator_disable": "Block an operatorBlock this operator identity. From then on it may do "
+    "nothing as an operator.",
 }
-# Built by M13-25 and M13-33: until then the page does not know them.
+# Built by M13-33: until then the page does not know them.
 LATER = {
-    "edit", "remove", "retire", "reinstate", "operator_add", "operator_enable", "operator_disable",
     "rebuild_index", "purge", "repair_content_store", "reindex", "check_index", "count_purge",
     "check_content_store", "ensure_bucket",
 }  # fmt: skip
@@ -107,7 +119,7 @@ def test_the_tables_have_the_names_of_the_contract(reader: Reader, page: Page) -
     for name, keys in found["keys"].items():
         assert set(keys) == set(contract.STEPS[name]), name
     # How it is stopped may be left out only on purpose, and each says who carries it out.
-    assert found["unstopped"] == ["credentials", "test"]
+    assert found["unstopped"] == ["credentials", "test", "remove", "operator_disable"]
     assert found["missing"] == []
 
 

@@ -68,7 +68,13 @@ def test_the_bounds_of_the_console() -> None:
         ("jobs", INSERT),
         ("operator_requests", INSERT),  # what a client asks for, and what becomes of it (M13-29)
         ("operator_requests", UPDATE),
+        ("collections", UPDATE),  # what a person confirms (M13-25)
+        ("service_identities", INSERT),
+        ("service_identities", UPDATE),
     }
+    assert TABLES["collections"][Role.CONSOLE][UPDATE] == ("retired_at",)
+    assert TABLES["service_identities"][Role.CONSOLE][UPDATE] == ("enabled",)
+    assert TABLES["service_identities"][Role.CONSOLE][INSERT] == ("name", "description", "enabled")
     changes = TABLES["operator_requests"][Role.CONSOLE]
     # As the worker, and besides it alone who decided and when (M13-18).
     carried_out = TABLES["operator_requests"][Role.WORKER][UPDATE]
@@ -100,13 +106,15 @@ def test_what_one_role_alone_may_write() -> None:
     def writing(table: str, *privileges: str) -> set[Role]:
         return {role for role in Role if on(role, table) & set(privileges)}
 
-    for table in ("service_identities", "service_identity_principals", "service_identity_sources"):
+    assert writing("service_identities", INSERT, UPDATE) == {Role.OPERATOR, Role.CONSOLE}
+    assert writing("service_identities", DELETE) == set()
+    for table in ("service_identity_principals", "service_identity_sources"):
         assert writing(table, *WRITES) <= {Role.OPERATOR}
     assert writing("purge_record", *WRITES) == {Role.PURGE}
     assert writing("assets", DELETE) == {Role.PURGE}
     assert writing("source_secret_bindings", *WRITES) == {Role.CONSOLE, Role.OPERATOR}
     changes = [r for r in Role if "retired_at" in TABLES["collections"].get(r, {}).get(UPDATE, ())]
-    assert changes == [Role.OPERATOR]
+    assert changes == [Role.CONSOLE, Role.OPERATOR]
 
 
 def test_the_purge_changes_only_the_mark_of_an_index_entry() -> None:

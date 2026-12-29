@@ -31,6 +31,7 @@ TOOLS = [
     *("check_source", "add_source", "edit_source", "disable_source", "sync_source"),
     *("unapprove_source", "test_source", "set_up_source", "list_requests", "get_request"),
     "withdraw_request",
+    *("remove_source", "retire_collection", "reinstate_collection", "change_operator"),
 ]
 
 

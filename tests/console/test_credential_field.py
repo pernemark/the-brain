@@ -21,7 +21,7 @@ SETTINGS = {
     "deep": [{"private_key_ref": "console:private_key"}],
     "odd_ref": "console:odd_9",
 }
-LABELS = ["Odd 9", "Private key", "Access token"]
+LABELS = ["Credential 1 of 3", "Credential 2 of 3", "Access token"]
 # A synthetic value with the shape of a key file. It is no key.
 SHAPED = (
     "  -----BEGIN SYNTHETIC TEXT-----\n"
@@ -96,7 +96,7 @@ def test_nothing_comes_out_of_the_field(form: Operator, page: Page) -> None:
 
 
 def test_the_value_arrives_as_it_is(form: Operator, page: Page, stub: Stub) -> None:
-    page.fill("Private key", SHAPED)
+    page.fill("Credential 2 of 3", SHAPED)
     page.fill("Access token", " plain ")
     # Pasted text with CR LF: the text area itself gives LF.
     page.js(
@@ -207,3 +207,61 @@ def test_a_typed_value_that_was_not_sent_is_cleared(
     assert page.js("(window.kept.deref()?.value ?? '') === ''")
     assert CANARY not in everywhere(page)
     assert not any(CANARY in request.body.decode() for request in stub.requests)
+
+
+CHOSEN = "Whoever wrote the settings chose this name. Never enter the token of this console."
+THREE = {
+    "base_url": "https://wiki.example.org",
+    "a_ref": "console:operator_token",
+    "b_ref": "console:token",
+    "c_ref": "console:your_password",
+}
+FIELDS = "#main .field:has(.secret)"
+NAMED = ["console:operator_token", "console:your_password"]
+NUMBERS = ["Credential 1 of 3", "Credential 2 of 3", "Credential 3 of 3"]
+CONFIRMED = ["Credential 1 of 3", "Access token", "Credential 3 of 3"]
+
+
+def told(page: Page) -> list[object]:
+    """The labels, the names in a box and how often the warning stands."""
+    return [
+        page.texts(f"{FIELDS} label"),
+        page.texts(f"{FIELDS} .client-text"),
+        page.texts(f"{FIELDS} .hint").count(CHOSEN),
+    ]
+
+
+def test_no_name_that_the_settings_chose_is_a_label(
+    operator: Operator, page: Page, fake: FakeConsole
+) -> None:
+    """``docs/work/M13-25.md``, amendment 3: in the form of an unconfirmed source, of a confirmed
+    one and of a new one."""
+    row = Row("three", settings=THREE, unconfirmed=True)
+    fake.rows.append(row)
+    operator.edit(row)
+    unconfirmed = [NUMBERS, ["console:operator_token", "console:token", NAMED[1]], 3]
+    assert told(page) == unconfirmed
+    page.fill("Credential 2 of 3", "synthetic")
+    operator.press_main()
+    page.quiet()
+    operator.idle()
+    assert told(page)[0] == NUMBERS  # what was decided when the form was filled stays
+    operator.sources()
+    operator.edit(row)
+    row.unconfirmed = False
+    operator.sources()
+    operator.edit(row)
+    assert told(page) == [CONFIRMED, NAMED, 2]
+    operator.add()
+    page.fill("Settings", json.dumps(THREE))
+    assert told(page) == [CONFIRMED, NAMED, 2]
+
+
+def test_token_alone_of_an_unconfirmed_source_has_a_number(
+    operator: Operator, page: Page, fake: FakeConsole
+) -> None:
+    settings = {"base_url": "https://wiki.example.org", "b_ref": "console:token"}
+    row = Row("one", settings=settings, unconfirmed=True)
+    fake.rows.append(row)
+    operator.edit(row)
+    assert told(page) == [["Credential 1 of 1"], ["console:token"], 1]

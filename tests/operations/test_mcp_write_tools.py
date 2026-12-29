@@ -192,13 +192,12 @@ async def test_the_settings_change_only_while_nobody_has_confirmed_them(
                     wanted, sort_keys=True
                 )
                 assert source["unconfirmed"] is True
-            else:
-                assert json.loads(told.text)["error"] == {
-                    "code": "needs_person",
-                    "message": "A person has confirmed these settings. Only a person changes them, "
-                    "in the console.",
-                    "field": None,
-                }
+            else:  # asked for as a request: the next ones find it waiting (M13-25 decision 2)
+                answer = json.loads(told.text)
+                first = wanted is OTHERS[0]
+                assert first is ("request" in answer), told.text
+                if not first:
+                    assert answer["error"]["code"] == "already_waiting", told.text
                 assert await both.row(source) == before
         assert await marked(bench.conn, UUID(source["id"])) is unconfirmed
         for wanted in OTHERS[:2] if unconfirmed else OTHERS:  # the control: the console's door
@@ -233,13 +232,13 @@ async def test_the_way_round_is_closed(bench: Bench) -> None:
     async with doors(bench) as both:
         source = await both.bench.ready(on=True)
         other = {**ENTERED, "url": "https://b.invalid"}
-        assert code(await both.edit(source, other)) == "needs_person"
+        assert "request" in json.loads((await both.edit(source, other)).text)
         await both.one("disable_source", source)
         source = await both.bench.detail(source)
-        assert code(await both.edit(source, other)) == "needs_person"
+        assert code(await both.edit(source, other)) == "already_waiting"
         source = (await both.one("unapprove_source", source))["source"]
         before = await both.row(source)
-        assert code(await both.edit(source, other)) == "needs_person"
+        assert code(await both.edit(source, other)) == "already_waiting"
         assert await both.row(source) == before
         named = bench.definition("wiki", other)  # nor by a second source of the name
         assert await both.refused("add_source", **named) == "name_taken"

@@ -158,8 +158,8 @@ CHOSEN = "Whoever wrote the settings chose this name. Never enter the token of t
 def test_the_label_in_the_form(
     person: Decider, page: Page, stub: Stub, fake: RequestConsole
 ) -> None:
-    """The same for a source that nobody has confirmed, also after the first of two was stored; for
-    every other one it is as before."""
+    """A name that the settings chose is never a label: for a source that nobody has confirmed,
+    after the first of two was stored, and after it is confirmed (M13-25)."""
     settings = {**WIKI, "token_ref": "console:operator_token", "key_ref": "console:access_token"}
     row = draft(fake, settings)
     row.approved, row.stored = None, set()
@@ -195,12 +195,10 @@ def test_the_label_in_the_form(
     assert told() == [labels, names, 2]
     page.fill("Settings", json.dumps({**settings, "note": 1}))  # the fields are looked at anew
     assert told() == [labels, names, 2]
-    # Opened anew it is a source like every other.
+    # Opened anew, confirmed now: still numbers, since no name here is `token` (M13-25).
     person.sources()
     person.edit(row)
-    assert sorted(page.texts(f"{fields} label")) == ["Operator token", "access_token"]
-    assert not page.exists(boxes)
-    assert CHOSEN not in page.visible_text()
+    assert told() == [labels, names, 2]
 
 
 def test_the_dialog_of_the_form_is_as_before(

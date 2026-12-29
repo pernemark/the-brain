@@ -16,7 +16,7 @@ from brain.connectors.github import sync_config_policy as github
 from brain.connectors.jira import config as jira
 from brain.connectors.web import connector_config_policy as web
 from brain.operations import mcp_limits, mcp_texts, mcp_write_texts
-from brain.operations.console_edit_policy import same_settings, settings_to_write
+from brain.operations.console_edit_policy import PersonNeeded, same_settings, settings_to_write
 from brain.operations.mcp_answer_calc import Refused as Answered
 from brain.operations.mcp_args_policy import AppCall, app_call
 from brain.operations.mcp_limits import (
@@ -30,7 +30,6 @@ from brain.operations.mcp_limits import (
     RateLimited,
 )
 from brain.operations.mcp_limits_calc import Window
-from brain.operations.onboard_source import Refused
 from brain.operations.operator_access import CONSOLE, MCP
 from brain.operations.operator_read import STOPS, Operator
 from brain.operations.operator_tools_policy import DIRECT, KINDS, served_tools
@@ -426,9 +425,12 @@ def test_what_is_equal_for_python_can_be_other_settings(
                 settings_to_write("web", one, other, unconfirmed=unconfirmed, person=person)
                 is other
             )
-        with pytest.raises(Refused) as told:
+        with pytest.raises(PersonNeeded):
             settings_to_write("web", one, other, unconfirmed=False, person=False)
-        assert told.value.code == "needs_person"
+        found = settings_to_write(
+            "web", one, other, unconfirmed=False, person=False, confirmed=True
+        )
+        assert found is other
 
 
 def test_the_order_of_the_keys_is_nothing() -> None:
@@ -471,7 +473,10 @@ def test_each_tool_that_writes_says_its_kind_and_to_look_before_a_repeat() -> No
     texts = {tool.name: tool.description or "" for tool in mcp_texts.TOOLS}
     for name in WRITES:
         text = texts[name]
-        assert "This is carried out at once, without a person." in text
+        if name == "edit_source":  # at once only while nobody has confirmed (M13-25)
+            assert "they are replaced at once. Else nothing changes now" in text
+        else:
+            assert "This is carried out at once, without a person." in text
         assert "After `unavailable`, or a call without an answer, nobody knows" in text
         if name in ("disable_source", "unapprove_source"):  # what it looks like says too little
             assert "or those requests ended: call this again" in text
@@ -486,7 +491,7 @@ def test_each_tool_that_writes_says_its_kind_and_to_look_before_a_repeat() -> No
     assert "does not see whether the connector accepts the settings" in texts["check_source"]
     assert "only a connection test shows that" in texts["check_source"]
     assert "`test_source` once a person has confirmed the settings" in texts["check_source"]
-    assert "a person has confirmed, only a person changes" in texts["edit_source"]
+    assert "is changed only once a person has confirmed the change" in texts["edit_source"]
     for said in ("`unconfirmed`", "`review`", "no person has confirmed", "from where", "who will"):
         assert said in texts["get_source"]
     assert "You cannot confirm anything with them" in texts["get_source"]

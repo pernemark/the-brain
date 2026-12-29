@@ -125,7 +125,7 @@ def test_a_request_that_is_held(station: Station, command: str) -> None:
     found, still = with_rows(station, scene)
     assert still is False
     assert found.returncode == 1, found
-    words = "its requests were not ended (QueryCanceled), run this again."
+    words = "Not known to be off: a request that goes on can switch it on again."
     assert (words if command == "identity" else NOT_ENDED_TEXT) in found.stderr
     again = station.run(*argv)
     assert again.returncode == 0, again

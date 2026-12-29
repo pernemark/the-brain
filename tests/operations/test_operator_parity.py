@@ -164,19 +164,25 @@ SERVED = {
     *("list_sources", "get_source", "get_metrics", "list_gaps", "list_collections"),
     *("get_collection", "get_operator", "check_database_roles", "list_stalls"),
     *("check_source", *WRITING),
-    *("test_source", "set_up_source", "list_requests", "get_request", "withdraw_request"),
+    *("test_source", "list_requests", "get_request", "withdraw_request"),
+    *("set_up_source", "remove_source", "retire_collection", "reinstate_collection"),
+    "change_operator",
 }
 ON_REQUESTS = ("test_source", "withdraw_request")
-PERSONS = ("set_up_source",)
+PERSONS = (
+    "set_up_source",
+    *("remove_source", "retire_collection", "reinstate_collection", "change_operator"),
+)
 
 
 def test_the_tools_of_this_kind_have_no_line_to_come(found: frozenset[str]) -> None:
-    """``docs/work/M13-17.md`` criterion 7. Only an edit that a person confirms is still to come."""
-    assert "M13-17" not in {use.planned for line in LINES.values() for use in line.uses}
+    """``docs/work/M13-17.md`` criterion 7, ``docs/work/M13-25.md`` criterion 16."""
+    planned = {use.planned for line in LINES.values() for use in line.uses}
+    assert not {"M13-17", "M13-25"} & planned
     for name in (ACTION + "edit", "brain.worker.onboard update"):
         now, later = LINES[name].uses
         assert (now.tool, now.planned, now.by_request) == ("edit_source", "", False)
-        assert (later.tool, later.planned, later.by_request) == ("edit_source", "M13-25", True)
+        assert (later.tool, later.planned, later.by_request) == ("edit_source", "", True)
 
 
 def test_what_is_served_now() -> None:
@@ -219,7 +225,7 @@ FACTS = {
 }
 
 
-def test_the_facts_are_served_and_their_changes_are_not_yet(found: frozenset[str]) -> None:
+def test_the_facts_are_served_and_so_are_their_changes(found: frozenset[str]) -> None:
     """``docs/work/M13-20.md`` criterion 11: a line for each option, and it names its argument."""
     commands = {name.rpartition(" ")[0] for name in FACTS}
     of_them = {
@@ -237,7 +243,7 @@ def test_the_facts_are_served_and_their_changes_are_not_yet(found: frozenset[str
     ]
     for name in changes:
         for line in (each for each in found if each.startswith(name)):
-            assert {use.planned for use in LINES[line].uses} == {"M13-25"}, line
+            assert {use.planned for use in LINES[line].uses} == {""}, line
     assert LINES["brain.operations.database_roles apply"].exception == 3
 
 

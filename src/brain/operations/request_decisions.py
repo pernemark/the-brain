@@ -1,10 +1,12 @@
 """A person confirms or rejects what a client asked for (``docs/work/M13-18.md`` decisions 3, 4 and
 9), each in one transaction. The routes let the door ``console`` alone come here.
 
-**Confirming** locks the source, then compares, and the first look that fails answers. What it
-looks at is what ``GET`` shows (:meth:`RequestReads.found`, :func:`why_not`), read again under the
-lock, so the two cannot disagree. The mark ``unconfirmed`` goes in the same transaction, after every
-look: when the core says no all the same, everything is rolled back, the mark too.
+**Confirming** locks the source, when the request has one, then compares, and the first look that
+fails answers. What it looks at is what ``GET`` shows (:meth:`RequestReads.found`,
+:func:`why_not`), read again under the lock, so the two cannot disagree. The mark ``unconfirmed``
+goes in the same transaction, after every look: when the core says no all the same, everything is
+rolled back, the mark too. A removal and a retirement use no setting and leave it
+(``docs/work/M13-25.md`` decision 4).
 
 **Rejecting** looks at the state alone: it carries nothing out, so it works whatever became of the
 source, of the steps and of the one who asked.
@@ -31,6 +33,7 @@ from brain.operations.request_answer_calc import (
     state_shown,
     why_not,
 )
+from brain.operations.request_asking import Changed
 from brain.operations.request_body_policy import (
     ASKER_OFF,
     CHANGED,
@@ -41,8 +44,9 @@ from brain.operations.request_body_policy import (
     Shown,
 )
 from brain.operations.request_reads import RequestReads
+from brain.operations.request_shown_policy import KEEPS_MARK
 from brain.operations.request_steps_policy import CREDENTIALS, stored_refusal
-from brain.operations.request_writes import Changed, RequestTransactions, line_of, note, over
+from brain.operations.request_writes import RequestTransactions, line_of, note, over
 
 _SOONER: Final = frozenset({ASKER_OFF, REMOVED})
 _NO_FILES: Final = Directory(configured=False, held=None)
@@ -70,13 +74,14 @@ class RequestDecisions(RequestTransactions):
             source_id = (await line_of(conn, number)).source_id
             if source_id is not None:
                 await sources.lock_state(conn, source_id)  # reads no settings
-            found = await self._shown.found(conn, number)
+            found = await self._shown.found(conn, number, operator.name)
             if found is None:
                 raise Refused(NOT_FOUND)
             if found.request.source_id != source_id:  # another request by now, unlocked
                 raise Refused(CHANGED)
             await self._look(found, shown)
-            if source_id is not None:
+            keeps = KEEPS_MARK.issuperset(step["action"] for step in found.request.steps)
+            if source_id is not None and not keeps:
                 await source_confirmation.confirm(conn, source_id)
             done = await operator_requests.confirm(conn, number, operator.name, shown.digest)
             line = await line_of(conn, number)

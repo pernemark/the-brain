@@ -1,5 +1,7 @@
 """The steps ``credentials``, ``approve`` and ``enable`` of a confirmed request
 (``docs/work/M13-39.md`` decisions 4 to 6). Each is one transaction of the console's own writes.
+:func:`carried` and :func:`still` are also those of the steps ``edit`` and ``remove``
+(``request_source_steps``).
 
 **No step is a person's act.** Its :class:`Ask` has the channel of the request as its door, never
 the operator's: that one is ``console``, since a person confirmed, and with it the step would take
@@ -53,7 +55,7 @@ _REFUSALS: Final = frozenset(
 )
 
 
-async def _still(request: Request, conn: Connection, row: Source) -> None:
+async def still(request: Request, conn: Connection, row: Source) -> None:
     """What every step looks at under the lock of its source, directly after the digest."""
     if row.unconfirmed:  # no step takes the mark away, and none is carried out on a row with it
         raise onboard_source.Refused(CHANGED, CHANGED)
@@ -95,7 +97,7 @@ class SetupSteps:
 
             await writes.write(ask, action)
 
-        return await self._carried(operator, request, CREDENTIALS, begun, look)
+        return await self._still_as_read(operator, request, CREDENTIALS, begun, look)
 
     async def approve(
         self,
@@ -105,7 +107,7 @@ class SetupSteps:
         begun: Callable[[], None],
     ) -> Outcome:
         """The page's approval. The names are those of the locked row, never those of the step."""
-        return await self._carried(operator, request, APPROVE, begun, self._writes.approve)
+        return await self._still_as_read(operator, request, APPROVE, begun, self._writes.approve)
 
     async def enable(
         self,
@@ -114,9 +116,9 @@ class SetupSteps:
         step: Mapping[str, Any],
         begun: Callable[[], None],
     ) -> Outcome:
-        return await self._carried(operator, request, ENABLE, begun, self._writes.enable)
+        return await self._still_as_read(operator, request, ENABLE, begun, self._writes.enable)
 
-    async def _carried(
+    async def _still_as_read(
         self,
         operator: Operator,
         request: Request,
@@ -124,28 +126,46 @@ class SetupSteps:
         begun: Callable[[], None],
         do: Callable[[Ask], Awaitable[object]],
     ) -> Outcome:
-        source_id = request.source_id
-        assert source_id is not None  # the loop has looked: these steps are about a source
-        begun()
-        body = {"expected_digest": request.settings_digest or ""}  # "" is the digest of nothing
-        ask = Ask(
-            operator,
-            action,
-            source_id,
-            None,
-            body,
-            self._writes.reads.budget(),
-            asyncio.get_running_loop().time(),
-            door=request.channel,
-        )
-        ask.under_lock = partial(_still, request)
-        ask.number = request.number
-        try:
-            await do(ask)
-        except onboard_source.Refused as refused:  # rolled back
-            return Outcome(FAILED, refused.code if refused.code in _REFUSALS else INVALID)
-        except HTTPException as error:
-            if error.status_code == 403:
-                return Outcome(FAILED, NOT_ALLOWED)
-            return Outcome(UNKNOWN, UNAVAILABLE)  # nobody knows whether it was committed
-        return Outcome(DONE)
+        def prepare(ask: Ask) -> None:
+            ask.under_lock = partial(still, request)
+
+        return await carried(self._writes, operator, request, action, begun, prepare, do)
+
+
+async def carried(
+    writes: ConsoleWrites,
+    operator: Operator,
+    request: Request,
+    action: str,
+    begun: Callable[[], None],
+    prepare: Callable[[Ask], None],
+    do: Callable[[Ask], Awaitable[object]],
+    body: Mapping[str, Any] | None = None,
+) -> Outcome:
+    """A step that is one write of the console's, about the source of its request. ``prepare`` says
+    what the write looks at or takes beside its body."""
+    source_id = request.source_id
+    assert source_id is not None  # the loop has looked: these steps are about a source
+    begun()
+    given = {**(body or {}), "expected_digest": request.settings_digest or ""}  # "": of nothing
+    ask = Ask(
+        operator,
+        action,
+        source_id,
+        None,
+        given,
+        writes.reads.budget(),
+        asyncio.get_running_loop().time(),
+        door=request.channel,
+    )
+    ask.number = request.number
+    prepare(ask)
+    try:
+        await do(ask)
+    except onboard_source.Refused as refused:  # rolled back
+        return Outcome(FAILED, refused.code if refused.code in _REFUSALS else INVALID)
+    except HTTPException as error:
+        if error.status_code == 403:
+            return Outcome(FAILED, NOT_ALLOWED)
+        return Outcome(UNKNOWN, UNAVAILABLE)  # nobody knows whether it was committed
+    return Outcome(DONE)

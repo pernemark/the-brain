@@ -97,14 +97,21 @@ BOUNDS: dict[Role, list[str]] = {
         "SELECT last_error FROM jobs",
     ],
     Role.CONSOLE: [
-        *_writes(*IDENTITIES, "assets", "permission_evidence", "purge_record", "sync_runs"),
+        *_writes(*IDENTITIES[1:], "assets", "permission_evidence", "purge_record", "sync_runs"),
+        # It adds, blocks and allows an identity, for a confirmed request (M13-25), no more.
+        *_writes("service_identities", but="INSERT"),
+        "UPDATE service_identities SET name = name",
+        "UPDATE service_identities SET description = ''",
+        "UPDATE service_identities SET created_at = now()",
         "DELETE FROM sources",
         "DELETE FROM jobs",
         "UPDATE jobs SET state = 'queued'",
         "SELECT title FROM assets",
         "SELECT 1 FROM content_objects",
         "SELECT content_hash FROM asset_revisions",
-        "UPDATE collections SET retired_at = now()",
+        "UPDATE collections SET name = ''",  # of a collection `retired_at` alone (M13-25)
+        "UPDATE collections SET external_id = external_id",
+        "DELETE FROM collections",
         "INSERT INTO collections DEFAULT VALUES",
         "SELECT result_hash FROM extractions",
         "SELECT selection FROM extraction_stalls",

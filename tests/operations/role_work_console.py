@@ -17,12 +17,15 @@ from tests.core.operator_request_support import TEST, put
 from tests.operations.console_support import add, approve
 from tests.operations.console_write_support import ENTERED, Bench, make_bench, shown_for_a_test
 from tests.operations.fact_support import ROUTES, Catalog
+from tests.operations.mcp_support import IDENTITIES
 from tests.operations.mcp_write_support import doors
 from tests.operations.request_tool_support import requests
 from tests.operations.role_work import Place, Work, scraped, seed_metrics
 from tests.operations.support import OPERATOR, CountingConnections, Harness, operator
 from tests.operations.unconfirmed_support import insert
 from tests.search.support import World
+
+HELPER = "helper"
 
 
 async def _ask_what_is_known(source: Source) -> None:
@@ -137,6 +140,33 @@ async def asked_for(bench: Bench, role: CountingConnections, source: dict[str, A
         assert (await rig.reject(rejected))[0] == 200
 
 
+async def changed(bench: Bench, role: CountingConnections, source: dict[str, Any]) -> None:
+    """Each change that a client asks for and a person confirms (M13-25): an edit of a confirmed
+    source, a collection retired and taken back, an operator identity added, disabled and enabled,
+    and a source removed. The owner of the tables clears what an earlier repetition has left."""
+    await bench.conn.execute("TRUNCATE operator_requests")
+    await bench.conn.execute("DELETE FROM service_identities WHERE name = %s", (HELPER,))
+    await Catalog(bench.conn).collection(UUID(source["id"]), "gone")
+    async with requests(bench, connections=role) as rig:
+
+        async def done(tool: str, **arguments: Any) -> None:
+            number = (await rig.both.ok(tool, **arguments))["request"]["number"]
+            assert (await rig.confirm(await rig.read(number)))[0] == 202, tool
+            state, code, _ = await rig.outcome(number)
+            assert (state, code) == ("done", None), tool
+
+        held = await bench.detail(source)
+        asked = bench.edit_by_a_client(held, {**ENTERED, "page": "3"})
+        await done("edit_source", source=held["id"], **asked)
+        shown = await bench.detail(source)
+        about = {"source": shown["id"], "expected_digest": shown["settings_digest"]}
+        for tool in ("retire_collection", "reinstate_collection"):
+            await done(tool, **about, collection="gone")
+        for action in ("add", "disable", "enable"):
+            await done("change_operator", name=HELPER, action=action)
+        await done("remove_source", **about)
+
+
 @asynccontextmanager
 async def console_work(place: Place) -> AsyncIterator[Work]:
     """Sign in, ask the operator's facts, look at a source that a client added, call the tools of a
@@ -150,7 +180,10 @@ async def console_work(place: Place) -> AsyncIterator[Work]:
         await seed_metrics(conn, "console")
         role = CountingConnections(place.as_role(Role.CONSOLE))
         bench = owner.rebuilt(
-            connections=role, operator_metrics_cache_seconds=0, purge_retention_seconds=86_400
+            connections=role,
+            operator_metrics_cache_seconds=0,
+            purge_retention_seconds=86_400,
+            operator_identities=[*IDENTITIES, HELPER],
         )
         bench.backend.add("item", "docs/item.txt", b"text", principals=[f"{bench.type}:group/g"])
         bench.connector.hook = _ask_what_is_known
@@ -172,7 +205,7 @@ async def console_work(place: Place) -> AsyncIterator[Work]:
             detail = await bench.detail(source)
             source = await bench.edited(detail, {**ENTERED, "page": "2"})
             await bench.post(source, "disable")
-            await bench.ok("DELETE", f"/{source['id']}")
+            await changed(bench, role, await bench.detail(source))
             refused = await bench.send("GET", "", token=bench.console.token(name="nobody"))
             assert refused.status_code == 403
             console = bench.console

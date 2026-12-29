@@ -11,21 +11,16 @@ const UNAPPROVED = "Stored, not approved for these settings. If you do not know 
   + "was entered, enter it again.";
 const CHOSEN = "Whoever wrote the settings chose this name. Never enter the token of this console.";
 
-function labelOf(field) {
-  if (field === "token") return "Access token";
-  const text = field.replaceAll("_", " ");
-  const label = `${text[0].toUpperCase()}${text.slice(1)}`;
-  return label === "Access token" ? field : label;
-}
-
 export class CredentialField {
   /** `field` is the checked name after `console:`; `changed` is called when the text changes. With
-   *  `numbered` a client may have chosen the name: then the label is a number (`number`), and the
-   *  name stands in a box of its own, so that it asks for nothing in the page's words. */
+   *  `numbered` the label is a number (`number`), and the name stands in a box of its own, so that
+   *  a name that somebody else chose asks for nothing in the page's words. Without it the field is
+   *  `token`, whose label is "Access token". */
   constructor(field, stored, changed, numbered = false, approved = true, at = null) {
     this.field = field;
+    this.numbered = numbered;
     this.element = make("div", "field");
-    const label = make("label", "", numbered ? "" : labelOf(field));
+    const label = make("label", "", numbered ? "" : "Access token");
     this.label = label;
     const input = make("textarea", "secret");
     input.setAttribute("autocomplete", "off");

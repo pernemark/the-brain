@@ -558,6 +558,61 @@ def _proposed(value: dict[str, Any]) -> list[str]:
     return found + [f"proposed.{each}" for each in console.review_problems(value["review"], names)]
 
 
+COLLECTION_ACTIONS = ("retire", "reinstate")
+OPERATOR_ACTIONS = ("operator_add", "operator_enable", "operator_disable")
+
+
+def _collection_proposed(value: dict[str, Any]) -> list[str]:
+    checks: dict[str, Check] = {"collection": _or_null(obj), "window_seconds": _or_null(_count)}
+    found = _keys(value, checks, "proposed")
+    if found or value["collection"] is None:
+        return found
+    of: dict[str, Check] = {
+        "external_id": filled,
+        "name": text,
+        "state": _one_of(("live", "retired")),
+        "retired_since": _or_null(time),
+        "items": _count,
+    }
+    collection = value["collection"]
+    found = _keys(collection, of, "proposed.collection")
+    if not found and (collection["state"] == "retired") == (collection["retired_since"] is None):
+        found.append("proposed.collection.retired_since does not fit the state")
+    return found
+
+
+def _operator_proposed(value: dict[str, Any]) -> list[str]:
+    found = _keys(value, {"identity": obj}, "proposed")
+    of: dict[str, Check] = {
+        "name": filled,
+        "state": _one_of(("enabled", "disabled", "absent")),
+        "principals": _count,
+        "sources": _count,
+        "listed": flag,
+    }
+    return found or _keys(value["identity"], of, "proposed.identity")
+
+
+def _proposal(detail: dict[str, Any]) -> list[str]:
+    """``proposed``, of the form of the one action of a request that has it; and nothing is
+    confirmable that is not there whole (``docs/work/M13-25.md`` decisions 3 and 4)."""
+    actions, value = detail["actions"], detail["proposed"]
+    action = actions[0] if len(actions) == 1 else None
+    forms: dict[str, Callable[[dict[str, Any]], list[str]]] = {
+        "edit": _proposed,
+        **dict.fromkeys(COLLECTION_ACTIONS, _collection_proposed),
+        **dict.fromkeys(OPERATOR_ACTIONS, _operator_proposed),
+    }
+    if action not in forms:
+        return [] if value is None else ["proposed is given for a request that has no form"]
+    found = [] if value is None else forms[action](value)
+    if found or not detail["confirmable"]:
+        return found
+    if value is None or value.get("changes_more", 0) > 0 or value.get("collection", ()) is None:
+        found.append("confirmable is true for a request that is not shown whole")
+    return found
+
+
 def _class_name(value: Any) -> str | None:
     return None if type(value) is str and value.isidentifier() else "is not a class name"
 
@@ -566,14 +621,34 @@ def _report(action: str, result: dict[str, Any], now: str) -> list[str]:
     report, outcome, code = result["report"], result["outcome"], result["code"]
     if code == "error":
         return _keys(report, {"error_class": _class_name}, "report")
+    if action in (*COLLECTION_ACTIONS, *OPERATOR_ACTIONS, "remove", "edit"):
+        return _changed_report(action, report, outcome)
     if action not in TOGETHER:
-        return []  # M13-25 and M13-33 add their forms: any object or null
+        return []  # M13-33 adds its forms: any object or null
     if action != "test" or outcome == "not_started":
         return [] if report is None else [f"report is given for {action}, {outcome}"]
     if report is None:
         ended = outcome == "done" or code == "test_failed"
         return ["report of a test that ended is null"] if ended else []
     return console.problems("POST api/sources/{id}/test", 200, {"now": now, "report": report})
+
+
+def _changed_report(action: str, report: Any, outcome: str) -> list[str]:
+    """The reports of the steps of M13-25."""
+    if report is None:
+        done = outcome == "done" and action not in ("remove", "edit")
+        return [f"report of {action} that is done is null"] if done else []
+    if action in COLLECTION_ACTIONS and outcome == "done":
+        checks: dict[str, Check] = {"changed": flag, "retired_since": _or_null(time)}
+    elif action in OPERATOR_ACTIONS and outcome == "done":
+        checks = {"changed": flag, "state": _one_of(("enabled", "disabled"))}
+    elif action in OPERATOR_ACTIONS and outcome == "failed":
+        checks = {"refused": _one_of(("not_listed", "unknown", "disabled", "not_empty"))}
+    elif action == "remove" and outcome == "done":
+        checks = {"credentials_left": flag}
+    else:
+        return [f"report is given for {action}, {outcome}"]
+    return _keys(report, checks, "report")
 
 
 def _result(detail: dict[str, Any], now: str, unknown_shape: bool) -> list[str]:
@@ -668,11 +743,8 @@ def _detail(value: Any, now: str) -> list[str]:
         found.append("actions are not the names of the steps in order")
     found += _confirmable(value)
     found += _waiting_source(value, now, unknown) + _result(value, now, unknown)
-    if value["proposed"] is not None and not unknown:
-        if value["actions"] != ["edit"]:
-            found.append("proposed is given for a request that is no edit")
-        else:
-            found += _proposed(value["proposed"])
+    if not unknown:
+        found += _proposal(value)
     return found
 
 

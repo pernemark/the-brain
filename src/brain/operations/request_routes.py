@@ -31,6 +31,7 @@ from brain.operations.operator_read import Operator
 from brain.operations.read_snapshot import Connection
 from brain.operations.request_body_policy import REQUESTS, Refused
 from brain.operations.request_decisions import RequestDecisions
+from brain.operations.request_proposed import Proposals
 from brain.operations.request_reads import RequestReads
 from brain.operations.request_writes import RequestWrites
 
@@ -87,7 +88,11 @@ class RequestRoutes:
     def __init__(self, console: ConsoleReads, wake: Callable[[], None]) -> None:
         self._reads = console.reads
         self._shown = RequestReads(
-            console.reads, console.clock, console.directory, console.settings_named
+            console.reads,
+            console.clock,
+            console.directory,
+            console.settings_named,
+            Proposals(console.reads.operators, console.purge_window),
         )
         self._writes = RequestWrites(
             console.reads,

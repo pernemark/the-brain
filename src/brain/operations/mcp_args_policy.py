@@ -21,6 +21,12 @@ from typing import Any, Final
 from brain.operations import console_body_policy as actions
 from brain.operations import fact_query_policy as routes
 from brain.operations.mcp_answer_calc import Refused, families, invalid, sources_page
+from brain.operations.mcp_change_texts import (
+    CHANGE_OPERATOR,
+    COLLECTION_TOOLS,
+    REMOVE_SOURCE,
+    RETIRE_COLLECTION,
+)
 from brain.operations.mcp_request_texts import (
     GET_REQUEST,
     LIST_REQUESTS,
@@ -195,8 +201,24 @@ def _test(given: Mapping[str, Any]) -> AppCall:
 
 def _set_up(given: Mapping[str, Any]) -> AppCall:
     """The ask for steps. What each step may hold is the route's to say."""
+    return _ask(_source(given), given[DIGEST], given[STEPS])
+
+
+def _change(name: str, given: Mapping[str, Any]) -> AppCall:
+    """The ask of a tool of ``mcp_change_texts``."""
+    if name == CHANGE_OPERATOR:  # about a name: no source, and so no digest
+        step = {"action": f"operator_{given['action']}", "name": given["name"]}
+        return _ask("", None, [step])
     source = _source(given)
-    values = {ASKED_SOURCE: source, DIGEST: given[DIGEST], STEPS: given[STEPS]}
+    if name == REMOVE_SOURCE:
+        return _ask(source, given[DIGEST], [{"action": "remove"}])
+    action = "retire" if name == RETIRE_COLLECTION else "reinstate"
+    step = {"action": action, "collection": given["collection"]}
+    return _ask(source, given[DIGEST], [step])
+
+
+def _ask(source: str, digest: str | None, steps: object) -> AppCall:
+    values = {ASKED_SOURCE: source or None, DIGEST: digest, STEPS: steps}
     try:
         body = json.dumps(values).encode("ascii")
     except (ValueError, RecursionError):  # over the limits of Python, whose text holds the value
@@ -236,6 +258,8 @@ def app_call(name: str, arguments: Mapping[str, Any] | None) -> AppCall:
         return _test(given)
     if name == SET_UP_SOURCE:
         return _set_up(given)
+    if name in (CHANGE_OPERATOR, REMOVE_SOURCE, *COLLECTION_TOOLS):
+        return _change(name, given)
     if name in (GET_REQUEST, WITHDRAW_REQUEST):
         return _request(name, given)
     if name == GET_METRICS:

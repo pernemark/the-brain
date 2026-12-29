@@ -23,9 +23,17 @@ pytestmark = pytest.mark.anyio
 
 
 async def edit(both: Doors, source: dict[str, Any]) -> str:
-    """The client writes address B in the place of A; the code of a refusal, else empty."""
+    """The client writes address B in the place of A: the code of a refusal, ``asked`` when a
+    person was asked instead (``docs/work/M13-25.md`` decision 2), else empty. What was asked is
+    taken back, so that the next edit asks anew."""
     told = await both.edit(source, {**source["settings"], "url": B})
-    return code(told) if told.error else ""
+    if told.error:
+        return code(told)
+    answer = json.loads(told.text)
+    if "request" not in answer:
+        return ""
+    await both.ok("withdraw_request", number=answer["request"]["number"])
+    return "asked"
 
 
 @EACH
@@ -67,10 +75,10 @@ async def test_an_edit_that_waits_for_the_act_needs_a_person(
         status, body = await doing
         assert status == 200, body
         # The person's own edit gave the settings another digest: that is looked at first.
-        assert await editing == ("changed" if name == "edit" else "needs_person")
+        assert await editing == ("changed" if name == "edit" else "asked")
         assert (await state(both.bench, source_id))[0] == A
         assert not await marked(bench.conn, source_id)
-        assert await edit(both, await both.bench.detail(source)) == "needs_person"
+        assert await edit(both, await both.bench.detail(source)) == "asked"
 
 
 async def test_an_edit_while_the_connector_works_needs_a_person(bench: Bench) -> None:
@@ -84,7 +92,7 @@ async def test_an_edit_while_the_connector_works_needs_a_person(bench: Bench) ->
         bench.connector.hook = look
         status, body = await do(both.bench, ACTS["test"], source)
         assert (status, body["report"]["passed"]) == (200, True)
-        assert (told, built_for(bench)) == (["needs_person"], [A])
+        assert (told, built_for(bench)) == (["asked"], [A])
         assert (await both.bench.detail(source))["settings"] == source["settings"]
 
 
@@ -101,9 +109,9 @@ async def test_after_an_act_the_settings_are_a_persons_for_good(bench: Bench, na
         status, body = await do(both.bench, act, source)
         assert status == 200, body
         for tool in ("disable_source", "unapprove_source"):
-            assert await edit(both, await both.bench.detail(source)) == "needs_person"
+            assert await edit(both, await both.bench.detail(source)) == "asked"
             await both.one(tool, source)
-        assert await edit(both, await both.bench.detail(source)) == "needs_person"
+        assert await edit(both, await both.bench.detail(source)) == "asked"
         assert (await state(both.bench, UUID(source["id"])))[0] == A
 
 
@@ -151,7 +159,7 @@ async def test_the_edit_is_decided_on_the_locked_row(
             await bench.conn.execute(
                 "UPDATE sources SET unconfirmed = false WHERE id = %s", (source_id,)
             )
-        assert await editing == "needs_person"
+        assert await editing == "asked"
 
 
 # --- a check holds nobody back --------------------------------------------------------------------

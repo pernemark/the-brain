@@ -6,6 +6,10 @@ then; the performer of one that is ``running`` gets a no from its next ``extend`
 did before stays done. One that waits for a person, one that is over, ``expired`` or ``lost`` stays
 as it is.
 
+**Also what would switch on again** what is switched off (``docs/work/M13-25.md`` decision 7):
+the ``reinstate`` of a collection that is retired, the ``operator_add`` and ``operator_enable`` of
+an identity that is disabled.
+
 **Locking and ending are two calls** in the caller's READ COMMITTED transaction, so that a step of a
 request can extend its own lease between them: it gives the number of its own request to
 :func:`hold`, and ends the others only after a yes.
@@ -31,7 +35,7 @@ import asyncio
 import json
 import logging
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Final
 from uuid import UUID
 
@@ -47,6 +51,9 @@ logger = logging.getLogger(__name__)
 ENABLE: Final = "enable"
 APPROVE: Final = "approve"
 IDENTITY: Final = "identity"
+REINSTATE: Final = "reinstate"
+OPERATOR_ADD: Final = "operator_add"
+_SWITCHES_ON: Final = (OPERATOR_ADD, "operator_enable")
 
 MOST_SECONDS: Final = 2.0
 LEAST_SECONDS: Final = 0.05
@@ -57,6 +64,8 @@ _AT_ONCE: Final = "clock_timestamp()"
 _OF_A_SOURCE: Final = "source_id = %(source)s AND steps @> %(step)s::jsonb"
 # The one who confirmed it, or the one who asked when nobody had to: whoever it is done for.
 _IN_A_NAME: Final = "coalesce(decided_by, asked_by) = %(name)s"
+# Beside it, when the name is switched off (M13-25 decision 7): what would add or enable it.
+_OR_ABOUT_A_NAME: Final = "(" + _IN_A_NAME + " OR steps @> ANY (%(steps)s::text[]::jsonb[]))"
 _ISOLATION: Final = "SELECT current_setting('transaction_isolation')"
 _BEFORE: Final = "SELECT current_setting('statement_timeout')"
 _LIMIT: Final = "SELECT set_config('statement_timeout', %s, true)"
@@ -68,11 +77,14 @@ class NoTime(OperatorRequestError):
 
 @dataclass(frozen=True, repr=False)
 class Which:
-    """The requests to end. Made by :func:`of_source` and :func:`in_name`."""
+    """The requests to end. Made by :func:`of_source`, :func:`of_collection`, :func:`in_name` and
+    :func:`stopping`."""
 
     why: str
     source_id: UUID | None = None
     name: str | None = None
+    steps: tuple[dict[str, str], ...] = ()
+    """One of these is among the steps of a request that fits by its source or about a name."""
 
     def __repr__(self) -> str:
         return f"<Which {self.why}>"
@@ -94,7 +106,13 @@ def of_source(action: str, source_id: UUID) -> Which:
     """Those about this source with a step ``enable``, or ``approve``."""
     if action not in (ENABLE, APPROVE):
         raise OperatorRequestError("requests are not ended for this action")
-    return Which(action, source_id=source_id)
+    return Which(action, source_id=source_id, steps=({"action": action},))
+
+
+def of_collection(source_id: UUID, external_id: str) -> Which:
+    """Those that would reinstate this collection of this source."""
+    step = {"action": REINSTATE, "collection": external_id}
+    return Which(REINSTATE, source_id=source_id, steps=(step,))
 
 
 def in_name(name: str) -> Which:
@@ -102,6 +120,12 @@ def in_name(name: str) -> Which:
     if not is_name(name):
         raise OperatorRequestError("a request is done in the name of a service identity")
     return Which(IDENTITY, name=name)
+
+
+def stopping(name: str) -> Which:
+    """Those that are done in this name, and those that would add or enable it."""
+    steps = tuple({"action": action, "name": name} for action in _SWITCHES_ON)
+    return replace(in_name(name), steps=steps)
 
 
 async def _limited(
@@ -139,7 +163,10 @@ async def hold(
     row = await (await conn.execute(_ISOLATION)).fetchone()
     if row != ("read committed",):  # an older snapshot misses what committed since
         raise OperatorRequestError("requests are ended in a read committed transaction")
-    fits = _IN_A_NAME if which.source_id is None else _OF_A_SOURCE
+    if which.source_id is not None:
+        fits = _OF_A_SOURCE
+    else:
+        fits = _OR_ABOUT_A_NAME if which.steps else _IN_A_NAME
     cursor = await _limited(
         conn,
         limit,
@@ -148,7 +175,8 @@ async def hold(
         "ORDER BY number FOR UPDATE",
         {
             "source": which.source_id,
-            "step": json.dumps([{"action": which.why}]),
+            "step": json.dumps(list(which.steps[:1])),
+            "steps": [json.dumps([step]) for step in which.steps],
             "name": which.name,
             "own": own,
         },
@@ -157,9 +185,12 @@ async def hold(
     return Held(others, None if limit is None else limit - (loop.time() - began))
 
 
-async def end(conn: psycopg.AsyncConnection[Any], held: Held) -> int:
+async def end(
+    conn: psycopg.AsyncConnection[Any], held: Held, seen: list[str | None] | None = None
+) -> int:
     """End those that could still act: how many. In the transaction of :func:`hold`, with the rest
-    of its limit. Nothing is sent when it holds none."""
+    of its limit. Nothing is sent when it holds none. ``seen`` gets the first action of each that
+    was ended."""
     if not held.others:
         return 0
     cursor = await _limited(
@@ -168,10 +199,21 @@ async def end(conn: psycopg.AsyncConnection[Any], held: Held) -> int:
         f"UPDATE operator_requests SET state = 'running', lease_until = {_AT_ONCE}, "
         f"started_at = coalesce(started_at, {_AT_ONCE}) WHERE number = ANY(%s) AND "
         f"((state = 'queued' AND {QUEUED_UNTIL} > {_AT_ONCE}) "
-        f"OR (state = 'running' AND lease_until > {_AT_ONCE}))",
+        f"OR (state = 'running' AND lease_until > {_AT_ONCE})) "
+        "RETURNING steps -> 0 ->> 'action'",
         (held.others,),
     )
-    return cursor.rowcount
+    actions = [action for (action,) in await cursor.fetchall()]
+    if seen is not None:
+        seen.extend(actions)
+    return len(actions)
+
+
+async def ended(conn: psycopg.AsyncConnection[Any], which: Which, held: Held) -> Ended:
+    """:func:`end`, and what :class:`Ended` says of it."""
+    actions: list[str | None] = []
+    count = await end(conn, held, actions)
+    return Ended(which, count, added=OPERATOR_ADD in actions)
 
 
 @dataclass(frozen=True, repr=False)
@@ -181,6 +223,8 @@ class Ended:
     which: Which
     count: int = 0
     error: str | None = None
+    added: bool = False
+    """One of them was to add an identity."""
 
     def __repr__(self) -> str:
         return f"<Ended {self.count}>"
@@ -206,7 +250,7 @@ async def end_or_go_on(
     itself is gone: then nothing is off, and it is raised."""
     try:
         async with conn.transaction():
-            return Ended(which, await end(conn, await hold(conn, which, left=left)))
+            return await ended(conn, which, await hold(conn, which, left=left))
     except Exception as error:
         # A lost connection: psycopg would leave the caller's block without a commit or an error.
         if conn.info.transaction_status != TransactionStatus.INTRANS:

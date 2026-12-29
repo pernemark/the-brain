@@ -50,6 +50,11 @@ def number_of(body: str) -> int:
     return int(json.loads(body)["request"]["number"])
 
 
+def asks(body: str) -> bool:
+    """Whether this answer to an edit is a request that a person has to confirm."""
+    return "request" in json.loads(body)
+
+
 def _row(source: dict[str, Any]) -> dict[str, Any]:
     row = {key: source[key] for key in _KEPT}
     if row["last_sync"] is not None:

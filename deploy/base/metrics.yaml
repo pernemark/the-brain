@@ -35,6 +35,11 @@ spec:
           envFrom:
             - configMapRef: {name: brain-database}
             - configMapRef: {name: brain-metrics}
+          env:  # the purge's window, which the console and its gauge show (M13-25)
+            - name: BRAIN_PURGE_RETENTION_SECONDS
+              valueFrom:
+                configMapKeyRef:
+                  {name: brain-purge, key: BRAIN_PURGE_RETENTION_SECONDS, optional: true}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

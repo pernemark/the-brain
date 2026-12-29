@@ -349,7 +349,7 @@ def test_a_401_in_a_save_sequence_ends_the_sequence(
     row.settings["private_key_ref"] = "console:private_key"
     operator.edit(row)
     page.fill("Access token", "first-secret")
-    page.fill("Private key", "second-secret")
+    page.fill("Credential 1 of 2", "second-secret")
     stub.once("PUT", ".*/credentials/private_key", Answer(401, {}))
     operator.press_main()
     page.wait("document.querySelector('dialog .sign-in')")
@@ -357,7 +357,7 @@ def test_a_401_in_a_save_sequence_ends_the_sequence(
     operator.sign_in()
     page.quiet()
     assert operator.write_lines() == before
-    assert page.value("Access token") == page.value("Private key") == ""
+    assert page.value("Access token") == page.value("Credential 1 of 2") == ""
 
 
 def test_an_answer_of_a_view_that_was_left_is_not_used(

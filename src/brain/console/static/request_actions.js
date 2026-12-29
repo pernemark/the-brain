@@ -7,13 +7,15 @@
 //   keys      the further keys of its step, each with the check of its value;
 //   sentence  what it does, from its step, in the page's words alone;
 //   shows     what stands under the sentence: `names` (a key of the step), the credentials'
-//             `uses`, the `schedules`, who will see the content (`access`);
+//             `uses`, the `schedules`, who will see the content (`access`), and `proposed`, the
+//             form of what the server proposes (request_proposed.js);
 //   by        "console" when this process carries it out, which looks at the list of operators
 //             and at the switch; the worker and the runner do not know the list;
 //   source    true when it is about a source, so that a request without one makes no sense;
 //   does      what a confirmation lets happen, as a part of the sentence "This ...", from the
 //             actions before it;
 //   confirm   how a person confirms it: by a "click", or by a "hold" for what cannot be undone;
+//   keeps     true when a confirmation does not confirm the settings of the source;
 //   stop      how it is stopped once a person has confirmed it, by the state of its source, or
 //             null on purpose: `{ text, link }`, `link` for a link to the source.
 
@@ -21,6 +23,12 @@
 const isNames = (value) => Array.isArray(value) && value.length > 0
   && value.every((each) => typeof each === "string") && new Set(value).size === value.length;
 const isPositive = (value) => Number.isSafeInteger(value) && value > 0;
+
+const isText = (value) => typeof value === "string";
+const isScheduled = (value) => value === null || isText(value);
+const isSettings = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+const stops = (text, ...states) => Object.fromEntries(states.map((state) => [state, { text }]));
+const OF_A_SOURCE = ["on", "off", "draft"];
 
 const count = (n, unit) => `${n} ${unit}${n === 1 ? "" : "s"}`;
 const lasting = (seconds) => (seconds % 60 === 0 ? count(seconds / 60, "minute")
@@ -82,6 +90,94 @@ export const ACTIONS = new Map([
     confirm: "click",
     stop: { on: { text: "Switch the source off.", link: true }, off: COMMAND, draft: COMMAND },
   }],
+  ["edit", {
+    name: "Change settings",
+    keys: { settings: isSettings, schedule: isScheduled, reconcile_schedule: isScheduled },
+    sentence: () => "Change the settings of the source as shown below.",
+    shows: { proposed: "edit" },
+    by: "console",
+    source: true,
+    keeps: true,
+    does: () => "changes the settings of the source",
+    confirm: "click",
+    stop: stops("Save other settings for the source yourself. The request then finds that they "
+      + "have changed, and does nothing.", ...OF_A_SOURCE),
+  }],
+  ["remove", {
+    name: "Remove a source",
+    keys: {},
+    sentence: () => "Remove the source. Its content is hidden at once and its stored credential is "
+      + "deleted. Stored copies stay until the retention purge. The name stays taken. This cannot "
+      + "be undone.",
+    shows: {},
+    by: "console",
+    source: true,
+    keeps: true,
+    does: () => "removes the source for good",
+    confirm: "hold",
+    stop: null,
+  }],
+  ["retire", {
+    name: "Retire a collection",
+    keys: { collection: isText },
+    sentence: () => "Retire this collection. Its content is hidden at once.",
+    shows: { proposed: "collection" },
+    by: "console",
+    source: true,
+    keeps: true,
+    does: () => "retires the collection",
+    confirm: "hold",
+    stop: stops("It can be taken back: reinstate the collection, before the purge has deleted its "
+      + "copies.", ...OF_A_SOURCE),
+  }],
+  ["reinstate", {
+    name: "Take a collection back",
+    keys: { collection: isText },
+    sentence: () => "Take this collection back. Its content can be found again. What the purge has "
+      + "deleted does not come back by it.",
+    shows: { proposed: "collection" },
+    by: "console",
+    source: true,
+    keeps: true,
+    does: () => "takes the collection back",
+    confirm: "click",
+    stop: stops("Retire the collection.", ...OF_A_SOURCE),
+  }],
+  ["operator_add", {
+    name: "Add an operator",
+    keys: { name: isText },
+    sentence: () => "Add an operator identity with this name. From then on it may act as an "
+      + "operator of this platform. It reads nothing through the read API.",
+    shows: { proposed: "operator" },
+    by: "console",
+    source: false,
+    does: () => "adds the operator",
+    confirm: "click",
+    stop: stops("Disable that identity.", ""),
+  }],
+  ["operator_enable", {
+    name: "Allow an operator",
+    keys: { name: isText },
+    sentence: () => "Allow this operator identity again. From then on it may act as an operator of "
+      + "this platform.",
+    shows: { proposed: "operator" },
+    by: "console",
+    source: false,
+    does: () => "allows the operator",
+    confirm: "click",
+    stop: stops("Disable that identity.", ""),
+  }],
+  ["operator_disable", {
+    name: "Block an operator",
+    keys: { name: isText },
+    sentence: () => "Block this operator identity. From then on it may do nothing as an operator.",
+    shows: { proposed: "operator" },
+    by: "console",
+    source: false,
+    does: () => "blocks the operator",
+    confirm: "hold",
+    stop: null,
+  }],
 ]);
 
 /** The entry of a step whose action and values are known, else undefined. */
@@ -101,8 +197,8 @@ const each = (request) => request.steps.map((step) => ACTIONS.get(step?.action))
 /** How to stop what the last of the steps that can be stopped does, or null. */
 export function stopOf(request) {
   const stop = each(request).findLast((entry) => entry?.stop)?.stop;
-  const state = request.source?.state;
-  return stop !== undefined && Object.hasOwn(stop, state ?? "") ? stop[state] : null;
+  const state = request.source === null ? "" : request.source.state; // "": about no source
+  return stop !== undefined && Object.hasOwn(stop, state) ? stop[state] : null;
 }
 
 /** Whether the console itself carries out all of it. */

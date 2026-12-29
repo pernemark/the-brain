@@ -25,6 +25,7 @@ from brain.core import operator_requests, service_identities
 from brain.operations import identity_commands, onboard_stop
 from brain.operations.database_grants_policy import Role
 from brain.operations.operator_access import MCP_NAME
+from brain.operations.operator_identity import NOT_ENDED_TEXT as NOT_KNOWN_OFF
 from brain.worker.onboard import NOT_ENDED_TEXT
 from tests.core.operator_request_support import (
     ASKER,
@@ -46,7 +47,8 @@ from tests.operations.unconfirmed_support import insert as insert_source
 
 pytestmark = pytest.mark.anyio
 
-IDENTITY_TEXT = "operator_identity: its requests were not ended ({}), run this again.\n"
+# M13-25, amendment of 2026-12-26 (2): no answer says "disabled" then.
+IDENTITY_TEXT = NOT_KNOWN_OFF + "\n"
 
 
 @dataclass
@@ -106,7 +108,7 @@ SOURCE_RIGHTS = {
 }
 NAME_RIGHTS = {
     "SELECT": (
-        *("number", "state", "asked_by", "decided_by", "asked_at", "decided_at"),
+        *("number", "state", "steps", "asked_by", "decided_by", "asked_at", "decided_at"),
         *("started_at", "lease_until"),
     ),
     "UPDATE": ("state", "started_at", "lease_until"),
@@ -136,7 +138,7 @@ async def test_without_one_right_it_is_off_and_says_that_the_requests_are_not_en
     in_a_name = column in NAME_RIGHTS[kind]
     found = await stand.identity("disable", PERSON)
     assert await stand.on(PERSON) is False
-    assert found.out == "state: disabled\nchanged: true\n"
+    assert found.out == ("" if in_a_name else "state: disabled\nchanged: true\n")
     assert found.code == (1 if in_a_name else 0), found.err
     assert found.err.endswith(IDENTITY_TEXT.format("InsufficientPrivilege")) is in_a_name
 
@@ -165,7 +167,7 @@ async def test_a_row_that_is_held_and_not_let_go(stand: Stand) -> None:
     async with held(stand.url, mine.test[0]):
         found = await stand.identity("disable", PERSON, "--json")
         assert await stand.on(PERSON) is False
-        assert (found.code, found.json) == (1, {"state": "disabled", "changed": True})
+        assert (found.code, found.out) == (1, "")
         assert found.err.endswith(IDENTITY_TEXT.format("QueryCanceled"))
         # And it does not come back while they are left.
         found = await stand.identity("enable", PERSON)
@@ -190,7 +192,7 @@ async def test_a_lock_on_the_whole_table(stand: Stand, command: str, queued: boo
         if command == "disable an operator":
             found, words = (
                 await stand.identity("disable", PERSON),
-                "(QueryCanceled), run",
+                "(QueryCanceled)",
             )
             assert await stand.on(PERSON) is False
             assert (await stand.identity("enable", PERSON)).code == int(queued)
@@ -345,8 +347,8 @@ async def test_the_session_ends_between_the_two(
 
     between_the_two(monkeypatch, ended)
     found = await stand.identity("disable", PERSON)
-    assert (found.code, found.out) == (1, "state: disabled\nchanged: true\n")
-    assert "its requests were not ended" in found.err
+    assert (found.code, found.out) == (1, "")
+    assert "Not known to be off" in found.err
     assert await stand.on(PERSON) is False
     assert await stand.ended(number) == [False]
 
