@@ -18,7 +18,9 @@ from uuid import UUID
 import pytest
 
 from brain.core import operator_requests
+from brain.core.operator_token import OPERATOR_NAME
 from brain.operations.mcp_change_texts import TOOLS
+from brain.operations.request_shown_policy import CONSOLE_NAME, whole
 from tests.core.operator_request_support import put
 from tests.operations.confirmed_support import (
     DONE,
@@ -33,7 +35,7 @@ from tests.operations.confirmed_support import (
     refusal,
     retired,
 )
-from tests.operations.console_write_support import ENTERED
+from tests.operations.console_write_support import ENTERED, stated
 from tests.operations.request_tool_support import Bench, Json, Rig, put_ended, requests
 from tests.operations.support import operator
 from tests.operations.test_console_unreadable import FORMS, spoil
@@ -553,3 +555,23 @@ async def test_what_an_edit_does_to_a_confirmed_source(bench: Bench, how: str) -
         )
         found = await rig.get(asked_for["request"]["number"])
         assert (found["state"], found["needs_person"]) == ("waiting", True)
+
+
+def test_the_operator_of_the_command_has_the_name_of_the_consoles_token() -> None:
+    assert CONSOLE_NAME == OPERATOR_NAME
+
+
+def test_who_reads_cannot_confirm_the_disabling_of_their_own_name() -> None:
+    step = [{"action": "operator_disable", "name": HELPER}]
+    shown = {"name": HELPER}
+    assert [whole(step, shown, reader) for reader in (HELPER, "another")] == [False, True]
+
+
+async def test_a_null_digest_is_not_one_for_a_removed_source(bench: Bench) -> None:
+    async with requests(bench) as rig:
+        source = await confirmed_source(bench)
+        await rig.both.bench.ok("DELETE", f"/{source['id']}", stated(source))
+        told = await rig.both.call("remove_source", source=source["id"], expected_digest=None)
+        assert told.error, told.text
+        assert json.loads(told.text)["error"]["code"] == "removed"
+        assert await rig.rows() == 0
