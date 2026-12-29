@@ -37,10 +37,13 @@ class Readers:
     rig: Rig
     mcp: Mcp
 
-    async def body(self, who: str, ext: str, revision: str | None = None) -> bytes:
+    async def body(
+        self, who: str, ext: str, revision: str | None = None, form: str | None = None
+    ) -> bytes:
         """The one answer of the route and of the tool in both modes, for an item ``who`` sees."""
         asset = str((await self.rig.asset(ext))[0])
         named = {} if revision is None else {"revision": revision}
+        named |= {} if form is None else {"form": form}
         bearer = self.mcp.bearer(who)
         direct = await self.mcp.direct(f"/read/{asset}", bearer, **named)
         assert direct.status_code == 200, direct.text
@@ -50,11 +53,14 @@ class Readers:
             assert (told.error, told.text.encode()) == (False, direct.content), mode
         return direct.content
 
-    async def text(self, who: str, ext: str, revision: str | None = None) -> str:
+    async def text(
+        self, who: str, ext: str, revision: str | None = None, form: str | None = None
+    ) -> str:
         """The text ``who`` gets, which has to be given."""
         asset = str((await self.rig.asset(ext))[0])
-        await self.body(who, ext, revision)
+        await self.body(who, ext, revision, form)
         named = {} if revision is None else {"revision": revision}
+        named |= {} if form is None else {"form": form}
         found: dict[str, Any] = checked(
             await self.mcp.direct(f"/read/{asset}", self.mcp.bearer(who), **named)
         )
@@ -79,6 +85,12 @@ class Readers:
         assert refused == await self.body(AFTER, ext, NEVER)
         assert b'"status":"revision_unavailable"' in refused
         assert b'"results":[]' in refused
+        # The extracted text is under the same rule (M10-20): the same bytes, and never the text.
+        kept = await self.text(BEFORE, ext, older, "extracted")
+        assert was in kept
+        assert now not in kept
+        for name in (older, NEVER):
+            assert refused == await self.body(AFTER, ext, name, "extracted"), name
 
 
 async def extract(rig: Rig) -> None:

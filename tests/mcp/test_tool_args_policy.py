@@ -35,6 +35,7 @@ def query(call: ApiCall) -> dict[str, str]:
         ("search", {"query": "a b", "limit": 3}, "/search", {"query": "a b", "limit": "3"}),
         ("search", {"query": ""}, "/search", {"query": ""}),
         ("read", {"asset": ASSET.upper()}, f"/read/{ASSET}", {}),
+        ("read", {"asset": ASSET, "form": "extracted"}, f"/read/{ASSET}", {"form": "extracted"}),
         (
             "read",
             {"asset": ASSET, "revision": "git:1", "range": "lines=1-2", "start": 0, "limit": -1},
