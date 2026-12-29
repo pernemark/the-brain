@@ -257,11 +257,11 @@ JSON_OPTION: Final = " --json"
 
 
 def _served(line: Line) -> list[Use]:
-    return [use for use in line.uses if not use.planned and use.tool in KINDS]
+    return [use for use in line.uses if use.tool in KINDS]
 
 
 def served_tools() -> frozenset[str]:
-    """The tools that a line names as there today and that have a kind. No other is served."""
+    """The tools that a line names and that have a kind. No other is served."""
     return frozenset(use.tool for line in LINES.values() for use in _served(line))
 
 
