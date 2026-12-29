@@ -115,3 +115,9 @@ paths = ["src/brain/connectors/confluence/", "tests/connectors/confluence/"]
 
 [lanes."connector/jira"]
 paths = ["src/brain/connectors/jira/", "tests/connectors/jira/"]
+
+[lanes."connector/confluencecloud"]
+paths = ["src/brain/connectors/confluencecloud/", "tests/connectors/confluencecloud/"]
+
+[lanes."connector/jiracloud"]
+paths = ["src/brain/connectors/jiracloud/", "tests/connectors/jiracloud/"]
