@@ -197,7 +197,8 @@ class RequestWrites(RequestTransactions):
             raise Refused(INVALID, SOURCE)
         if asked.expected_digest is not None:
             raise Refused(INVALID, DIGEST)
-        if step["action"] == OPERATOR_DISABLE and locks_out(step["name"], operator.name):
+        # Nobody has confirmed yet, so only the console's own name; the client may ask for itself.
+        if step["action"] == OPERATOR_DISABLE and locks_out(step["name"], None):
             raise Refused(INVALID, STEPS)
 
         async def action(conn: Connection) -> Changed:

@@ -6,7 +6,8 @@ import { measured, person, scheduleParts, unknown } from "./client_text.js";
 import { link, make, setText, within } from "./dom.js";
 import { knownType, settingsShown, stamp, typeLabel } from "./format.js";
 import { ACTIONS, entryOf, stopOf, strangeKeys } from "./request_actions.js";
-import { asked, problemsIn } from "./request_problems.js";
+import { asked, problemsIn, proposalOf } from "./request_problems.js";
+import { collectionPart, editParts, operatorPart, reportOf } from "./request_proposed.js";
 import { CODES, OUTCOMES, SINCE, STORED_NOW, WHY_NOT, askerSentence, distance, leftBehind,
   stateSentence, stopSentence } from "./request_text.js";
 import { accessPart, boxed, credentialWords, placesPart, settingsPart } from "./review_box.js";
@@ -142,20 +143,38 @@ function credentialsPart({ credentials, source_detail: { review } }, mine) {
 }
 
 /** Why there is nothing of the source to see, or null when there is. */
-function withoutSettings({ state, source, source_detail: detail }) {
+function withoutSettings({ state, source, source_detail: detail, why_not: why }) {
   if (source === null) return NO_SOURCE;
   if (state !== "waiting") return WAITS_ONLY;
   if (source.state === "removed") return WHY_NOT.get("removed");
-  return detail === null ? WHY_NOT.get("unreadable") : null;
+  if (detail !== null) return null;
+  // A removal of such a source can be confirmed all the same.
+  return why === null ? "The source's settings cannot be read, so they cannot be shown."
+    : WHY_NOT.get("unreadable");
+}
+
+/** The card of a collection or an operator identity, or none. */
+function targetParts(request) {
+  const [step] = request.steps;
+  const form = entryOf(step)?.shows.proposed;
+  if (form === "collection") return [collectionPart(step.action, step, proposalOf(request))];
+  return form === "operator" ? [operatorPart(step.action, step, proposalOf(request))] : [];
 }
 
 function sourceParts(request, mine) {
   const { source, source_detail: detail } = request;
+  const target = targetParts(request);
   const none = withoutSettings(request);
   if (none !== null) {
-    return [card("The source", line("", none, " ", source === null ? "" : sourceLink(source)))];
+    return [...target,
+      card("The source", line("", none, " ", source === null ? "" : sourceLink(source)))];
   }
   const { connector_type: type, review, settings } = detail;
+  const proposed = proposalOf(request);
+  if (entryOf(request.steps[0])?.shows.proposed === "edit" && proposed !== null) {
+    return editParts(type, proposed);
+  }
+  if (target.length > 0) return target;
   const where = card("Where the platform reads", placesPart(type, review));
   if (detail.unconfirmed) where.prepend(make("p", "unconfirmed", UNCONFIRMED));
   return [where, card("Who can see it", whoSees(review)),
@@ -184,7 +203,8 @@ function outcomes(request) {
       const result = reportText(report);
       item.append(line(result.className, result.text));
     } else if (report !== null) {
-      item.append(line("", "Report: ", boxed(report)));
+      const said = code === "error" ? null : reportOf(action, report);
+      item.append(said === null ? line("", "Report: ", boxed(report)) : line("", said));
     }
     list.append(item);
   }
