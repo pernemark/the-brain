@@ -15,7 +15,6 @@ import json
 import os
 import statistics
 import subprocess
-import time
 from pathlib import Path
 from typing import Any
 
@@ -78,7 +77,7 @@ async def drafts(http: httpx.AsyncClient) -> tuple[list[str], int]:
                 "add_source",
                 {"name": name, "connector_type": "jira", "settings": settings(keys)},
             )
-            if "rate" not in made and "429" != made and "retry_after" not in made:
+            if "rate" not in made and made != "429" and "retry_after" not in made:
                 break
             await asyncio.sleep(10)
         if "error" in made and "name_taken" not in made and "too_many_drafts" not in made:
@@ -93,8 +92,10 @@ class Person:
     def curl(self, *arguments: str) -> tuple[str, float]:
         """curl of its own process, so that the attack's event loop is not in the time."""
         done = subprocess.run(
-            ["curl", "-sS", "--noproxy", "*", "--max-time", "60", "-H", "@-", "-o", "/dev/null"]
-            + ["-w", "%{http_code} %{time_total}", *arguments],
+            [
+                *("curl", "-sS", "--noproxy", "*", "--max-time", "60", "-H", "@-"),
+                *("-o", "/dev/null", "-w", "%{http_code} %{time_total}", *arguments),
+            ],
             input=self.header,
             capture_output=True,
             check=True,
@@ -169,9 +170,7 @@ async def attack(names: list[str], keys: int, told: dict[str, int]) -> None:
 
     checks = [forever(itertools.repeat(("check_source", large))) for _ in range(4)]
     offs = [forever(itertools.repeat(("disable_source", {"source": draft}))) for _ in range(12)]
-    others = [
-        forever(itertools.cycle(every[n * 9 :] + every[: n * 9])) for n in range(4)
-    ]
+    others = [forever(itertools.cycle(every[n * 9 :] + every[: n * 9])) for n in range(4)]
     await asyncio.gather(*checks, *offs, *others)
 
 
