@@ -14,7 +14,8 @@ pytestmark = pytest.mark.anyio
 
 DOC = "https://docs.example.test/en/page"
 CODE = "https://github.com/o/r/blob/x/file.py"
-LINKS = frozenset({DOC, CODE, "https://jira.example.test/jira/browse/K-1"})
+WIKI = "https://wiki.example.test/wiki/spaces/K/pages/1"
+LINKS = frozenset({DOC, CODE, WIKI, "https://jira.example.test/jira/browse/K-1"})
 AT = "lines=2-3"
 QUOTE = "the medlar is kept in a cool place"
 ELSEWHERE = "the quince is pruned late in winter"
@@ -27,10 +28,12 @@ class Made:
     def __init__(self) -> None:
         self.asked: list[dict[str, Any]] = []
         self.warnings: dict[str, list[str]] = {}
+        self.answers_as: str | None = None
         self.items: dict[tuple[str, str], tuple[str, str, dict[str, str]]] = {
             ("code", "r1"): (CODE, f"{ELSEWHERE}\n{QUOTE}\n", {AT: f"{QUOTE}\n"}),
             ("code", "r2"): (CODE, "a later text of the same file\n", {AT: "a later text\n"}),
             ("page", "r1"): (DOC, f"A page. {QUOTE} {ELSEWHERE}", {AT: "<p>A page.</p>"}),
+            ("wiki", "r1"): (WIKI, f"A note. {QUOTE}", {AT: "<p>A note.</p>"}),
         }
 
     async def __call__(self, name: str, arguments: dict[str, Any]) -> tuple[bool, str]:
@@ -52,7 +55,7 @@ class Made:
         piece, following = content[start : start + 25], start + 25
         result = {
             "content": piece,
-            "citation": {"link": link, "revision": revision, "anchor": at},
+            "citation": {"link": link, "revision": self.answers_as or revision, "anchor": at},
             "warnings": self.warnings.get(asset, []),
         }
         body = {"status": "ok", "warnings": [], "results": [result]}
@@ -81,6 +84,17 @@ async def test_a_citation_that_holds_and_what_is_asked_for_it() -> None:
     assert all(one["revision"] == "r1" for one in read.asked)
     assert {"asset": "code", "revision": "r1", "range": AT} in read.asked
     assert any("start" in one for one in read.asked)  # the pieces were read to the end
+
+
+@pytest.mark.parametrize(("asset", "link"), [("page", DOC), ("wiki", WIKI)])
+async def test_a_page_of_html_may_be_quoted_from_the_whole_text(asset: str, link: str) -> None:
+    assert await reasons(plan(citation(asset=asset, link=link))) == []
+
+
+async def test_an_answer_of_another_revision_is_refused() -> None:
+    read = Made()
+    read.answers_as = "r2"  # without a status or a warning that says so
+    assert await reasons(plan(citation()), read) == ["another_revision"]
 
 
 @pytest.mark.parametrize(
