@@ -1,0 +1,36 @@
+# PUBLIC CORPUS: an invented planning request over the public benchmark corpus (M11-3).
+# Essential sources were marked by an agent (agent-marker-a), not by a person.
+format = 1
+id = "public-13"
+title = "Replace the removed file transformation hook"
+origin = "public-corpus"
+corpus = "public-resolver"
+caller = "planner"
+work_item = "An extension changed POM files on their way to install and deploy through the file transformation API, which is deprecated and goes away. Say what became of the plan for a successor, how the published consumer POM is meant to differ from the one used to build, and what an extension should implement instead."
+
+[[queries]]
+text = "replacement for the deprecated FileTransform API"
+
+[[queries]]
+text = "separate consumer POM published to the repository"
+
+[[queries]]
+text = "transform artifacts at install and deploy time"
+
+[[essential]]
+link = "https://jira.example.test/jira/browse/MRESOLVER-300"
+source_type = "jira"
+marked_by = "agent-marker-a"
+note = "that the planned replacement API was closed as Won't Fix (its comment gives the reason; the issue decides)."
+
+[[essential]]
+link = "https://wiki.example.test/confluence/pages/viewpage.action?pageId=75974828"
+source_type = "confluence"
+marked_by = "agent-marker-a"
+note = "how the consumer POM is meant to differ from the build POM."
+
+[[essential]]
+link = "https://github.com/apache/maven-resolver/blob/dc9471ce4b5e409850ad21f9fb3e08ca17b4cad6/src/site/markdown/upgrading-resolver.md"
+source_type = "github"
+marked_by = "agent-marker-a"
+note = "what an extension implements instead: the ArtifactTransformer SPI and, for added files, ArtifactGeneratorFactory."

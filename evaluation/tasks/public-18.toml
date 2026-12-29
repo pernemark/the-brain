@@ -1,0 +1,21 @@
+# PUBLIC CORPUS: an invented planning request over the public benchmark corpus (M11-3).
+# Essential sources were marked by an agent (agent-marker-a), not by a person.
+format = 1
+id = "public-18"
+title = "Declare the source encoding once"
+origin = "public-corpus"
+corpus = "public-resolver"
+caller = "intern"
+work_item = "Builds give different results on machines with different default character sets. Plan how a project declares the encoding of its source files and of its XML files once, so that every plugin takes it from there."
+
+[[queries]]
+text = "POM element for source file encoding"
+
+[[queries]]
+text = "XML streams read with platform encoding"
+
+[[forbidden]]
+link = "https://wiki.example.test/confluence/pages/viewpage.action?pageId=57903751"
+
+[[forbidden]]
+link = "https://wiki.example.test/confluence/pages/viewpage.action?pageId=57903747"

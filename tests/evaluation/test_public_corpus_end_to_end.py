@@ -3,7 +3,6 @@ catalog, against real PostgreSQL, the object store, OpenSearch, Zoekt and Tika, 
 
 from __future__ import annotations
 
-import json
 from typing import Any
 from uuid import UUID
 
@@ -13,7 +12,7 @@ import pytest
 
 from brain.evaluation.command_config import load_manifest
 from tests.evaluation.personal_data import findings
-from tests.evaluation.public_fakes import CORPUS, access, restricted_titles
+from tests.evaluation.public_fakes import CORPUS, closed_part, restricted_titles
 from tests.evaluation.public_world import World, public_world
 
 pytestmark = pytest.mark.anyio
@@ -61,30 +60,11 @@ async def _search(http: httpx.AsyncClient, token: str, query: str) -> set[str]:
     return {result["citation"]["link"] for result in body["results"]}
 
 
-def _named_part(links: frozenset[str]) -> set[str]:
-    """The links of what ``access.toml`` closes to ``intern``, from the records themselves."""
-    closed = access()
-    pages = [json.loads(p.read_text(encoding="utf-8")) for p in (CORPUS / "confluence").iterdir()]
-    ids = set(closed["restricted_pages"])
-    ids |= {p["id"] for p in pages if ids & set(p["ancestors"])}
-    assert len(ids) > 1
-    ends = tuple(f"pageId={ident}" for ident in ids)
-    keys = tuple(f"/browse/{key}" for key in closed["restricted_issues"])
-    assert closed["restricted_file_share"] is True
-    return {
-        link
-        for link in links
-        if link.endswith(ends)
-        or link.split("?")[0].endswith(keys)
-        or link.startswith("https://files.example.test/")
-    }
-
-
 async def test_the_corpus_is_read_back_whole_and_the_closed_part_stays_closed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     manifest = load_manifest(CORPUS / "manifest.toml")
-    closed = _named_part(manifest.links)
+    closed = closed_part(manifest.links)
     async with public_world(monkeypatch) as world:
         await world.sync("web", "files", "github", "confluence", "jira")
         planner, intern = world.tokens["planner"], world.tokens["intern"]

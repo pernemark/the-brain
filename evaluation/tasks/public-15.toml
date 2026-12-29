@@ -1,0 +1,42 @@
+# PUBLIC CORPUS: an invented planning request over the public benchmark corpus (M11-3).
+# Essential sources were marked by an agent (agent-marker-a), not by a person.
+format = 1
+id = "public-15"
+title = "Make file locking work with fixed names"
+origin = "public-corpus"
+corpus = "public-resolver"
+caller = "planner"
+work_item = "A build server team chose file based locking in maven-resolver together with one fixed lock name, and builds fail. Find why that combination does not work, and write down how the team can collect evidence when locks time out."
+
+[[queries]]
+text = "static name mapper unusable with file-lock factory"
+
+[[queries]]
+text = "collect and analyze lock failures"
+
+[[queries]]
+text = "could not acquire lock timeout when several processes share the local repository"
+
+[[essential]]
+link = "https://github.com/apache/maven-resolver/blob/dc9471ce4b5e409850ad21f9fb3e08ca17b4cad6/maven-resolver-named-locks/src/main/java/org/eclipse/aether/named/providers/FileLockNamedLockFactory.java"
+source_type = "github"
+marked_by = "agent-marker-a"
+note = "why it fails: the file lock factory needs every lock name to be a file URI."
+
+[[essential]]
+link = "https://jira.example.test/jira/browse/MRESOLVER-330"
+source_type = "jira"
+marked_by = "agent-marker-a"
+note = "that the fixed (static) name mapper with file locks is a reported bug, marked fixed, so upgrading is a remedy."
+
+[[essential]]
+link = "https://github.com/apache/maven-resolver/blob/dc9471ce4b5e409850ad21f9fb3e08ca17b4cad6/maven-resolver-named-locks/src/site/markdown/index.md.vm"
+source_type = "github"
+marked_by = "agent-marker-a"
+note = "which name mappers go with file locks and the diagnostic property that dumps lock state on timeout."
+
+[[essential]]
+link = "https://github.com/apache/maven-resolver/blob/dc9471ce4b5e409850ad21f9fb3e08ca17b4cad6/maven-resolver-named-locks/src/site/markdown/analyzing-lock-issues.md"
+source_type = "github"
+marked_by = "agent-marker-a"
+note = "the procedure for collecting and analysing trace logs of lock failures."

@@ -1,0 +1,42 @@
+# PUBLIC CORPUS: an invented planning request over the public benchmark corpus (M11-3).
+# Essential sources were marked by an agent (agent-marker-a), not by a person.
+format = 1
+id = "public-01"
+title = "Verify downloads by checksum and signature"
+origin = "public-corpus"
+corpus = "public-resolver"
+caller = "planner"
+work_item = "Change how maven-resolver verifies what it downloads, so that a signature file is treated the same way as a checksum file, and the code that finds which checksums exist can be used by any repository layout, not only the standard one. Say which sources of an expected checksum are tried, and in which order."
+
+[[queries]]
+text = "order in which expected checksums are retrieved and verified"
+
+[[queries]]
+text = "checksum detection reusable across repository layouts"
+
+[[queries]]
+text = "signatures handled in the same way as checksums during deploy"
+
+[[essential]]
+link = "https://github.com/apache/maven-resolver/blob/dc9471ce4b5e409850ad21f9fb3e08ca17b4cad6/src/site/markdown/expected-checksums.md"
+source_type = "github"
+marked_by = "agent-marker-a"
+note = "the order the sources of an expected checksum are tried (provided, then included in the response, then external files)."
+
+[[essential]]
+link = "https://github.com/apache/maven-resolver/blob/dc9471ce4b5e409850ad21f9fb3e08ca17b4cad6/maven-resolver-connector-basic/src/main/java/org/eclipse/aether/connector/basic/BasicRepositoryConnector.java"
+source_type = "github"
+marked_by = "agent-marker-a"
+note = "where downloads ask the layout for checksum locations and collect provided checksums, the code the change has to touch."
+
+[[essential]]
+link = "https://github.com/apache/maven-resolver/blob/dc9471ce4b5e409850ad21f9fb3e08ca17b4cad6/maven-resolver-connector-basic/src/main/java/org/eclipse/aether/connector/basic/ChecksumValidator.java"
+source_type = "github"
+marked_by = "agent-marker-a"
+note = "how the order and the accept/reject rules are actually enforced during validation, which the signature handling must fit."
+
+[[essential]]
+link = "https://jira.example.test/jira/browse/MRESOLVER-303"
+source_type = "jira"
+marked_by = "agent-marker-a"
+note = "that checksum detection is currently confined to the Maven 2 layout implementation, which is what has to be moved."

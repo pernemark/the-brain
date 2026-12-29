@@ -1,0 +1,27 @@
+# PUBLIC CORPUS: an invented planning request over the public benchmark corpus (M11-3).
+# Essential sources were marked by an agent (agent-marker-a), not by a person.
+format = 1
+id = "public-22"
+title = "Keep an unsupported repository from aborting the build"
+origin = "public-corpus"
+corpus = "public-resolver"
+caller = "planner"
+work_item = "A build lists one repository in an old format next to the usual ones, and with repository filtering active the whole build stops with an exception. Decide how maven-resolver should behave instead, and write the paragraph for the user documentation that explains how this kind of filter decides what to ask a repository for."
+
+[[queries]]
+text = "prefixes filter aborts on a non existent repository layout"
+
+[[queries]]
+text = "how the prefixes file decides which artifacts are requested from a repository"
+
+[[essential]]
+link = "https://jira.example.test/jira/browse/MRESOLVER-309"
+source_type = "jira"
+marked_by = "agent-marker-a"
+note = "Without it the plan lacks the cause and the wanted behaviour: for a missing or unsupported layout such as `legacy`, the prefixes filter should stand off instead of throwing, so that the transfer fails gracefully and another repository may still serve the artifact."
+
+[[essential]]
+link = "https://github.com/apache/maven-resolver/blob/dc9471ce4b5e409850ad21f9fb3e08ca17b4cad6/src/site/markdown/remote-repository-filtering.md"
+source_type = "github"
+marked_by = "agent-marker-a"
+note = "Without it the user paragraph cannot say how the prefixes filter decides what to ask a repository for (prefix match on the layout path, discovered or user-provided prefix file, abstaining when there is none)."
