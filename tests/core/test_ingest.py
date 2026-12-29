@@ -173,7 +173,6 @@ async def test_a_stale_read_is_stored_not_current_and_counted(rig: Rig) -> None:
     await rig.sync()
     rig.backend.change("a", b"two")
     rig.backend.set_permissions("a", [rig.principal("h")])
-    rig.backend.at_one_moment = True  # else a fixed read_at is a kept answer (M12-104)
     rig.connector.read_at["a"] = read_clock(rig.clock) - timedelta(hours=2)  # older than the grant
     await rig.sync()
     assert [row[:2] for row in await rig.evidence_rows("a")] == [

@@ -81,9 +81,12 @@ async def test_a_volume_that_hangs_ends_only_the_jobs_that_need_it(
             assert max(gaps) < 0.25
         finally:
             held.release()
+        before = len(asker(rig).asked)
         for place in hit:
             await run(rig, "sync", ids[place])
-        assert asker(rig).asked[-len(hit) :] == [("changes", OLD_URL, OLD)] * len(hit)
+        # Each of the two new items is read a second time, asked for by itself (M12-104).
+        calls = ("changes", "permissions_of", "permissions_of")
+        assert asker(rig).asked[before:] == [(c, OLD_URL, OLD) for _ in hit for c in calls]
 
 
 async def test_a_source_with_a_name_in_each_directory_waits_once(
@@ -106,7 +109,10 @@ async def test_a_source_with_a_name_in_each_directory_waits_once(
         finally:
             held.release()
         await task
-        assert asker(rig).asked == [("changes", OLD_URL, OLD)] * 2
+        # Two names, so two reads of the credential in each call: ``changes``, and the second read
+        # of each of the two new items (M12-104).
+        read = ("changes", OLD_URL, OLD), ("permissions_of", OLD_URL, OLD)
+        assert asker(rig).asked == [read[0]] * 2 + [read[1]] * 4
 
 
 async def test_the_worker_beats_and_stops_while_a_volume_hangs(

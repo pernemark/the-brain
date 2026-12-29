@@ -75,6 +75,7 @@ class HookedConnector(FakeConnector):
         self.fail_fetch: dict[str, Exception] = {}
         self.fail_permissions: dict[str, Exception] = {}
         self.read_at: dict[str, datetime] = {}
+        self.chosen_is_one_read = True  # False: a read with a time of ``read_at`` is made twice
         self.media_type: str | None = None
         self.without_revision: set[str] = set()  # discover lists these without a source revision
         self.lagging: dict[str, bytes] = {}  # fetch returns this older content (a lagging source)
@@ -137,8 +138,10 @@ class HookedConnector(FakeConnector):
             raise self.fail_permissions[ext]
         found = await super().permissions(source, item_ref)
         if ext in self.read_at:
+            # A time the test chose stands for one read of that time: two reads in a row would
+            # take one from before for a kept answer (M12-104).
             found = PermissionEvidence(
-                found.principal_strings(), self.read_at[ext], at_one_moment=found.at_one_moment
+                found.principal_strings(), self.read_at[ext], at_one_moment=self.chosen_is_one_read
             )
         await self._hook("permissions_read", ext)
         return found

@@ -369,6 +369,7 @@ async def test_a_kept_answer_is_no_second_read(rig: Rig, handler: str) -> None:
     set_level(rig, "x", 0, "gh")
     event(rig, "x")
     old = rig.env.clock()  # from before the run, and fresh: only its age to the first read
+    rig.connector.chosen_is_one_read = False
     on_call(rig, "permissions", "x", 2, lambda: rig.connector.read_at.update(x=old))
     await run(rig, handler)
     assert not await rig.sees("x", "h")

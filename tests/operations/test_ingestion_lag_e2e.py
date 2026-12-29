@@ -57,6 +57,8 @@ async def test_a_deletion_and_a_revocation_are_bounded_by_the_exported_values(
     clock = Clock()
     env = Env(world.settings, world.connect, world.store, clock)
     backend = FakeBackend()
+    # a clock that stands: a second read would be taken for a kept answer (M12-104)
+    backend.at_one_moment = True
     for name in ("deleted", "revoked", "kept"):
         backend.add(name, f"docs/{name}.txt", f"synthetic {name}".encode(), principals=[READERS])
     types = Registry()
