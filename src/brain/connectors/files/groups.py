@@ -9,7 +9,9 @@ the result counts only when the backend confirms the group. Otherwise it is drop
 ``read_file`` checks its directories again as it does for a single item. A failure at the
 confirmation fails the call. A group is also what ``permissions_of`` is asked for in one call
 (``permission_group``, ``docs/work/M12-73.md``): the core asks for at most ``MAX_EVIDENCE_GROUP``
-files, which is :data:`SIZE`.
+files, which is :data:`SIZE`; and what ``still_gives`` reads a call's files in (``still``,
+``docs/work/M12-105.md``), and ``permissions`` its one file. :func:`run_confirmed` also says whether
+the result is the confirmed one, which the evidence of a permissions call needs.
 """
 
 from __future__ import annotations
@@ -23,6 +25,15 @@ SIZE = 250
 
 
 async def run[T](backend: ShareBackend, attempt: Callable[[], Awaitable[T]]) -> T:
+    result, _ = await run_confirmed(backend, attempt)
+    return result
+
+
+async def run_confirmed[T](
+    backend: ShareBackend, attempt: Callable[[], Awaitable[T]]
+) -> tuple[T, bool]:
+    """:func:`run`, and whether the result is that of the try the backend confirmed (``False``:
+    of the second try, which nothing confirms)."""
     await backend.begin_group()
     try:
         result = await attempt()
@@ -37,6 +48,6 @@ async def run[T](backend: ShareBackend, attempt: Callable[[], Awaitable[T]]) -> 
     if failed:
         raise ListingFailed
     if confirmed:
-        return result
+        return result, True
     del result  # what the first try gave is gone before the second begins
-    return await attempt()
+    return await attempt(), False

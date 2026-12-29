@@ -56,6 +56,9 @@ pytestmark = pytest.mark.anyio
 HOST = "share.test"
 OTHER = f"fs:other/{HOST}"
 MAX_READS = 8  # the bound the work file sets, not read from the code
+# After the file's read each directory's list is read once more (``docs/work/M12-105.md`` decision
+# 5), where the read that counted was a quiet one; where it was not, there is no such look.
+LAST_LOOK = 1
 
 
 def _gid(group: int) -> str:
@@ -142,7 +145,7 @@ async def test_a_narrowed_file_is_reported_in_the_same_pass(
     race = Race(monkeypatch, open_root / "d", once(sibling))
     found = await passes.run(guard=False)
     assert [(c.kind, c.path) for c in found] == [("changed", "d/f.txt")]
-    assert race.reads == 2
+    assert race.reads == 2 + LAST_LOOK
     race.restart(constant(open_root / "d"))
     now = await _principals(passes.src, ref)
     assert now == {f"fs:uid/{HOST}/{os.geteuid()}"}
@@ -162,7 +165,7 @@ async def test_constant_activity_costs_one_more_read(
         return found, [path for kind, path, _ in recorder.events if kind == "proc"]
 
     still, expected = await proc_reads()
-    assert race.reads == 1
+    assert race.reads == 1 + LAST_LOOK
     race.restart(constant(directory))
     found, reads = await proc_reads()
     assert race.reads == 2  # accepted at the second
@@ -190,7 +193,7 @@ async def test_an_acl_change_during_the_read_is_seen(
     race = Race(monkeypatch, directory, once(lambda: give_acl(directory, SECOND_GROUP)))
     node = await _directory(_src(open_root), ref)
     assert node.acl == closed_to_others(SECOND_GROUP)
-    assert race.reads == 2
+    assert race.reads == 2 + LAST_LOOK
 
 
 async def test_an_acl_change_after_a_stirred_read_is_seen(
@@ -217,12 +220,12 @@ async def test_an_acl_change_after_a_stirred_read_is_seen(
     race = Race(monkeypatch, directory, step)
     node = await _directory(passes.src, ref)
     assert node.acl == closed_to_others(SECOND_GROUP)
-    assert race.reads == 3
+    assert race.reads == 3 + LAST_LOOK
 
     set_acl(directory, closed_to_others(FIRST_GROUP))
     race.restart()
     found = await passes.run(guard=False)  # the same race inside a pass
-    assert race.reads == 3
+    assert race.reads == 3 + LAST_LOOK
     assert [(c.kind, c.path) for c in found] == [("changed", "d/f.txt")]
     race.restart(quiet)
     now = await _principals(passes.src, ref)
@@ -278,7 +281,7 @@ async def test_access_swapped_around_the_acl_value_is_never_accepted(
         return
     found = await _directory(src, ref)
     assert replace(found, ctime_ns=own.ctime_ns) == own
-    assert race.reads == times + 1  # the first undisturbed one
+    assert race.reads == times + 1 + LAST_LOOK  # the first undisturbed one
     race.restart()
     assert await _principals(src, ref) == principals
 
@@ -296,7 +299,7 @@ async def test_the_limit_swaps_followed_by_entries_in_two_reads(
     race = Race(monkeypatch, directory, quiet)
     swap(race, directory, "strip", 1, stirred=True)
     assert (await _directory(src, ref)).acl == closed_to_others(FIRST_GROUP)
-    assert race.reads == 2
+    assert race.reads == 2 + LAST_LOOK
     swap(race, directory, "strip", 2, stirred=True)
     mixture = await _directory(src, ref)
     assert (mixture.mode, mixture.acl) == (0o750, None)

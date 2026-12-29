@@ -94,8 +94,9 @@ async def test_a_connection_lost_in_the_middle_hides_nothing(
         groups.when("\\d\\b", DESCRIBE, lost)
         await rig.reconcile()
         assert calls.groups == [len(FILES)]
-        # ``a`` names somebody new: it is read a second time (M12-104).
-        assert sorted(str(path) for path in calls.singles) == sorted([*FILES, "a"])
+        # ``a`` names somebody new and is not read a second time (M12-104): a read by itself
+        # over SMB is a confirmed group of one and says ``at_one_moment`` (M12-105).
+        assert sorted(str(path) for path in calls.singles) == sorted(FILES)
         for name, ext in ids.items():
             rows = await rig.evidence_rows(ext)
             assert {status for status, _, _ in rows[before[name] - 1 :]} == {"known"}

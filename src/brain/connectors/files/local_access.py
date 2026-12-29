@@ -24,6 +24,10 @@ Every node is read on its own descriptor, never by path:
 5. the maps and overflow ids, then ``mountinfo`` last, while every node's descriptor is still
    open (a mount id is not reused while a descriptor on that mount is held).
 
+``access`` also says whether the facts held at one moment (``docs/work/M12-105.md`` decision 5):
+after the file's read each directory is read once more (:func:`_as_read`). Each read that counted
+must have been quiet. A difference, also a new entry, is no error: the word is left out.
+
 Attribute errors: ``ENODATA`` and ``ENOTSUP``/``EOPNOTSUPP`` mean no ACL; ``ERANGE`` and a value
 over 65536 bytes :class:`TooLarge`; ``EACCES``/``EPERM`` :class:`Unreadable`; anything else
 :class:`BackendFailure`. Every descriptor this call opened is closed in ``finally``.
@@ -186,8 +190,36 @@ def read_node(fd: int, kind: str) -> tuple[NodeAccess, os.stat_result]:
         acl=reading.acl,
         other_mechanism=reading.other_mechanism,
         mount_id=None,
+        quiet=reading.still,
     )
     return node, status
+
+
+Held = tuple[int, NodeAccess, os.stat_result]  # a directory's descriptor and the read that counted
+
+
+def _as_read(fd: int, node: NodeAccess, status: os.stat_result) -> bool:
+    """Whether the directory open as ``fd`` is as at the read that counted. The list is compared
+    too: a file system's times can be too coarse to show that it changed."""
+    try:
+        now = _read_once(fd, "directory")
+    except BackendError:
+        return False
+    return (
+        now.still
+        and now.status.st_ctime_ns == node.ctime_ns
+        and _lasting(now.status) == _lasting(status)
+        and now.acl == node.acl
+        and now.other_mechanism == node.other_mechanism
+    )
+
+
+def _at_one_moment(directories: list[Held], file: NodeAccess) -> bool:
+    """Asked after the file's read. A ``ctime`` of 0 is no time and proves nothing."""
+    nodes = [node for _, node, _ in directories] + [file]
+    if not all(node.quiet and node.ctime_ns != 0 for node in nodes):
+        return False
+    return all(_as_read(fd, node, status) for fd, node, status in directories)
 
 
 def _on_root_mount(node: NodeAccess, volume: Volume) -> NodeAccess:
@@ -209,16 +241,15 @@ def recheck_chain(scope: Descriptors, path: str, expected: list[os.stat_result])
             raise Vanished
 
 
-def _above(root: Root) -> tuple[list[NodeAccess], list[os.stat_result]]:
-    nodes: list[NodeAccess] = []
-    statuses: list[os.stat_result] = []
+def _above(root: Root) -> list[Held]:
+    held: list[Held] = []
     for fd in (*root.ancestors, root.fd):
         node, status = read_node(fd, "directory")
-        nodes.append(replace(node, mount_id=local_proc.mount_id(fd)))
-        statuses.append(status)
-    if (statuses[-1].st_dev, statuses[-1].st_ino) != (root.dev, root.ino):
+        held.append((fd, replace(node, mount_id=local_proc.mount_id(fd)), status))
+    last = held[-1][2]
+    if (last.st_dev, last.st_ino) != (root.dev, root.ino):
         raise BackendFailure  # not the root this call opened
-    return nodes, statuses
+    return held
 
 
 def _call_facts(nodes: list[NodeAccess]) -> ItemAccess:
@@ -234,9 +265,9 @@ def root_access(root: Root) -> ItemAccess:
     (``ShareBackend.root_access``; ``docs/work/M04-8.md`` decision 6)."""
     scope = Descriptors()
     try:
-        nodes, above = _above(root)
-        recheck_chain(scope, root.path, above)
-        return _call_facts(nodes)
+        above = _above(root)
+        recheck_chain(scope, root.path, [status for _, _, status in above])
+        return _call_facts([node for _, node, _ in above])
     finally:
         scope.close_all()
 
@@ -246,19 +277,23 @@ def access(root: Root, names: tuple[str, ...], file_id: int) -> ItemAccess:
         raise Vanished
     scope = Descriptors()
     try:
-        nodes, above = _above(root)
+        directories = _above(root)
+        above = [status for _, _, status in directories]
         root_fd, volume = enter_root(scope, root)
         path: list[tuple[str, int, os.stat_result]] = []
         parent = root_fd
         for name in names[:-1]:
             parent, opened = open_dir(scope, parent, name, volume)
             path.append((name, parent, opened))
-            nodes.append(_on_root_mount(read_node(parent, "directory")[0], volume))
+            node, status = read_node(parent, "directory")
+            directories.append((parent, _on_root_mount(node, volume), status))
         path_fd, opened = open_path(scope, parent, names[-1], file_id, volume)
         path.append((names[-1], path_fd, opened))
-        nodes.append(_on_root_mount(read_node(path_fd, "file")[0], volume))
+        file = _on_root_mount(read_node(path_fd, "file")[0], volume)
         recheck(root_fd, path)
         recheck_chain(scope, root.path, above)
-        return _call_facts(nodes)
+        word = _at_one_moment(directories, file)
+        nodes = [node for _, node, _ in directories]
+        return replace(_call_facts([*nodes, file]), at_one_moment=word)
     finally:
         scope.close_all()

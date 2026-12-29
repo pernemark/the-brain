@@ -302,9 +302,10 @@ async def test_each_group_and_call_of_a_reconcile_reads_its_directories_again(
     assert groups.confirmed == [True] * 4
 
 
-async def test_fetch_and_permissions_begin_no_group(
+async def test_fetch_and_permissions_take_nothing_from_a_group_of_a_pass(
     area: Area, wires: Wires, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """``permissions`` is a confirmed group of one of its own (``docs/work/M12-105.md``)."""
     src = _source(area)
     ref = ItemRef(support.file_id(area.root / "d" / "a"), "d/a")
     connector = FileShareConnector()
@@ -317,6 +318,6 @@ async def test_fetch_and_permissions_begin_no_group(
             found.append(wires.total() - before)
         return found
 
-    assert await cost() == [READ_ALONE, 13 * D + 9]
+    assert await cost() == [READ_ALONE, 16 * D + 9]
     without_cache(monkeypatch)
-    assert await cost() == [READ_ALONE, 13 * D + 9]
+    assert await cost() == [READ_ALONE, 13 * D + 9]  # no group, so no confirmation
