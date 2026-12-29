@@ -227,10 +227,10 @@ class Failing:
     def __init__(self, inner: Any, which: str, error: Exception) -> None:
         self.inner, self.which, self.error = inner, which, error
 
-    async def space_grants(self, source: Any, space_key: str) -> SpaceGrants:
+    async def space_grants(self, client: Any, source: Any, space_key: str) -> SpaceGrants:
         if self.which == "space_grants":
             raise self.error
-        found = await self.inner.space_grants(source, space_key)
+        found = await self.inner.space_grants(client, source, space_key)
         assert type(found) is SpaceGrants
         return found
 

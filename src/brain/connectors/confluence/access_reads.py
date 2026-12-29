@@ -11,8 +11,8 @@ Reads, each with the platform clock read before it; nothing outlives the call:
    ``byOperation`` shape, the first page only: a ``read`` user or group listing whose ``start`` is
    not exactly ``0`` raises before the parser runs, and no later page is ever requested. A node's
    read time is that of the read that gave its status (the earlier one);
-3. the space (status) and ``PermissionReads.space_grants``; the site anonymous setting is unknown
-   (decision 3), so nothing is ever ``public``;
+3. the space (status) and ``PermissionReads.space_grants`` (:mod:`space_reads`); the site
+   anonymous setting is unknown (decision 3), so nothing is ever ``public``;
 4. memberships and user states (:mod:`member_reads`).
 
 ``RateLimited`` passes from every read, those of ``PermissionReads`` included (M06-9). ``ItemGone``
@@ -58,7 +58,7 @@ from brain.connectors.confluence.restriction_policy import parse_restrictions, w
 from brain.core.connector_api import Source
 
 Clock = Callable[[], datetime]
-BUDGET = 4_000
+BUDGET = 4_210  # M06-19: 200 groups, the listing and the anonymous read, and room
 RESTRICTION_EXPAND = "read.restrictions.user,read.restrictions.group"
 NodeRead = tuple[str, str, str, datetime]  # id, type, status, read time
 
@@ -76,18 +76,23 @@ class SpaceGrants:
         return "<SpaceGrants>"
 
 
-class PermissionReads(Protocol):
-    """The reads that have no documented resource (decision 2, the owner question).
+class UserStateReads(Protocol):
+    def user_states(
+        self, source: Source, user_keys: Sequence[str]
+    ) -> Awaitable[Sequence[UserState]]: ...
+
+
+class PermissionReads(UserStateReads, Protocol):
+    """The view grants of a space and the states of users (decision 2, M06-19). ``client`` is the
+    call's own, for its requests and budget.
 
     An implementation that meets a limit of the source as a whole raises the contract's
     ``RateLimited`` (M06-9 decision 3), never an empty or shorter answer; anything else it raises is
     ``PermissionUnknown``."""
 
-    def space_grants(self, source: Source, space_key: str) -> Awaitable[SpaceGrants]: ...
-
-    def user_states(
-        self, source: Source, user_keys: Sequence[str]
-    ) -> Awaitable[Sequence[UserState]]: ...
+    def space_grants(
+        self, client: Client, source: Source, space_key: str
+    ) -> Awaitable[SpaceGrants]: ...
 
 
 @dataclass(repr=False)
@@ -232,7 +237,7 @@ async def _space(
     status = body.get("status")
     if body.get("key") != key or type(status) is not str:
         raise unknown("a Confluence space read is not in the documented shape")
-    granted = await guarded(reads.space_grants(source, key))
+    granted = await guarded(reads.space_grants(client, source, key))
     if type(granted) is not SpaceGrants or type(granted.grants) is not Grants:
         raise unknown("the Confluence space grants have the wrong type")
     read_at = min(at, granted.read_at)

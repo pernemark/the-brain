@@ -53,6 +53,8 @@ MODULES = {
     "principal_policy.py",
     "restriction_policy.py",
     "retry_after_policy.py",
+    "space_policy.py",
+    "space_reads.py",
     "sync.py",
 }
 # Decision 12: only the connector class module and the client module may log.

@@ -22,7 +22,9 @@ import pytest
 from psycopg_pool import AsyncConnectionPool
 
 from brain.config import Settings
-from brain.connectors.confluence.connector import ConfluenceConnector
+from brain.connectors.confluence.access_reads import PermissionReads
+from brain.connectors.confluence.connector import UNDOCUMENTED, ConfluenceConnector
+from brain.connectors.confluence.space_reads import DocumentedReads
 from brain.core import connector_api, engine_source
 from brain.core.catalog import secret_bindings, sources
 from brain.core.engine_env import Env
@@ -37,7 +39,7 @@ from tests.permissions.support import scope, user
 from .model import LiveTransport, Model, SiteReads, live, never_sleep, small_site
 from .server import TOKEN, config
 
-_running: list[tuple[SiteReads, Callable[[], datetime]]] = []
+_running: list[tuple[PermissionReads, Callable[[], datetime]]] = []
 _registered: list[bool] = []
 
 
@@ -95,8 +97,10 @@ async def site_rig(
     secrets_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
     content: Callable[[Callable[[], datetime]], Model] = small_site,
+    documented: bool = False,
 ) -> AsyncIterator[SiteRig]:
-    """``content`` builds the site from the rig's clock."""
+    """``content`` builds the site from the rig's clock. ``documented``: the connector has the
+    factory's own reads, and ``rig.reads`` is not asked."""
     register_once()
     clock = StepClock()
     site = content(clock)
@@ -117,7 +121,7 @@ async def site_rig(
         url, min_size=1, max_size=8, timeout=10, open=False
     )
     await pool.open(wait=True)
-    _running.append((reads, clock))
+    _running.append((DocumentedReads(UNDOCUMENTED) if documented else reads, clock))
     try:
         async with await psycopg.AsyncConnection.connect(url, autocommit=True) as conn:
             created = await sources.upsert(
