@@ -75,9 +75,8 @@ import psycopg
 from brain.core.catalog import assets, evidence, replays, retired_reads, snapshot
 from brain.core.catalog.errors import CatalogError, UnknownAsset
 from brain.core.catalog.snapshot import AssetState
-from brain.core.connector_refusals import RefusedItem
 from brain.core.engine_counts import Counts
-from brain.core.engine_reasons import CONTRACT_VIOLATION, reason_of
+from brain.core.engine_reasons import reason_of
 from brain.core.item_reads import ERROR, Read
 from brain.core.item_writes import (
     behind_source,
@@ -88,8 +87,9 @@ from brain.core.item_writes import (
     set_collection,
 )
 from brain.core.job_types import read_clock
-from brain.core.reconcile_calc import CHANGED, DELETED, FAILED, run_key
+from brain.core.reconcile_calc import CHANGED, FAILED, run_key
 from brain.core.reconcile_evidence import evidence_only, hidden_since, retired
+from brain.core.reconcile_removal import delete, refused
 from brain.core.reconcile_unit import Unit, Writer, change_of, leave_place
 
 __all__ = ["Unit", "Writer", "write_unit"]
@@ -119,62 +119,14 @@ async def write_unit(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit) 
             else:
                 await evidence_only(w, conn, unit.read, current, only_takes_away=unit.not_stored)
     elif unit.delete:
-        await _delete(w, conn, unit)
+        await delete(w, conn, unit)
     elif unit.refused is not None:
-        await _refused(w, conn, unit, unit.refused)
+        await refused(w, conn, unit, unit.refused)
     elif unit.not_stored and current is not None:
         await _not_stored(w, conn, unit, current)
     else:
         hidden = await hidden_since(conn, unit.old, current)
         await _write(w, conn, unit, placed=placed, hidden=hidden)
-
-
-async def _delete(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit) -> None:
-    if unit.old is None or not unit.old.live:
-        return  # a tombstone, a deleted asset or none at all: no new ``deleted`` (M01-9 3)
-    w.identified = unit.external_id
-    async with conn.transaction():
-        applied = await assets.apply_change(
-            conn,
-            assets.Change(w.source_id, unit.external_id, "deleted", run_key(w.run_id, DELETED)),
-        )
-        if applied.applied and applied.asset_id is not None:
-            await record_outcome(
-                conn, applied.asset_id, "deleted", "gone", None, read_clock(w.env.clock)
-            )
-            w.counts.add("deleted")
-        else:
-            after = await snapshot.lock_asset(conn, w.source_id, unit.external_id)
-            if after is not None and after.live:
-                await evidence.record_unreadable(conn, after.id, "error", read_clock(w.env.clock))
-                w.counts.add("replayed_live")
-    w.identified = None
-
-
-async def _refused(
-    w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit, entry: RefusedItem
-) -> None:
-    """The failure record of a listed item the guard refused: its path if that passed, else the
-    stored asset's; no stored asset and no path: no asset, counted ``refused``."""
-    path = entry.path or (unit.old.path if unit.old is not None else None)
-    if path is None:
-        w.counts.add("refused")
-        return
-    w.identified = unit.external_id
-    await record_failure(
-        conn,
-        w.source_id,
-        unit.external_id,
-        run_key(w.run_id, FAILED),
-        path=path,
-        reason=CONTRACT_VIOLATION,
-        collection_external_id=entry.collection_id,
-        title=None,
-        source_revision=entry.source_revision,
-        now=read_clock(w.env.clock),
-    )
-    w.identified = None
-    w.counts.add("failed")
 
 
 async def _not_stored(
