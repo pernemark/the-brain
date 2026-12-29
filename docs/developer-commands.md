@@ -558,6 +558,14 @@ reconcile observes can then be hidden while its reconcile waits (fail closed), u
 `BRAIN_PERMISSION_FRESHNESS__confluence` (seconds, `permission_freshness` of the type) must not exceed the reconcile interval of
 any `confluence` source: restriction, space-permission and move changes make no new version, so only reconcile observes them.
 
+**Who sees a self-hosted Confluence** (`confluence`, M06-19). From Confluence 9.1 on, the members of the groups that may view a
+space see its content, narrowed by page view restrictions. Before 9.1 everything stays hidden. Users named by a space, and users
+named by a restriction, get nothing (the state of users has no documented source); anonymous access makes nothing public.
+The token's account must be allowed to see the permissions of each configured space, or the space stays hidden.
+**Check the identity mapping before you upgrade:** `confluence:group/<instance>/<escaped lower-cased name>` counts from the
+first reconcile after the upgrade on. A group principal covers every holder: check that the mapping gives no `confluence`
+group principal to an account that Confluence has deactivated or that lacks the global "can use" permission. At most 200 groups of a space are read, in the order of their names.
+
 `BRAIN_PERMISSION_FRESHNESS__github` must not exceed the reconcile interval of any `github` source: a permission-only change
 is observed by the `permissions()` reads of reconcile, not by `changes`.
 

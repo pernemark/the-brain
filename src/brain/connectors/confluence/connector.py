@@ -6,10 +6,10 @@ codes only, never a title, key, name, id, URL, path, principal, token or content
 never requested (empty, ``.`` or ``..``) ends the call with the method's own error. A limit of the
 source as a whole leaves every method as the contract's ``RateLimited`` (M06-9).
 
-The factory :func:`factory` builds the connector with :data:`UNDOCUMENTED` reads and the platform
-clock: the public Data Center REST reference documents no source of space view grants or user
-states, so every item it maps gets ``unknown`` evidence and stays invisible, and no user principal
-is emitted, until the owner settles where they are read from (fail closed, spec D5).
+The factory :func:`factory` builds the connector with the documented reads and the platform clock.
+The groups that may view a space are read from Confluence 9.1 on (:mod:`space_reads`, M06-19); on
+an older version every item stays invisible. The public Data Center REST reference documents no
+source of user states (:data:`UNDOCUMENTED`), so no user principal is emitted (fail closed, D5).
 """
 
 from __future__ import annotations
@@ -23,12 +23,13 @@ from brain.connectors.confluence import CONNECTOR_TYPE, access_reads, content, s
 from brain.connectors.confluence import changes as change_listing
 from brain.connectors.confluence.access_model import UserState
 from brain.connectors.confluence.access_policy import AccessResult
-from brain.connectors.confluence.access_reads import BUDGET, PermissionReads, SpaceGrants
+from brain.connectors.confluence.access_reads import BUDGET, PermissionReads
 from brain.connectors.confluence.checkpoint_policy import CheckpointRefused, first_pass, parse
 from brain.connectors.confluence.client import Client, Clock, Method, Sleep, Unrequestable
 from brain.connectors.confluence.config import ConfluenceConfig, parse_config
 from brain.connectors.confluence.errors import ConfluenceError
 from brain.connectors.confluence.principal_policy import NAMESPACE
+from brain.connectors.confluence.space_reads import DocumentedReads
 from brain.core.connector_api import (
     ChangeBatch,
     Checkpoint,
@@ -61,15 +62,12 @@ def platform_clock() -> datetime:
 
 
 class Undocumented:
-    """The factory's reads: neither has a documented resource (decision 2)."""
+    """The states of users have no documented resource (decision 2): no user has one."""
 
     __slots__ = ()
 
     def __repr__(self) -> str:
         return "<Undocumented>"
-
-    async def space_grants(self, source: Source, space_key: str) -> SpaceGrants:
-        raise PermissionUnknown("Confluence space view grants have no documented source")
 
     async def user_states(self, source: Source, user_keys: Sequence[str]) -> Sequence[UserState]:
         return ()
@@ -197,4 +195,4 @@ def _config_or_unknown(source: Source) -> ConfluenceConfig:
 
 def factory() -> Connector:
     """The connector with the documented reads only. No I/O, no secret, no registration."""
-    return ConfluenceConnector(UNDOCUMENTED, platform_clock)
+    return ConfluenceConnector(DocumentedReads(UNDOCUMENTED), platform_clock)
