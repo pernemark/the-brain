@@ -24,7 +24,7 @@ from brain.core import h11_patterns as h11_patterns  # httpx brings h11 in (M12-
 from brain.evaluation.retriever import RetrievedHit
 from brain.evaluation.tasks import Query
 
-__all__ = ["HttpRetriever"]
+__all__ = ["HttpRetriever", "takes_address"]
 
 INCOMPLETE: Final = frozenset({"scope_incomplete", "partial_source"})
 RATE_LIMITED_TRIES: Final = 4
@@ -109,6 +109,15 @@ def _results(body: dict[str, object]) -> tuple[list[object], bool]:
     if not isinstance(results, list) or not isinstance(warnings, list):
         raise InvalidBody
     return results, any(code in warnings for code in INCOMPLETE)
+
+
+def takes_address(address: str) -> bool:
+    """Whether the client takes ``address``; ``http://a:b`` and ``http://[::`` it does not."""
+    try:
+        url = httpx.URL(address)
+        return bool(url.host) and (url.port is None or 0 < url.port <= 65535)
+    except (httpx.InvalidURL, ValueError):
+        return False
 
 
 class HttpRetriever:

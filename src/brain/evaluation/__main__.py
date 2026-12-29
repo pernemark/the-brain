@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import sys
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 
 from brain.evaluation.command_config import (
@@ -46,6 +47,7 @@ async def _evaluate(tasks: TaskSet, config: Config, manifest: Manifest, out: Pat
     finally:
         await retriever.aclose()
     card = score(tasks, run, origin=manifest.origin, failures=unopened)
+    run = replace(run, unopened=tuple(unopened))  # so that run.json scores the same again
     bodies = (dump_run(run), render_json(card), render_markdown(card).encode("utf-8"))
     try:
         for name, body in zip(OUTPUTS, bodies, strict=True):

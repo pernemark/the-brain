@@ -29,7 +29,11 @@ def production_extractors(settings: Settings) -> Extractors:
     if settings.office_extractor_endpoint is not None:
         adapters.append(OfficeServiceExtractor(settings.office_extractor_endpoint))
     else:
-        _log.warning("office files are not read: office_extractor_endpoint is not set")
+        _log.warning(
+            "office_extractor_endpoint is not set: docx and pptx go to Tika, xlsx is not read"
+            if settings.tika_endpoint is not None
+            else "office files are not read: office_extractor_endpoint is not set"
+        )
     if settings.tika_endpoint is not None:
         adapters.append(TikaExtractor(settings.tika_endpoint))
     return Extractors(adapters)

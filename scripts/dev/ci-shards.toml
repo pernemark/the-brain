@@ -434,8 +434,8 @@ ignore = [
   "tests/core/test_retired_rights.py",  # `extr` runs it
   "tests/core/test_not_stored_place.py",  # `page` runs it
   "tests/core/test_http_reads_again.py",  # `extr` runs it (M12-98)
-  # Run by `conn`, `extr`, `ghmore`, `ghwork`, `misc`, `rest` (M12-101), and `search` has
-  # `test_reconcile_denied.py`, the last of them (M13-41).
+  # Run by `conn`, `extr`, `ghmore`, `ghwork`, `misc`, `rest`, `search` (M12-101; `search` has
+  # `test_reconcile_denied.py`, M13-41).
   "tests/core/test_reconcile_hidden.py",
   "tests/core/test_db_ended.py",
   "tests/core/test_listing_turns.py",
