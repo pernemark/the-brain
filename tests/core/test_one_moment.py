@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import AsyncIterator, Callable
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 import pytest
@@ -368,7 +368,7 @@ async def test_a_kept_answer_is_no_second_read(rig: Rig, handler: str) -> None:
     await rig.sync()
     set_level(rig, "x", 0, "gh")
     event(rig, "x")
-    old = datetime(2020, 1, 1, tzinfo=UTC)
+    old = rig.env.clock()  # from before the run, and fresh: only its age to the first read
     on_call(rig, "permissions", "x", 2, lambda: rig.connector.read_at.update(x=old))
     await run(rig, handler)
     assert not await rig.sees("x", "h")

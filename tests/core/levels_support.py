@@ -43,9 +43,10 @@ class Levelled:
                 await self._hook("level", ext)  # type: ignore[attr-defined]
             seen.append(set(self.levels[ext][number]))
             self.sampled.append((ext, number))
-        return PermissionEvidence(
-            frozenset(in_all(seen)), found.read_at, at_one_moment=found.at_one_moment
-        )
+        names = frozenset(in_all(seen))
+        if found.at_one_moment:
+            return PermissionEvidence(names, found.read_at, at_one_moment=True)
+        return PermissionEvidence(names, found.read_at)  # says nothing of one moment
 
 
 class Layered(Levelled, Calling):
