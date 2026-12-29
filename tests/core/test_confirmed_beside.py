@@ -15,8 +15,9 @@ from brain.core.connector_api import ConnectorError, ItemRef, ItemTooLarge, Sour
 from brain.core.content_store import ContentStoreUnavailable
 from tests.core.confirm_support import CLEAN, SECRET, text_of
 from tests.core.engine_support import Rig, reconcile_between
-from tests.core.retired_support import B1, B2, Callless, HoldRig, Scripted, hold_rig
+from tests.core.retired_support import B1, B2, Callless, HoldRig, hold_rig
 from tests.core.store_refusal_support import HANDLERS, Refusing, Tries
+from tests.core.text_support import Scripted
 
 pytestmark = pytest.mark.anyio
 
@@ -68,7 +69,7 @@ async def refused_or_not(run: Callable[[], Awaitable[None]]) -> None:
         await run()
 
 
-# --- a store that refuses the second fetch ----------------------------------------------------------
+# --- a store that refuses the second fetch ---
 
 
 @pytest.mark.parametrize("handler", HANDLERS)
@@ -88,7 +89,7 @@ async def test_a_store_that_refuses_the_second_fetch(hold: HoldRig, handler: str
     assert await seen(hold.rig) == "gh"
 
 
-# --- amendment 2, point 11 ------------------------------------------------------------------------
+# --- amendment 2, point 11 ---
 
 
 async def test_a_listed_item_that_is_only_looked_at_again_needs_its_yes(hold: HoldRig) -> None:
@@ -134,7 +135,7 @@ async def test_wider_rights_do_not_land_on_the_text_of_an_item_that_only_moved(
     assert await seen(hold.rig) == "gh"
 
 
-# --- a batch of three entries ----------------------------------------------------------------------
+# --- a batch of three entries ---
 
 
 @pytest.mark.parametrize("later", [False, True], ids=["one refusal", "refused again later"])
@@ -178,7 +179,7 @@ async def test_a_failed_move_then_a_refused_store_then_the_item_again(
     assert await seen(hold.rig) == "gh"
 
 
-# --- beside other work ----------------------------------------------------------------------------
+# --- beside other work ---
 
 
 def acted(hold: HoldRig, act: str) -> None:
@@ -231,7 +232,7 @@ async def test_a_retirement_between_the_read_the_question_and_the_write(
         assert await seen(hold.rig) == ""
 
 
-# --- a collection that moved without content --------------------------------------------------------
+# --- a collection that moved without content ---
 
 
 @pytest.mark.parametrize("why", ["too large", "not confirmed"])

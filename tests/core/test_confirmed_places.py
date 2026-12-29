@@ -138,7 +138,7 @@ async def test_a_skipped_item_that_is_still_too_large_is_fetched_once(engine_url
         assert connector.fetched == ["a"]
 
 
-# --- point 8: a revision that the item held before --------------------------------------------------
+# --- point 8: a revision that the item held before ---
 
 FAILURES = [ConnectorError, ItemTooLarge, ContractViolation, ItemDenied]
 
