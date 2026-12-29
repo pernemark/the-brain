@@ -22,27 +22,24 @@
 # 530 s (a median job of 11 minutes): with eight runs or more, that is a reason to move whole files
 # between shards. A job adds about 130 s of set-up to its test time.
 #
-# The numbers (M12-101, which replaces those of M12-83; by the Architect's ruling in
-# docs/work/M12-101.md): a shard that names directories takes new files and holds at most 500 s,
-# `core` 480; another with services at most 515; a plain one at most 530, and each plain job 11
-# minutes. No shard is over 530. Little room is left. The new test files of M13-38, merged after
-# those runs, run where they land (`core`, `oper`, `github`): with them `oper` holds at most 505 s
-# and `github` 520. The sums below are without them, and without the two files of M12-98: about 9 s
-# more in `extr`, 12 in `rest`. With the files of M13-41, by one run on a developer's machine, `core`
-# is about 516 s, `rest` 524 (with M12-98, and without the file of 12 s that went to `search`, which
-# has about 504 with it) and `oper` 520: over the 500 of a shard that takes new files, and under the
-# 530 at which files have to move. The two files of M12-96 are about 20 s each on such a machine, one in
-# `extr` and one in `page`: about 512 s each with them.
+# The numbers (M12-115). The aim stays 530 s for every shard and is NOT met: the fifteen shards with
+# services hold 8411 s by medians, 461 s over fifteen times 530, and the three plain jobs have about
+# 4 s left. M12-115 evened the shards out: by the Architect's ruling (docs/work/M12-115.md, amendment)
+# one with services holds at most 575 s, a plain one 530. The limits of M12-101 (500 s for a shard
+# that names directories) are gone. A new test file lands where the map says; read `times` again
+# before the next move. A shard with services over 620 s by medians is a reason for a new item.
 #
 # Seconds of test time per shard under this map, the sum over the shard's files of each file's median
-# in 11 runs of `ci` of `main` from 51892362502 to 51917115057, for the files that use the Zoekt
-# indexer in attempts 1 to 3 of run 51920809004 (with the lever), and for files that came with
-# `main` later in 51922506405 and 51924720502:
-# services: ghcyc 507, ghmore 514, github 480, conn 492, search 492, srcs 508, extr 483, core 461,
-# office 509, page 494, oper 456, purge 515, rest 479, ghwork 508, misc 513; in the plain jobs
-# memmix 370, memurl 340 (`mem`), ghfree 526, pgfree 523 (`free`), exfree 529 (`doc`).
+# in 16 green runs of `ci` of `main` from 52371598339 to 52431536876 (a file that came with `main`
+# during them: in the runs that have it):
+# services: ghcyc 563, ghmore 550, github 547, conn 566, search 550, srcs 571, extr 566, core 559,
+# office 568, page 565, oper 556, purge 556, rest 567, ghwork 564, misc 561; in the plain jobs
+# memmix 373, memurl 331 (`mem`), ghfree 529, pgfree 529 (`free`), exfree 527 (`doc`).
 #
-# The lever (M12-101): the tests' stand-in of the Zoekt indexer looks into its spool five times a
+# The set-up of a job with services is about 130 s: about 60 s for its service containers, 45 s for
+# the stand-ins, the rest checkout, uv and the environment. A plain job's is about 20 s.
+#
+# The lever of M12-101: the tests' stand-in of the Zoekt indexer looks into its spool five times a
 # second, not every 2 s (scripts/dev/test-services.sh). The files whose tests reach the real indexer
 # took 1469 s by their medians before and 989 s with it. What is shipped looks every 2 s as before.
 #
@@ -68,7 +65,8 @@
 # `compose-smoke`: 20 jobs at once, which is all that the account has. The last job is spent. The
 # next levers, none planned: a third kind of job with fewer services for the shards that use few of
 # them; more jobs at once, which is the owner's (the account); or make the slowest files cheaper
-# (connectors/github/test_shared_evidence.py, extraction/test_docling_extractor.py,
+# (connectors/github/test_shared_evidence.py, connectors/github/test_still_gives.py,
+# extraction/test_docling_extractor.py,
 # extraction/test_adapter_runtime.py, operations/test_purge_races.py).
 # One start of OpenSearch failed once (run 51673882928, `tests-conn`: "Could not find or load main
 # class Cannot" after a warning that `java.io.tmpdir` does not exist). The cause is not known; the
@@ -112,6 +110,9 @@ paths = [
   "tests/operations/test_request_confirm.py",
   "tests/operations/test_request_decisions.py",
   "tests/operations/test_request_place.py",
+  # From `github` (M12-115).
+  "tests/connectors/github/test_team_reread.py",
+  "tests/worker/test_off_ends_requests.py",
 ]
 
 # A slow GitHub file, one of relationships, two search files, one of Jira and files of the core, the
@@ -144,8 +145,6 @@ slug = "github"
 paths = [
   "tests/connectors/github",
   "tests/worker",
-  # From `core` (M12-83): that shard takes new files and this one has the room.
-  "tests/core/test_reconcile_groups_same.py",
   # Back from `exfree` (M12-83): its processor time must not be shared with a neighbour.
   "tests/extraction/test_adapter_runtime.py",
 ]
@@ -192,6 +191,12 @@ ignore = [
   "tests/worker/test_console_mcp.py",
   "tests/worker/test_console_shown_state.py",
   "tests/worker/test_onboard_disable.py",
+  "tests/connectors/github/test_renamed_threads.py",  # `office` runs it (M12-115)
+  "tests/worker/test_console_review.py",  # `search` runs it (M12-115)
+  "tests/worker/test_onboard.py",  # `search` runs it (M12-115)
+  "tests/worker/test_console_ports_end.py",  # `oper` runs it (M12-115)
+  "tests/connectors/github/test_team_reread.py",  # `ghcyc` runs it (M12-115)
+  "tests/worker/test_off_ends_requests.py",  # `ghcyc` runs it (M12-115)
 ]
 
 # The other connectors without the web memory tests and the files that other shards run. A new file
@@ -213,6 +218,8 @@ paths = [
   "tests/operations/test_frozen_path.py",
   "tests/worker/test_console_leaving.py",
   "tests/operations/test_request_tools.py",
+  # From `core` (M12-115).
+  "tests/core/test_operator_request_loop.py",
 ]
 ignore = [
   # Three SMB files that `office` runs (M12-43).
@@ -248,6 +255,9 @@ slug = "search"
 paths = [
   "tests/search",
   "tests/core/test_reconcile_denied.py",  # from `core` (M12-101), then `rest`, which had no room (M13-41)
+  # From `github` (M12-115).
+  "tests/worker/test_console_review.py",
+  "tests/worker/test_onboard.py",
 ]
 ignore = [
   "tests/search/test_combined_evidence.py",
@@ -329,6 +339,8 @@ paths = [
   # `core`, where it would land, had no room (M12-98); about 9 s.
   "tests/core/test_http_reads_again.py",
   "tests/core/test_retired_rights.py",  # from `core` (M12-96), about 20 s
+  # From `purge` (M12-115).
+  "tests/connectors/files/test_cost.py",
 ]
 ignore = [
   # `exfree` runs the Docling files (M12-83), `office` the one test of the extractor's file that
@@ -406,7 +418,8 @@ ignore = [
   "tests/core/test_retired_rights.py",  # `extr` runs it
   "tests/core/test_not_stored_place.py",  # `page` runs it
   "tests/core/test_http_reads_again.py",  # `extr` runs it (M12-98)
-  # Run by `conn`, `extr`, `ghmore`, `ghwork`, `misc`, `rest` (M12-101).
+  # Run by `conn`, `extr`, `ghmore`, `ghwork`, `misc`, `rest` (M12-101), and `search` has
+  # `test_reconcile_denied.py`, the last of them (M13-41).
   "tests/core/test_reconcile_hidden.py",
   "tests/core/test_db_ended.py",
   "tests/core/test_listing_turns.py",
@@ -415,6 +428,8 @@ ignore = [
   "tests/core/test_listing_turns_worker.py",
   "tests/core/test_embeddings_leaks.py",
   "tests/core/test_reconcile_denied.py",
+  "tests/core/test_operator_request_loop.py",  # `conn` runs it (M12-115)
+  "tests/core/test_secret_hang.py",  # `office` runs it (M12-115)
 ]
 
 # Files that other shards had no room for: SMB files of `conn`, a web file, two search files and
@@ -446,6 +461,12 @@ paths = [
   "tests/core/test_ingest_refused.py",
   "tests/core/test_real_store_refuses.py",
   "tests/search/test_refused_object.py",
+  # From `github` (M12-115).
+  "tests/connectors/github/test_renamed_threads.py",
+  # From `core` (M12-115).
+  "tests/core/test_secret_hang.py",
+  # From `rest` (M12-115).
+  "tests/core/test_removed_title.py",
 ]
 
 # Relationships but one file, the leak suite of the MCP server (M10-8) but one file, and two files
@@ -482,6 +503,8 @@ ignore = [
 slug = "oper"
 paths = [
   "tests/operations",
+  # From `github` (M12-115).
+  "tests/worker/test_console_ports_end.py",
 ]
 ignore = [
   "tests/operations/test_decisions.py",  # `rest` runs these four (M12-84)
@@ -530,7 +553,7 @@ ignore = [
   "tests/operations/test_request_place.py",
 ]
 
-# The purge of operations and of the core's content, the bucket check and a file of `conn`: a
+# The purge of operations and of the core's content, the bucket check and files of other shards: a
 # shard of its own (M12-65 decision 3). A new purge file lands in `oper` or `core` until it is named
 # here.
 [[shard]]
@@ -548,13 +571,10 @@ paths = [
   "tests/core/test_content_check_races.py",
   "tests/core/test_content_check_refusals.py",
   "tests/core/test_content_purge.py",
-  # From `oper` (M12-82): that shard takes new files and needed the room.
-  "tests/connectors/files/test_cost.py",
   # From `oper`, `ghcyc`, `page`, `search`, `github` (M12-101).
   "tests/operations/test_console_reading.py",
   "tests/operations/test_request_answers.py",
   "tests/relationships/test_related_across_sources.py",
-  "tests/search/test_code_index_job.py",
   "tests/worker/test_onboard_disable.py",
 ]
 
@@ -570,7 +590,6 @@ paths = [
   "tests/test_package.py",
   "tests/search/test_combined_usable.py",
   "tests/operations/test_runner_purge.py",  # from `oper` (M13-22), which had no room
-  "tests/core/test_removed_title.py",  # from `extr` (M13-30), which was over its room
   # What a restore brings back (M12-84): `oper`, where they would land, is over its 400 s, and this
   # shard's job took 515 s in the median of three runs, with its 130 s of set-up. They took 14 s in
   # their first run (51872280046), and the shard 377 s.
@@ -620,6 +639,8 @@ paths = [
   "tests/operations/test_gaps_cli.py",
   # From `core` (M12-101).
   "tests/core/test_listing_turns_worker.py",
+  # From `github` (M12-115).
+  "tests/core/test_reconcile_groups_same.py",
 ]
 
 # Single files of the core, the database roles, the gap report, search, the connectors and the MCP
@@ -652,13 +673,15 @@ paths = [
   # The service for Office files (M07-16), about 80 s: `extr`, where they would land, had no room.
   "tests/extraction/test_office_container.py",
   "tests/extraction/test_office_service.py",
+  # From `purge` (M12-115).
+  "tests/search/test_code_index_job.py",
 ]
 
 # The shards below use no service (M12-83). `ghfree` and `pgfree` run side by side in the job
 # `free`, `exfree` alone in the job `doc`; see the header for what may go there.
 
-# Eleven files of the GitHub connector, against fakes, and three of the core's Git tests (M12-101; no
-# limit of theirs is on wall time). A new file of the connector lands in `github`.
+# Eleven files of the GitHub connector, against fakes, three of the core's Git tests (M12-101; no
+# limit of theirs is on wall time) and four of the console's (M12-115). A new file of the connector lands in `github`.
 [[shard]]
 slug = "ghfree"
 job = "free"
@@ -678,6 +701,11 @@ paths = [
   "tests/core/test_git_unrelated.py",
   "tests/core/test_git_synced.py",
   "tests/core/test_git_reads.py",
+  # From `exfree` and `pgfree`, the other shards without services (M12-115).
+  "tests/console/decide_page/test_offer.py",
+  "tests/console/decide_page/test_decide_state.py",
+  "tests/console/decide_page/test_set_up.py",
+  "tests/console/test_leaving.py",
 ]
 
 # The console's page tests, which drive a browser. A new file of tests/console lands here. The items
@@ -699,6 +727,7 @@ ignore = [
   "tests/console/test_review_words.py",  # `page` runs it (M13-19)
   "tests/console/test_form_hold.py",  # `rest` runs it (M13-41)
   "tests/console/decide_page",  # `exfree` runs it but for one file (M13-30)
+  "tests/console/test_leaving.py",  # `ghfree` runs it (M12-115)
 ]
 
 # Docling without the one test that stores in the database and the bucket (`office` runs it), the
@@ -717,7 +746,12 @@ paths = [
   "tests/test_architecture.py",
   "tests/console/decide_page",
 ]
-ignore = ["tests/console/decide_page/test_decide_hostile.py"]  # `page` runs it
+ignore = [
+  "tests/console/decide_page/test_decide_hostile.py",  # `page` runs it
+  "tests/console/decide_page/test_offer.py",  # `ghfree` runs it (M12-115)
+  "tests/console/decide_page/test_decide_state.py",  # `ghfree` runs it (M12-115)
+  "tests/console/decide_page/test_set_up.py",  # `ghfree` runs it (M12-115)
+]
 deselect = [
   "tests/extraction/test_docling_extractor.py::test_the_extract_job_stores_what_the_adapter_gives",
 ]
