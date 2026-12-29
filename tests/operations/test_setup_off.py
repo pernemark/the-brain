@@ -208,6 +208,45 @@ async def test_taking_the_approval_away_wins(
     assert (await state_of(bench, source))[1] is False
 
 
+@pytest.mark.parametrize("action", ["approve", "enable"])
+async def test_ending_by_name_does_not_count_a_step_that_commits(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    """The lease is extended in the transaction of the step, so the row of the request is held: who
+    ends the requests of who confirmed is held up, and is never told of a request that goes on."""
+    async with requests(bench) as rig:
+        source = await ready(bench, rig, on=False)
+        gate, armed = Gate(), asyncio.Event()
+
+        async def arm() -> None:
+            armed.set()
+
+        real = operator_requests.extend
+
+        async def extended(*args: Any) -> bool:
+            found = await real(*args)
+            if armed.is_set():
+                armed.clear()
+                await gate(None)  # type: ignore[arg-type]
+            return found
+
+        monkeypatch.setattr(request_steps_setup, "extend", extended)
+        before(rig, action, arm)
+        number = await confirmed(rig, source, *STEPS)
+        await gate.reached()
+        async with second_session(bench.url) as conn, conn.transaction():
+            ended = await request_stop.end_or_go_on(
+                conn, request_stop.in_name(OPERATOR), left=COMMAND
+            )
+        gate.go.set()
+        await ending(rig, number)
+        await rig.idle()
+    on, approval = await state_of(bench, source)
+    done = on if action == "enable" else approval
+    # Either the ending counted the request and the step did nothing, or the other way round.
+    assert bool(ended.count) is not done, (ended.count, ended.error, done)
+
+
 async def test_what_is_still_to_come_of_a_request_without_enable(bench: Bench) -> None:
     """A source that was on: approve is ``changed_since``; a test goes on."""
     async with requests(bench) as rig:

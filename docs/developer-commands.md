@@ -2128,7 +2128,7 @@ connection" does. The console's process carries it out, one after the other, by 
   - **taking the token away alone stops no request.** Disable the identity as well.
 - **After a restore of the database** the queue of the backup is there again: `python -m brain.operations.decisions sources-off` empties it before
   anything is started ("After a restore of the database" in [deploy/README.md](../deploy/README.md)).
-- **Without the rights** of the role `brain_console` for `operator_requests` (an upgrade without `database_roles apply`) these four tools are
+- **Without the rights** of the role `brain_console` for `operator_requests` (an upgrade without `database_roles apply`) these five tools are
   `unavailable`, and the log has `operator request loop` with `InsufficientPrivilege` every 30 seconds. Everything else works.
 
 ### Setting up a source (M13-39)
