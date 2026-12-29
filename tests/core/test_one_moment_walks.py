@@ -3,13 +3,15 @@ between them (``docs/work/M12-104.md`` criterion 6). SYNTHETIC FIXTURES.
 
 The source takes a step before any call and between any two levels of a read: one level is changed,
 or the content. Between two levels it also does what an administrator does who keeps a secret: a
-level that was read is closed first, and then one that is not yet read is opened. The ledger holds
-what every level said after every step, so it knows who had an item at some moment of a run. After
-Some items are without content, too large or not to be had: their title and path are what is
-seen, and the same holds for them.
+level that was read is closed first, and then one that is not yet read is opened. An item is also
+renamed, or deleted and made anew under its id. The ledger holds what every level said after every
+step, so it knows who had an item at some moment of a run. Some items are without content, too
+large or not to be had: their path is what is seen. Nobody sees a path that is newer than the last
+moment at which he had the item; an older one than he ever had can be seen until the next run, as
+the listing is older than the read (counted).
 
-After
-a run nobody else sees it, but in the two accepted cases, which are checked one by one and counted:
+After a run nobody else sees an item, but in the two accepted cases, which are checked one by one
+and counted:
 
 * **reopened:** two reads in a row name him, and a level was closed to him after the first read of
   that level and opened again before the second (decision 1; no item moves here);
@@ -51,7 +53,7 @@ USERS = ("g1", "g2", "g3", "z")
 LEVELS = (("g1", "g2", "g3"), ("g1",), ("g2",), ("g1", "g2"), ("*",), ("*",), ())
 STEPS = 14  # of the source in one run, at most
 EACH = 8
-NO_TEXT = ""  # the hash of an item that is seen without content
+NO_TEXT = "@"  # before the path: what is seen of an item without content
 
 Read = dict[int, int]  # level to the version of the source at which it was read
 
@@ -80,7 +82,9 @@ class Walk:
         self.names = [f"i{n}" for n in range(3 if seed % 2 else 1)]
         self.depth = 2 + seed % 2
         self.history: list[dict[str, tuple[frozenset[str], ...]]] = []
+        self.remade: set[str] = set()  # deleted and made anew
         self.given: set[tuple[str, str, str]] = set()  # (item, hash of a text, user)
+        self.born: dict[tuple[str, str], int] = {}  # (item, path) to the version it appeared at
         self.reads: dict[str, list[Read]] = {}  # of the run
         self.steps, self.busy, self.faults, self.writes = 0, 0.0, 0.0, 0
         self.counted: Counter[str] = Counter()
@@ -105,6 +109,10 @@ class Walk:
         self.writes += 1
         return b"text %d" % self.writes
 
+    def path(self, name: str) -> str:
+        self.writes += 1
+        return f"docs/{name}-{self.writes}.txt"
+
     def lose_text(self, name: str) -> None:
         error = self.random.choice([ItemTooLarge, ConnectorError])
         self.connector.fail_fetch[name] = error("synthetic")
@@ -127,9 +135,20 @@ class Walk:
         held = levels_of(self.rig)
         self.history.append({n: tuple(frozenset(level) for level in held[n]) for n in self.names})
         for name in self.names:
+            shown_as = NO_TEXT + self.rig.backend.items[name].path
+            self.born.setdefault((name, shown_as), len(self.history) - 1)
             digest = hashlib.sha256(self.rig.backend.items[name].content).hexdigest()
             for u in self.readers(len(self.history) - 1, name):
-                self.given.update([(name, digest, u), (name, NO_TEXT, u)])
+                path = self.rig.backend.items[name].path
+                self.given.update([(name, digest, u), (name, NO_TEXT + path, u)])
+
+    def older_name(self, name: str, shown_as: str, u: str) -> bool:
+        """Whether ``u`` sees a name that the item had before he could read it: the listing is
+        older than the read, and an item without content is not asked about."""
+        born = self.born.get((name, shown_as))
+        return born is not None and any(
+            u in self.readers(v, name) for v in range(born, len(self.history))
+        )
 
     def step(self) -> None:
         name = self.random.choice(self.names)
@@ -137,6 +156,18 @@ class Walk:
         if self.textless and x > 0.97:  # its content is not to be had any more, or is again
             if self.connector.fail_fetch.pop(name, None) is None:
                 self.lose_text(name)
+        elif x < 0.08:  # somebody is taken out, and then the name changes
+            if self.textless:
+                number = self.random.randrange(self.depth)
+                set_level(self.rig, name, number, self.random.choice([["g1"], ["g2"]]))
+                self.note()
+            self.rig.backend.rename(name, self.path(name))
+        elif x < 0.11:  # deleted, and another item under the same id
+            backend = self.rig.backend
+            backend.delete(name)
+            backend.add(name, self.path(name), self.text(), principals=[])
+            publish(self.rig, name)
+            self.remade.add(name)
         elif x < 0.3:  # a level is put back to what it was a few steps ago
             number = self.random.randrange(self.depth)
             old = self.history[max(0, len(self.history) - self.random.randrange(2, 7))]
@@ -193,9 +224,9 @@ class Walk:
         return [tuple(row) for row in await cursor.fetchall()]
 
     async def seen(self) -> dict[tuple[str, str], str]:
-        """(item, user) to the hash of the text that the user sees, or ``NO_TEXT``."""
+        """(item, user) to the hash of the text that the user sees, or ``NO_TEXT`` and its path."""
         rows = await self.query(
-            "SELECT a.external_id, a.id, COALESCE(r.content_hash, '') FROM assets a "
+            "SELECT a.external_id, a.id, COALESCE(r.content_hash, '@' || a.path) FROM assets a "
             "LEFT JOIN asset_revisions r ON r.id = a.current_revision_id "
             "WHERE a.source_id = %s AND a.deleted_at IS NULL",
             self.rig.source_id,
@@ -259,10 +290,13 @@ class Walk:
             self.busy, self.faults = 0.0, 0.0
         moments = range(start, len(self.history))
         now = await self.seen()
-        self.counted["textless seen"] += list(now.values()).count(NO_TEXT)
+        self.counted["textless seen"] += sum(d.startswith(NO_TEXT) for d in now.values())
         for (name, u), digest in now.items():
             had = any(u in self.readers(v, name) for v in moments)
             given = (name, digest, u) in self.given
+            if not given and self.older_name(name, digest, u):
+                self.counted["older name"] += 1
+                given = True
             if had and given:
                 continue
             if (name, u) in named and given:
@@ -276,6 +310,9 @@ class Walk:
         if faults:
             return
         for name, u in before:
+            # a deleted text is not brought back by an item without content (M12-100)
+            if name in self.remade and name in self.connector.fail_fetch:
+                continue
             if all(u in self.readers(v, name) for v in moments):
                 assert (name, u) in now, f"{kind}: {u} no longer sees {name}, which he had"
 

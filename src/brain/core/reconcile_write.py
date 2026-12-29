@@ -213,13 +213,12 @@ async def _write(
                 named = unit.item.collection_id
                 moved = current is None or named != current.collection
                 collection = w.collections.get(named or "") if moved else None
-                recorded = None if hidden else read
-                now = read_clock(w.env.clock)
+                recorded, now = None if hidden else read, read_clock(w.env.clock)
                 await hold_back(conn, current, collection, recorded, now, item)
                 if hidden:
                     item.add("left_hidden")
             else:
-                was = None if read.at_one_moment else await shown(conn, w.source_id, unit.external_id)
+                was = await shown(conn, w.source_id, unit.external_id, read)
                 if unit.recheck and not await confirms(w, conn, unit):
                     item.add("unconfirmed")
                     await still_skipped(w, conn, unit, current)

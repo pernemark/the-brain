@@ -99,7 +99,7 @@ async def _apply(
     behind = await behind_source(
         conn, ctx.source_id, change.external_id, change.source_revision, fetch
     )
-    was = None if read.at_one_moment else await shown(conn, ctx.source_id, change.external_id)
+    was = await shown(conn, ctx.source_id, change.external_id, read)
     applied = await assets.apply_change(
         conn,
         assets.Change(

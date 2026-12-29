@@ -6,8 +6,8 @@ A unit with fetched content and a ``known`` read asks for that content. One with
 the reconcile writes, or whose read names somebody new, is read twice (``docs/work/M12-104.md``).
 One that was not fetched asks for the held text, if its read names somebody whom the current
 ``known`` evidence lacks, or there is none, and the listing names the held revision at its path.
-The comparison only saves the question: what is recorded is decided under the asset's lock, where :func:`keeps` and
-:func:`confirms` are asked.
+The comparison only saves the question: what is recorded is decided under the asset's lock, where
+:func:`keeps` and :func:`confirms` are asked.
 """
 
 from __future__ import annotations
