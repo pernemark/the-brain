@@ -938,10 +938,19 @@ key = "M07-6"
 issue = 81
 lane = "extraction"
 depends = ["M07-5", "M07-7", "M07-17"]
-shared = ["Dockerfile", "src/brain/config.py"]
-owner_gate = "the Docling PDF and OCR models: whether the platform may take model weights from a hosted hub (or which source), their licences and the runtime (docs/status.md, Waiting for the owner)"
+shared = ["Dockerfile", "compose.yaml", ".github/workflows/ci.yml"]
+# The owner accepted the models and their licences on 2026-12-29 (docs/work/M07-6.md).
 # Also the scanned half of M07's "done when": excerpts from a scanned PDF through M07-7's function.
 title = "feat(extraction): OCR for scanned PDFs and images with page anchors"
+
+# What the reviews of #810, #831, #832, #834 and #839 left. After M12-85 for deploy/README.md.
+[[item]]
+key = "M07-18"
+issue = 852
+lane = "infra"
+depends = ["M07-6", "M07-17", "M12-85"]
+shared = ["compose.yaml"]
+title = "fix(infra): leftovers of the extraction services and their guide"
 
 [[item]]
 key = "M07-7"
@@ -1650,7 +1659,8 @@ key = "M11-2"
 issue = 113
 lane = "evaluation"
 depends = ["M09-1", "M04-5", "M05-6", "M06-7"]
-owner_gate = "approve the public benchmark corpus sources and their licences before third-party texts are committed to this public repository (spec section 8)"
+# The owner allowed the public texts on 2026-12-29 (docs/work/M11-2.md). Nothing internal or private, ever.
+# The work files of M11-3, M11-4 and M10-9 are written when this has merged.
 title = "test(evaluation): public benchmark corpus recorded as labelled fixtures"
 
 [[item]]
@@ -3084,6 +3094,15 @@ lane = "core"
 depends = ["M12-106", "M12-109", "M12-113", "M12-114"]
 security_critical = true
 title = "fix(core): a listener refuses connections over a rate before it parses them"
+
+# Rule (a). How many items wait for one question after a request limit; the modules of M12-100 and M12-113.
+[[item]]
+key = "M12-116"
+issue = 851
+lane = "core"
+depends = ["M12-100", "M12-113"]
+security_critical = true
+title = "fix(core): a small request limit still lets a group of items be written"
 
 # After M07-17, which has the lane.
 [[item]]
