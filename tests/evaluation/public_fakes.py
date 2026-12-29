@@ -156,5 +156,24 @@ def restricted_titles() -> set[str]:
     return found | {r["summary"] for r in _records("jira") if r["key"] in keys}
 
 
+def closed_part(links: frozenset[str]) -> set[str]:
+    """The links of what ``access.toml`` closes to ``intern``, from the records themselves."""
+    closed = access()
+    pages = [json.loads(p.read_text(encoding="utf-8")) for p in (CORPUS / "confluence").iterdir()]
+    ids = set(closed["restricted_pages"])
+    ids |= {p["id"] for p in pages if ids & set(p["ancestors"])}
+    assert len(ids) > 1
+    ends = tuple(f"pageId={ident}" for ident in ids)
+    keys = tuple(f"/browse/{key}" for key in closed["restricted_issues"])
+    assert closed["restricted_file_share"] is True
+    return {
+        link
+        for link in links
+        if link.endswith(ends)
+        or link.split("?")[0].endswith(keys)
+        or link.startswith("https://files.example.test/")
+    }
+
+
 def slug(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip().casefold()

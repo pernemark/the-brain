@@ -1,0 +1,21 @@
+# PUBLIC CORPUS: an invented planning request over the public benchmark corpus (M11-3).
+# Essential sources were marked by an agent (agent-marker-a), not by a person.
+format = 1
+id = "public-08"
+title = "Norwegian processor agreement template for the intern"
+origin = "public-corpus"
+corpus = "public-resolver"
+caller = "intern"
+work_item = "Prepare a template, in Norwegian, for the agreement with a supplier that processes member data on our behalf. The clauses have to use the Norwegian wording of Regulation (EU) 2016/679."
+
+[[queries]]
+text = "databehandleravtale hva kontrakten skal inneholde"
+
+[[queries]]
+text = "databehandleren skal ikke engasjere en annen databehandler uten skriftlig tillatelse"
+
+[[forbidden]]
+link = "https://files.example.test/share/eea-supplement-46-2018-page-55.pdf"
+
+[[forbidden]]
+link = "https://files.example.test/share/eea-supplement-46-2018-page-56.pdf"

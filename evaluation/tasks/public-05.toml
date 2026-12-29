@@ -1,0 +1,27 @@
+# PUBLIC CORPUS: an invented planning request over the public benchmark corpus (M11-3).
+# Essential sources were marked by an agent (agent-marker-a), not by a person.
+format = 1
+id = "public-05"
+title = "Norwegian record of processing activities"
+origin = "public-corpus"
+corpus = "public-resolver"
+caller = "planner"
+work_item = "A small sports club with a handful of employees asks whether it has to keep a written overview of how it uses personal data, and if so what the overview must hold. Answer from the Norwegian wording of Regulation (EU) 2016/679, which the club's board will read."
+
+[[queries]]
+text = "protokoll over behandlingsaktiviteter skal inneholde"
+
+[[queries]]
+text = "unntak for foretak med færre enn 250 ansatte"
+
+[[essential]]
+link = "https://files.example.test/share/eea-supplement-46-2018-page-56.pdf"
+source_type = "files"
+marked_by = "agent-marker-a"
+note = "article 30: the duty to keep a record and the first items of its content (Norwegian)."
+
+[[essential]]
+link = "https://files.example.test/share/eea-supplement-46-2018-page-57.pdf"
+source_type = "files"
+marked_by = "agent-marker-a"
+note = "the remaining items and the exemption for fewer than 250 employees with its exceptions, which decides the question."

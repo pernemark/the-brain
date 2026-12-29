@@ -135,8 +135,27 @@ def _is_flag(value: object) -> bool:
     return type(value) is bool
 
 
+MAX_SCOPE: Final = 256
+"""The sources, or the principals, that one change of a reading identity names at most."""
+
+
+def _is_digest(value: object) -> bool:
+    return type(value) is str and len(value) == 64 and set(value) <= set("0123456789abcdef")
+
+
+def _scope(value: object) -> bool:
+    """Up to :data:`MAX_SCOPE` texts, each once. None at all is a value: it means nothing."""
+    return (
+        type(value) is list
+        and len(value) <= MAX_SCOPE
+        and all(_is_text(each) and each != "" for each in value)
+        and len(set(value)) == len(value)
+    )
+
+
 _COLLECTION: Final = {"collection": (_is_collection, _REQUIRED)}
 _OPERATOR: Final = {"name": (_is_operator, _REQUIRED)}
+_AS_READ: Final = {**_OPERATOR, "expected_digest": (_is_digest, _REQUIRED)}
 
 ACTIONS: Final[Mapping[str, Action]] = {
     "credentials": Action(CONSOLE, True, True, {"fields": (_names(is_field), _REQUIRED)}),
@@ -161,6 +180,15 @@ ACTIONS: Final[Mapping[str, Action]] = {
     "operator_add": Action(CONSOLE, True, False, _OPERATOR),
     "operator_enable": Action(CONSOLE, True, False, _OPERATOR),
     "operator_disable": Action(CONSOLE, True, False, _OPERATOR),
+    # A service identity that reads content (M12-85). Each is what widens; narrowing is direct.
+    "identity_add": Action(CONSOLE, True, False, _OPERATOR),
+    "identity_enable": Action(CONSOLE, True, False, _AS_READ),
+    "identity_set_sources": Action(
+        *(CONSOLE, True, False), {**_AS_READ, "sources": (_scope, _REQUIRED)}
+    ),
+    "identity_set_principals": Action(
+        *(CONSOLE, True, False), {**_AS_READ, "principals": (_scope, _REQUIRED)}
+    ),
     "reindex": Action(WORKER, False, True),
     "check_index": Action(WORKER, False, False),
     "rebuild_index": Action(

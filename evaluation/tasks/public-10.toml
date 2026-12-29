@@ -1,0 +1,36 @@
+# PUBLIC CORPUS: an invented planning request over the public benchmark corpus (M11-3).
+# Essential sources were marked by an agent (agent-marker-a), not by a person.
+format = 1
+id = "public-10"
+title = "Separate cached and installed artifacts"
+origin = "public-corpus"
+corpus = "public-resolver"
+caller = "planner"
+work_item = "A developer who works on two branches of the same project keeps overwriting one branch's built artifacts with the other's. Propose how maven-resolver should keep them apart in the local repository, what an existing user has to watch out for when turning it on, and which problems with that setup are already known."
+
+[[queries]]
+text = "split local repository by branch with a local prefix"
+
+[[queries]]
+text = "keep artifacts from different remote repositories apart in the cache"
+
+[[queries]]
+text = "problems reported when releases and snapshots are split"
+
+[[essential]]
+link = "https://github.com/apache/maven-resolver/blob/dc9471ce4b5e409850ad21f9fb3e08ca17b4cad6/src/site/markdown/local-repository.md"
+source_type = "github"
+marked_by = "agent-marker-a"
+note = "the split/prefix feature that keeps branches apart, its settings and the warning that changing them effectively gives a new local repository."
+
+[[essential]]
+link = "https://jira.example.test/jira/browse/MRESOLVER-322"
+source_type = "jira"
+marked_by = "agent-marker-a"
+note = "the known failure of a releases/snapshots split with the flatten plugin and imported dependencies."
+
+[[essential]]
+link = "https://jira.example.test/jira/browse/MRESOLVER-310"
+source_type = "jira"
+marked_by = "agent-marker-a"
+note = "the known problem that the layout is not recorded in the repository, so other processes (integration tests) or changed settings miss artifacts."

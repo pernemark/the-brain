@@ -1,0 +1,36 @@
+# PUBLIC CORPUS: an invented planning request over the public benchmark corpus (M11-3).
+# Essential sources were marked by an agent (agent-marker-a), not by a person.
+format = 1
+id = "public-19"
+title = "Resume an import from a byte offset"
+origin = "public-corpus"
+corpus = "public-resolver"
+caller = "planner"
+work_item = "An import job reads very large CSV files with commons-csv and must be able to continue where it stopped. Change the job so that it notes where each record starts, counted in bytes of the file, and say what has to be set on the parser and for which character sets the count can be trusted."
+
+[[queries]]
+text = "track byte position of each record while parsing"
+
+[[queries]]
+text = "count encoded bytes for a charset in the reader"
+
+[[queries]]
+text = "create a parser that starts at a given character and record offset"
+
+[[essential]]
+link = "https://github.com/apache/commons-csv/blob/6c3ee0c413c8b1681da28f313da1d5fcf778fcfe/src/main/java/org/apache/commons/csv/CSVParser.java"
+source_type = "github"
+marked_by = "agent-marker-a"
+note = "the builder settings for byte tracking and charset, and the byte and character offsets needed to resume."
+
+[[essential]]
+link = "https://github.com/apache/commons-csv/blob/6c3ee0c413c8b1681da28f313da1d5fcf778fcfe/src/main/java/org/apache/commons/csv/ExtendedBufferedReader.java"
+source_type = "github"
+marked_by = "agent-marker-a"
+note = "how bytes are counted and therefore for which character sets the count can be trusted."
+
+[[essential]]
+link = "https://github.com/apache/commons-csv/blob/6c3ee0c413c8b1681da28f313da1d5fcf778fcfe/src/main/java/org/apache/commons/csv/CSVRecord.java"
+source_type = "github"
+marked_by = "agent-marker-a"
+note = "the accessor that gives the byte position where each record starts."

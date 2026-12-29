@@ -32,6 +32,8 @@ TOOLS = [
     *("unapprove_source", "test_source", "set_up_source", "list_requests", "get_request"),
     "withdraw_request",
     *("remove_source", "retire_collection", "reinstate_collection", "change_operator"),
+    *("list_service_identities", "get_service_identity", "disable_service_identity"),
+    *("set_identity_sources", "set_identity_principals", "change_service_identity"),
 ]
 
 

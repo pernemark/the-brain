@@ -7,11 +7,13 @@ from pathlib import Path
 
 import pytest
 
+from brain.evaluation.command_config import load_manifest
 from brain.evaluation.harness import run_tasks
 from brain.evaluation.retriever import ReplayRetriever
 from brain.evaluation.run_record import RecordedQuery, RecordedRun
 from brain.evaluation.scorecard import score
 from brain.evaluation.tasks import load_tasks
+from tests.evaluation.public_fakes import CORPUS
 
 pytestmark = pytest.mark.anyio
 ROOT = Path(__file__).resolve().parents[2] / "evaluation"
@@ -82,6 +84,10 @@ def _foreign(root: Path) -> list[str]:
             text = text.replace("https://github.com/apache/", "")  # the recorded organisation
         elif path.is_relative_to(public):
             allowed = SOURCE_HOSTS
+        elif path.is_relative_to(root / "tasks"):
+            # A task cites the public corpus: only a link of its manifest, whole, is excused.
+            for link in load_manifest(CORPUS / "manifest.toml").links:
+                text = text.replace(f'"{link}"', '""')
         made_up = path.is_relative_to(root / "synthetic") or path == public / "manifest.toml"
         for host in hosts.findall(text):
             reserved = made_up and host.endswith(".example.test")
@@ -100,3 +106,13 @@ def test_a_foreign_host_in_our_own_file_of_the_corpus_is_found(tmp_path: Path, n
     (tmp_path / "public").mkdir()
     (tmp_path / "public" / name).write_text("see https://wiki.corp.test/x", encoding="utf-8")
     assert _foreign(tmp_path) == [f"{name}: wiki.corp.test"]
+
+
+@pytest.mark.parametrize(
+    "link",
+    ["https://wiki.corp.test/x", "https://jira.example.test/jira/browse/OTHER-1"],
+)
+def test_a_link_of_a_task_that_the_corpus_does_not_hold_is_found(tmp_path: Path, link: str) -> None:
+    (tmp_path / "tasks").mkdir()
+    (tmp_path / "tasks" / "public-01.toml").write_text(f'link = "{link}"', encoding="utf-8")
+    assert _foreign(tmp_path)

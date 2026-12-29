@@ -23,9 +23,17 @@ OPERATOR_ADD: Final = "operator_add"
 OPERATOR_ENABLE: Final = "operator_enable"
 OPERATOR_DISABLE: Final = "operator_disable"
 
+# A service identity that reads content (M12-85).
+IDENTITY_ADD: Final = "identity_add"
+IDENTITY_ENABLE: Final = "identity_enable"
+IDENTITY_SET_SOURCES: Final = "identity_set_sources"
+IDENTITY_SET_PRINCIPALS: Final = "identity_set_principals"
+
 OPERATORS: Final = frozenset({OPERATOR_ADD, OPERATOR_ENABLE, OPERATOR_DISABLE})
+READER_SETS: Final = frozenset({IDENTITY_SET_SOURCES, IDENTITY_SET_PRINCIPALS})
+READERS: Final = frozenset({IDENTITY_ADD, IDENTITY_ENABLE, *READER_SETS})
 COLLECTIONS: Final = frozenset({RETIRE, REINSTATE})
-WITH_FORM: Final = frozenset({EDIT, *COLLECTIONS, *OPERATORS})
+WITH_FORM: Final = frozenset({EDIT, *COLLECTIONS, *OPERATORS, *READERS})
 """The actions that have a form in ``proposed``."""
 KEEPS_MARK: Final = frozenset({REMOVE, *COLLECTIONS})
 """They do not use the settings of their source: who confirms one has confirmed no address, so the
@@ -51,5 +59,8 @@ def whole(
         if proposed is None or proposed.get("changes_more", 0) > 0:
             return False
         if action in COLLECTIONS and proposed["collection"] is None:
+            return False
+        # It holds something else than when this was asked, or it is an operator's name now.
+        if action in READERS and not proposed["reading"]["current"]:
             return False
     return True

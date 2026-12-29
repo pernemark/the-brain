@@ -16,6 +16,11 @@ and :class:`PermissionUnknown` in ``permissions``. ``ResponseTooLarge`` (tested 
 ``FetchFailed``, its base) is ``ItemTooLarge`` in ``fetch`` only. Every error is raised with fixed
 text and ``from None``. A request budget, where given, is a guard: past it the call raises.
 
+A source that signs in with a password sends ``Credential.basic(<origin>, username,
+source.secret("password_ref"))`` instead. A refusal of it (:mod:`sign_in_policy`) ends the call at
+once with the method's own error, never ``ItemDenied``, and is kept in a :class:`SignIn` that the
+connector shares between its calls: nothing sends that password again (``docs/work/M06-17.md`` 4).
+
 A 429 is a limit of the source as a whole and is decided before any other reading of the status,
 for every read of every method (``docs/work/M06-10.md``). :class:`Waits` sleeps a short wait and
 the request is sent again, each sending counted towards the budget; otherwise the call raises the
@@ -34,6 +39,7 @@ from brain.connectors.jira.errors import JiraConfigError, JiraError, JiraTransie
 from brain.connectors.jira.items_policy import encoded, requestable
 from brain.connectors.jira.json_policy import JsonRefused, parse_json
 from brain.connectors.jira.retry_after_policy import retry_after
+from brain.connectors.jira.sign_in_policy import refusal
 from brain.core.connector_api import (
     ConnectorError,
     Credential,
@@ -91,10 +97,31 @@ class Waits:
         await self._sleep(max(asked, 1))
 
 
+class SignIn:
+    """Why the password of one source was refused, once it was (None: it was not)."""
+
+    __slots__ = ("refused",)
+
+    def __init__(self) -> None:
+        self.refused: str | None = None
+
+    def __repr__(self) -> str:
+        return f"<SignIn {self.refused}>"
+
+
 class Client:
     """Requests for one contract call of one source; holds nothing beyond the call."""
 
-    __slots__ = ("_budget", "_config", "_credential", "_method", "_source", "_waits", "requests")
+    __slots__ = (
+        "_budget",
+        "_config",
+        "_credential",
+        "_method",
+        "_sign_in",
+        "_source",
+        "_waits",
+        "requests",
+    )
 
     def __init__(
         self,
@@ -103,12 +130,14 @@ class Client:
         method: Method,
         waits: Waits,
         budget: int | None = None,
+        sign_in: SignIn | None = None,
     ) -> None:
         self._source = source
         self._config = config
         self._method = method
         self._waits = waits
         self._budget = budget
+        self._sign_in = SignIn() if sign_in is None else sign_in
         self._credential: Credential | None = None
         self.requests = 0
 
@@ -142,9 +171,12 @@ class Client:
 
     def _credential_for_call(self) -> Credential:
         if self._credential is None:
-            self._credential = Credential.bearer(
-                self._config.origin, self._source.secret("token_ref")
-            )
+            origin, username = self._config.origin, self._config.username
+            if username is None:
+                self._credential = Credential.bearer(origin, self._source.secret("token_ref"))
+            else:
+                password = self._source.secret("password_ref")
+                self._credential = Credential.basic(origin, username, password)
         return self._credential
 
     async def _send(self, url: str) -> HttpResponse:
@@ -166,15 +198,27 @@ class Client:
     async def _answer(self, url: str) -> HttpResponse:
         """The response to ``url`` that is no 429, after the waits the source asked for."""
         while True:
+            refused = None if self._config.username is None else self._sign_in.refused
+            if refused is not None:
+                raise self.fail(refused) from None
             self.requests += 1
             if self._budget is not None and self.requests > self._budget:
                 raise self.fail("budget") from None
             response = await self._send(url)
             if response.status != 200:
                 logger.info("jira answered", extra={"fields": {"status": response.status}})
+            self._check_sign_in(response)
             if response.status != 429:
                 return response
             await self._waits.wait(response)
+
+    def _check_sign_in(self, response: HttpResponse) -> None:
+        refused = None if self._config.username is None else refusal(response)
+        if refused is None:
+            return
+        self._sign_in.refused = refused
+        logger.info("jira refused the sign-in", extra={"fields": {"reason": refused}})
+        raise self.fail(refused) from None
 
     async def get(
         self,

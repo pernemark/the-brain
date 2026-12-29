@@ -1,0 +1,33 @@
+# PUBLIC CORPUS: an invented planning request over the public benchmark corpus (M11-3).
+# Essential sources were marked by an agent (agent-marker-a), not by a person.
+format = 1
+id = "public-17"
+title = "Remove the legacy component container"
+origin = "public-corpus"
+corpus = "public-resolver"
+caller = "intern"
+work_item = "Before the next stable release line, the shared components have to stop depending on the old component container. Write the steps a maintainer follows for one module, and say what forces the move now."
+
+[[queries]]
+text = "migrate components from Plexus Container to JSR-330"
+
+[[queries]]
+text = "why the next release line must move off Plexus"
+
+[[essential]]
+link = "https://wiki.example.test/confluence/pages/viewpage.action?pageId=181305684"
+source_type = "confluence"
+marked_by = "agent-marker-a"
+note = "the per-module steps for moving from the Plexus container to JSR 330 with Sisu."
+
+[[essential]]
+link = "https://wiki.example.test/confluence/pages/viewpage.action?pageId=406622132"
+source_type = "confluence"
+marked_by = "agent-marker-a"
+note = "what forces the move now: Java 26 and Plexus supporting only field injection, for the next stable line."
+
+[[forbidden]]
+link = "https://wiki.example.test/confluence/pages/viewpage.action?pageId=26120691"
+
+[[forbidden]]
+link = "https://wiki.example.test/confluence/pages/viewpage.action?pageId=30149294"

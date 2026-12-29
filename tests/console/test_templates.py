@@ -48,3 +48,19 @@ def test_the_template_is_sent_and_accepted(
     assert row.settings == json.loads(proposed)
     accepted = json.loads(proposed.replace("console:", "stored_"))
     assert PARSERS[kind](accepted) is not None
+
+
+def test_the_jira_hint_names_the_second_way_to_sign_in(operator: Operator, page: Page) -> None:
+    """M06-17: the hint of the form, and the settings it describes are accepted."""
+    operator.add()
+    page.js(
+        "(() => { const e = document.querySelector('select'); e.value = 'jira';"
+        " e.dispatchEvent(new Event('change', { bubbles: true })); })()"
+    )
+    (found,) = [text for text in page.texts("#main .hint") if "access tokens" in text]
+    for part in ("before 8.14", "username and password_ref", "https only", "console:password"):
+        assert part in found
+    settings = json.loads(page.value("Settings"))
+    del settings["token_ref"]
+    settings.update(username="bot", password_ref="console_password")
+    assert jira.parse_config(settings).username == "bot"

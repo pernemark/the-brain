@@ -300,7 +300,8 @@ the operator's database user, which may not do all of it. The rest is done here 
 
   First the identities, in the operator pod, before the console starts. Look with `operator_identity show` at every name in
   `BRAIN_OPERATOR_IDENTITIES`, the console's own `operator` too: an older backup brings back one that was disabled since, and with it whoever
-  had its token. Disable it again; `operator-mcp` stays disabled. Then `kubectl scale -n brain deployment/console --replicas=1`, and every
+  had its token. Disable it again; `operator-mcp` stays disabled. Those that read content are put right with
+  `python -m brain.operations.service_identity` (`list`, `show`, `disable`, `set-sources`, `set-principals`, `enable`). Then `kubectl scale -n brain deployment/console --replicas=1`, and every
   source is put right in the console before it is switched on;
 - step 6, in the operator pod, **after every restore**: `python -m brain.worker.rebuild_index rebuild`;
 - step 7: `kubectl scale -n brain deployment/worker --replicas=1`;
@@ -399,6 +400,7 @@ Every entry point of the image:
 | `python -m brain.core.content_check` | cronjob `content-check` |
 | `python -m brain.operations.request_runner` | deployment `request-runner`, off until you switch it on ("The request runner") |
 | `python -m brain.operations.operator_identity` | operator pod |
+| `python -m brain.operations.service_identity` | operator pod |
 | `python -m brain.worker.onboard` | operator pod |
 | `python -m brain.operations.onboard` | no command; it ends with 2 and names `python -m brain.worker.onboard` |
 | `python -m brain.operations.retire` | operator pod |

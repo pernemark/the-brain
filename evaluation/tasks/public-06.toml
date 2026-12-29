@@ -1,0 +1,21 @@
+# PUBLIC CORPUS: an invented planning request over the public benchmark corpus (M11-3).
+# Essential sources were marked by an agent (agent-marker-a), not by a person.
+format = 1
+id = "public-06"
+title = "Norwegian notes on privacy by design and shared responsibility"
+origin = "public-corpus"
+corpus = "public-resolver"
+caller = "planner"
+work_item = "Two clubs are building one common sign-up form and will decide together what it collects. Write the design notes in Norwegian: what the form must do by default, and how the two clubs have to divide their duties towards the people who sign up. Build on the Norwegian wording of Regulation (EU) 2016/679."
+
+[[queries]]
+text = "innebygd personvern og personvern som standardinnstilling"
+
+[[queries]]
+text = "felles behandlingsansvarlige fastsette sitt respektive ansvar"
+
+[[essential]]
+link = "https://files.example.test/share/eea-supplement-46-2018-page-54.pdf"
+source_type = "files"
+marked_by = "agent-marker-a"
+note = "Norwegian articles 25 and 26: data protection by default and the arrangement joint controllers must make."

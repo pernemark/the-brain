@@ -71,6 +71,9 @@ def test_the_bounds_of_the_console() -> None:
         ("collections", UPDATE),  # what a person confirms (M13-25)
         ("service_identities", INSERT),
         ("service_identities", UPDATE),
+        # What a reading identity holds it adds and takes away, and never changes (M12-85).
+        *(("service_identity_principals", each) for each in (INSERT, DELETE)),
+        *(("service_identity_sources", each) for each in (INSERT, DELETE)),
     }
     assert TABLES["collections"][Role.CONSOLE][UPDATE] == ("retired_at",)
     assert TABLES["service_identities"][Role.CONSOLE][UPDATE] == ("enabled",)
@@ -109,7 +112,9 @@ def test_what_one_role_alone_may_write() -> None:
     assert writing("service_identities", INSERT, UPDATE) == {Role.OPERATOR, Role.CONSOLE}
     assert writing("service_identities", DELETE) == set()
     for table in ("service_identity_principals", "service_identity_sources"):
-        assert writing(table, *WRITES) <= {Role.OPERATOR}
+        for privilege in (INSERT, DELETE):  # M12-85: the commands and a confirmed request
+            assert writing(table, privilege) == {Role.OPERATOR, Role.CONSOLE}
+        assert writing(table, UPDATE) == set()
     assert writing("purge_record", *WRITES) == {Role.PURGE}
     assert writing("assets", DELETE) == {Role.PURGE}
     assert writing("source_secret_bindings", *WRITES) == {Role.CONSOLE, Role.OPERATOR}

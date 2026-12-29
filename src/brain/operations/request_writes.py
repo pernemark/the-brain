@@ -13,14 +13,14 @@ transaction ends directly after ``ask``.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import datetime
 from typing import Any, Final
 
 from brain.core import operator_requests
 from brain.core.operator_request_policy import ACTIONS, InvalidSteps, plan
 from brain.core.operator_requests import RequestLine
-from brain.operations import onboard_source
+from brain.operations import onboard_source, service_identity_commands
 from brain.operations.operator_read import Operator, OperatorReads
 from brain.operations.read_snapshot import Connection
 from brain.operations.request_answer_calc import QUEUED, WAITING, request_answer
@@ -42,8 +42,11 @@ from brain.operations.request_reads import line_sources, locked_source
 from brain.operations.request_shown_policy import (
     COLLECTIONS,
     EDIT,
+    IDENTITY_ENABLE,
     OPERATOR_DISABLE,
     OPERATORS,
+    READER_SETS,
+    READERS,
     REMOVE,
     WITH_FORM,
     locks_out,
@@ -53,7 +56,7 @@ from brain.permissions import collection_states
 
 CARRIED_OUT: Final = frozenset({"credentials", "approve", "test", "enable", "remove", *WITH_FORM})
 """The actions that a tool can ask for now. ``edit`` is asked for by the route of the source
-alone (:func:`store_edit`)."""
+alone (:func:`store_edit`), and a set of a reading identity by its own (``identity_routes``)."""
 
 _log = logging.getLogger("brain.operations.requests")
 
@@ -79,7 +82,8 @@ def _within_reach(asked: Asked, channel: str) -> Sequence[Mapping[str, Any]]:
         steps = plan(asked.steps, channel=channel, unconfirmed=False).steps
     except InvalidSteps:
         raise Refused(INVALID, STEPS) from None
-    if any(step["action"] not in CARRIED_OUT or step["action"] == EDIT for step in steps):
+    by_their_routes = (EDIT, *READER_SETS)
+    if any(s["action"] not in CARRIED_OUT or s["action"] in by_their_routes for s in steps):
         raise Refused(INVALID, STEPS)
     return steps
 
@@ -97,13 +101,13 @@ class RequestTransactions:
     def __repr__(self) -> str:
         return f"<{type(self).__name__}>"
 
-    async def _write(
-        self, operator: Operator, action: Callable[[Connection], Any]
-    ) -> Changed | Refused:
+    async def _write[T](
+        self, operator: Operator, action: Callable[[Connection], Awaitable[T]]
+    ) -> T | Refused:
         """``action`` in one transaction. What it refuses comes back with all that it says."""
         refused: list[Refused] = []
 
-        async def acted(conn: Connection) -> Any:
+        async def acted(conn: Connection) -> T:
             try:
                 return await action(conn)
             except Refused as error:
@@ -113,8 +117,7 @@ class RequestTransactions:
         found = await self._reads.write(operator, acted, self._reads.budget())
         if isinstance(found, onboard_source.Refused):
             return refused[0] if refused else Refused(found.code, _place(found.code))
-        changed: Changed = found
-        return changed
+        return found
 
     async def _after(self, conn: Connection, line: RequestLine) -> Changed:
         """What a write of this request answers."""
@@ -145,7 +148,7 @@ class RequestWrites(RequestTransactions):
         channel = operator.door
         steps = _within_reach(asked, channel)
         first = steps[0]
-        if first["action"] in OPERATORS:
+        if first["action"] in OPERATORS or first["action"] in READERS:
             return await self._ask_about_a_name(operator, asked, first)
         source_id = asked.source_id
         if source_id is None:
@@ -192,7 +195,7 @@ class RequestWrites(RequestTransactions):
     async def _ask_about_a_name(
         self, operator: Operator, asked: Asked, step: Mapping[str, Any]
     ) -> dict[str, Any]:
-        """A request about an operator identity, which has no source."""
+        """A request about an identity, which has no source."""
         if asked.source_id is not None:
             raise Refused(INVALID, SOURCE)
         if asked.expected_digest is not None:
@@ -202,10 +205,27 @@ class RequestWrites(RequestTransactions):
             raise Refused(INVALID, STEPS)
 
         async def action(conn: Connection) -> Changed:
+            if step["action"] in READERS:
+                await self._reader_as_read(conn, step)
             now = self._clock()
             return await stored(conn, operator, asked.steps, None, None, None), None, now
 
         return await self._asked(operator, action)
+
+    async def _reader_as_read(self, conn: Connection, step: Mapping[str, Any]) -> None:
+        """A reading identity that may be asked about: never an operator's name, and one that is
+        switched on holds what was looked at (M12-85)."""
+        name = step["name"]
+        if service_identity_commands.reserved(name, self._reads.operators):
+            raise Refused(INVALID, STEPS)
+        if step["action"] != IDENTITY_ENABLE:
+            return
+        try:
+            found = await service_identity_commands.read(conn, name)
+        except service_identity_commands.Refused:
+            raise Refused(INVALID, STEPS) from None
+        if found.digest != step["expected_digest"]:
+            raise Refused(CHANGED, DIGEST)
 
     async def _asked(
         self, operator: Operator, action: Callable[[Connection], Any]

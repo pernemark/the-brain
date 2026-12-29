@@ -1,5 +1,6 @@
 // What the server proposes for a request that waits (`docs/work/M13-25.md` decision 3): the changes
-// of an `edit` with the review of the proposed settings, a collection, or an operator identity; and
+// of an `edit` with the review of the proposed settings, a collection, an operator identity or a service
+// identity; and
 // the words for what became of such a step. Every value of a client or of a source is in a box.
 
 import { person, scheduleParts } from "./client_text.js";
@@ -15,6 +16,8 @@ const AFTER = "After that it cannot be undone.";
 const KINDS = new Map([["added", "Added"], ["removed", "Removed"], ["changed", "Changed"]]);
 const STATES = new Map([["enabled", "Enabled"], ["disabled", "Disabled"],
   ["absent", "There is no identity of this name"]]);
+
+const SOURCE_STATES = new Map([["on", "on"], ["off", "switched off"], ["removed", "removed"]]);
 
 const isRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const isText = (value) => typeof value === "string";
@@ -37,6 +40,16 @@ const IDENTITY = {
   name: isText, state: (value) => STATES.has(value), principals: isCount, sources: isCount,
   listed: (value) => typeof value === "boolean",
 };
+const isTexts = (value) => Array.isArray(value) && value.every(isText);
+const SOURCE = { name: isText, state: (value) => SOURCE_STATES.has(value) };
+const SIDE = { sources: isTexts, principals: isTexts };
+// The principals are for a person here: a form without them is not whole.
+const READING = {
+  name: isText, state: (value) => STATES.has(value), current: (value) => typeof value === "boolean",
+  principals: isTexts, principal_count: isCount,
+  sources: (value) => Array.isArray(value) && value.every((each) => has(each, SOURCE)),
+  adds: (value) => has(value, SIDE), takes: (value) => has(value, SIDE),
+};
 
 /** The forms of `proposed`, by the `shows.proposed` of an action. */
 export const FORMS = new Map([
@@ -45,11 +58,13 @@ export const FORMS = new Map([
     collection: orNull((each) => has(each, COLLECTION)), window_seconds: orNull(isCount),
   })],
   ["operator", (value) => has(value, { identity: (each) => has(each, IDENTITY) })],
+  ["reading", (value) => has(value, { reading: (each) => has(each, READING) })],
 ]);
 
 /** True when what is proposed is there, and whole. */
 export const isWhole = (form, value) => value !== null && FORMS.get(form)(value)
-  && !(value.changes_more > 0) && !(form === "collection" && value.collection === null);
+  && !(value.changes_more > 0) && !(form === "collection" && value.collection === null)
+  && !(form === "reading" && !value.reading.current);
 
 const line = (className, ...parts) => within(make("p", className), ...parts);
 const card = (title, ...parts) => within(make("section", "card stack-small"), make("h2", "", title),
@@ -143,6 +158,50 @@ export function operatorPart(action, step, proposed) {
   return part;
 }
 
+// --- a service identity --------------------------------------------------------------------------
+
+const STALE = "This request no longer fits what the identity holds, or the identity may hold "
+  + "nothing. Nobody can confirm it here. Reject it, and ask again.";
+const SIGN_IN = "A caller signs in as this identity only with a line for it in the caller tokens "
+  + "file of the deployment.";
+
+const listed = (rows) => (rows.length === 0 ? line("", "None.")
+  : within(make("ul", "places"), ...rows.map((each) => within(make("li", "place"), ...each))));
+const sourceRows = (sources) => sources.map(({ name, state }) =>
+  [boxed(name), state === "on" ? "" : ` (${SOURCE_STATES.get(state) ?? "unknown"})`]);
+const boxedRows = (values) => values.map((value) => [boxed(value)]);
+
+/** What one side of a set gives or takes, or nothing when the step changes no set of that kind. */
+function side(title, { sources, principals }) {
+  const rows = [...sources.map((each) => ["Source ", boxed(each)]),
+    ...(principals ?? []).map((each) => ["Principal ", boxed(each)])];
+  return rows.length === 0 ? [] : [make("h3", "", title), listed(rows)];
+}
+
+/** The card of a change of a service identity: what it holds, what is added and taken away. */
+export function readingPart(action, step, proposed) {
+  const found = proposed?.reading ?? null;
+  const rows = [["Name", [person(step.name)]]];
+  if (found !== null) {
+    rows.push(["State now", [STATES.get(found.state) ?? boxed(found.state)]]);
+  }
+  const part = card("The service identity", facts(rows));
+  if (found === null) return part;
+  if (!found.current) part.append(line("is-alarm", STALE));
+  part.append(make("h3", "", "Sources it holds now"), listed(sourceRows(found.sources)),
+    make("h3", "", "Principals it holds now"),
+    found.principals === null ? line("", `${count(found.principal_count, "principal")}.`)
+      : listed(boxedRows(found.principals)));
+  if (action.startsWith("identity_set_")) {
+    const sides = [...side("This adds", found.adds), ...side("This takes away", found.takes)];
+    part.append(...(sides.length > 0 ? sides : [line("", "Nothing differs.")]));
+  }
+  if (action === "identity_add" || action === "identity_enable") {
+    part.append(line("secondary", SIGN_IN));
+  }
+  return part;
+}
+
 // --- what became of it ----------------------------------------------------------------------------
 
 const REFUSALS = new Map([
@@ -150,6 +209,15 @@ const REFUSALS = new Map([
   ["unknown", "There is no identity of this name."],
   ["disabled", "An identity of this name is disabled."],
   ["not_empty", "The identity holds principals or sources."],
+]);
+const READING_REFUSALS = new Map([
+  ["unknown", "There is no identity of this name."],
+  ["operator", "This name is an operator's. It is given nothing to read."],
+  ["exists", "An identity of this name is there, switched on or holding something."],
+  ["changed", "What the identity holds was changed after the request."],
+  ["removed", "A source of the request was removed."],
+  ["no_source", "There is no source of one of these names."],
+  ["invalid", "What was asked for does not fit a service identity."],
 ]);
 
 /** The words for the report of a step of one of these actions, or null when it has none. */
@@ -160,6 +228,9 @@ export function reportOf(action, report) {
   }
   if (action.startsWith("operator_") && REFUSALS.has(report.refused)) {
     return REFUSALS.get(report.refused);
+  }
+  if (action.startsWith("identity_") && READING_REFUSALS.has(report.refused)) {
+    return READING_REFUSALS.get(report.refused);
   }
   if (typeof report.changed !== "boolean") return null;
   if (report.changed) return "It was changed.";

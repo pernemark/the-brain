@@ -13,6 +13,7 @@ from uuid import UUID
 
 import pytest
 
+from brain.core import service_identities
 from brain.core.secret_refs import Secret
 from brain.core.source_secrets import store
 from brain.operations import mcp_limits, mcp_texts
@@ -121,6 +122,8 @@ async def test_the_tools_that_are_listed(db_url: str, aconn: AConn, mode: str) -
             "reinstate_collection",
             "change_operator",
         ),
+        *("list_service_identities", "get_service_identity", "disable_service_identity"),
+        *("set_identity_sources", "set_identity_principals", "change_service_identity"),
     ]
     assert [tool.name for tool in mcp_texts.TOOLS] == [tool["name"] for tool in listed]
     hints = {tool["name"]: tool["annotations"] for tool in listed}
@@ -144,6 +147,13 @@ async def test_the_tools_that_are_listed(db_url: str, aconn: AConn, mode: str) -
             for name in ("remove_source", "retire_collection", "reinstate_collection")
         },
         "change_operator": {**changes, "destructiveHint": True, "idempotentHint": False},
+        "disable_service_identity": {**changes, "destructiveHint": True, "idempotentHint": True},
+        **{
+            name: {**changes, "destructiveHint": True, "idempotentHint": False}
+            for name in (
+                *("set_identity_sources", "set_identity_principals", "change_service_identity"),
+            )
+        },
     }.items():
         assert hints.pop(name) == expected, name
     assert {json.dumps(each, sort_keys=True) for each in hints.values()} == {
@@ -265,6 +275,16 @@ async def test_a_digest_is_given_only_with_its_settings(
                 }
             ]
         examples["change_operator"] = [{"name": "operator-mcp", "action": "disable"}]
+        await service_identities.add(aconn, "reader", enabled=False)
+        reader = {"name": "reader"}
+        told = await server.call("get_service_identity", reader)
+        held = {**reader, "expected_digest": json.loads(told.text)["identity"]["digest"]}
+        examples["list_service_identities"] = [{}]
+        examples["get_service_identity"] = [reader]
+        examples["disable_service_identity"] = [reader]
+        examples["set_identity_sources"] = [{**held, "sources": []}]
+        examples["set_identity_principals"] = [{**held, "principals": []}]
+        examples["change_service_identity"] = [{"name": "another", "action": "add"}]
         for tool in mcp_texts.TOOLS:
             for arguments in examples[tool.name]:
                 told = await server.call(tool.name, arguments)

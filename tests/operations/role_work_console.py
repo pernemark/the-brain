@@ -4,7 +4,7 @@ every tool that writes, in the app that the console's process serves. The proces
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 from uuid import UUID, uuid4
@@ -19,13 +19,16 @@ from tests.operations.console_write_support import ENTERED, Bench, make_bench, s
 from tests.operations.fact_support import ROUTES, Catalog
 from tests.operations.mcp_support import IDENTITIES
 from tests.operations.mcp_write_support import doors
-from tests.operations.request_tool_support import requests
+from tests.operations.request_tool_support import Rig, requests
 from tests.operations.role_work import Place, Work, scraped, seed_metrics
 from tests.operations.support import OPERATOR, CountingConnections, Harness, operator
 from tests.operations.unconfirmed_support import insert
 from tests.search.support import World
 
 HELPER = "helper"
+
+
+READER = "role-work-reader"
 
 
 async def _ask_what_is_known(source: Source) -> None:
@@ -140,6 +143,33 @@ async def asked_for(bench: Bench, role: CountingConnections, source: dict[str, A
         assert (await rig.reject(rejected))[0] == 200
 
 
+async def read_as(rig: Rig, done: Callable[..., Awaitable[None]], source: str) -> None:
+    """A service identity that reads content (M12-85): each step that a person confirms, and what a
+    client does directly."""
+    await rig.bench.conn.execute("DELETE FROM service_identities WHERE name = %s", (READER,))
+    await done("change_service_identity", name=READER, action="add")
+
+    async def read() -> str:
+        found = await rig.both.ok("get_service_identity", name=READER)
+        return str(found["identity"]["digest"])
+
+    for tool, values in (
+        ("set_identity_sources", {"sources": [source]}),
+        ("set_identity_principals", {"principals": ["fake:group/a"]}),
+    ):
+        await done(tool, name=READER, expected_digest=await read(), **values)
+    await done(
+        "change_service_identity", name=READER, action="enable", expected_digest=await read()
+    )
+    await rig.both.ok("list_service_identities")
+    for tool, kind in (
+        ("set_identity_principals", "principals"),
+        ("set_identity_sources", "sources"),
+    ):
+        await rig.both.ok(tool, name=READER, expected_digest=await read(), **{kind: []})
+    await rig.both.ok("disable_service_identity", name=READER)
+
+
 async def changed(bench: Bench, role: CountingConnections, source: dict[str, Any]) -> None:
     """Each change that a client asks for and a person confirms (M13-25): an edit of a confirmed
     source, a collection retired and taken back, an operator identity added, disabled and enabled,
@@ -164,6 +194,7 @@ async def changed(bench: Bench, role: CountingConnections, source: dict[str, Any
             await done(tool, **about, collection="gone")
         for action in ("add", "disable", "enable"):
             await done("change_operator", name=HELPER, action=action)
+        await read_as(rig, done, str(shown["name"]))
         await done("remove_source", **about)
 
 
