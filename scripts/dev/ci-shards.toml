@@ -311,7 +311,10 @@ paths = [
   # From `ghcyc` (M12-101).
   "tests/search/test_code_index_repair.py",
 ]
-ignore = ["tests/mcp/leak"]  # `page` runs it (M10-8)
+ignore = [
+  "tests/mcp/leak",  # `page` runs it (M10-8)
+  "tests/mcp/test_public_plan.py",  # `corpus` runs it (M10-9)
+]
 
 # Extraction without the files of `exfree`, some files of the core and a search file. The lists
 # name files of tests/core one by one: a new file there lands in `core`, and a new extraction file
@@ -801,4 +804,6 @@ slug = "corpus"
 paths = [
   "tests/evaluation/test_public_corpus_end_to_end.py",
   "tests/connectors/github/test_public_removed_file.py",
+  # An MCP client plans against the same corpus (M10-9), about 120 s.
+  "tests/mcp/test_public_plan.py",
 ]

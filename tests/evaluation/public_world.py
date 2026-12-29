@@ -16,6 +16,7 @@ from uuid import UUID, uuid4
 
 import psycopg
 import pytest
+from fastapi import FastAPI
 from psycopg.conninfo import conninfo_to_dict
 
 from brain.api.app import create_app
@@ -64,6 +65,9 @@ class World:
     env: Env
     ids: dict[str, UUID]  # connector type -> source
     git: public_fakes.Git
+    settings: Settings
+    app: FastAPI
+    authenticator: FakeAuthenticator
     tokens: dict[str, str] = field(default_factory=dict)
 
     async def sync(self, *kinds: str) -> None:
@@ -277,7 +281,7 @@ async def public_world(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[World]:
                 mapping_provider=FakeMappingProvider(direct=synthetic_world._principals(root)),
             )
             async with app.router.lifespan_context(app), listening(app) as address:
-                world = World(url, address, env, ids, git)
+                world = World(url, address, env, ids, git, settings, app, authenticator)
                 for caller in ("planner", "intern"):
                     world.tokens[caller] = authenticator.issue("user", caller, timedelta(hours=1))
                 yield world
