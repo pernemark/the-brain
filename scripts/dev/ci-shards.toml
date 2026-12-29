@@ -24,9 +24,10 @@
 #
 # The numbers (M12-115). The aim stays 530 s for every shard and is NOT met: the fifteen shards with
 # services hold 8411 s by medians, 461 s over fifteen times 530, and the three plain jobs have about
-# 4 s left. M12-115 evened the shards out, and the Architect has what comes next. The limits of
-# M12-101 (500 s for a shard that names directories) are not met either. A new test file lands where
-# the map says; read `times` again before the next move.
+# 4 s left. M12-115 evened the shards out: by the Architect's ruling (docs/work/M12-115.md, amendment)
+# one with services holds at most 575 s, a plain one 530. The limits of M12-101 (500 s for a shard
+# that names directories) are gone. A new test file lands where the map says; read `times` again
+# before the next move. A shard with services over 620 s by medians is a reason for a new item.
 #
 # Seconds of test time per shard under this map, the sum over the shard's files of each file's median
 # in 16 green runs of `ci` of `main` from 52371598339 to 52431536876 (a file that came with `main`
