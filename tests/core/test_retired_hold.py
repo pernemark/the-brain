@@ -117,7 +117,8 @@ async def test_sync_skips_held_items(hold: HoldRig) -> None:
     revision = hold.edit(B1)
     await hold.rig.sync()
 
-    assert hold.reads() == [B1, B1]  # one fetch, one permission read; none for A
+    # one fetch, two permission reads (M12-104); none for A
+    assert hold.reads() == [B1, B1, B1]
     assert await hold.contents(A_ITEMS, CATALOG) == before
     assert await evidence_counts(hold, *A_ITEMS) == [n + 1 for n in evidence]
     assert not await hold.exists(NEW)

@@ -20,7 +20,7 @@ import shutil
 import tempfile
 import textwrap
 from collections.abc import Callable, Iterator
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 from uuid import UUID
@@ -192,6 +192,13 @@ class WikiFeed(Feed):
         self.model.trash(PAGES[key])
 
 
+def _platform_clock() -> Callable[[], datetime]:
+    """The clock of the world's worker, for a connector's reads too, as in production. With the
+    rig's own, an hour behind, a second read of the permissions would look older than the first
+    and be taken for a kept answer (M12-104)."""
+    return lambda: datetime.now(UTC)
+
+
 def _wiki(stamp: Callable[[], datetime], absent: frozenset[str]) -> wiki_model.Model:
     model = wiki_model.Model(groups=wiki_model.people_groups(), stamp=stamp)
     for item in corpus.of("wiki"):
@@ -208,6 +215,7 @@ async def wiki_feed(url: str, root: Path, absent: frozenset[str]) -> Any:
     root.mkdir()
     feed = WikiFeed("wiki")
     with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(wiki_support, "StepClock", _platform_clock)
         entered = wiki_support.site_rig(url, root, patch, lambda s: _wiki(s, absent))
         rig = await entered.__aenter__()
         feed.keep((engine_source, "fetcher_factory"))
@@ -278,6 +286,7 @@ async def tracker_feed(url: str, root: Path, absent: frozenset[str]) -> Any:
     root.mkdir()
     feed = TrackerFeed("tracker")
     with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(tracker_support, "StepClock", _platform_clock)
         entered = tracker_support.site_rig(url, root, patch, lambda s: _tracker(s, absent))
         rig = await entered.__aenter__()
         feed.keep((engine_source, "fetcher_factory"))

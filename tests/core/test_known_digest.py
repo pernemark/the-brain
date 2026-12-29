@@ -283,7 +283,8 @@ async def test_a_reconcile_sees_the_committed_state(engine_url: str) -> None:
         rig.connector.in_permissions = look
         await rig.reconcile()
         g, h = (evidence_digest([rig.principal(name)]) for name in ("g", "h"))
-        assert seen == [("discover", g), ("permissions", g)]
+        # an item that names somebody new is read twice (M12-104), both times before the write
+        assert seen == [("discover", g), ("permissions", g), ("permissions", g)]
         assert (await view_of(rig))["a"].evidence_digest == h
 
 

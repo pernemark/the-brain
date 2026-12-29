@@ -152,7 +152,7 @@ async def test_an_entry_before_the_refused_one_stays_applied(
     counts = await refused_sync(hold, batch(first, change(hold, B1, "k2")))
     assert (counts["changed"], counts["not_stored"]) == (1, 1)
     assert await hold.rig.current_evidence(B1) == ("error", [])
-    assert len(hold.connector.permission_reads) == 1  # of the first: the second needs none
+    assert len(hold.connector.permission_reads) == 2  # of the first, twice: the second needs none
     assert await hold.seen_by(B1) == []
     fetched = len(hold.connector.fetched)
     await run_sync(hold, batch(first, change(hold, B1, "k2")))
@@ -342,7 +342,10 @@ async def test_every_attempt_reads_the_permissions_of_what_waits_once(
         hold.edit(item)
     store.contents = {hold.rig.backend.items[items[2]].content}
     await tries.fails()
-    assert sorted(hold.connector.permission_reads) == items
+    # read twice (M12-104), but for the refused one, which ends before its second read
+    assert sorted(hold.connector.permission_reads) == sorted(
+        [*items, *(i for i in items if i != items[2])]
+    )
     for _ in range(4):
         hold.forget_reads()
         counts = await tries.fails()

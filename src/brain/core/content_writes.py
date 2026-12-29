@@ -34,9 +34,12 @@ from brain.core.catalog import assets, evidence, revisions
 from brain.core.catalog.snapshot import AssetState
 from brain.core.engine_counts import Counts
 from brain.core.item_reads import DENIED, ERROR, FETCHED, KNOWN, Content, Fetch, Read
-from brain.core.item_writes import record_read, record_withdrawal, set_collection
-
-HELD_BACK = "held_back"  # items whose read was not recorded as it was
+from brain.core.item_writes import (
+    count_held_back,
+    record_read,
+    record_withdrawal,
+    set_collection,
+)
 
 Confirmed = tuple[str, str] | None  # the revision and path the read counts for
 
@@ -55,6 +58,41 @@ async def _as_stored(
         and (content.title or None) == stored.title
         and content.canonical_url == stored.canonical_url
     )
+
+
+Shown = tuple[str, str | None, str | None, UUID | None] | None
+
+
+async def shown(
+    conn: psycopg.AsyncConnection[Any], source_id: UUID, external_id: str, read: Read
+) -> Shown:
+    """What an item without text shows: path, title, link and current revision. None: not live,
+    or ``read`` was true at one moment, so that :func:`renamed_unproven` does not ask."""
+    if read.at_one_moment:
+        return None
+    stored = await assets.get(conn, source_id, external_id)
+    if stored is None or stored.deleted_at is not None:
+        return None
+    return stored.path, stored.title, stored.canonical_url, stored.current_revision_id
+
+
+async def renamed_unproven(
+    conn: psycopg.AsyncConnection[Any],
+    source_id: UUID,
+    after: AssetState,
+    was: Shown,
+    read: Read,
+    counts: Counts,
+) -> bool:
+    """Where a write changed what an item without text shows (``was`` before it) and the read was
+    not true at one moment: nobody keeps it, also whom the evidence of before names, and True."""
+    if read.status != KNOWN or read.at_one_moment or _holds_text(after):
+        return False
+    if await shown(conn, source_id, after.external_id, read) == was:
+        return False
+    await evidence.record_unreadable(conn, after.id, ERROR, read.now)
+    count_held_back(counts)
+    return True
 
 
 async def holds_back(
@@ -142,9 +180,14 @@ async def record_confirmed(
         await record_read(conn, after.id, read, counts)
     elif after.revision_status == DENIED:
         await evidence.record_unreadable(conn, after.id, ERROR, read.now)
-        counts.add(HELD_BACK)
-    elif not _holds_text(after) or confirmed == (after.revision_source, after.path):
+        count_held_back(counts)
+    elif confirmed == (after.revision_source, after.path):
         await record_read(conn, after.id, read, counts)
+    elif not _holds_text(after):  # title and path: only a read that was true at one moment adds
+        if read.at_one_moment:
+            await record_read(conn, after.id, read, counts)
+        else:
+            await _withdraw(conn, after.id, read, counts)
     elif not (
         before is not None
         and before.live
@@ -152,7 +195,7 @@ async def record_confirmed(
         and before.current_revision_id == after.current_revision_id
     ):  # content that is new with this write, without a yes: no write should come here
         await evidence.record_unreadable(conn, after.id, ERROR, read.now)
-        counts.add(HELD_BACK)
+        count_held_back(counts)
     else:
         await _withdraw(conn, after.id, read, counts)
 
@@ -161,4 +204,4 @@ async def _withdraw(
     conn: psycopg.AsyncConnection[Any], asset_id: UUID, read: Read, counts: Counts
 ) -> None:
     if not await record_withdrawal(conn, asset_id, read, counts):
-        counts.add(HELD_BACK)
+        count_held_back(counts)
