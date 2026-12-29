@@ -59,7 +59,12 @@ sql() { docker compose exec -T postgres psql -qAt -v ON_ERROR_STOP=1 -U brain -d
 trackers() { docker ps -aq --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=$tracker"; }
 left_files() { find "$temp" -maxdepth 1 -name "$mine*" -user "$(id -u)"; }
 live_sources() { sql "SELECT id FROM sources WHERE name LIKE '$prefix%' AND removed_at IS NULL"; }
-open_requests() { sql "SELECT number FROM operator_requests WHERE state IN ($1) ORDER BY number"; }
+# A `running` row whose lease is over is `lost` (brain.core.operator_requests): nothing carries it out
+# and nothing takes it again. So it is not open; smoke-request-runner.sh leaves one on purpose.
+open_requests() {
+  sql "SELECT number FROM operator_requests WHERE state IN ($1)
+    AND NOT (state = 'running' AND lease_until <= now()) ORDER BY number"
+}
 
 # api <method> <path> [body]: with the token of the file, which goes to curl on its standard input.
 api() {
