@@ -1203,24 +1203,49 @@ than 20 000 distinct trigrams. The tests need `BRAIN_TEST_ZOEKT_URL` and `BRAIN_
 |---|---|---|
 | `BRAIN_TIKA_ENDPOINT` | unset | Base URL of the Apache Tika server (`http` or `https`, no credentials, query or fragment). Unset: there is no `tika` adapter. Compose sets `http://tika:9998` on the worker; Tika publishes no port (M07-17, `deploy/README.md`, "The extraction services") |
 
-The adapter is the last candidate for PDF, Word, PowerPoint, OpenDocument text and presentations, RTF, EPUB and e-mail. It reads
-`GET /version` (it must answer the pinned version) and sends `PUT /tika/xml`. A Tika that is down, busy or of another version sets the
+The adapter is the last candidate for PDF, Word, PowerPoint, OpenDocument text and presentations, RTF, EPUB and e-mail, and the
+one for PNG and JPEG images. It reads `GET /version` (it must answer the pinned version) and sends `PUT /tika/xml`; the OCR
+preset is `PUT /tika/preset/ocr/xml` ("OCR" below). A Tika that is down, busy or of another version sets the
 revision aside (see "Extraction stalls" below): no extraction record is written, the job goes on, and it is retried while the outage is
 young. The settings of `scripts/dev/tika/tika-config.json` and of the `tika` service are
 part of the adapter's record key: after changing one, follow the rule at `TIKA_SETTINGS_DIGEST` in `src/brain/extraction/tika_policy.py`.
 
-**Pages without text (M07-15).** A page of a PDF from which no text was read is the part failure `no_text` ("the page gave no
-text"): `read` lists it under `missing`, pages in a row as one entry (`page=2-5`), and the record counts the pages
-(`extractions.pages_without_text`; NULL: not counted). There is no OCR. **It does not say that the page is a scan:** Tika answers
-the same for a scanned page, a blank page, a white picture and a drawing, so all of them are counted. **A page that has a page
-number or a stamp beside a scan is not noticed.** A PDF without any text is `extracted`, with no text and one `no_text` over all
-its pages, and is found by its title and path.
+**OCR (M07-6).** Tika runs Tesseract 5 with the languages English, Swedish, Norwegian, Danish and Finnish. Its image is the
+stage `tika` of the `Dockerfile` (Compose builds it; `deploy/README.md`, "The image of Tika", for a cluster). The upstream
+image does not start with `tika-config.json`. Only two requests use OCR, through the preset `ocr`; every other request, a
+picture in a Word file, a mail or a web page among them, is answered as before and starts no engine.
 
-**Upgrading to this version.** The Tika adapter's version went to `2`, so each current revision that Tika reads (**every type, not
-only PDF**) is extracted once more with its source's next run, one at a time in the background, and then indexed and embedded again,
-although its text may be the same. Nothing is asked of the source, and until the new record is there the old one is served. A large
-installation can expect a busy job queue. As with every upgrade that brings a migration, migrate before the new worker starts, and run
-`database_roles apply`: the console needs the new column for the gap report. The old records stay until the purge removes them, where a purge window is set.
+- **A PDF** is read the ordinary way first. If a page then has fewer than ten characters that are not white space, the whole
+  file is sent to the preset too, and its answer is taken for those pages only; every other page keeps its text. So a PDF with
+  text on every page is read once. The text of bookmarks is not counted as text of a page.
+- **A PNG or JPEG image** goes to the preset alone and is one page, `page=1`. One smaller than 200 by 100 pixels is not given to
+  the engine. One of more than 40 million pixels, or more than 20,000 along a side, is not either: the worker reads the size from
+  the first bytes of the file and never decodes a picture.
+- **Bounds.** At most 50 pages of a document are read by OCR. The preset has a task limit of 200 s and is asked only if the
+  ordinary request took under 60 s, so that the job's 300 s hold. No setting.
+- **A failed OCR costs no text** that the ordinary request gave. A service that does not answer or is busy sets the revision
+  aside as before, and it is tried again.
+- **What OCR reads can be wrong.** A letter or a digit of a scan can be misread, so **check a number against the original**
+  before you rely on it. A text that a person put beside a scan and that is shorter than ten characters is replaced by what OCR
+  read of the whole page.
+- **Time and memory,** measured in the container as Compose runs it (2 CPUs, 1536 MiB), on 4 shared cores under a load of 1.7 to
+  6: 50 densely written pages take about 170 s, about 3.4 s a page, with a peak of 933 MiB; one image or page close to 40
+  million pixels takes about 30 s with a peak of 800 MiB (image) or 1050 MiB (PDF page). Twenty single scans one after another
+  took 65 s. A picture inside a page of a PDF that is far larger than the page is drawn can still run the parsing heap of
+  512 MiB out: that document's scanned pages are then `ocr_unreadable`.
+
+**Pages without text (M07-15, M07-6).** A page of a PDF, or an image, from which no text was read is a part failure: `no_text`
+("the page gave no text") if it was read and there was none, as on a blank page or a drawing, and `ocr_unreadable` if it was not
+read (after the 50th page that needed OCR, or the preset did not answer in time or failed on the document). `read` lists them
+under `missing`, pages in a row of one reason as one entry (`page=2-5`), and the record counts the pages of both reasons
+(`extractions.pages_without_text`; NULL: not counted). A PDF without any text is `extracted` and is found by its title and path.
+
+**Upgrading to this version.** The Tika adapter's version went to `3`, so each current revision that Tika reads (**every type,
+not only PDF**) is extracted once more with its source's next run, one at a time in the background, and then indexed again as
+after the last upgrade; a text that is the same keeps its anchors. A scanned document takes its OCR time then (above), and images that were unsupported before are read
+for the first time. Nothing is asked of the source, and until the new record is there the old one is served. A large
+installation can expect a busy job queue. Build the new image of Tika with the platform's, and raise the memory limit of Tika to
+1536 MiB where you keep your own manifests.
 The tests against the server need `BRAIN_TEST_TIKA_URL` (see the stand-ins below).
 
 ## The service for Office files (M07-16)
@@ -3122,7 +3147,7 @@ uv run python -m brain.operations.gaps [SOURCE] [--only-gaps] [--json] [--timeou
 | `extraction_failed` | The extraction failed; `code` says how |
 | `not_indexed` | The index holds nothing of the item, or another revision. It also counts items that nobody may see (without known permission evidence): the index leaves them out on purpose. Not shown for a retired collection, whose items leave the index on purpose |
 | `index_incomplete` | Vectors or chunks are missing; `code` says why |
-| `pages_without_text` | Documents (not pages) of which the extraction read no text from at least one page ("Pages without text" below). The item is indexed and in no other state for it; no page or document is named |
+| `pages_without_text` | Documents (not pages) of which the extraction read no text from at least one page, whether there was none or OCR did not read it ("Pages without text" below). The item is indexed and in no other state for it; no page or document is named |
 | `code_not_indexed` | Only for a source of GitHub: files that code search does not have (M08-31). The document index can have them all the same. Not shown for a retired collection. `code` says why |
 | `permission_unknown` | The connector could not establish the permissions from what the source says, or a late read contradicts the current one. Nobody sees the item (M12-50) |
 | `permission_error` | The read of the permissions failed, or a change of the item could not be applied and the platform hid it. Nobody sees the item |
