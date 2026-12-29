@@ -35,6 +35,7 @@ class Calls:
     """The bound calls, which rename each ref they were given: ``i0`` to ``i2`` and back."""
 
     answers_groups = True
+    answers_still_gives = True
 
     def __init__(self, given: Mapping[str, CheckedAnswer] | None) -> None:
         self.given = given  # what the call for several gives; None: it fails
@@ -57,6 +58,9 @@ class Calls:
 
 
 class NothingHeld(Reader):
+    async def _confirm(self) -> None:  # the question needs the database; not this test's subject
+        self._open.clear()
+
     async def _holds(self, items: Any) -> list[bool]:
         return [False] * len(items)
 
