@@ -195,7 +195,7 @@ def test_security_critical_items_are_built_by_sonnet_and_reviewed_by_opus():
 # one question) was added flagged on 2026-12-29; M07-18 is not.
 # M06-11, M06-12, M06-14, M06-15, M06-19 (rule (a): the rights read from Jira Cloud and Confluence) and M06-12, M06-15, M06-17,
 # M06-18 (rule (b): the credential) and M06-13, M06-16 (rule (b): where the settings review says that a credential goes, as M13-28)
-# were added flagged on 2026-12-29; M06-20 is not.
+# were added flagged on 2026-12-29; M06-20 and M06-21 are not.
 # M13-32, examples and a check for tests, is not flagged.
 # M07-5 was flagged on 2026-12-23 by an Architect ruling during its implementation (docs/work/M07-5.md,
 # amendment), rule (c): the child that parses untrusted Office files, with libraries that read XML themselves.
