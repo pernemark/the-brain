@@ -200,5 +200,6 @@ async def test_a_right_that_another_writer_takes_away_meanwhile_stays_away(
             )
             await until_blocked(aconn, writer, holder)
         written = late.result()
-        assert written is not None and written.narrowed  # those in both, and ``h`` is in neither
+        assert written is not None
+        assert written.narrowed  # those in both, and ``h`` is in neither
     assert (await current(aconn, asset_id))[:2] == ("known", [G])
