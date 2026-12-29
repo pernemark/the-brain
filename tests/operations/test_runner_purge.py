@@ -34,7 +34,7 @@ from brain.core.content_store import ContentStoreUnavailable
 from brain.core.job_types import utc_now
 from brain.core.operator_requests import Request
 from brain.core.s3_content_store import S3ContentStore
-from brain.operations import purge, purge_run
+from brain.operations import identity_commands, purge, purge_run
 from brain.operations.database_grants_policy import Role
 from brain.testing import services
 from brain.testing.postgres import with_database
@@ -541,6 +541,40 @@ async def test_a_purge_whose_person_may_not_act_any_more(
     code = "not_allowed" if how == "disabled" else "unavailable"
     assert (found.failed_code, report(found)) == (code, ("unknown", code, None))
     assert held.ended == ["cancelled"]
+    await finishes(world)
+
+
+@pytest.mark.usefixtures("often")
+async def test_a_person_disabled_and_enabled_again_leaves_nothing_in_the_queue(
+    world: PurgeWorld, site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """How a confirmed purge is stopped (``docs/work/M13-33.md``, amendment of 2026-12-25): the
+    one held between two of its steps and the one still queued, neither goes on."""
+    monkeypatch.setattr(operator_request_loop, "EVERY_SECONDS", 0.05)
+    await one_due(world)
+    await site.counted()
+    held = Held(monkeypatch, "after")
+    number, waiting = await site.ask(PURGE), await site.ask(PURGE)
+    async with site.loop():
+        await held()
+        left = await everything(world)
+        async with site.connect() as conn:
+            await identity_commands.disable(conn, PERSON)
+            await identity_commands.enable(conn, PERSON, {PERSON})
+
+        async def cancelled() -> bool:
+            return held.ended == ["cancelled"]
+
+        await until(cancelled)
+        later = await site.ended(await site.ask(COUNT))  # the loop has looked at the queue again
+        assert later.state == "done"
+        assert await everything(world) == left
+    for request in (number, waiting):
+        # ``lost`` when the command ended it; ``failed`` when the runner saw first that the person
+        # was off, or that its own lease was gone.
+        found = await site.get(request)
+        ways = (("lost", None), ("failed", "not_allowed"), ("failed", "stopped"))
+        assert (found.state, found.failed_code) in ways
     await finishes(world)
 
 

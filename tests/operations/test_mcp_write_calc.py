@@ -20,6 +20,7 @@ from brain.operations.console_edit_policy import PersonNeeded, same_settings, se
 from brain.operations.mcp_answer_calc import Refused as Answered
 from brain.operations.mcp_args_policy import AppCall, app_call
 from brain.operations.mcp_identity_texts import IDENTITY_TOOLS
+from brain.operations.mcp_job_texts import JOB_TOOLS  # tests/operations/test_mcp_jobs.py
 from brain.operations.mcp_limits import (
     ADDED_AN_HOUR,
     AT_ONCE,
@@ -40,7 +41,9 @@ ON_REQUESTS = ("test_source", "withdraw_request")  # tests/operations/test_mcp_r
 WRITES = [
     name
     for name, kind in KINDS.items()
-    if kind == DIRECT and name in served_tools() and name not in (*ON_REQUESTS, *IDENTITY_TOOLS)
+    if kind == DIRECT
+    and name in served_tools()
+    and name not in (*ON_REQUESTS, *IDENTITY_TOOLS, *JOB_TOOLS)
 ]
 
 

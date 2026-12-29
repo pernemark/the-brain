@@ -13,18 +13,28 @@ from typing import Any
 from uuid import UUID
 
 from brain.core import operator_requests
+from brain.core.catalog import sources
 from brain.core.catalog.sources import Source
 from brain.core.operator_requests import RequestLine
-from brain.operations import draft_bounds, onboard
+from brain.operations import draft_bounds, onboard, service_identity_commands
 from brain.operations.console_actions import Actions, Ask
 from brain.operations.onboard_definition import Definition
 from brain.operations.onboard_source import Refused as SourceRefused
 from brain.operations.operator_read import Operator
 from brain.operations.read_snapshot import Connection
 from brain.operations.request_answer_calc import LineSource
-from brain.operations.request_body_policy import CHANGED, INVALID, STEPS, Refused
+from brain.operations.request_body_policy import (
+    CHANGED,
+    DIGEST,
+    INVALID,
+    NOT_FOUND,
+    REMOVED,
+    SOURCE,
+    STEPS,
+    Refused,
+)
 from brain.operations.request_reads import line_sources, locked_source
-from brain.operations.request_shown_policy import EDIT
+from brain.operations.request_shown_policy import EDIT, IDENTITY_ENABLE
 
 Changed = tuple[RequestLine, LineSource | None, datetime]
 
@@ -66,6 +76,33 @@ async def as_read(conn: Connection, source_id: UUID, digest: str | None) -> None
         raise
     if digest != found:
         raise Refused(CHANGED)
+
+
+async def there(conn: Connection, source_id: UUID) -> None:
+    """The source of a reindex, its row locked: there and not removed. No setting is read."""
+    state = await sources.lock_state(conn, source_id)
+    if state is None:
+        raise Refused(NOT_FOUND, SOURCE)
+    if state.removed_at is not None:
+        raise Refused(REMOVED)
+
+
+async def reader_as_read(
+    conn: Connection, step: Mapping[str, Any], operators: frozenset[str]
+) -> None:
+    """A reading identity that may be asked about: never an operator's name, and one that is
+    switched on holds what was looked at (M12-85)."""
+    name = step["name"]
+    if service_identity_commands.reserved(name, operators):
+        raise Refused(INVALID, STEPS)
+    if step["action"] != IDENTITY_ENABLE:
+        return
+    try:
+        found = await service_identity_commands.read(conn, name)
+    except service_identity_commands.Refused:
+        raise Refused(INVALID, STEPS) from None
+    if found.digest != step["expected_digest"]:
+        raise Refused(CHANGED, DIGEST)
 
 
 async def store_edit(

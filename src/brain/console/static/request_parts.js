@@ -6,6 +6,7 @@ import { measured, person, scheduleParts, unknown } from "./client_text.js";
 import { link, make, setText, within } from "./dom.js";
 import { knownType, settingsShown, stamp, typeLabel } from "./format.js";
 import { ACTIONS, entryOf, stopOf, strangeKeys } from "./request_actions.js";
+import { jobPart, jobReport, reportParts } from "./request_job_parts.js";
 import { asked, problemsIn, proposalOf } from "./request_problems.js";
 import {
   collectionPart, editParts, operatorPart, readingPart, reportOf,
@@ -71,7 +72,11 @@ function names(step, key, uses, review) {
   return list;
 }
 
-function stepOf(step, detail) {
+/** A sentence of request_jobs.js as nodes. */
+const nodes = (sentence) => [sentence].flat().map((part) =>
+  (typeof part === "string" ? part : make("strong", "", part.strong)));
+
+function stepOf(step, detail, proposed) {
   const item = make("li", "step");
   const entry = entryOf(step);
   if (entry === undefined) {
@@ -79,7 +84,7 @@ function stepOf(step, detail) {
     return within(item, line("", "As it was asked: ", boxed(step)));
   }
   const { names: key, uses, schedules: times, access } = entry.shows;
-  within(item, make("h3", "", entry.name), line("", entry.sentence(step)));
+  within(item, make("h3", "", entry.name), line("", ...nodes(entry.sentence(step, proposed))));
   if (key !== undefined) item.append(names(step, key, uses, detail?.review));
   if (times && detail !== null) item.append(facts(schedules(detail)));
   if (access && detail !== null) item.append(whoSees(detail.review));
@@ -91,7 +96,9 @@ function stepOf(step, detail) {
 
 function whatPart(request) {
   const { source, source_detail: detail, steps } = request;
-  const list = within(make("ol", "steps"), ...steps.map((step) => stepOf(step, detail)));
+  const proposed = proposalOf(request);
+  const list = within(make("ol", "steps"),
+    ...steps.map((step) => stepOf(step, detail, proposed)));
   const part = card("What is asked for", list);
   if (steps.length > 1) {
     part.append(line("", "These steps are done one after the other. The first that does not work "
@@ -156,17 +163,21 @@ function withoutSettings({ state, source, source_detail: detail, why_not: why })
 }
 
 /** The card of a collection or an identity, or none. */
-function targetParts(request) {
+function targetParts(request, now) {
   const [step] = request.steps;
   const form = entryOf(step)?.shows.proposed;
+  if (form === "purge" || form === "repair") {
+    const proposed = proposalOf(request);
+    return proposed === null ? [] : [jobPart(form, proposed, now)];
+  }
   if (form === "collection") return [collectionPart(step.action, step, proposalOf(request))];
   if (form === "operator") return [operatorPart(step.action, step, proposalOf(request))];
   return form === "reading" ? [readingPart(step.action, step, proposalOf(request))] : [];
 }
 
-function sourceParts(request, mine) {
+function sourceParts(request, mine, now) {
   const { source, source_detail: detail } = request;
-  const target = targetParts(request);
+  const target = targetParts(request, now);
   const none = withoutSettings(request);
   if (none !== null) {
     return [...target,
@@ -206,8 +217,10 @@ function outcomes(request) {
       const result = reportText(report);
       item.append(line(result.className, result.text));
     } else if (report !== null) {
-      const said = code === "error" ? null : reportOf(action, report);
-      item.append(said === null ? line("", "Report: ", boxed(report)) : line("", said));
+      const job = code === "error" ? null : jobReport(action, report);
+      const said = code === "error" || job !== null ? null : reportOf(action, report);
+      if (job !== null) item.append(...reportParts(job));
+      else item.append(said === null ? line("", "Report: ", boxed(report)) : line("", said));
     }
     list.append(item);
   }
@@ -221,7 +234,9 @@ function stopParts(request) {
   const own = stopOf(request);
   const parts = own === null ? []
     : [`${own.text} `, ...(own.link ? [sourceLink(request.source), " "] : [])];
-  return [line("", "To stop it: ", ...parts, ...said(always))];
+  const besides = request.steps.map((step) => entryOf(step)?.besides).filter(Boolean);
+  return [line("", "To stop it: ", ...parts, ...said(always)),
+    ...besides.map((text) => line("", text))];
 }
 
 /** The state, with `update(answer)` for what changes while the state is the same: how far away a
@@ -271,12 +286,13 @@ function abovePart(request) {
   return [part];
 }
 
-/** `{elements, update(answer)}` of a request. `mine(credential)` says whether the open view stored
+/** `{elements, update(answer)}` of a request. `now` is the time of the answer. `mine(credential)` says whether the open view stored
  *  it itself for these settings: the server cannot know for which ones it was entered. */
-export function requestParts(request, mine) {
+export function requestParts(request, mine, now) {
   const state = statePart(request);
   return {
-    elements: [...abovePart(request), whatPart(request), ...sourceParts(request, mine), state.element]
+    elements: [...abovePart(request), whatPart(request), ...sourceParts(request, mine, now),
+      state.element]
       .map(measured),
     update: state.update,
   };

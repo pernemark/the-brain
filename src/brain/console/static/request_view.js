@@ -84,7 +84,8 @@ export function openRequest(shell, number) {
     const held = box.contains(document.activeElement)
       || notice.element.contains(document.activeElement);
     // The decision comes last: when the parts cannot be made it is closed, and stays so.
-    const made = requestParts(answer.request, decide.prepare(answer.request));
+    const made = requestParts(answer.request, decide.prepare(answer.request),
+      answer.now);
     made.update(answer);
     content.replaceChildren(...made.elements);
     parts = made;

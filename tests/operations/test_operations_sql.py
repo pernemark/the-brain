@@ -36,7 +36,7 @@ RIGHTS_COMMAND = "database_roles.py"
 TEXTS = (
     *("operator_tools_policy.py", "mcp_text_parts.py", "mcp_texts.py", "mcp_write_texts.py"),
     *("mcp_request_texts.py", "mcp_change_texts.py", "operator_tool_kinds_policy.py"),
-    "mcp_identity_texts.py",
+    *("mcp_identity_texts.py", "mcp_job_texts.py", "mcp_instructions_texts.py"),
 )
 _BOUNDS = "request_body_policy.py"  # names and bounds for the texts; it imports nothing of brain
 # What such a module may import of the package: one of its own kind, which is checked as itself.
