@@ -54,6 +54,7 @@ MODULES = {
     "restriction_policy.py",
     "retry_after_policy.py",
     "space_policy.py",
+    "sign_in_policy.py",
     "space_reads.py",
     "sync.py",
 }

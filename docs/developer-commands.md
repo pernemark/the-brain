@@ -2701,6 +2701,37 @@ projects = [{ key = "EXAMPLE" }]
   documentation only: no installation was tried. Where a version does not give the state of a user, no user is named by name;
   groups and project roles with groups work. Content with a security level stays hidden, as with every self-hosted Jira.
 
+### A self-hosted Confluence without access tokens (M06-18)
+
+**Content of a Confluence before 9.1 is visible to nobody** ("Who sees a self-hosted Confluence" above): there is no list of who
+may view a space. It is synced and stays hidden, whichever way the source signs in. So signing in with a password shows nothing
+on such a version; personal access tokens exist from 7.9 on.
+
+Use a token (`token_ref`) where there is one. Before 7.9 a source of type `confluence` signs in with HTTP basic:
+
+```toml
+[config]
+base_url = "https://wiki.example.org"
+username = "brain-reader"
+password_ref = "brain_confluence_password"   # the name of a secret file, or console:password
+spaces = [{ key = "EXAMPLE" }]
+```
+
+- The settings have `token_ref`, or `username` and `password_ref`; both, one of the two alone or none is refused. A password
+  goes over `https` only, also where `BRAIN_FETCH_ALLOW` allows a token without encryption. `username` is visible ASCII without
+  `:`. It is an ordinary setting and is shown with the settings; the password is a secret.
+- **Give it an account of its own with few rights:** read access to the configured spaces. A password can do everything that
+  its account can do.
+- **A wrong password can lock the account.** One attempt of a job sends a refused password once and then nothing more, but a
+  job is tried up to five times and the next scheduled run begins anew. After a few failures Confluence asks for a CAPTCHA and
+  refuses every request with a password, the right one too, so a source with a wrong password can lock its account within one
+  run. The run records `sign_in` or `sign_in_locked`. Switch the source off, sign in to Confluence once in a browser with that
+  account (or have an administrator reset its failed logins), store the right password, and switch the source on again.
+- **Attachments** are asked for with `os_authType=basic`, without which Confluence does not read a password outside its REST
+  API.
+- **Older versions.** The resources the connector reads were compared with the REST reference of Confluence 7.4, from the
+  documentation only: no installation was tried. Versions before 7.4 are not covered.
+
 ### Exclude rules of a web source (M12-47, M12-55, M12-59)
 
 `exclude` of a `web` source is a list of rules, each with at least one of `host` and `path_prefix`, and optionally `scheme`, `port` and

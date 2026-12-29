@@ -8,6 +8,13 @@ so a 4xx or 5xx with any body still reaches the client as a status; downloads se
 Every path segment and query value is percent-encoded as a whole with nothing safe; an empty,
 ``.`` or ``..`` value is never requested (:class:`Unrequestable`).
 
+A source that signs in with a password sends ``Credential.basic(<origin>, username,
+source.secret("password_ref"))`` instead, and asks for a download with ``os_authType=basic``,
+without which Confluence does not read a Basic credential outside its REST API. A refusal of the
+password (:mod:`sign_in_policy`) ends the call at once with the method's own error, never
+``ItemDenied``, and is kept in a :class:`SignIn` that the connector shares between its calls:
+nothing sends that password again (``docs/work/M06-18.md``).
+
 A 429 is a limit of the source as a whole (M06-9), decided before any other reading of the status
 for every read of every method. With a valid ``Retry-After`` of at most 60 seconds
 (:mod:`retry_after_policy`) the client sleeps that long and sends the request again, at most 3
@@ -40,6 +47,7 @@ from brain.connectors.confluence.errors import (
 from brain.connectors.confluence.items_policy import encoded, requestable
 from brain.connectors.confluence.json_policy import JsonRefused, parse_json
 from brain.connectors.confluence.retry_after_policy import retry_after, sleep_seconds
+from brain.connectors.confluence.sign_in_policy import refusal
 from brain.core.connector_api import (
     ConnectorError,
     Credential,
@@ -62,12 +70,25 @@ Method = Literal["discover", "changes", "fetch", "permissions"]
 API = "/rest/api/"
 API_MAX_BYTES = 16 * 1024 * 1024
 HEADERS = (("Accept", "application/json"),)
+BASIC_DOWNLOAD = "os_authType=basic"
 ABSENT = object()  # what ``get(..., absent=True)`` gives for a 404
 Query = tuple[tuple[str, str], ...]
 
 
 class Unrequestable(ValueError):
     """A value that is never requested (empty, ``.`` or ``..``)."""
+
+
+class SignIn:
+    """Why the password of one source was refused, once it was (None: it was not)."""
+
+    __slots__ = ("refused",)
+
+    def __init__(self) -> None:
+        self.refused: str | None = None
+
+    def __repr__(self) -> str:
+        return f"<SignIn {self.refused}>"
 
 
 class Client:
@@ -79,6 +100,7 @@ class Client:
         "_config",
         "_credential",
         "_method",
+        "_sign_in",
         "_sleep",
         "_source",
         "_waits",
@@ -94,6 +116,7 @@ class Client:
         *,
         clock: Clock,
         sleep: Sleep,
+        sign_in: SignIn | None = None,
     ) -> None:
         self._source = source
         self._config = config
@@ -102,6 +125,7 @@ class Client:
         self._clock = clock
         self._sleep = sleep
         self._waits = 0
+        self._sign_in = SignIn() if sign_in is None else sign_in
         self._credential: Credential | None = None
         self.requests = 0
 
@@ -138,9 +162,12 @@ class Client:
 
     def _credential_for_call(self) -> Credential:
         if self._credential is None:
-            self._credential = Credential.bearer(
-                self._config.origin, self._source.secret("token_ref")
-            )
+            origin, username = self._config.origin, self._config.username
+            if username is None:
+                self._credential = Credential.bearer(origin, self._source.secret("token_ref"))
+            else:
+                password = self._source.secret("password_ref")
+                self._credential = Credential.basic(origin, username, password)
         return self._credential
 
     def _count(self) -> None:
@@ -167,8 +194,12 @@ class Client:
     async def _answer(self, url: str, max_bytes: int, api: bool) -> HttpResponse:
         """The answer to one read: never a 429, which is waited out or ends the call."""
         while True:
+            refused = None if self._config.username is None else self._sign_in.refused
+            if refused is not None:
+                raise self.fail(refused) from None
             self._count()
             response = await self._send(url, max_bytes, api)
+            self._check_sign_in(response)
             if response.status != 429:
                 return response
             logger.info("confluence answered", extra={"fields": {"status": 429}})
@@ -182,6 +213,14 @@ class Client:
                 raise RateLimited(wait) from None
             self._waits += 1
             await self._sleep(seconds)
+
+    def _check_sign_in(self, response: HttpResponse) -> None:
+        refused = None if self._config.username is None else refusal(response)
+        if refused is None:
+            return
+        self._sign_in.refused = refused
+        logger.info("confluence refused the sign-in", extra={"fields": {"reason": refused}})
+        raise self.fail(refused) from None
 
     def _checked(self, response: HttpResponse, item: bool, space: bool) -> None:
         status = response.status
@@ -226,7 +265,10 @@ class Client:
 
     async def download(self, reference: str, max_bytes: int) -> bytes:
         """The bytes of an accepted download ``reference`` (a path on the base origin)."""
-        response = await self._answer(self._config.origin + reference, max_bytes, False)
+        url = self._config.origin + reference
+        if self._config.username is not None:
+            url += ("&" if "?" in reference else "?") + BASIC_DOWNLOAD
+        response = await self._answer(url, max_bytes, False)
         self._checked(response, True, False)
         return response.content
 

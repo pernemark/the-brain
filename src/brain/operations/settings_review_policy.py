@@ -63,7 +63,11 @@ TABLES: Final[Mapping[str, Mapping[str, str]]] = MappingProxyType(
             **dict.fromkeys(("use_robots_sitemaps", "max_sitemaps", "batch_pages"), OTHER),
             **dict.fromkeys(("min_delay_seconds", "max_crawl_delay_seconds"), OTHER),
         },
-        CONFLUENCE: {"base_url": ADDRESS, "token_ref": CREDENTIAL, "spaces": OTHER},
+        CONFLUENCE: {
+            "base_url": ADDRESS,
+            **dict.fromkeys(("token_ref", "password_ref"), CREDENTIAL),
+            **dict.fromkeys(("username", "spaces"), OTHER),
+        },
         JIRA: {
             "base_url": ADDRESS,
             **dict.fromkeys(("token_ref", "password_ref"), CREDENTIAL),
