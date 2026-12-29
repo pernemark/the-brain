@@ -35,6 +35,7 @@ from brain.operations.mcp_identity_texts import (
     SET_IDENTITY_PRINCIPALS,
     SET_IDENTITY_SOURCES,
 )
+from brain.operations.mcp_job_texts import JOB_TOOLS, REINDEX_SOURCE
 from brain.operations.mcp_request_texts import (
     GET_REQUEST,
     LIST_REQUESTS,
@@ -42,6 +43,7 @@ from brain.operations.mcp_request_texts import (
     TEST_SOURCE,
     WITHDRAW_REQUEST,
 )
+from brain.operations.mcp_schema_policy import checked
 from brain.operations.mcp_texts import (
     CHECK_DATABASE_ROLES,
     GET_COLLECTION,
@@ -69,14 +71,6 @@ UNKNOWN_TOOL: Final = "unknown_tool"
 DEFAULT_LIMIT: Final = 100
 
 _UUID: Final = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-_TYPES: Final[Mapping[str, type]] = {
-    "string": str,
-    "integer": int,
-    "boolean": bool,
-    "array": list,
-    "object": dict,
-    "null": type(None),
-}
 _IDENTITIES: Final = "/api/identities"
 _IDENTITY: Final = "/api/identity"  # as `identity_routes` has them; a test holds them together
 _SETS: Final[Mapping[str, str]] = {
@@ -123,35 +117,6 @@ class AppCall:
 
     def __repr__(self) -> str:
         return "<AppCall>"
-
-
-def _fits(value: object, schema: Mapping[str, Any]) -> bool:
-    # By exact type: ``True`` is no integer, and neither is ``1.0``.
-    kinds = schema["type"]
-    if type(value) not in [_TYPES[each] for each in ([kinds] if type(kinds) is str else kinds)]:
-        return False
-    if type(value) is int:
-        least: int = schema["minimum"]
-        most: int = schema["maximum"]
-        return least <= value <= most
-    if isinstance(value, list):
-        return schema["minItems"] <= len(value) <= schema.get("maxItems", len(value)) and all(
-            _fits(entry, schema["items"]) for entry in value
-        )
-    return "enum" not in schema or value in schema["enum"]
-
-
-def _checked(name: str, arguments: Mapping[str, Any]) -> None:
-    fields = SCHEMAS[name]["properties"]
-    for field in arguments:
-        if field not in fields:
-            raise invalid()  # an unknown name is the client's own text: it is not repeated
-    for field in SCHEMAS[name]["required"]:
-        if field not in arguments:
-            raise invalid(field)
-    for field, value in arguments.items():
-        if not _fits(value, fields[field]):
-            raise invalid(field)
 
 
 def _whole(body: str) -> str:
@@ -242,6 +207,14 @@ def _ask(source: str, digest: str | None, steps: object) -> AppCall:
     return AppCall(REQUESTS, _whole, method="POST", body=body, source=source)
 
 
+def _job(name: str, given: Mapping[str, Any]) -> AppCall:
+    """The ask of a tool of ``mcp_job_texts``. A reindex names its source and no digest; the
+    others have the name of their action, and their arguments are those of the step."""
+    if name == REINDEX_SOURCE:
+        return _ask(_source(given), None, [{"action": "reindex"}])
+    return _ask("", None, [{"action": name, **given}])
+
+
 def _identity(name: str, given: Mapping[str, Any]) -> AppCall:
     """The request of a tool of ``mcp_identity_texts`` that changes something."""
     if name == DISABLE_IDENTITY:
@@ -270,7 +243,7 @@ def app_call(name: str, arguments: Mapping[str, Any] | None) -> AppCall:
     if name not in SCHEMAS:
         raise Refused(UNKNOWN_TOOL)
     given = {} if arguments is None else arguments
-    _checked(name, given)
+    checked(SCHEMAS[name], given)
     if name == LIST_SOURCES:
         state, after = given.get("state"), given.get("after")
         limit = given.get("limit", DEFAULT_LIMIT)
@@ -286,6 +259,8 @@ def app_call(name: str, arguments: Mapping[str, Any] | None) -> AppCall:
         return _write(name, given)
     if name in (DISABLE_IDENTITY, CHANGE_IDENTITY, *_SETS):
         return _identity(name, given)
+    if name in JOB_TOOLS:
+        return _job(name, given)
     if name == TEST_SOURCE:
         return _test(given)
     if name == SET_UP_SOURCE:

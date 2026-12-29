@@ -57,8 +57,9 @@ def _by(tool: str, *arguments: str) -> Line:
     return Line((Use(tool, arguments),))
 
 
-def _planned(item: str, tool: str, *arguments: str) -> Line:
-    return Line((Use(tool, arguments, item),))
+def _confirmed(tool: str, *arguments: str) -> Line:
+    """Done over ``tool`` by a request that a person confirms."""
+    return Line((Use(tool, arguments, by_request=True),))
 
 
 def _never(exception: int) -> Line:
@@ -219,27 +220,23 @@ _COMMANDS: Final[Mapping[str, Line]] = {
     "brain.operations.decisions compare": _never(6),
     "brain.operations.decisions compare FILE": _never(6),
     "brain.operations.decisions sources-off": _never(6),
-    "brain.worker.reindex": _planned("M13-33", "reindex_source"),
-    "brain.worker.reindex --source": _planned("M13-33", "reindex_source", "source"),
-    "brain.worker.rebuild_index check": _planned("M13-33", "check_index"),
-    "brain.worker.rebuild_index rebuild": _planned("M13-33", "rebuild_index"),
-    "brain.worker.rebuild_index rebuild --lock-wait-seconds": _planned(
-        "M13-33", "rebuild_index", "lock_wait_seconds"
+    "brain.worker.reindex": _by("reindex_source"),
+    "brain.worker.reindex --source": _by("reindex_source", "source"),
+    "brain.worker.rebuild_index check": _by("check_index"),
+    "brain.worker.rebuild_index rebuild": _confirmed("rebuild_index"),
+    "brain.worker.rebuild_index rebuild --lock-wait-seconds": _confirmed(
+        "rebuild_index", "lock_wait_seconds"
     ),
-    "brain.worker.rebuild_index rebuild --grace-seconds": _planned(
-        "M13-33", "rebuild_index", "grace_seconds"
+    "brain.worker.rebuild_index rebuild --grace-seconds": _confirmed(
+        "rebuild_index", "grace_seconds"
     ),
-    "brain.operations.purge": _planned("M13-33", "purge"),
-    "brain.operations.purge --dry-run": _planned("M13-33", "count_purge"),
-    "brain.core.content_check": _planned("M13-33", "repair_content_store"),
-    "brain.core.content_check --dry-run": _planned("M13-33", "check_content_store"),
-    "brain.core.content_check --allow-missing": _planned(
-        "M13-33", "repair_content_store", "allow_missing"
-    ),
-    "brain.core.content_check --allow-unknown": _planned(
-        "M13-33", "repair_content_store", "allow_unknown"
-    ),
-    "brain.core.s3_content_store": _planned("M13-33", "ensure_bucket"),
+    "brain.operations.purge": _confirmed("purge"),
+    "brain.operations.purge --dry-run": _by("count_purge"),
+    "brain.core.content_check": _confirmed("repair_content_store"),
+    "brain.core.content_check --dry-run": _by("check_content_store"),
+    "brain.core.content_check --allow-missing": _confirmed("repair_content_store", "allow_missing"),
+    "brain.core.content_check --allow-unknown": _confirmed("repair_content_store", "allow_unknown"),
+    "brain.core.s3_content_store": _by("ensure_bucket"),
     "brain.core.migrate upgrade": _never(3),
     "brain.core.migrate upgrade --dir": _never(3),
     "brain.evaluation.embedding_main": _never(4),
