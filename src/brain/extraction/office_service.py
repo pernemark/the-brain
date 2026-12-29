@@ -47,7 +47,6 @@ RUN_SECONDS: Final = 330.0
 """Over the worker's time-out, which decides: the worker leaves first, and its child is killed."""
 SECOND_USER: Final = 65534
 """The user the child runs as when this process may change users."""
-BACKLOG: Final = 64  # as ``brain.mcp`` (M13-37)
 
 _log = logging.getLogger(__name__)
 
@@ -272,7 +271,6 @@ def main(command: tuple[str, ...] = CHILD_COMMAND) -> None:
         access_log=False,
         proxy_headers=False,
         forwarded_allow_ips="",
-        backlog=BACKLOG,
         **LISTENER,
     )
 

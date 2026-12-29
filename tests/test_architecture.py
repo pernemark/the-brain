@@ -784,11 +784,18 @@ def check_h11_patterns(root: Path) -> list[Violation]:
 
 
 # M12-98 decision 4: a listener takes uvicorn's options from one of these, which have the class of
-# `brain.core.http_reads`, or names that class itself.
+# `brain.core.http_reads`, or names that class itself. M12-109 decision 2: and so for its queue.
 LISTENER_MODULES = ("brain.api.__main__", "brain.operations.__main__")
 LISTENER_FUNCTION = "server_options"
 LISTENER_CLASS = "brain.core.http_reads.ReadsOnDemand"
 LISTENER_OPTIONS = "brain.core.http_reads.LISTENER"
+LISTENER_QUEUE_MODULES = ("brain.core.http_reads", "brain.worker.console_listeners")
+LISTENER_QUEUES = tuple(f"{module}.BACKLOG" for module in LISTENER_QUEUE_MODULES)
+LISTENER_NEEDS = {
+    "http": ((LISTENER_CLASS,), "the class of brain.core.http_reads"),
+    "backlog": (LISTENER_QUEUES, "a queue of brain.core.http_reads or of the console's listeners"),
+}
+"""What each listener has: the option, the names that are good for it, and how to say it."""
 UVICORN_STARTS = ("uvicorn.run", "uvicorn.Config", "uvicorn.main.run", "uvicorn.config.Config")
 UVICORN_COMMANDS = ("uvicorn.main", "uvicorn.main.main", "uvicorn.__main__", "uvicorn.workers")
 """What starts a listener with options of its own: nothing of the platform needs it."""
@@ -805,9 +812,10 @@ def annotation_nodes(tree: ast.AST) -> set[int]:
     return found
 
 
-def gives_the_class(node: ast.expr, values: Values, bound: dict[str, str]) -> bool:
-    """Whether the options ``node`` have the class of ``http_reads``, and nothing after it another
-    one: what is spread behind it can bring one, so it has to have the class too."""
+def gives_option(node: ast.expr, values: Values, bound: dict[str, str], option: str) -> bool:
+    """Whether the options ``node`` have a good ``option`` (:data:`LISTENER_NEEDS`), and nothing
+    after it another one: what is spread behind it can bring one, so it has to be good too."""
+    good = LISTENER_NEEDS[option][0]
     if isinstance(node, ast.Call):
         name = bound_dotted(node.func, bound)
         return name in {f"{module}.{LISTENER_FUNCTION}" for module in LISTENER_MODULES}
@@ -816,26 +824,38 @@ def gives_the_class(node: ast.expr, values: Values, bound: dict[str, str]) -> bo
     if isinstance(node, ast.Name):
         given = [each for each in values.get(node.id, []) if each is not node]
         rest = {name: found for name, found in values.items() if name != node.id}
-        return bool(given) and all(gives_the_class(each, rest, bound) for each in given)
+        return bool(given) and all(gives_option(each, rest, bound, option) for each in given)
     if not isinstance(node, ast.Dict):
         return False
     gives = False
     for key, value in zip(node.keys, node.values, strict=True):
         if key is None:
-            gives = gives_the_class(value, values, bound)
-        elif isinstance(key, ast.Constant) and key.value == "http":
-            gives = bound_dotted(value, bound) == LISTENER_CLASS
+            gives = gives_option(value, values, bound, option)
+        elif isinstance(key, ast.Constant) and key.value == option:
+            gives = bound_dotted(value, bound) in good
     return gives
 
 
+def listener_options(tree: ast.Module) -> list[ast.stmt]:
+    """Where the module of ``LISTENER`` says what it is."""
+    return [
+        node
+        for node in tree.body
+        if isinstance(node, ast.Assign | ast.AnnAssign)
+        and "LISTENER" in [each.id for each in ast.walk(node) if isinstance(each, ast.Name)]
+    ]
+
+
 def check_listeners(root: Path) -> list[Violation]:
-    """No listener without the bounds of ``brain.core.http_reads`` (M12-98 decision 4): each use of
-    ``uvicorn.run`` and ``uvicorn.Config`` is a call that takes its options from one of the two
-    ``server_options`` or names the class itself, and what the two return has the class. With the
-    class named uvicorn chooses no other parser when a dependency brings one (``httptools``, for
-    example), which the patterns of :func:`check_h11_patterns` would not cover. An option that is
-    changed later, in a dictionary, is out of its reach: ``tests/worker/test_listeners.py`` looks
-    at the running processes."""
+    """No listener without the bounds of ``brain.core.http_reads`` (M12-98 decision 4, M12-109
+    decision 2): each use of ``uvicorn.run`` and ``uvicorn.Config`` is a call that takes its
+    options from one of the two ``server_options`` or from ``LISTENER``, or names the class and a
+    queue itself; what the two return has both, and so has ``LISTENER``. With the class named
+    uvicorn chooses no other parser when a dependency brings one (``httptools``, for example),
+    which the patterns of :func:`check_h11_patterns` would not cover, and without a queue of ours
+    it asks for 2048 waiting connections. An option that is changed later, in a dictionary, is out
+    of its reach, and so are ``create_server`` and ``listen``: ``tests/worker/test_listeners.py``
+    looks at the running processes."""
     found: list[Violation] = []
 
     def add(node: ast.expr | ast.stmt, detail: str) -> None:
@@ -846,20 +866,25 @@ def check_listeners(root: Path) -> list[Violation]:
         bound = name_bindings(tree, package_of(root, path))
         if own in LISTENER_MODULES:
             bound[LISTENER_FUNCTION] = f"{own}.{LISTENER_FUNCTION}"
+        if own in LISTENER_QUEUE_MODULES:
+            bound["BACKLOG"] = f"{own}.BACKLOG"
+        if own == "brain.core.http_reads":
+            bound["ReadsOnDemand"] = LISTENER_CLASS
         types = annotation_nodes(tree)
         good: set[int] = set()
         for call, values in calls_with_values(tree):
             if bound_dotted(call.func, bound) not in UVICORN_STARTS:
                 continue
             good.add(id(call.func))
-            named = [each.value for each in call.keywords if each.arg == "http"]
             spread = [each.value for each in call.keywords if each.arg is None]
-            if named:
-                gives = all(bound_dotted(each, bound) == LISTENER_CLASS for each in named)
-            else:
-                gives = any(gives_the_class(each, values, bound) for each in spread)
-            if not gives:
-                add(call, "a listener without the class of brain.core.http_reads")
+            for option, (names, what) in LISTENER_NEEDS.items():
+                named = [each.value for each in call.keywords if each.arg == option]
+                if named:
+                    gives = all(bound_dotted(each, bound) in names for each in named)
+                else:
+                    gives = any(gives_option(each, values, bound, option) for each in spread)
+                if not gives:
+                    add(call, f"a listener without {what}")
         for node in ast.walk(tree):
             if not isinstance(node, ast.Name | ast.Attribute) or id(node) in good | types:
                 continue
@@ -869,16 +894,26 @@ def check_listeners(root: Path) -> list[Violation]:
         for ref in imports_of(tree, package_of(root, path)):
             if ref.name in UVICORN_COMMANDS or (ref.name or "").startswith("uvicorn.workers."):
                 found.append(Violation(shown, ref.line, "listeners", f"imports {ref.name}"))
+        if own == "brain.core.http_reads":
+            for node in listener_options(tree):
+                value = getattr(node, "value", None)
+                if isinstance(value, ast.Call) and len(value.args) == 1:
+                    value = value.args[0]  # MappingProxyType
+                for option, (_, what) in LISTENER_NEEDS.items():
+                    if value is None or not gives_option(value, {}, bound, option):
+                        add(node, f"LISTENER without {what}")
         if own in LISTENER_MODULES:
             for node in tree.body:
                 if not isinstance(node, ast.FunctionDef) or node.name != LISTENER_FUNCTION:
                     continue
                 values = assigned_values(ast.walk(node))
                 for each in ast.walk(node):
-                    if isinstance(each, ast.Return) and not (
-                        each.value is not None and gives_the_class(each.value, values, bound)
-                    ):
-                        add(each, "options without the class of brain.core.http_reads")
+                    if not isinstance(each, ast.Return):
+                        continue
+                    for option, (_, what) in LISTENER_NEEDS.items():
+                        given = each.value
+                        if given is None or not gives_option(given, values, bound, option):
+                            add(each, f"options without {what}")
     return found
 
 
@@ -4991,17 +5026,21 @@ def test_network_rule_gives_the_patterns_nothing_else(tmp_path: Path, source: st
 
 # --- M12-98 decision 4: no listener without the bounds of brain.core.http_reads -----------------
 
-READS_LINE = "from brain.core.http_reads import LISTENER, ReadsOnDemand\n"
+READS_LINE = "from brain.core.http_reads import BACKLOG, LISTENER, ReadsOnDemand\n"
 OPTIONS_LINE = "from brain.api.__main__ import server_options\n"
 LISTENERS_GOOD = {
-    "the options in place": f"{OPTIONS_LINE}uvicorn.run(app, **server_options(s), backlog=1)\n",
+    "the options in place": f"{OPTIONS_LINE}uvicorn.run(app, **server_options(s), ws='none')\n",
     "by a name": f"{OPTIONS_LINE}def f(s):\n    o = server_options(s)\n"
     "    uvicorn.Config(a, **o)\n",
     "of the operations": "from brain.operations import __main__ as entry\n"
     "uvicorn.run(app, **entry.server_options(s))\n",
     "the constant": f"{READS_LINE}uvicorn.run(app, **LISTENER)\n",
-    "the class": f"{READS_LINE}uvicorn.Config(app, http=ReadsOnDemand, **o)\n",
-    "the class in a dictionary": READS_LINE + "uvicorn.Config(a, **{**o, 'http': ReadsOnDemand})\n",
+    "the class and the queue": f"{READS_LINE}"
+    "uvicorn.Config(app, http=ReadsOnDemand, backlog=BACKLOG, **o)\n",
+    "both in a dictionary": READS_LINE
+    + "uvicorn.Config(a, **{**o, 'http': ReadsOnDemand, 'backlog': BACKLOG})\n",
+    "the queue of the console's listeners": "from brain.worker import console_listeners as c\n"
+    f"{OPTIONS_LINE}uvicorn.Config(a, **{{**server_options(s), 'backlog': c.BACKLOG}})\n",
     "a type": "def f(c: uvicorn.Config, d: list[uvicorn.Config] | None) -> uvicorn.Config: ...\n",
     "another part of uvicorn": "class S(uvicorn.Server): ...\n",
 }
@@ -5024,6 +5063,16 @@ LISTENERS_BAD = {
     "from the module below": "from uvicorn.config import Config as C\nC(app)\n",
     "an alias": "import uvicorn as web\nweb.run(app)\n",
     "the command": "from uvicorn.main import main\nmain(['x:app'])\n",
+    "no queue": f"{READS_LINE}uvicorn.run(app, http=ReadsOnDemand)\n",
+    "a number for the queue": f"{OPTIONS_LINE}uvicorn.run(a, **server_options(s), backlog=64)\n",
+    "a number in the dictionary": OPTIONS_LINE
+    + "uvicorn.run(a, **{**server_options(s), 'backlog': 2048})\n",
+    "another name for the queue": f"{OPTIONS_LINE}BACKLOG = 64\n"
+    "uvicorn.run(a, **server_options(s), backlog=BACKLOG)\n",
+    "a queue of another module": f"from x import BACKLOG\n{OPTIONS_LINE}"
+    "uvicorn.run(a, **{**server_options(s), 'backlog': BACKLOG})\n",
+    "others behind the queue": READS_LINE
+    + "uvicorn.run(a, **{'http': ReadsOnDemand, 'backlog': BACKLOG, **o})\n",
 }
 
 
@@ -5046,9 +5095,11 @@ def test_listeners_rule_fails(tmp_path: Path, source: str) -> None:
     ("returned", "good"),
     [
         ("{'port': 1, **LISTENER}", True),
-        ("{'http': ReadsOnDemand}", True),
+        ("{'http': ReadsOnDemand, 'backlog': BACKLOG}", True),
+        ("{'http': ReadsOnDemand}", False),
         ("{'port': 1}", False),
         ("{**LISTENER, 'http': 'auto'}", False),
+        ("{**LISTENER, 'backlog': 2048}", False),
         ("{**LISTENER, **s.more}", False),
     ],
 )
@@ -5057,6 +5108,22 @@ def test_listeners_rule_looks_at_the_options(
 ) -> None:
     source = f"{READS_LINE}def server_options(s):\n    return {returned}\n"
     root = build_tree(tmp_path, {f"{package}/__main__.py": source})
+    assert (check_listeners(root) == []) is good
+
+
+@pytest.mark.parametrize(
+    ("given", "good"),
+    [
+        ("{'http': ReadsOnDemand, 'backlog': BACKLOG}", True),
+        ("{'http': ReadsOnDemand}", False),
+        ("{'http': ReadsOnDemand, 'backlog': 2048}", False),
+    ],
+)
+def test_listeners_rule_looks_at_what_the_constant_holds(
+    tmp_path: Path, given: str, good: bool
+) -> None:
+    source = f"LISTENER: Final = MappingProxyType({given})\n"
+    root = build_tree(tmp_path, {"core/http_reads.py": source})
     assert (check_listeners(root) == []) is good
 
 

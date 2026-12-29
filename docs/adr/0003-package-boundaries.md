@@ -214,6 +214,12 @@ No listener of the platform reads a request without the bounds of `brain.core.ht
 
 The rule reads the text of the code: it catches mistakes, not a hostile author, and does not see an option that is changed in a dictionary later. `tests/worker/test_listeners.py` looks at the running processes for that.
 
+### 2026-12-29 (M12-109)
+
+A listener also has a small accept queue: with uvicorn's 2048, clients that leave at once stop it (`docs/work/M12-109.md` decisions 1 and 2).
+
+`listeners` asks of each use of `uvicorn.run` and `uvicorn.Config`, and of what the two `server_options` return, for the queue as well as the class: `LISTENER`, or `backlog` given as `brain.core.http_reads.BACKLOG` or `brain.worker.console_listeners.BACKLOG`, by name. A number, another name, no queue, or options spread behind that could take it away are red. `LISTENER` itself has both. `loop.create_server` and `listen` are not looked at: `tests/worker/test_listeners.py` sees the queue of each running process.
+
 ### 2026-12-26 (M13-38)
 
 What ends the requests that would undo a switching off (`docs/work/M13-38.md` decisions 1 and 8).

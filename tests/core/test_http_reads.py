@@ -133,6 +133,7 @@ def test_the_numbers_are_those_of_the_decision() -> None:
     assert http_reads.HEAD_BYTES == HEAD
     assert http_reads.HEAD_LINES == LINES
     assert http_reads.UNASKED_BYTES == UNASKED
+    assert http_reads.BACKLOG == 64
 
 
 @pytest.mark.parametrize(

@@ -1,14 +1,16 @@
 """What each listener reads of a request before anybody has looked at its token
-(``docs/work/M12-98.md`` criteria 1 and 3): the read API, the readers' MCP server, ``/metrics`` and
-the console's own port, each in a process of its own, started by its own entry point. The port of
-the operator MCP server is in ``test_console_mcp_reads.py``. Bytes are counted, never seconds.
-Loopback and synthetic data only."""
+(``docs/work/M12-98.md`` criteria 1 and 3), and how many connections wait for it and are taken in at
+once (``docs/work/M12-109.md`` criteria 1 and 3): the read API, the readers' MCP server,
+``/metrics`` and the console's own port, each in a process of its own, started by its own entry
+point. The reads of the port of the operator MCP server are in ``test_console_mcp_reads.py``. Bytes
+and connections are counted, never seconds. Loopback and synthetic data only."""
 
 from __future__ import annotations
 
 import contextlib
 import http.client
 import json
+import socket
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -23,6 +25,9 @@ from tests.worker.console_process import LIMIT, REPO, Site, free_port, until
 from tests.worker.mcp_port_support import connect, everything, request
 
 READ, UNASKED = 2048, 8192
+QUEUE, OPERATOR_MCP_QUEUE = 64, 16
+"""The decision's numbers, not the module's: whoever changes one there changes it here."""
+HEALTH = b"GET /healthz HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
 WRONG = "x" * 48
 SENT = {
     "brain.api": f"GET /related/{uuid4()}",
@@ -129,7 +134,7 @@ def test_little_is_read_before_the_token_is_looked_at(site: Site, module: str) -
         *_, begun = (each for each in listener.notes() if "app" in each)
         assert READ <= begun["taken"] <= len(head) + 2 * READ
         if module != "brain.mcp":  # which takes a body before it looks at the token
-            assert max(each["taken"] for each in listener.notes()) <= len(head) + 2 * READ
+            assert max(each.get("taken", 0) for each in listener.notes()) <= len(head) + 2 * READ
 
         head = listener.head("Content-Length: 320000\r\nConnection: close\r\n")
         listener.ask(head + b"x" * 320_000)
@@ -236,3 +241,49 @@ def test_the_operator_port_keeps_its_own_limits(site: Site) -> None:
                 with contextlib.suppress(ConnectionError):
                     client.sendall(head[:-2] + pad * count + b"\r\n" + body)
                 assert everything(client)[9:12] == expected
+
+
+# --- M12-109: the queue of the connections that wait ----------------------------------------------
+
+
+@pytest.mark.parametrize("module", SENT)
+def test_each_listener_has_a_small_queue(site: Site, module: str) -> None:
+    """Seen at the calls that make its sockets listen, in the process."""
+    console = module == "brain.worker.console"
+    if console:
+        site.serve_mcp()
+    with listening(site, module) as listener:
+        assert listener.ask(HEALTH).startswith(b"HTTP/1.1 200 ")
+        asked: dict[int, set[int]] = {}
+        for each in listener.notes():
+            if "backlog" in each:
+                asked.setdefault(each["port"], set()).add(each["backlog"])
+    own = {listener.port: {QUEUE}}
+    assert asked == own | ({site.mcp_port: {OPERATOR_MCP_QUEUE}} if console else {})
+
+
+@pytest.mark.parametrize("module", ["brain.api", "brain.operations", "brain.worker.console"])
+def test_hundreds_that_wait_are_taken_in_a_queue_at_a_time(site: Site, module: str) -> None:
+    """While the event loop is held, hundreds connect and leave. When it goes on, one round of it
+    takes in at most the queue (and the one or two that asyncio adds), and whoever came behind them
+    is answered."""
+    with listening(site, module) as listener, connect(listener.port) as holder:
+        holder.sendall(b"GET /hold HTTP/1.1\r\nHost: x\r\n\r\n")
+        until(lambda: any("held" in each for each in listener.notes()))
+        leaving = [socket.socket() for _ in range(400)]
+        try:
+            for each in leaving:
+                each.setblocking(False)
+                each.connect_ex(("127.0.0.1", listener.port))
+        finally:
+            for each in leaving:
+                each.close()
+        with socket.socket() as behind:
+            behind.setblocking(False)
+            behind.connect_ex(("127.0.0.1", listener.port))
+            (site.secrets / "notes.go").touch()
+            behind.settimeout(LIMIT)
+            behind.sendall(HEALTH)
+            assert everything(behind).startswith(b"HTTP/1.1 200 ")
+        most = max(each.get("taken_in", 0) for each in listener.notes())
+        assert QUEUE <= most <= QUEUE + 2

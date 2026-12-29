@@ -659,6 +659,7 @@ name are examples, and it was not run against this server:
 ```nginx
 limit_conn_zone $binary_remote_addr zone=per_client:10m;
 limit_conn_zone $server_name        zone=all_clients:1m;
+limit_req_zone  $binary_remote_addr zone=per_client_rate:10m rate=10r/s;
 log_format brief '$remote_addr [$time_local] "$request_method $uri" $status $request_time';  # no query, header or body
 upstream brain_mcp { server mcp.brain.svc:8000; }    # the Service `mcp` in your namespace, here `brain`
 
@@ -671,6 +672,8 @@ server {
 
     limit_conn per_client 20;
     limit_conn all_clients 200;
+    limit_req zone=per_client_rate burst=20 nodelay;    # requests a second, of one client
+    limit_req_status 429;
     client_header_timeout 10s;    # for all of the headers
     client_body_timeout 10s;      # between two reads of the body, not for all of it
     client_max_body_size 16k;     # the most that the server takes
@@ -684,6 +687,10 @@ server {
     }
 }
 ```
+
+`limit_conn` bounds only how many connections a client has at a time, and `limit_req` how many requests a second it sends. All who come
+from one address (a gateway, a proxy in front of yours) share that rate: raise it for them. A rate for each client does not stop many
+addresses, and nginx protects only what passes through it.
 
 nginx does not bound the time of a whole body; `limit_conn` bounds how many such requests it holds, and with
 `proxy_request_buffering on` none of them reaches the pod. An ingress without that buffering needs a time limit for the whole
@@ -726,8 +733,10 @@ Who wants it gives it a name of its own, as below. Then its rules and its limits
 to it.
 
 An example for nginx, run inside the cluster, in the namespace that you labelled for the ingress. The figures and the outer names are
-examples. **It was run with nginx 1.28.3 against the console of the Compose stack,** with a certificate of its own,
-not in a cluster and not with an ingress controller. The read time was not tried to its end:
+examples. **It was run with nginx 1.28.3 against the console's process on one machine,** with a certificate of its own: the page loaded
+three times in a row, signed in and worked through, and a client over the page's rate got `429` and was answered again afterwards. The
+limits of the operator MCP name were only loaded, not driven. It was not run in a cluster or with an ingress controller, and the read time
+was not tried to its end:
 
 ```nginx
 # the whole /etc/nginx/nginx.conf: a second access_log elsewhere in `http` would log beside this one
@@ -738,6 +747,9 @@ http {
     access_log /var/log/nginx/console.log quiet;
     limit_conn_zone "$server_name $binary_remote_addr" zone=one_client:10m;
     limit_conn_zone $server_name                       zone=all_clients:1m;
+    limit_req_zone  $binary_remote_addr                zone=page_rate:10m rate=20r/s;
+    limit_req_zone  $binary_remote_addr                zone=operator_mcp_rate:10m rate=10r/s;
+    limit_req_status 429;
     upstream brain_console      { server console.brain.svc:8081; }    # the Service `console` in your namespace, here `brain`
     upstream brain_operator_mcp { server console.brain.svc:8082; }    # the same Service: a port of its own
 
@@ -766,6 +778,7 @@ http {
         listen 443 ssl;
         server_name brain-console.example.org;
         limit_conn one_client 20;
+        limit_req zone=page_rate burst=200 nodelay;    # the page loads some fifty files at once
         location = /       { proxy_pass http://brain_console; }
         location /static/  { proxy_pass http://brain_console; }
         location /api/     { proxy_pass http://brain_console; }
@@ -777,11 +790,17 @@ http {
         server_name brain-operator-mcp.example.org;
         limit_conn one_client 5;
         limit_conn all_clients 12;     # fewer than the server's 16
+        limit_req zone=operator_mcp_rate burst=20 nodelay;
         location = /mcp { proxy_pass http://brain_operator_mcp/mcp; }    # this path, not the client's spelling of it
         location /      { return 404; }
     }
 }
 ```
+
+`limit_conn` bounds only how many connections a client has at a time, and `limit_req` how many requests a second it sends, which answers
+`429` over the rate. All who come from one address (a gateway, a proxy in front of yours) share a rate: raise it for them. A rate for
+each client does not stop many addresses, and nginx protects only what passes through it: for callers inside the cluster the server's
+own queue and the network policy are the protection (`docs/developer-commands.md`, "What a listener reads before the token").
 
 A line of the level `crit` can hold a request line as well, when nginx itself is broken (a full disk for its log, say); who wants none at all writes
 `error_log /dev/null;`.
