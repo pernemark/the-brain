@@ -124,7 +124,7 @@ async def test_a_denied_item_gets_its_content_when_the_source_answers(
 
     await run_reconcile(hold, "r1", after_run=("a-pipeline",))
     assert hold.connector.fetched == [item]
-    assert order == ["fetch", "permissions"]
+    assert order == ["fetch", "permissions", "permissions"]  # read twice (M12-104)
     assert await hold.rig.current_revision(item) == (at_source(hold, item), "fetched")
     assert await state_of(hold.rig, item) == INDEXED
     after = await log(hold, item)
@@ -171,9 +171,9 @@ async def test_the_content_is_never_shown_to_a_group_that_lost_access_in_the_sam
     hold.connector.hooks.update({"fetch": fetched, "permissions": permissions})
     monkeypatch.setattr(content_writes, "record_read", recorded)
     await hold.rig.reconcile()
-    assert during == [[], [], []]
+    assert during == [[], [], [], []]
     assert (await hold.seen_by(FRESH), await read_by(hold, FRESH)) == (ONLY_H, ONLY_H)
-    assert hold.connector.permission_reads.count(FRESH) == 1
+    assert hold.connector.permission_reads.count(FRESH) == 2  # fetched: read twice (M12-104)
 
 
 async def test_permissions_the_source_does_not_know_hide_the_item(hold: HoldRig) -> None:
@@ -202,7 +202,9 @@ async def test_an_item_that_stays_denied_is_asked_for_each_time_and_nothing_is_w
     before = await kept_part(hold, B1)
     order = record_order(hold, B1)
     each = ["fetch"] if outcome == "denied" else ["fetch", "permissions"]
-    reads = each * (2 if outcome == "an older revision" else 1)
+    reads = each
+    if outcome == "an older revision":  # content came: read twice (M12-104), and once more
+        reads = ["fetch", "permissions", "permissions"] * 2
     for run, groups in ((1, "h"), (2, "g"), (3, "h")):
         hold.rig.backend.items[B1].principals = (hold.rig.principal(groups),)
         await hold.rig.reconcile()

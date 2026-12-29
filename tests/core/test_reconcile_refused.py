@@ -269,7 +269,8 @@ async def test_an_attempt_without_a_refusal_reads_the_covered_items(
     store.accept()
     hold.forget_reads()
     counts = await tries.succeeds()
-    assert sorted(hold.connector.permission_reads) == sorted(hold.rig.backend.items)
+    # B1's content is fetched, so its permissions are read twice (M12-104)
+    assert sorted(hold.connector.permission_reads) == sorted([*hold.rig.backend.items, B1])
     assert "kept" not in counts
 
 
@@ -284,7 +285,7 @@ async def test_a_run_whose_refused_items_are_only_checked_again_reads_the_covere
     hold.forget_reads()
     counts = await tries.succeeds()
     assert (counts["unconfirmed"], counts.get("kept", 0)) == (1, 0)
-    assert sorted(hold.connector.permission_reads) == sorted(hold.rig.backend.items)
+    assert sorted(hold.connector.permission_reads) == sorted([*hold.rig.backend.items, B2])
 
 
 async def test_a_right_withdrawn_between_two_attempts_goes_with_the_next(

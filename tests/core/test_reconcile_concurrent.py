@@ -89,6 +89,8 @@ async def test_revocation_between_a_sync_that_read_a_grant_and_a_reconcile_that_
 ) -> None:
     """Mutation: skip the evidence write for changed items (the sync's grant stays current)."""
     rig.add("x", b"one", "g")
+    # one read, else the sync's second read sees the revocation and records nobody (M12-104)
+    rig.backend.at_one_moment = True
     gate = Pause()
     rig.connector.hooks["permissions_read"] = gate
     syncing = asyncio.create_task(rig.sync())

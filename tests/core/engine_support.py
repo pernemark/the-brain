@@ -137,7 +137,9 @@ class HookedConnector(FakeConnector):
             raise self.fail_permissions[ext]
         found = await super().permissions(source, item_ref)
         if ext in self.read_at:
-            found = PermissionEvidence(found.principal_strings(), self.read_at[ext])
+            found = PermissionEvidence(
+                found.principal_strings(), self.read_at[ext], at_one_moment=found.at_one_moment
+            )
         await self._hook("permissions_read", ext)
         return found
 

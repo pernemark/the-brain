@@ -152,7 +152,7 @@ async def test_a_view_read_after_the_call_raises(engine_url: str) -> None:
         await rig.sync()
         views = connector_of(rig).views
         assert len(views) == 2
-        assert len(kept) == 2
+        assert len(kept) == 4  # each new content is read twice (M12-104)
         for view in [*kept, *(source.known for source in views)]:
             with pytest.raises(KnownItemsUnavailable):
                 await view.lookup(["a"])

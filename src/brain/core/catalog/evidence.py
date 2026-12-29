@@ -295,9 +295,6 @@ async def naming_new(
         "WHERE a.source_id = %s AND a.external_id = ANY(%s) AND e.status = 'known'",
         (source_id, list(reads)),
     )
-    held = {row[0]: row[1] for row in await cursor.fetchall()}
-    return {
-        ext: tuple(held.get(ext, ()))
-        for ext, read in reads.items()
-        if ext not in held or lacks_a_principal(held[ext], read)
-    }
+    held = {row[0]: tuple(row[1]) for row in await cursor.fetchall()}
+    new = [e for e, read in reads.items() if e not in held or lacks_a_principal(held[e], read)]
+    return {ext: held.get(ext, ()) for ext in new}
