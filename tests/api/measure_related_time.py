@@ -30,7 +30,6 @@ from uuid import UUID, uuid4
 import httpx
 import psycopg
 import uvicorn
-from psycopg.conninfo import make_conninfo
 from psycopg_pool import AsyncConnectionPool
 
 from brain.api import related_route
@@ -38,7 +37,6 @@ from brain.api.app import create_app
 from brain.api.search_engines import SearchEngines
 from brain.api.walk_turns import STEP
 from brain.core.identity import Caller
-from brain.core.migrate import upgrade
 from brain.core.principals import Subject, parse_principal
 from brain.mcp.server import create_mcp_app
 from brain.permissions.evaluator import cache_from_settings, freshness_from_settings
@@ -47,7 +45,7 @@ from brain.relationships.traversal import related
 from brain.search.opensearch_client import OpenSearchClient
 from brain.search.zoekt_client import ZoektClient
 from brain.testing.fake_content_store import FakeContentStore
-from brain.testing.postgres import MIGRATIONS
+from brain.testing.postgres import temporary_database
 from brain.testing.services import database_url
 from tests.api.read_support import pool_settings
 from tests.api.run_support import new_service
@@ -230,7 +228,8 @@ async def prepare(url: str, levels: Sequence[int]) -> dict[str, Any]:
 async def older_revision(conn: AConn, asset: UUID) -> dict[str, str]:
     """An earlier revision that failed, so that ``/read`` refuses it."""
     await conn.execute(
-        "INSERT INTO asset_revisions (asset_id, source_revision, content_hash, crawl_status, reason) "
+        "INSERT INTO asset_revisions "
+        "(asset_id, source_revision, content_hash, crawl_status, reason) "
         "VALUES (%s, 'r0', NULL, 'failed', 'synthetic')",
         (asset,),
     )
@@ -531,48 +530,41 @@ def machine() -> str:
 
 
 async def main(sizes: argparse.Namespace) -> None:
-    base = database_url()
-    name = f"measure_related_{uuid4().hex[:8]}"
-    async with await psycopg.AsyncConnection.connect(base, autocommit=True) as conn:
-        await conn.execute(f'CREATE DATABASE "{name}"'.encode())
-    url = make_conninfo(base, dbname=name)
-    await asyncio.to_thread(upgrade, MIGRATIONS, url)
-    say(f"before: {machine()}, step {STEP} s, sizes {vars(sizes)}")
-    began = time.monotonic()
-    with tempfile.TemporaryDirectory() as directory:
-        tmp = Path(directory)
-        plan = await prepare(url, LEVELS)
-        plan |= {"url": url, "port": sizes.port}
-        (tmp / "plan.json").write_text(json.dumps(plan))
-        say("## walk alone, called directly (decision 2)")
-        await direct(url, plan, sizes.walks, tmp)
-        server = subprocess.Popen(
-            [
-                sys.executable,
-                "-m",
-                "tests.api.measure_related_time",
-                "--serve",
-                str(tmp / "plan.json"),
-            ]
-        )
-        try:
-            async with httpx.AsyncClient(
-                trust_env=False, timeout=60, limits=httpx.Limits(max_connections=200)
-            ) as http:
-                client = Client(http, sizes.port, plan["roots"])
-                for _ in range(300):
-                    try:
-                        await client.measured()
-                        break
-                    except httpx.TransportError:
-                        await asyncio.sleep(0.1)
-                await measure(client, sizes)
-                await search_and_read(client, plan, sizes.alone)
-        finally:
-            server.terminate()
-            server.wait(30)
-    async with await psycopg.AsyncConnection.connect(base, autocommit=True) as conn:
-        await conn.execute(f'DROP DATABASE "{name}" WITH (FORCE)'.encode())
+    with temporary_database(database_url()) as url:
+        say(f"before: {machine()}, step {STEP} s, sizes {vars(sizes)}")
+        began = time.monotonic()
+        with tempfile.TemporaryDirectory() as directory:
+            tmp = Path(directory)
+            plan = await prepare(url, LEVELS)
+            plan |= {"url": url, "port": sizes.port}
+            (tmp / "plan.json").write_text(json.dumps(plan))
+            say("## walk alone, called directly (decision 2)")
+            await direct(url, plan, sizes.walks, tmp)
+            server = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-m",
+                    "tests.api.measure_related_time",
+                    "--serve",
+                    str(tmp / "plan.json"),
+                ]
+            )
+            try:
+                async with httpx.AsyncClient(
+                    trust_env=False, timeout=60, limits=httpx.Limits(max_connections=200)
+                ) as http:
+                    client = Client(http, sizes.port, plan["roots"])
+                    for _ in range(300):
+                        try:
+                            await client.measured()
+                            break
+                        except httpx.TransportError:
+                            await asyncio.sleep(0.1)
+                    await measure(client, sizes)
+                    await search_and_read(client, plan, sizes.alone)
+            finally:
+                server.terminate()
+                server.wait(30)
     say(f"after: {machine()}, took {time.monotonic() - began:.0f} s")
 
 
