@@ -386,7 +386,8 @@ async def direct(url: str, plan: dict[str, Any], count: int, tmp: Path) -> None:
     settings = pool_settings(url, tmp)
     principals = frozenset({parse_principal(READER)})
     subject = Subject("service", "svc1", list(principals))
-    scope = EffectiveScope(frozenset({UUID(plan["source"])}), principals, narrowed=False)
+    # The run's principals are the subject's, its own one included, else nothing is read.
+    scope = EffectiveScope(frozenset({UUID(plan["source"])}), subject.principals, narrowed=False)
     watch = Watch([], [])
     async with await psycopg.AsyncConnection.connect(url, autocommit=True) as conn:
         for depth in DEPTHS:
@@ -398,7 +399,7 @@ async def direct(url: str, plan: dict[str, Any], count: int, tmp: Path) -> None:
                     ticker = asyncio.ensure_future(watch.tick(done))
                     await asyncio.sleep(0)
                     began = time.perf_counter()
-                    await related(
+                    found_one = await related(
                         conn,
                         subject,
                         scope,
@@ -412,6 +413,8 @@ async def direct(url: str, plan: dict[str, Any], count: int, tmp: Path) -> None:
                     walks[name].append(time.perf_counter() - began)
                     done.set()
                     stretches[name].append(await ticker)
+                    if not found_one.edges:  # a refused walk would measure nothing
+                        raise RuntimeError("the direct walk showed no edge")
             for name in walks:
                 say(f"direct depth {depth}, {name} hidden: walk {spread(walks[name])}")
                 say(f"direct depth {depth}, {name} hidden: loop stretch {spread(stretches[name])}")
@@ -540,6 +543,9 @@ async def main(sizes: argparse.Namespace) -> None:
             (tmp / "plan.json").write_text(json.dumps(plan))
             say("## walk alone, called directly (decision 2)")
             await direct(url, plan, sizes.walks, tmp)
+            if sizes.direct_only:
+                say(f"after: {machine()}, took {time.monotonic() - began:.0f} s")
+                return
             server = subprocess.Popen(
                 [
                     sys.executable,
@@ -571,6 +577,7 @@ async def main(sizes: argparse.Namespace) -> None:
 def arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--quick", action="store_true")
+    parser.add_argument("--direct-only", action="store_true")
     parser.add_argument("--port", type=int, default=18765)
     parser.add_argument("--serve", type=Path)
     given = parser.parse_args()
