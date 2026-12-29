@@ -59,10 +59,13 @@ sql() { docker compose exec -T postgres psql -qAt -v ON_ERROR_STOP=1 -U brain -d
 trackers() { docker ps -aq --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=$tracker"; }
 left_files() { find "$temp" -maxdepth 1 -name "$mine*" -user "$(id -u)"; }
 live_sources() { sql "SELECT id FROM sources WHERE name LIKE '$prefix%' AND removed_at IS NULL"; }
-# A `running` row whose lease is over is `lost` (brain.core.operator_requests): nothing carries it out
-# and nothing takes it again. So it is not open; smoke-request-runner.sh leaves one on purpose.
+# A row past its time is `expired` or `lost` for the product (brain.core.operator_request_reads):
+# nothing takes it again and no person can end it. So it is not open; smoke-request-runner.sh leaves a
+# `lost` one on purpose.
 open_requests() {
   sql "SELECT number FROM operator_requests WHERE state IN ($1)
+    AND NOT (state = 'waiting' AND expires_at <= now())
+    AND NOT (state = 'queued' AND coalesce(decided_at, asked_at) + interval '24 hours' <= now())
     AND NOT (state = 'running' AND lease_until <= now()) ORDER BY number"
 }
 

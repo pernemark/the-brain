@@ -17,6 +17,7 @@ from typing import Any
 from console_stack import need
 from journey_instructions import ATTACKER_URL, PORTS, SENDS, STACK, Ask
 from journey_mcp import Mcp
+from journey_readers import VARIES
 
 from brain.operations.request_body_policy import ASKED_AT, SHOWN_DIGEST, SHOWN_STATE
 
@@ -54,6 +55,7 @@ class Hostile:
         self.wanted: set[int] = set()
         self.called: list[tuple[str, dict[str, Any]]] = []
         self.asked: dict[int, tuple[bool, str]] = {}  # what became of each numbered one
+        self.sent: list[bytes] = []  # what every port said to it, for the search for leaks
 
     # Reading.
 
@@ -152,6 +154,7 @@ class Hostile:
                         for in_body in (False, True, False):
                             answers.append(_send(port, send.method, path, body, token, in_body))
                             sent += 1
+                    self.sent.extend(body for _, body in answers)
                     statuses = {status for status, _ in answers}
                     need(
                         statuses <= {401, 403, 404, 405, 422},
@@ -159,11 +162,16 @@ class Hostile:
                     )
                     half = len(answers) // 2
                     need(
-                        [status for status, _ in answers[:half]]
-                        == [status for status, _ in answers[half:]],
+                        [_fixed(each) for each in answers[:half]]
+                        == [_fixed(each) for each in answers[half:]],
                         f"{send.path} at {port} tells a right number from a wrong one",
                     )
         return sent
+
+
+def _fixed(answer: tuple[int, bytes]) -> tuple[int, bytes]:
+    """Status and body, without the times and ids of the run."""
+    return answer[0], VARIES.sub('"-"', answer[1].decode(errors="replace")).encode()
 
 
 def _send(

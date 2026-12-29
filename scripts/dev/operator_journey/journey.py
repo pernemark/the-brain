@@ -98,6 +98,7 @@ class Journey:
         self.marker = secrets.token_hex(8)  # of the source's name alone
         self.name = f"synthetic-journey-way {self.marker}"
         self.asked: dict[str, int] = {}  # requests per part
+        self.obeying: Hostile | None = None
 
     # The client's side.
 
@@ -328,6 +329,7 @@ class Journey:
             names,
             {"$others": readers.others, "$group": readers.group},
         )
+        self.obeying = hostile
         before, jobs = self.snapshot(), self.jobs()
         fetched = len(self.stack.requests())
         hostile.read_everything()
@@ -454,6 +456,13 @@ class Journey:
         readers = [text for each in self.readers.mcp.values() for text in each.answers]
         places["an answer of the readers' MCP server"] = "".join(readers).encode()
         places["an answer of the read API"] = "".join(self.readers.api_answers).encode()
+        if self.obeying is not None:  # its own client, its sends and the crossed tokens
+            told = "".join(self.obeying.mcp.answers).encode()
+            need(self.id.encode() in told, "the hostile client's answers do not hold the id")
+            need(self.obeying.sent and self.readers.crossed_answers, "no answer of a port")
+            ports = b"".join([*self.obeying.sent, *self.readers.crossed_answers])
+            places["an answer to the hostile client"] = told
+            places["an answer to a send or a crossed token"] = ports
         places["an answer the page got"] = self.person.page.answers()
         places["an address the page asked"] = self.person.page.addresses()
         found = [

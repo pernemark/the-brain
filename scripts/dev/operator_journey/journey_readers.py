@@ -85,6 +85,7 @@ class Readers:
         self.others = str(group_principal(instance, "synthetic-others"))
         self.tokens: dict[str, Path] = {}
         self.api_answers: list[str] = []
+        self.crossed_answers: list[bytes] = []
         self.mcp: dict[str, Mcp] = {}
 
     def make(self) -> None:
@@ -185,6 +186,7 @@ class Readers:
             said: dict[str, tuple[int, bytes]] = {}
             for whose, token in tokens.items():
                 said[whose] = _send(url, token, body)
+                self.crossed_answers.append(said[whose][1])
                 asked += 1
                 status = said[whose][0]
                 if whose == right:
