@@ -167,7 +167,7 @@ async def _withdraw(
 async def _not_stored(
     w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit, current: AssetState
 ) -> None:
-    await place(w, conn, unit, current)
+    await place(w, conn, unit, current, limited=False)
     if unit.recheck:
         w.counts.add("unconfirmed")
     if await hidden_since(conn, unit.old, current):

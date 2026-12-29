@@ -131,7 +131,8 @@ async def handle(ctx: Context, conn: psycopg.AsyncConnection[Any], change: Chang
 async def _leave_out(ctx: Context, conn: psycopg.AsyncConnection[Any], change: Change) -> None:
     """An entry that is not applied: of it only the collection is written. The caller has asked
     ``retired``, so a held item is not shown by it."""
-    await place(ctx, conn, change.external_id, change.collection_id)
+    limited = ctx.limit is not None
+    await place(ctx, conn, change.external_id, change.collection_id, limited=limited)
     ctx.leave_out(change.external_id)
 
 
@@ -259,7 +260,8 @@ async def handle_refused(
         return
     if left_out:
         if entry.kind != "deleted":
-            await place(ctx, conn, external_id, entry.collection_id)
+            limited = ctx.limit is not None
+            await place(ctx, conn, external_id, entry.collection_id, limited=limited)
         await hide(ctx, conn, external_id)
         return
     path = entry.path

@@ -168,7 +168,7 @@ async def test_an_item_that_is_not_fetched_is_placed(hold: HoldRig, point: str) 
     await limited_reconcile(hold, "limited")
     assert B1 not in hold.connector.fetched
     assert await is_in(hold, B1, "A")
-    assert await state_of(hold.rig, B1) == STALE
+    assert await state_of(hold.rig, B1) == ("skipped", "too_large")  # what the listing says
     await hold.retire("A")
     assert await hold.seen_by(B1) == []
 
@@ -310,3 +310,77 @@ async def test_an_entry_left_out_behind_one_that_was_applied(hold: HoldRig) -> N
     assert await is_in(hold, B1, "C")
     await hold.retire("C")
     assert await hold.seen_by(B1) == []
+
+
+# what a run without a limit leaves after the move: the state before the move, and after it
+SKIP = ("skipped", "too_large")
+NO = ("denied", "denied")
+AFTER_A_MOVE = {
+    "skipped": (SKIP, SKIP),
+    "denied": (NO, NO),
+    "held, listed skipped": (INDEXED, SKIP),
+    "denied, then available": (NO, INDEXED),
+    "skipped, then available": (SKIP, INDEXED),
+}
+
+
+async def in_state(hold: HoldRig, state: str) -> None:
+    """``B1`` as ``state`` says, still in ``B``."""
+    if state.startswith(("skipped", "denied")):
+        hold.quietly(lambda: hold.edit(B1))
+        if state.startswith("skipped"):
+            list_all_skipped(hold)
+        else:
+            hold.rig.backend.denied.add(B1)
+        await hold.rig.reconcile()
+    else:
+        list_all_skipped(hold)
+    if state.endswith("then available"):
+        hold.connector.edit_discovery = None
+        hold.rig.backend.denied.discard(B1)
+
+
+@pytest.mark.parametrize("met", [False, True])
+@pytest.mark.parametrize("state", AFTER_A_MOVE)
+async def test_after_the_retry_it_is_as_if_there_had_been_no_limit(
+    hold: HoldRig, state: str, met: bool
+) -> None:
+    """For an item whose state does not come from a text that waits (the review of PR #895):
+    also after a later reconcile. ``met`` False is the run without a limit."""
+    before, after = AFTER_A_MOVE[state]
+    await in_state(hold, state)
+    assert await state_of(hold.rig, B1) == before
+    seen = await hold.seen_by(B1)
+    hold.relist(B1, "A")
+    if met:
+        limit_at(hold, "permissions before", "reconcile")
+        await limited_reconcile(hold, "moved")
+        assert await is_in(hold, B1, "A")
+        assert await hold.seen_by(B1) == seen
+        hold.connector.hooks.clear()
+    await run_reconcile(hold, "moved", attempt=2)
+    assert await state_of(hold.rig, B1) == after
+    await run_reconcile(hold, "later")
+    assert await state_of(hold.rig, B1) == after
+    assert await is_in(hold, B1, "A")
+    await check(hold.rig)
+
+
+@pytest.mark.parametrize("state", ["skipped", "denied"])
+async def test_an_item_without_text_that_a_sync_left_out(hold: HoldRig, state: str) -> None:
+    """A reconcile before the retry leaves what the item says; the retry applies the entry."""
+    before = AFTER_A_MOVE[state][0]
+    await in_state(hold, state)
+    hold.quietly(lambda: hold.relist(B1, "A"))
+    entry = change(hold, B1, "moved")
+    limit_at(hold, "fetch", "sync")
+    await limited_sync(hold, batch(entry))
+    assert await is_in(hold, B1, "A")
+    assert await state_of(hold.rig, B1) == before
+    hold.connector.hooks.clear()
+    await run_reconcile(hold, "between")
+    assert await state_of(hold.rig, B1) == before
+    await run_sync(hold, batch(entry))
+    # the source denies it still; the skip was the listing's, so a fetch brings the content
+    assert await state_of(hold.rig, B1) == (INDEXED if state == "skipped" else before)
+    await check(hold.rig)
