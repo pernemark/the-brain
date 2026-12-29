@@ -95,7 +95,7 @@ async def test_the_slot_is_given_back_after_the_connection(world: tuple[Frozen, 
         return {}
 
     async def route(request: Request, response: Response) -> dict[str, str]:
-        return await read_in_run(request, response, nothing, admission=admitted())
+        return await read_in_run(request, response, nothing, admission=lambda _caller: admitted())
 
     app.reads.app.add_api_route("/_test/admitted", route, methods=["GET"])
     app.proxy.freeze_at(END)

@@ -1,10 +1,14 @@
 """``GET /related/{asset_id}``: spec section 5, ``related(asset_id, types, depth)``
 (``docs/work/M10-5.md``). The one run has one read-only snapshot; nothing is cached or logged.
+
+Every outcome after the authentication and the rate limit takes the caller's turn and leaves at a
+step of time (``brain.api.walk_turns``, ``docs/work/M10-21.md``).
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextlib import AbstractAsyncContextManager
 from uuid import UUID
 
 from fastapi import FastAPI, Request, Response
@@ -23,6 +27,8 @@ from brain.api.related_query_policy import InvalidQuery, RelatedQuery, parse
 from brain.api.run_headers import path_id
 from brain.api.run_identity import RunContext
 from brain.api.run_reads import RunSnapshot, read_in_run
+from brain.api.walk_turns import Turns, left_of
+from brain.core.identity import Caller
 from brain.permissions.revision_facts import MAX_ASSETS, RevisionFacts, current
 from brain.permissions.source_notes import partial_sources
 from brain.relationships.related_types import Related, RelatedEdge
@@ -108,6 +114,7 @@ async def _answer(run: RunSnapshot, root: UUID, query: RelatedQuery) -> bytes | 
 
 def mount(app: FastAPI) -> None:
     """Add the route to ``app``."""
+    turns = Turns()
 
     async def related_to_asset(asset_id: str, request: Request, response: Response) -> Response:
         """The relationships around one asset, as the caller may see them.
@@ -144,7 +151,12 @@ def mount(app: FastAPI) -> None:
         async def read(run: RunSnapshot) -> bytes | None:
             return await _answer(run, wanted, chosen)
 
-        answer = await read_in_run(request, response, read)
+        def turn(caller: Caller) -> AbstractAsyncContextManager[None]:
+            bound = request.app.state.run_identity.run_timeout
+            left = left_of(request.receive)
+            return turns.turn((caller.kind, caller.identity), bound, left)
+
+        answer = await read_in_run(request, response, read, admission=turn)
         if answer is None:
             raise not_found()
         return respond(answer)
