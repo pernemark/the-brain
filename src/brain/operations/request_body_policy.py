@@ -82,6 +82,10 @@ _TEXTS: Final[Mapping[str, str]] = MappingProxyType(
 )
 _NO_SOURCE: Final = "There is no such source."
 _STEPS_TEXT: Final = "These steps are not right, or cannot be asked for here."
+_UNREADABLE_TEXT: Final = (
+    "The settings of this source cannot be read. A collection of it is retired or reinstated with "
+    "the command `python -m brain.operations.retire`."
+)
 _NUMBER: Final = re.compile(r"[1-9][0-9]{0,17}")
 _TIME: Final = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?Z")
 _LIMIT: Final = re.compile(r"[1-9][0-9]{0,2}")
@@ -113,6 +117,8 @@ class Refused(Exception):
             text = _NO_SOURCE
         elif self.code == INVALID and self.field == STEPS:
             text = _STEPS_TEXT
+        elif self.code == CHANGED and self.field == STEPS:
+            text = _UNREADABLE_TEXT
         error: dict[str, Any] = {"code": self.code, "field": self.field, "message": text}
         if asking:
             error |= {"number": self.number, "retry_after": self.retry_after}

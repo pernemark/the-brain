@@ -26,7 +26,6 @@ from tests.core.operator_request_support import (
     put,
 )
 from tests.operations.console_write_support import ENTERED
-from tests.operations.mcp_write_support import code
 from tests.operations.request_tool_support import Bench, Json, Rig, requests
 from tests.operations.support import OPERATOR, operator
 from tests.operations.test_request_answers import a_row
@@ -156,7 +155,8 @@ async def test_an_edit_that_waits_for_the_click_is_too_late(
         await until_a_lock(bench.conn)
         held.release()
         assert await click == (202, "queued")
-        assert code(await edit) == "needs_person"
+        asked = json.loads((await edit).text)["request"]  # asked for, not stored (M13-25)
+        assert asked["number"] != number
         assert await rig.outcome(number) == DONE
         assert (await bench.detail(source))["settings"] == A
     assert used(bench) == [A]

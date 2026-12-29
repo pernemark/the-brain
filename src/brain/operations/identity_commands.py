@@ -70,11 +70,13 @@ class Refused(Exception):
 
 
 class NotEnded(Exception):
-    """The identity is not known to be off, for the error of this class."""
+    """The identity is not known to be off, for the error of this class. ``unknown``: there is none
+    of this name, now."""
 
-    def __init__(self, error: str) -> None:
+    def __init__(self, error: str, *, unknown: bool = False) -> None:
         super().__init__("requests not ended")
         self.error = error
+        self.unknown = unknown
 
 
 @asynccontextmanager
@@ -169,9 +171,9 @@ async def _end_and_off(conn: Conn, name: str, step: Step | None) -> tuple[Ended,
     return ended, there, changed
 
 
-def _not_known(error: str, step: Step | None) -> NotEnded:
+def _not_known(error: str, there: bool, step: Step | None) -> NotEnded:
     keep(Record(logger, "operator identity not known to be off", level=logging.WARNING), step)
-    return NotEnded(error)
+    return NotEnded(error, unknown=not there)
 
 
 async def disable(conn: Conn, name: str, step: Step | None = None) -> Fields:
@@ -202,7 +204,7 @@ async def disable(conn: Conn, name: str, step: Step | None = None) -> Fields:
     _record(ended, step)
     unknown = ended.error or first_error
     if unknown is not None:
-        raise _not_known(unknown, step)
+        raise _not_known(unknown, there, step)
     if not there:
         raise Refused(UNKNOWN, stopped_add=ended.added)
     return _written("disabled", False, first_changed or changed, step)

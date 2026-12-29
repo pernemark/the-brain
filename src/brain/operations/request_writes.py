@@ -158,7 +158,12 @@ class RequestWrites(RequestTransactions):
             if first["action"] == REMOVE:
                 await as_read(conn, source_id, asked.expected_digest)
             else:
-                row, digest = await locked_source(conn, source_id)
+                try:
+                    row, digest = await locked_source(conn, source_id)
+                except onboard_source.Refused as error:  # ``changed``: it cannot be read
+                    if first["action"] not in COLLECTIONS or error.code != CHANGED:
+                        raise
+                    raise Refused(CHANGED, STEPS) from None  # names the command
                 if digest != asked.expected_digest:
                     raise Refused(CHANGED)
                 refusal = asked_refusal(

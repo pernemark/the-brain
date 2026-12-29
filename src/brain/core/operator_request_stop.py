@@ -185,22 +185,14 @@ async def hold(
     return Held(others, None if limit is None else limit - (loop.time() - began))
 
 
-async def end(conn: psycopg.AsyncConnection[Any], held: Held) -> int:
+async def end(
+    conn: psycopg.AsyncConnection[Any], held: Held, seen: list[str | None] | None = None
+) -> int:
     """End those that could still act: how many. In the transaction of :func:`hold`, with the rest
-    of its limit. Nothing is sent when it holds none."""
-    return len(await _end(conn, held))
-
-
-async def ended(conn: psycopg.AsyncConnection[Any], which: Which, held: Held) -> Ended:
-    """:func:`end`, and what :class:`Ended` says of it."""
-    actions = await _end(conn, held)
-    return Ended(which, len(actions), added=OPERATOR_ADD in actions)
-
-
-async def _end(conn: psycopg.AsyncConnection[Any], held: Held) -> list[str | None]:
-    """The first action of each request that was ended."""
+    of its limit. Nothing is sent when it holds none. ``seen`` gets the first action of each that
+    was ended."""
     if not held.others:
-        return []
+        return 0
     cursor = await _limited(
         conn,
         held.left,
@@ -211,7 +203,17 @@ async def _end(conn: psycopg.AsyncConnection[Any], held: Held) -> list[str | Non
         "RETURNING steps -> 0 ->> 'action'",
         (held.others,),
     )
-    return [action for (action,) in await cursor.fetchall()]
+    actions = [action for (action,) in await cursor.fetchall()]
+    if seen is not None:
+        seen.extend(actions)
+    return len(actions)
+
+
+async def ended(conn: psycopg.AsyncConnection[Any], which: Which, held: Held) -> Ended:
+    """:func:`end`, and what :class:`Ended` says of it."""
+    actions: list[str | None] = []
+    count = await end(conn, held, actions)
+    return Ended(which, count, added=OPERATOR_ADD in actions)
 
 
 @dataclass(frozen=True, repr=False)

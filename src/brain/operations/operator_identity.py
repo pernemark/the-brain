@@ -111,6 +111,8 @@ def _run(args: argparse.Namespace, out: TextIO) -> int:
         _refuse(refused.code, args, out, stopped_add=refused.stopped_add)
         return REFUSED
     except commands.NotEnded as left:  # no answer says "disabled"
+        if left.unknown:
+            _refuse(commands.UNKNOWN, args, out, stopped_add=False)
         print(NOT_ENDED_TEXT.format(left.error), file=sys.stderr)
         return FAILED
     except (Exception, KeyboardInterrupt) as error:

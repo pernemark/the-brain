@@ -12,6 +12,7 @@ import pytest
 
 from brain.operations.operator_access import MCP_NAME
 from brain.operations.request_answer_calc import CONFIRMABLE
+from brain.operations.request_shown_policy import WITH_FORM
 from tests.core.operator_request_support import ENABLE, OTHER_DIGEST, STORED, TEST, insert, put
 from tests.operations.console_write_support import ENTERED
 from tests.operations.request_tool_support import (
@@ -187,10 +188,14 @@ async def test_who_asked_is_switched_off(bench: Bench) -> None:
                     assert found["why_not"] == "state"
 
 
-@pytest.mark.parametrize("action", sorted(STEPS))
+# M13-25 shows what some of its actions would do; its own tests are about them.
+PLAIN = sorted(set(STEPS) - set(WITH_FORM))
+
+
+@pytest.mark.parametrize("action", PLAIN)
 async def test_only_what_this_version_can_confirm_is_confirmable(bench: Bench, action: str) -> None:
     """The items that bring the other actions add them to ``CONFIRMABLE``."""
-    assert {"credentials", "approve", "test", "enable"} == CONFIRMABLE
+    assert {"credentials", "approve", "test", "enable", "remove", *WITH_FORM} == CONFIRMABLE
     source = await bench.add("wiki", ENTERED)
     changed = await bench.add("changed", ENTERED)
     step = {"action": action, **STEPS[action]}
