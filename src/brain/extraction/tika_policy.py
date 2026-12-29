@@ -25,7 +25,7 @@ parsing JVM's heap, as ``scripts/dev/tika/tika-config.json`` sets them."""
 # change can alter what Tika answers for some document (a limit, heap, time-out, temp space, an
 # enabled parser or option), the adapter version's leading number goes up too (`2/...`); a change
 # that cannot (a port, a health check) updates the digest only, and the pull request says which.
-TIKA_SETTINGS_DIGEST = "2f98f8d238dc3877b1e62c0c1ec13c7a37620f89d23358b0b90f04fa3172b40c"
+TIKA_SETTINGS_DIGEST = "3c66003eded0e89ab6944196cc04d0e01177bf0191be642a2ced23d18d14f52a"
 
 VERSION_BODY = f"Apache Tika {TIKA_VERSION}".encode()
 """The exact answer of ``GET /version``."""
@@ -56,7 +56,7 @@ OCR_PATH = "/tika/preset/ocr/xml"
 OCR_TIMEOUT_SECONDS = 200  # the preset's task time-out, as tika-config.json sets it
 OCR_EXCHANGE_SECONDS = OCR_TIMEOUT_SECONDS + 15.0  # Tika's grace is 5 s
 OCR_ONLY_AFTER_SECONDS = 60.0  # a PDF is asked again only if the ordinary route took less
-MAX_IMAGE_PIXELS = 50_000_000
+MAX_IMAGE_PIXELS = 40_000_000
 MAX_IMAGE_SIDE = 20_000
 MIN_IMAGE_WIDTH = 200
 MIN_IMAGE_HEIGHT = 100

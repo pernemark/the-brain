@@ -83,7 +83,7 @@
 # runner", and how to stop it, "How to stop a confirmed request".
 # Resource limits (every long-running service) are sized for a 4-CPU, 16 GB machine shared by several
 # agents' stacks: the memory limits of the long-running services of the default stack add up to
-# 9344 MiB, no service has more than 2 CPUs. A service over its memory limit is killed by the kernel,
+# 9856 MiB, no service has more than 2 CPUs. A service over its memory limit is killed by the kernel,
 # not slowed down.
 
 name: brain
@@ -912,7 +912,7 @@ services:
     environment:
       JDK_JAVA_OPTIONS: "-Xmx256m"
       OMP_THREAD_LIMIT: "1"
-    mem_limit: 1024m
+    mem_limit: 1536m
     cpus: 2
     networks: [extraction]
     volumes:

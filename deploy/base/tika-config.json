@@ -42,7 +42,7 @@
         "text": "AUTO",
         "render": {
           "dpi": 300,
-          "maxImagePixels": 50000000,
+          "maxImagePixels": 40000000,
           "maxWidth": 20000,
           "maxHeight": 20000
         },

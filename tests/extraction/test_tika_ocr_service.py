@@ -195,7 +195,7 @@ def small_limit(tmp_path: Path) -> Iterator[str]:
     (tmp_path / "tika-config.json").write_text(json.dumps(config))
     tmp_path.chmod(0o755)
     name = f"brain-ocr-limit-{uuid.uuid4().hex[:8]}"
-    run = [docker, "run", "--detach", "--rm", "--name", name, "--memory", "1g", "--cpus", "2"]
+    run = [docker, "run", "--detach", "--rm", "--name", name, "--memory", "1536m", "--cpus", "2"]
     run += ["--publish", "127.0.0.1::9998", "--volume", f"{tmp_path}:/etc/tika:ro"]
     run += [IMAGE, "-c", "/etc/tika/tika-config.json"]
     subprocess.run(run, capture_output=True, check=True)

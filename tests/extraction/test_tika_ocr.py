@@ -277,7 +277,7 @@ async def test_a_small_image_is_not_given_to_the_engine(width: int, height: int)
 
 @pytest.mark.parametrize(
     ("width", "height"),
-    [(20_001, 100), (200, 20_001), (7_072, 7_071), (100_000, 100_000), (20_000, 2_501)],
+    [(20_001, 100), (200, 20_001), (6_325, 6_325), (100_000, 100_000), (20_000, 2_001)],
 )
 async def test_an_image_over_an_upper_bound_is_not_given_to_the_engine(
     width: int, height: int
@@ -297,7 +297,7 @@ async def test_an_image_over_an_upper_bound_is_not_given_to_the_engine(
 
 
 async def test_an_image_at_the_upper_bounds_is_read() -> None:
-    for width, height in ((20_000, 2_500), (7_072, 7_070)):
+    for width, height in ((20_000, 2_000), (6_325, 6_324)):
         fake = image_fake()
         await extract(fake, "image/png", png_header(width, height))
         assert fake.puts() == 1
