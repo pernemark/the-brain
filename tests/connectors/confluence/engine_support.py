@@ -37,10 +37,12 @@ from tests.core.engine_support import Rig, StepClock
 from tests.permissions.support import scope, user
 
 from .model import LiveTransport, Model, SiteReads, live, never_sleep, small_site
+from .password_site import PasswordLive
 from .server import TOKEN, config
 
 _running: list[tuple[PermissionReads, Callable[[], datetime]]] = []
 _registered: list[bool] = []
+USERNAME = "CONF-CANARY-200-bot"
 
 
 def _factory() -> ConfluenceConnector:
@@ -98,15 +100,18 @@ async def site_rig(
     monkeypatch: pytest.MonkeyPatch,
     content: Callable[[Callable[[], datetime]], Model] = small_site,
     documented: bool = False,
+    password: bool = False,
 ) -> AsyncIterator[SiteRig]:
     """``content`` builds the site from the rig's clock. ``documented``: the connector has the
-    factory's own reads, and ``rig.reads`` is not asked."""
+    factory's own reads, and ``rig.reads`` is not asked. ``password``: the source signs in with a
+    user name and a password (M06-18)."""
     register_once()
     clock = StepClock()
     site = content(clock)
     reads = SiteReads(clock)
-    transport = live(site)
-    (secrets_dir / "confluence_token").write_text(TOKEN)
+    transport = PasswordLive([], model=site) if password else live(site)
+    secret = "confluence_password" if password else "confluence_token"
+    (secrets_dir / secret).write_text(TOKEN)
     monkeypatch.setattr(
         engine_source,
         "fetcher_factory",
@@ -124,18 +129,22 @@ async def site_rig(
     _running.append((DocumentedReads(UNDOCUMENTED) if documented else reads, clock))
     try:
         async with await psycopg.AsyncConnection.connect(url, autocommit=True) as conn:
+            raw = config(*site.configured)
+            if password:
+                del raw["token_ref"]
+                raw.update(username=USERNAME, password_ref=secret)
             created = await sources.upsert(
                 conn,
                 name=f"wiki-{uuid4().hex[:8]}",
                 connector_type="confluence",
-                config=config(*site.configured),
+                config=raw,
                 schedule="*/5 * * * *",
                 reconcile_schedule="0 3 * * *",
             )
             await secret_bindings.bind(
                 conn,
                 created.id,
-                ["confluence_token"],
+                [secret],
                 expected_config_digest=config_digest(created.connector_type, created.config),
                 settings_named=None,
             )
