@@ -27,9 +27,10 @@ from brain.core.operator_request_policy import RUNNER, WORKER
 from brain.core.operator_request_process import Own
 from brain.operations import purge, runner_steps
 from brain.worker import request_steps
+from tests.console import request_contract as contract
 from tests.core.operator_request_support import put, update
 from tests.operations.purge_support import CANARY, PurgeWorld, purge_world
-from tests.operations.request_tool_support import Bench, Json, Rig, requests
+from tests.operations.request_tool_support import REQUESTS, Bench, Json, Rig, requests
 from tests.operations.test_purge_command import due
 from tests.operations.test_request_confirm import aged, with_a_clock
 
@@ -306,7 +307,7 @@ DAY_AGO = timedelta(hours=24)
         (None, False),
         ((DAY_AGO - timedelta(minutes=1), count()), True),
         ((DAY_AGO + timedelta(seconds=1), count()), False),
-        ((timedelta(), {"due": {}}), False),
+        ((timedelta(), {"due": count()["due"]}), False),
     ],
     ids=["no count", "under 24 hours", "24 hours and a second", "no window"],
 )
@@ -315,12 +316,14 @@ async def test_a_purge_is_confirmed_only_with_a_count(
 ) -> None:
     async with requests(bench, purge_retention_seconds=CONSOLE_WINDOW) as rig:
         if last is not None:
-            report = last[1] if "window_seconds" in last[1] else None
-            await ended_row(rig, "count_purge", "done", report, last[0])
-        seen = await rig.read(await asked(rig, "purge"))
+            await ended_row(rig, "count_purge", "done", last[1], last[0])
+        number = await asked(rig, "purge")
+        # A count without its window is not of the contract, and the runner never ends one so.
+        known = [] if last is None else contract.job_report_problems("count_purge", last[1])
+        seen = (await rig.page("GET", f"{REQUESTS}/{number}", b"", *known)).json()["request"]
         assert (seen["confirmable"], seen["why_not"]) == (holds, None if holds else "not_counted")
         assert seen["proposed"]["window_seconds"] == CONSOLE_WINDOW
-        if last is not None and "window_seconds" in last[1]:
+        if last is not None:
             assert seen["proposed"]["last_count"]["report"] == last[1]
         else:
             assert seen["proposed"]["last_count"] is None
