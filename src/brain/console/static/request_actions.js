@@ -25,6 +25,9 @@ const isNames = (value) => Array.isArray(value) && value.length > 0
 const isPositive = (value) => Number.isSafeInteger(value) && value > 0;
 
 const isText = (value) => typeof value === "string";
+/** A whole set, each once. It may be empty: then nothing of the kind is left. */
+const isSet = (value) => Array.isArray(value) && value.every(isText)
+  && new Set(value).size === value.length;
 const isScheduled = (value) => value === null || isText(value);
 const isSettings = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const stops = (text, ...states) => Object.fromEntries(states.map((state) => [state, { text }]));
@@ -179,6 +182,44 @@ export const ACTIONS = new Map([
     stop: null,
   }],
 ]);
+
+// The service identities that read content (`docs/work/M12-85.md`): what a person confirms stands
+// in the card of the identity, with what it adds and takes away.
+const reading = (entry) => ({
+  shows: { proposed: "reading" },
+  by: "console",
+  source: false,
+  confirm: "click",
+  stop: stops("Disable that service identity.", ""),
+  ...entry,
+});
+for (const [action, entry] of [
+  ["identity_add", {
+    name: "Add a service identity",
+    keys: { name: isText },
+    sentence: () => "Add a service identity, switched off and holding nothing. It reads nothing "
+      + "until a person switches it on.",
+    does: () => "adds the service identity",
+  }],
+  ["identity_enable", {
+    name: "Switch a service identity on",
+    keys: { name: isText, expected_digest: isText },
+    sentence: () => "Switch this service identity on. From then on it reads what it holds below.",
+    does: () => "switches the service identity on",
+  }],
+  ["identity_set_sources", {
+    name: "Change the sources of a service identity",
+    keys: { name: isText, expected_digest: isText, sources: isSet },
+    sentence: () => "Let this service identity read the sources below, and no others.",
+    does: () => "changes which sources the identity reads",
+  }],
+  ["identity_set_principals", {
+    name: "Change the principals of a service identity",
+    keys: { name: isText, expected_digest: isText, principals: isSet },
+    sentence: () => "Let this service identity act as the principals below, and no others.",
+    does: () => "changes which principals the identity holds",
+  }],
+]) ACTIONS.set(action, reading(entry));
 
 /** The entry of a step whose action and values are known, else undefined. */
 export function entryOf(step) {

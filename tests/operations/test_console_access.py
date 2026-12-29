@@ -153,8 +153,16 @@ def test_the_routes_are_there_only_when_the_types_are_passed() -> None:
         page |= set(ROUTES.values())  # M13-20: GET alone too
         requests = "/api/requests"  # M13-29
         one = f"{requests}/{{number:operator_rest}}"
+        identities = [  # M12-85: for the client's door alone, which its own tests hold
+            ("/api/identities", "GET"),
+            ("/api/identity", "GET"),
+            ("/api/identity/disable", "POST"),
+            ("/api/identity/principals", "PUT"),
+            ("/api/identity/sources", "PUT"),
+        ]
         assert set(found) == {
             *(LIST, f"{LIST}/{{source_id:operator_rest}}", *page),
+            *(path for path, _ in identities),
             *(requests, one, f"{one}/withdraw"),
             *(f"{one}/confirm", f"{one}/reject"),  # M13-18
         }
@@ -166,6 +174,7 @@ def test_the_routes_are_there_only_when_the_types_are_passed() -> None:
         )
         rest = f"{LIST}/{{source_id:operator_rest}}"
         assert served == [
+            *identities,
             (requests, "GET"),
             (requests, "POST"),
             (one, "GET"),
@@ -177,7 +186,7 @@ def test_the_routes_are_there_only_when_the_types_are_passed() -> None:
             (LIST, "POST"),
             *((rest, method) for method in ("DELETE", "GET", "POST", "PUT")),
         ]
-        assert len(app.routes) == 23
+        assert len(app.routes) == 28
 
 
 def test_the_caller_facing_app_has_no_console_route() -> None:

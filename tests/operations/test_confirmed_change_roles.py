@@ -1,5 +1,7 @@
 """The rights of ``brain_console`` for what a person confirms (``docs/work/M13-25.md`` criterion
-13): the columns that are written, and no other write. Real PostgreSQL, synthetic data."""
+13): the columns that are written, and no other write. What a reading identity holds is taken out
+and put in as whole rows (``docs/work/M12-85.md``), and never updated. Real PostgreSQL, synthetic
+data."""
 
 from __future__ import annotations
 
@@ -17,6 +19,12 @@ WRITTEN = (
     "INSERT INTO service_identities (name, description, enabled) VALUES ('new', '', true)",
     "SELECT FROM collections FOR UPDATE",
     "SELECT FROM service_identities FOR UPDATE",
+    "DELETE FROM service_identity_principals",
+    "DELETE FROM service_identity_sources",
+    "INSERT INTO service_identity_principals (name, principal) "
+    "SELECT name, 'fake:group/a' FROM service_identities",
+    "INSERT INTO service_identity_sources (name, source_id) "
+    "SELECT name, gen_random_uuid() FROM service_identities WHERE false",
 )
 PRINCIPALS = "service_identity_principals"
 SOURCES = "service_identity_sources"
@@ -52,8 +60,7 @@ def test_the_console_writes_those_columns_and_nothing_else() -> None:
             if (table, column) not in allowed
         ]
         assert len(others) > 6
-        others += [f"DELETE FROM {table}" for table in columns]
-        others += [f"INSERT INTO {table} DEFAULT VALUES" for table in (PRINCIPALS, SOURCES)]
+        others += [f"DELETE FROM {table}" for table in ("collections", "service_identities")]
         others += ["INSERT INTO collections DEFAULT VALUES"]
         with psycopg.connect(roles.url(url, Role.CONSOLE), autocommit=True) as conn:
             assert [each for each in WRITTEN if refused(conn, each)] == []

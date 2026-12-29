@@ -23,7 +23,7 @@ WRITTEN = [table for table in TABLES if table != "coverage_counts"]  # that one 
 
 
 def _writes(*tables: str, but: str = "") -> list[str]:
-    """A write of each kind on each table, without the kind ``but``."""
+    """A write of each kind on each table, without the kinds that ``but`` names."""
     made = {
         "INSERT": "INSERT INTO {} DEFAULT VALUES",
         "UPDATE": "UPDATE {} SET {} = {} WHERE false",
@@ -35,7 +35,7 @@ def _writes(*tables: str, but: str = "") -> list[str]:
     for table in tables:
         first = column.get(table, "")
         for kind, text in made.items():
-            if kind != but and (kind != "UPDATE" or first):
+            if kind not in but.split() and (kind != "UPDATE" or first):
                 found.append(text.format(table, first, first))
     return found
 
@@ -97,7 +97,9 @@ BOUNDS: dict[Role, list[str]] = {
         "SELECT last_error FROM jobs",
     ],
     Role.CONSOLE: [
-        *_writes(*IDENTITIES[1:], "assets", "permission_evidence", "purge_record", "sync_runs"),
+        *_writes("assets", "permission_evidence", "purge_record", "sync_runs"),
+        # The principals and sources of an identity it adds and takes away (M12-85), never changes.
+        *_writes(*IDENTITIES[1:], but="INSERT DELETE"),
         # It adds, blocks and allows an identity, for a confirmed request (M13-25), no more.
         *_writes("service_identities", but="INSERT"),
         "UPDATE service_identities SET name = name",
@@ -140,8 +142,8 @@ BOUNDS: dict[Role, list[str]] = {
         "UPDATE service_identities SET name = 'x'",
         "DELETE FROM sources",
         "DELETE FROM service_identities",
-        "INSERT INTO service_identity_principals (name, principal) VALUES ('x', 'y')",
-        "INSERT INTO service_identity_sources DEFAULT VALUES",
+        # The principals and sources of an identity it adds and takes away (M12-85), never changes.
+        *_writes(*IDENTITIES[1:], but="INSERT DELETE"),
         # It takes a restored request out of the queue (M13-21), and ends those that would undo what
         # it switches off (M13-38). It does not see how one ended.
         "INSERT INTO operator_requests DEFAULT VALUES",

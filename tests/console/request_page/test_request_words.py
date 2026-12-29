@@ -59,6 +59,14 @@ SENTENCES = {
     "act as an operator of this platform.",
     "operator_disable": "Block an operatorBlock this operator identity. From then on it may do "
     "nothing as an operator.",
+    "identity_add": "Add a service identityAdd a service identity, switched off and holding "
+    "nothing. It reads nothing until a person switches it on.",
+    "identity_enable": "Switch a service identity onSwitch this service identity on. From then "
+    "on it reads what it holds below.",
+    "identity_set_sources": "Change the sources of a service identityLet this service identity "
+    "read the sources below, and no others.",
+    "identity_set_principals": "Change the principals of a service identityLet this service "
+    "identity act as the principals below, and no others.",
 }
 # Built by M13-33: until then the page does not know them.
 LATER = {

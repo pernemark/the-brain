@@ -36,6 +36,22 @@ TABLE: dict[str, tuple[Step, Step, str, bool, bool]] = {
     "operator_add": ({"name": "operator-2"}, {}, "console", True, False),
     "operator_enable": ({"name": "operator-2"}, {}, "console", True, False),
     "operator_disable": ({"name": "operator-2"}, {}, "console", True, False),
+    "identity_add": ({"name": "agent-2"}, {}, "console", True, False),
+    "identity_enable": (
+        {"name": "agent-2", "expected_digest": "0" * 64},
+        {},
+        *("console", True, False),
+    ),
+    "identity_set_sources": (
+        {"name": "agent-2", "expected_digest": "0" * 64, "sources": ["docs"]},
+        {},
+        *("console", True, False),
+    ),
+    "identity_set_principals": (
+        {"name": "agent-2", "expected_digest": "0" * 64, "principals": ["local:user/a"]},
+        {},
+        *("console", True, False),
+    ),
     "reindex": ({}, {}, "worker", False, True),
     "check_index": ({}, {}, "worker", False, False),
     "rebuild_index": (
@@ -138,7 +154,28 @@ VALUES: dict[tuple[str, str], tuple[list[Any], list[Any]]] = {
             ["a", "a" * 32, "operator-2"],
             ["", "a" * 33, "Operator", "2a", "a b", "a\n", None, 1, True, ["a"]],
         )
-        for action in ("operator_add", "operator_enable", "operator_disable")
+        for action in (
+            *("operator_add", "operator_enable", "operator_disable"),
+            *("identity_add", "identity_enable"),
+            *("identity_set_sources", "identity_set_principals"),
+        )
+    },
+    **{
+        (action, "expected_digest"): (
+            ["0" * 64, "f" * 64],
+            ["", "0" * 63, "0" * 65, "F" * 64, "g" * 64, None, 1, ["0" * 64]],
+        )
+        for action in ("identity_enable", "identity_set_sources", "identity_set_principals")
+    },
+    **{
+        (action, key): (
+            [[], ["a"], texts(256)],
+            [texts(257), ["a", "a"], [""], [NUL], [SURROGATE], "a", None, [None], [["a"]]],
+        )
+        for action, key in (
+            ("identity_set_sources", "sources"),
+            ("identity_set_principals", "principals"),
+        )
     },
     ("rebuild_index", "lock_wait_seconds"): ([1, 86_400], [0, 86_401, True, 600.0, "600", None]),
     ("rebuild_index", "grace_seconds"): ([0, 3_600, None], [-1, 3_601, True, False, 0.0, "0"]),

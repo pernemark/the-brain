@@ -136,6 +136,10 @@ STEPS: dict[str, Json] = {
     "operator_add": {"name": "other"},
     "operator_enable": {"name": "other"},
     "operator_disable": {"name": "other"},
+    "identity_add": {"name": "other"},
+    "identity_enable": {"name": "other", "expected_digest": "0" * 64},
+    "identity_set_sources": {"name": "other", "expected_digest": "0" * 64, "sources": []},
+    "identity_set_principals": {"name": "other", "expected_digest": "0" * 64, "principals": []},
     "reindex": {},
     "check_index": {},
     "rebuild_index": {},
@@ -152,6 +156,7 @@ def test_every_action_of_the_table_is_tried() -> None:
     assert {
         *("credentials", "approve", "test", "enable", "edit", "remove", "retire", "reinstate"),
         *("operator_add", "operator_enable", "operator_disable"),
+        *("identity_add", "identity_enable", "identity_set_sources", "identity_set_principals"),
     } == CARRIED_OUT
 
 

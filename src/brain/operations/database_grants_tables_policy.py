@@ -56,6 +56,12 @@ _LOCK: Final = {UPDATE: ("updated_at",)}  # to lock a row, on a column that deci
 _ENDS: Final = ("state", "started_at", "lease_until", "finished_at", "result", "failed_code")
 _CARRIES_OUT: Final[Rights] = {**_on(SELECT), UPDATE: _ENDS}
 
+
+def _held(column: str) -> dict[Role, Rights]:  # a reading identity's set; the console: M12-85
+    seen = {**_read("name", column, "token"), INSERT: ("name", column), DELETE: EVERY}  # 0033
+    return {**dict.fromkeys((API, METRICS), _read("name", column)), CONSOLE: seen, OPERATOR: seen}
+
+
 TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
     # --- the catalog ------------------------------------------------------------------------------
     "sources": {
@@ -153,14 +159,8 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
         **dict.fromkeys((WORKER, PURGE), _read("name", "enabled")),
         OPERATOR: {**_on(SELECT, INSERT), UPDATE: ("enabled",)},
     },
-    "service_identity_principals": {
-        **dict.fromkeys((API, CONSOLE, METRICS), _read("name", "principal")),
-        OPERATOR: _read("name", "principal"),
-    },
-    "service_identity_sources": {
-        **dict.fromkeys((API, CONSOLE, METRICS), _read("name", "source_id")),
-        OPERATOR: _read("name", "source_id"),
-    },
+    "service_identity_principals": _held("principal"),
+    "service_identity_sources": _held("source_id"),
     "source_secret_bindings": {
         WORKER: _on(SELECT),
         CONSOLE: _on(*_CHANGED),
