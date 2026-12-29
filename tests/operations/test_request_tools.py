@@ -149,7 +149,10 @@ STEPS: dict[str, Json] = {
 
 def test_every_action_of_the_table_is_tried() -> None:
     assert set(STEPS) == set(steps_policy.ACTIONS)
-    assert {"credentials", "approve", "test", "enable"} == CARRIED_OUT
+    assert {
+        *("credentials", "approve", "test", "enable", "edit", "remove", "retire", "reinstate"),
+        *("operator_add", "operator_enable", "operator_disable"),
+    } == CARRIED_OUT
 
 
 async def test_what_nobody_carries_out_is_refused(bench: Bench) -> None:

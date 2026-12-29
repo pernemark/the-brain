@@ -473,3 +473,51 @@ async def sources_of(bench: Bench, source: Json, external_id: str, name: str) ->
     from brain.core.catalog import sources
 
     await sources.upsert_collection(bench.conn, UUID(source["id"]), external_id, name)
+
+
+# --- criterion 2: the refusals --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"settings": {"password": "x"}},
+        {"settings": {"a_ref": "database_password"}},
+        {"settings": {"url": "https://user:pw@a.invalid/x"}},
+        {"settings": {}, "schedule": "bad"},
+        {"settings": {}, "reconcile_schedule": "bad"},
+    ],
+    ids=["secret key", "platform secret", "address", "schedule", "reconcile"],
+)
+async def test_what_the_consoles_edit_refuses_is_refused_alike(bench: Bench, change: Json) -> None:
+    async with requests(bench) as rig:
+        source = await confirmed_source(bench)
+        keys = {key: value for key, value in change.items() if key != "settings"}
+        _, code, field = await bench.refused(
+            "PUT", f"/{source['id']}", bench.edit(source, change["settings"], **keys)
+        )
+        before = await bench.everything()
+        told = await rig.both.edit(source, change["settings"], **keys)
+        assert told.error, told.text
+        error = json.loads(told.text)["error"]
+        assert (error["code"], error["field"]) == (code, field)
+        assert await bench.everything() == before
+
+
+@pytest.mark.parametrize(("state", "count"), [("waiting", 20), ("done", 30)])
+async def test_the_bounds_of_asking_hold_for_an_edit(bench: Bench, state: str, count: int) -> None:
+    async with requests(bench, performs=False) as rig:
+        source = await confirmed_source(bench)
+        for _ in range(count):
+            if state == "waiting":
+                await put(bench.conn, "waiting", steps=[{"action": "operator_add", "name": HELPER}])
+            else:
+                await put_ended(bench.conn, "done", [{"action": "operator_add", "name": HELPER}])
+        before = await bench.everything()
+        told = await rig.both.edit(source, NEW)
+        assert told.error, told.text
+        error = json.loads(told.text)["error"]
+        assert error["code"] == "too_many_requests"
+        # Who waits for a person frees a place by no time of the clock, so none is said (M13-16).
+        assert (error["retry_after"] is None) is (state == "waiting")
+        assert await bench.everything() == before

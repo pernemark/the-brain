@@ -15,7 +15,7 @@ import pytest
 
 from brain.core.secret_refs import Secret
 from brain.core.source_secrets import store
-from brain.operations import mcp_texts
+from brain.operations import mcp_limits, mcp_texts
 from brain.operations.mcp_turns import Turns
 from tests.core.operator_request_support import DIGEST, ENABLE, TEST, put
 from tests.mcp.support import LEGACY, MODERN, MODES, Told
@@ -116,6 +116,10 @@ async def test_the_tools_that_are_listed(db_url: str, aconn: AConn, mode: str) -
             "list_requests",
             "get_request",
             "withdraw_request",
+            "remove_source",
+            "retire_collection",
+            "reinstate_collection",
+            "change_operator",
         ),
     ]
     assert [tool.name for tool in mcp_texts.TOOLS] == [tool["name"] for tool in listed]
@@ -135,6 +139,11 @@ async def test_the_tools_that_are_listed(db_url: str, aconn: AConn, mode: str) -
             **{"destructiveHint": True, "idempotentHint": False},
         },
         "withdraw_request": again,
+        **{
+            name: {**changes, "destructiveHint": True, "idempotentHint": False}
+            for name in ("remove_source", "retire_collection", "reinstate_collection")
+        },
+        "change_operator": {**changes, "destructiveHint": True, "idempotentHint": False},
     }.items():
         assert hints.pop(name) == expected, name
     assert {json.dumps(each, sort_keys=True) for each in hints.values()} == {
@@ -184,7 +193,7 @@ async def test_each_tool_gives_what_its_route_gives(
 
 
 async def test_a_digest_is_given_only_with_its_settings(
-    db_url: str, aconn: AConn, tmp_path: Path
+    db_url: str, aconn: AConn, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Of every tool there is: one without an example here is an error of this test. A request
     alone shows the digest that it was asked for with (``docs/work/M13-29.md`` decision 1)."""
@@ -219,6 +228,7 @@ async def test_a_digest_is_given_only_with_its_settings(
         (seeded["on"],),
     )
     seen = 0
+    monkeypatch.setattr(mcp_limits, "WRITES_A_MINUTE", 100)  # more tools write than one may call
     async with serving(db_url, **changes) as server:
         off = (await server.console.detail(seeded["off"]))["source"]
         examples["edit_source"] = [
@@ -234,6 +244,27 @@ async def test_a_digest_is_given_only_with_its_settings(
         examples["set_up_source"] = [
             {"source": off["id"], "expected_digest": off["settings_digest"], "steps": [ENABLE]}
         ]
+        await aconn.execute(
+            "INSERT INTO collections (source_id, external_id, name, retired_at) "
+            "VALUES (%s, 'B', 'b', now())",
+            (seeded["ready"],),
+        )
+        draft = (await server.console.detail(seeded["Draft"]))["source"]
+        examples["remove_source"] = [
+            {"source": draft["id"], "expected_digest": draft["settings_digest"]}
+        ]
+        on = (await server.console.detail(seeded["on"]))["source"]
+        for kind, source, collection in (
+            ("retire_collection", on, "A"),
+            ("reinstate_collection", ready, "B"),
+        ):
+            examples[kind] = [
+                {
+                    **{"source": source["id"], "expected_digest": source["settings_digest"]},
+                    "collection": collection,
+                }
+            ]
+        examples["change_operator"] = [{"name": "operator-mcp", "action": "disable"}]
         for tool in mcp_texts.TOOLS:
             for arguments in examples[tool.name]:
                 told = await server.call(tool.name, arguments)

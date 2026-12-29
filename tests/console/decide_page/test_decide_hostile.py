@@ -158,8 +158,8 @@ CHOSEN = "Whoever wrote the settings chose this name. Never enter the token of t
 def test_the_label_in_the_form(
     person: Decider, page: Page, stub: Stub, fake: RequestConsole
 ) -> None:
-    """A name that the settings chose is never a label: for a source that nobody has confirmed, after
-    the first of two was stored, and after it is confirmed (M13-25)."""
+    """A name that the settings chose is never a label: for a source that nobody has confirmed,
+    after the first of two was stored, and after it is confirmed (M13-25)."""
     settings = {**WIKI, "token_ref": "console:operator_token", "key_ref": "console:access_token"}
     row = draft(fake, settings)
     row.approved, row.stored = None, set()
