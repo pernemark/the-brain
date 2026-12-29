@@ -262,7 +262,9 @@ class WebConnector:
             observed = (read.kind, read.observed_at)
         kind, observed_at = observed
         if kind in page_policy.READABLE:
-            return connector_api.PermissionEvidence(frozenset({connector_api.PUBLIC}), observed_at)
+            return connector_api.PermissionEvidence(  # one anonymous answer says all of it
+                frozenset({connector_api.PUBLIC}), observed_at, at_one_moment=True
+            )
         page_read.raise_for(kind, fetching=False)
 
 
