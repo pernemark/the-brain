@@ -41,6 +41,14 @@ expect fail "      - uses: docker://alpine:3.20"
 expect fail "      - { uses: actions/checkout@v4 }"
 expect fail '      - "uses": actions/checkout@v4'
 expect fail "      - uses : actions/checkout@v4"
+# The explicit key: the value is on a later line.
+expect fail $'      - ? uses\n        : actions/checkout@v4'
+expect fail $'      - ? uses # the action\n        : actions/checkout@v4'
+expect fail $'      - ? "uses"\n        : actions/checkout@v4'
+expect fail $'      - ? !!str uses\n        : actions/checkout@v4'
+expect fail $'      - ?\n          uses\n        : actions/checkout@v4'
+expect fail "      - { ? uses, name: x }"
+expect pass "      - run: echo '? user'"
 
 # A nested directory is read; a directory without any `uses:` fails closed, as does a missing one.
 mkdir -p "$tmp/github/actions/x"
