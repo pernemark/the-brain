@@ -216,7 +216,7 @@ async def test_nobody_puts_another_clock_before_that_of_the_trigger(requests_con
         "SELECT proname, proconfig FROM pg_proc WHERE proname IN "
         "('operator_requests_guard', 'sources_refuse_unconfirmed') ORDER BY proname",
     )
-    assert [config for _, config in paths] == [["search_path=pg_catalog"]] * 2
+    assert [config for _, config in paths] == [["search_path=pg_catalog, pg_temp"]] * 2
 
 
 async def test_the_decision_changes_in_these_two_moves_alone(requests_conn: AConn) -> None:

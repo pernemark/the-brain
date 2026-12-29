@@ -24,13 +24,13 @@ from typing import Any, NoReturn, cast
 
 from console_leaks import control, find
 from console_page_record import RecordingPage
+from console_places import places_of_the_stack
 from console_stack import (
     ALIAS,
     BOTH,
     HERE,
     ORIGIN,
     ROOT,
-    STARTED,
     TRACKER,
     Failed,
     Stack,
@@ -354,29 +354,9 @@ class Drive:
         places["an answer the page got"] = answers
         places["an address the page asked"] = self.page.addresses()
 
-        containers = stack.inspect_all()
-        logs = [(f"{each.name} before", each.name, each.log) for each in stack.saved]
-        for each in containers:
-            service = each["Config"]["Labels"]["com.docker.compose.service"]
-            logs.append((service, service, stack.log(each["Id"])))
-        for what, service, log in logs:
-            if service in STARTED:
-                need(STARTED[service].encode() in log, f"no start record in the log of {what}")
-                handled = what != "worker before"
-                need(id_ in log or not handled, f"the log of {what} has not the source's id")
-            places[f"the log of {what}"] = log
-
-        for each in containers:
-            places[f"docker inspect of {each['Name']}"] = json.dumps(each).encode()
-        for saved in stack.saved:
-            places[f"docker inspect of {saved.name} before"] = json.dumps(saved.inspect).encode()
-        need(TRACKER in {name for _, name, _ in logs}, "the tracker is not among the containers")
-
-        dump = stack.dump()
-        need(id_ in dump, "the dump does not hold the source's id")
-        need(b"PostgreSQL database dump complete" in dump, "the dump is not whole")
-        places["the database"] = dump
-
+        containers, stored = places_of_the_stack(stack, id_)
+        places |= stored
+        dump = places["the database"]
         found = [
             f"{secret} is in {place} ({', '.join(forms)})"
             for secret, value in self.secrets.items()
