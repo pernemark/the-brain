@@ -298,6 +298,6 @@ An item can be without text here: it is larger than the limit, or it could not b
 - **Without that answer** nobody new sees the item, and nobody at all where the name that is shown has changed. A withdrawal counts at once (D13).
 - **Accepted:** an item that cannot be asked for opens to nobody new. It stays in the counts of coverage (D9), which the operator sees.
 
-**Section 5, the connector interface:** the refusal of an item's size may say which path, title, link and revision the source gave with it. It grants nothing; without it less is recorded. A connector with `still_gives` keeps to the rule above on the title and the link, and the contract test kit holds it to it. No component, external service, dependency or setting is added.
+**Section 5, the connector interface:** the refusal of an item's size may say which path, title, link and revision the source gave with it. It grants nothing; without it less is recorded. A connector with `still_gives` keeps to the rule above on the title and the link, and the contract test kit holds it to it, but for a connector that gives the name and the permissions in one and the same answer. No component, external service, dependency or setting is added.
 
 The design is in `docs/work/M12-117.md` and `docs/work/M12-118.md`.
