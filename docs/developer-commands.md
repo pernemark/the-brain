@@ -1406,15 +1406,20 @@ process answers nobody else while a piece is parsed, and that is before any toke
   body in chunks, or one of very many lines, with a wrong token can see a reset connection in place of the `401`,
   and behind a proxy that passes a request on before it has all of it, a `502`.
 - **At most 2 KiB are read at once,** and some 10 KiB of a body before the server asks for it; of a body in many small chunks 2 to 4 KiB.
-- **What that leaves.** It bounds what one connection costs, not how many there are: whoever opens connections without end stops a listener,
-  the health routes included, also with 16 at a time that leave at once and come again
-  (against those only a bound on new connections or requests in a second helps). Bound the connections of each client and of all in front of it. The log is not bounded either: a client
-  without a token causes a record for each request, hundreds to some thousands a second, at every listener. Let what keeps the logs rotate
-  them (Kubernetes does; Docker's default `json-file` does not unless it is told). A process that has no file descriptor left writes thousands of
-  records in a few seconds, until files are free again.
+- **The queue** of the connections that wait to be taken in (`backlog`) is 64 at every listener and 16 at the port of the operator MCP server
+  (`docs/work/M12-109.md`). Of more callers that arrive at the same moment some wait a second or more, until their systems try again.
+- **What that leaves.** A few clients that open connections and leave at once no longer stop a listener: in trials with 16 to 2,000 that
+  wait when the queue is full, a caller and the health routes were answered. **Clients that open connections faster than the listener takes
+  them in, without waiting for one, still keep others out:** with 256 of them calls waited many seconds and some were lost. Each connection
+  that is taken in costs processor time whatever the queue, so bound the rate of new connections and requests of each client in front, and
+  the connections of all. A rate for each client does not stop many addresses, and a proxy protects only what passes through it: `/metrics`
+  and the health routes are not published there, so for callers inside the cluster the queue and the network policy are the protection.
+  The log is not bounded either: a client without a token causes a record for each request, hundreds to some thousands a second, at every
+  listener. Let what keeps the logs rotate them (Kubernetes does; Docker's default `json-file` does not unless it is told). A process that
+  has no file descriptor left writes thousands of records in a few seconds, until files are free again.
 
 `tests/test_architecture.py` is red for a listener without these bounds (the rule `listeners`). Tests: `uv run pytest
-tests/core/test_http_reads.py tests/core/test_http_reads_again.py -q` needs no service, and `tests/worker/test_listeners.py` a database.
+tests/core/test_http_reads.py tests/core/test_http_reads_again.py -q` needs no service, and `tests/worker/test_listeners.py` a database. That file also counts the queue at each process.
 
 ## API limits and the run hold bound
 
@@ -1628,10 +1633,9 @@ tools works with any well-formed token, because the list is a constant.
     asked.
   - **What is left:** the token is not verified before the parse. So whoever opens connections faster and in greater number than the server
     can take them can keep out the calls over 2 KiB of everybody else, and slow down or stop this server altogether, the health routes
-    included, until the ingress bounds the connections. What one connection costs is bounded ("What a listener reads before the token"), so
+    included, until the ingress bounds the connections and the rate of new ones. What one connection costs is bounded ("What a listener reads before the token"), so
     the 20 that the nginx example in [deploy/README.md](../deploy/README.md) leaves to one client can be felt and hold nobody up for long.
-  - The process lets the system hold 64 new connections (its `backlog`); of more that come at the same moment some wait a second, until
-    their systems try again.
+  - The queue of new connections is that of every listener ("What a listener reads before the token").
 - **A client that goes away** does not end its call: it runs to its end, at most `BRAIN_API_RUN_TIMEOUT_SECONDS` after it got its place, and keeps its connection and its place among the searches or reads until then. A search or a read may wait for that place first, up to a quarter of that time. A client with a shorter time limit of its own that asks again at once can so hold both places of `read`, those of `search`, and with `related` the connections of the whole MCP process, for up to that limit.
 - **Logs.** The process logs no query, argument, title or text. **A proxy before it must not log request or answer bodies**: they
   hold what people ask and what they may read. Logger `mcp` stays at `WARNING`, because at `DEBUG` the SDK logs bodies that it
