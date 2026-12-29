@@ -249,9 +249,12 @@ async def test_a_wait_past_the_hold_bound_is_a_503_at_a_step(held: Held) -> None
     held.world.reads.configure(run_timeout=2.0)  # eight steps: the tenth request waits for nine
     sent = [held.send()]
     await until(lambda: bool(held.turns.holding))
-    for queued in range(1, 10):
+    async def one_more(queued: int) -> None:
         sent.append(held.send())
-        await until(lambda n=queued: held.turns.queued == n)
+        await until(lambda: held.turns.queued == queued)
+
+    for queued in range(1, 10):
+        await one_more(queued)
 
     async def next_walk(step: int) -> None:
         await held.clock.move_to(step * STEP)
