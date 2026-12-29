@@ -1,0 +1,15 @@
+{
+ "number": 520,
+ "kind": "pull",
+ "title": "Attempt to fix javadoc generation warning/fail",
+ "body": "It looks like the links section is problematic Adding a reference to Javadocs 21 generates the warning/fail.",
+ "comments": [
+  "What is the problem you are seeing?\nAre you referring to the following:\n\nWarning:  Javadoc Warnings\nWarning: [WARNING] warning: The code being documented uses packages in the unnamed module, but the packages defined in https://docs.oracle.com/en/java/javase/21/docs/api/ are in named modules.\nWarning: [WARNING] 1 warning",
+  "This PR overrides the setting in the parent pom, so I think any changes need to be made there if possible. We don't want to have to add this fix to every component.",
+  "I'm not sure that's the solution anyway. The problem is that Javadoc doesn't know about the module name, so we probably need to point it to the module we generate at build time.",
+  "It did fix the warning for me",
+  "But you have links to everything like the JDK classes?",
+  "What links are you referring to?",
+  "Closing: This is now fixed in the parent POM. TY both 👍"
+ ]
+}

@@ -1,0 +1,10 @@
+{
+ "key": "MRESOLVER-316",
+ "summary": "DF collector enters endless loop when collecting org.webjars.npm:musquette:1.1.1",
+ "description": "When collecting {{org.webjars.npm:musquette:1.1.1}} the DF collector (the default one) enters endless loop.\n\nThe new BF collector immediately spits out error:\n{noformat}\nCould not resolve version conflict among \n[\n org.webjars.npm:musquette:jar:1.1.1 -> \n   org.webjars.npm:minimist:jar:[0.2.1,0.3), \n org.webjars.npm:musquette:jar:1.1.1 -> \n   org.webjars.npm:mqtt:jar:[3.0.0,4) -> \n     org.webjars.npm:commist:jar:[1.0.0,2) -> \n       org.webjars.npm:minimist:jar:[1.1.0,2), \n org.webjars.npm:musquette:jar:1.1.1 -> \n   org.webjars.npm:mqtt:jar:[3.0.0,4) -> \n     org.webjars.npm:minimist:jar:[1.2.0,2)\n] {noformat}\nTo reproduce: just run demo snippet org.apache.maven.resolver.examples.GetDependencyTree and change artifact ctor to have string {{\"org.webjars.npm:musquette:1.1.1\"}} as input...",
+ "type": "Bug",
+ "resolution": "Fixed",
+ "comments": {
+  "17681403": "There is already a similar issue with WebJARs."
+ }
+}

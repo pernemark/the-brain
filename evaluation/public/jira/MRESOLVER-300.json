@@ -1,0 +1,10 @@
+{
+ "key": "MRESOLVER-300",
+ "summary": "Introduce new API as replacement for FileTransform API",
+ "description": "Introduce new API as replacement for deprecated FileTransform API.",
+ "type": "Improvement",
+ "resolution": "Won't Fix",
+ "comments": {
+  "17645304": "This is on hold, and will be probably dropped, as Tranform API is about to be dropped altogether, once \"consumer POM\" feature is redone in Maven."
+ }
+}

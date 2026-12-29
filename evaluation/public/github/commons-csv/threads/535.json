@@ -1,0 +1,7 @@
+{
+ "number": 535,
+ "kind": "pull",
+ "title": "🏆 Add a Recommendation Badge from libs.tech",
+ "body": "This PR adds a libs.tech recommendation badge to the README, highlighting this project as a top choice in its category.\n\n Since [**your project has been approved and listed**](https://libs.tech/project/10637893/commons-csv) among high-quality, curated projects, you can confidently display our endorsement badge.\n\n [![libs.tech recommends](https://libs.tech/project/10637893/badge.svg)](https://libs.tech/project/10637893/commons-csv)\n\nCongratulations!",
+ "comments": []
+}

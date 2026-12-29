@@ -1,0 +1,8 @@
+{
+ "key": "MRESOLVER-317",
+ "summary": "Improvements for BF collector",
+ "description": "The BF collector should receive following improvements:\n* make skipper Closeable\n* make ParallelDescriptorResolver Closeable\n* improve encapsulation of ParallelDescriptorResolver (make fields private final)\n* the doCollectDependencies method should use the two closeables within try-with-resource block\n\nCurrently there may be resource leak (thread pool) if doCollectDependencies method throws, as resolver will not be shut down (skipper does not hold resources, but logic is same).",
+ "type": "Improvement",
+ "resolution": "Fixed",
+ "comments": {}
+}

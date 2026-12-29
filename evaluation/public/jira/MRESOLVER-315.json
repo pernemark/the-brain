@@ -1,0 +1,8 @@
+{
+ "key": "MRESOLVER-315",
+ "summary": "Implement Preemptive Authentication feature for native transport",
+ "description": "We can set {{Preemptive Authentication}} for wagon transports, like:\nhttps://maven.apache.org/guides/mini/guide-http-settings.html#Example:_Using_Preemptive_Authentication\n\nSuch feature will be also valuable for native transport.\n\nWhen I use repository manager which require authorization for all request also for all GET, we have first request as anonymous and second as authorized user.\n\nWith it we can avoid not needed anonymous request.",
+ "type": "New Feature",
+ "resolution": "Fixed",
+ "comments": {}
+}

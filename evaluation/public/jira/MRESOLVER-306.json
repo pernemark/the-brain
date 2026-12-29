@@ -1,0 +1,10 @@
+{
+ "key": "MRESOLVER-306",
+ "summary": "Make GenericVersionScheme.parseVersionConstraint(...) throw exception when comma separated version are passed",
+ "description": "Currently when {{GenericVersionScheme.parseVersionConstraint(\"1,2,3\")}} is called an unexpected Object is returned which returns {{false}} for every version passed to  {{VersionConstraint.containsVersion}}.",
+ "type": "Improvement",
+ "resolution": "Invalid",
+ "comments": {
+  "17645347": "It turned out that the ordering imposed by both {{org.apache.maven.artifact.versioning.DefaultArtifactVersion}} and {{org.eclipse.aether.util.version.GenericVersion}} is the same, i.e.\n\n# Version(\"1,2,3\") < Version(\"2\")\n# Version(\"1,2,3\") < Version(\"4\")\n# Version(\"1,2,3\") < Version(\"1.0.1\")\n# Version(\"1,2,3\") > Version(\"1\")\n\nBoth treat the the version (\"1,2,3\") as version containing out of 5 individual parts: \n# number 1\n# string \",\"\n# number 2\n# string \",\"\n# number 3\n\nand compare each part individually. Therefore although \"1,2,3\" is probably not what was intended is is a perfectly valid version constraint consisting out of a single (unusual) version string."
+ }
+}

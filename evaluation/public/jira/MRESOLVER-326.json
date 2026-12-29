@@ -1,0 +1,8 @@
+{
+ "key": "MRESOLVER-326",
+ "summary": "Transport http should retry on failures",
+ "description": "See issue MNG-7708",
+ "type": "Task",
+ "resolution": "Fixed",
+ "comments": {}
+}

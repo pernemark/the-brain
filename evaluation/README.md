@@ -39,7 +39,7 @@ One TOML file `<id>.toml` per task, all keys required unless marked optional, no
 ## Adding tasks
 
 The 20 benchmark tasks go under `evaluation/tasks/` with `origin = "public-corpus"` and the corpus
-label of the public benchmark corpus (an owner-gated item). `load_tasks(Path("evaluation/tasks"))`
+label of the public benchmark corpus, `public-resolver`. `load_tasks(Path("evaluation/tasks"))`
 must load them.
 
 Embedding models are evaluated on English and Nordic text with the same task files plus a set
@@ -82,3 +82,11 @@ their right answer. `tests/evaluation/test_synthetic_end_to_end.py` runs the who
 extraction, index, search, read and the scorecard. It shows nothing about how good search is on real
 text: the texts and tasks were written together, and the embedder is a stand-in. Its scorecard says
 `not judged` instead of a verdict, and no gate of spec section 7 moves on it.
+
+## The public corpus
+
+`evaluation/public/` holds the public benchmark corpus `public-resolver` (M11-2): parts of two
+Apache projects and articles of one EU regulation in five languages, recorded as files with their
+sources and licences. Its `README.md` says whose the texts are, what was changed and what is made
+up, the rights of its two callers among it. `tests/evaluation/test_public_corpus_end_to_end.py`
+runs all of it through the five real connectors. It has no task yet (M11-3).

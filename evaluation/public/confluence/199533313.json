@@ -1,0 +1,11 @@
+{
+ "id": "199533313",
+ "title": "Known Direct Resolver uses",
+ "ancestors": [
+  "2329841",
+  "5964567",
+  "181305684"
+ ],
+ "version": 2,
+ "body": "<p>Below is a list of &quot;known&quot; resolver uses, if you see one missing, please help us by adding it!</p><h2>Provisio plugin</h2><p>Plain controlled resolution of artifacts</p><p><a href=\"https://github.com/person/provisio/blob/master/provisio-core/src/main/java/ca/vanzyl/provisio/MavenProvisioner.java#L434\">https://github.com/person/provisio/blob/master/provisio-core/src/main/java/ca/vanzyl/provisio/MavenProvisioner.java#L434</a></p><h2>BND plugin</h2><p>Uses Resolver extensively to resolve artifact</p><p><a href=\"https://github.com/person/bnd/issues/5076\">https://github.com/person/bnd/issues/5076</a></p>"
+}

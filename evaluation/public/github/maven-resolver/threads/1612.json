@@ -1,0 +1,7 @@
+{
+ "number": 1612,
+ "kind": "pull",
+ "title": "Stop proliferation of static helper IO methods",
+ "body": "Originall, the PathProcessor (before FileProcessor) was main component dealing with IO, restore this state.\n\nThe proliferation of static IO helpers is just bad, as it does not allow (easy) overriding as it is the case of components.",
+ "comments": []
+}

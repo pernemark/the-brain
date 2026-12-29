@@ -1,0 +1,16 @@
+{
+ "key": "MRESOLVER-327",
+ "summary": "Make tranport-http obey system properties regarding proxy settings",
+ "description": "",
+ "type": "Improvement",
+ "resolution": "Fixed",
+ "comments": {
+  "17693214": "Am unsure about this, maybe this issue should be rather \"obey resolver session config properties...\"?",
+  "17694059": "IMHO, for sure not system properties. Maybe repository system session config properties, but still, it would require code to support that...",
+  "17696907": "This is perceived as regression because Wagon observed the properties outlined in https://docs.oracle.com/javase/8/docs/api/java/net/doc-files/net-properties.html. I don’t think that considering those as well with native HTTP (with https://javadoc.io/static/org.apache.httpcomponents/httpclient/4.5.14/org/apache/http/impl/client/HttpClientBuilder.html#useSystemProperties())",
+  "17696922": "IMHO similar to MNG-7721",
+  "17697343": "This is the page \"Guide to using proxies\" [https://maven.apache.org/guides/mini/guide-proxies.html]\n\nThis setting IS obeyed by new transport.\n\nEverything else I consider \"implementation detail\" and worse, it makes Maven unaware proxy is being used. Maven is all about pluggability, hence the vast configuration options are in place, as some component would use this and some other would use that.",
+  "17697345": "If you look into transport-http sources (for example here [https://github.com/apache/maven-resolver/blob/master/maven-resolver-transport-http/src/main/java/org/eclipse/aether/transport/http/GlobalState.java#L154|https://github.com/apache/maven-resolver/blob/master/maven-resolver-transport-http/src/main/java/org/eclipse/aether/transport/http/GlobalState.java#L154)]) you can see transport-http tries to \"hold in hands\" almost every aspect of HttpClient. If we'd use this \"use system properties\" stuff, I have no idea of following things:\n * would something clash in httpclient regardin resolver explicit set things with some \"automated\" one\n * what happens if settings.xml contains proxy but system property is present as well\n * if both present, which one \"wins\"?\n * etc",
+  "17697346": "Relying on system properties were present since long time and was like \"clutch\" to fix issues out in the wild (side note: hence the total mixup of mvn -D vs Java system properties). Use of (global) Java system properties prevents things like embeddability (thing m2e or alike), so today it should be considered as anti pattern."
+ }
+}

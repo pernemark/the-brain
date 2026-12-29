@@ -1,0 +1,8 @@
+{
+ "key": "MRESOLVER-303",
+ "summary": "Make checksum detection reusable",
+ "description": "As currently it is confined into M2 layout implementation.",
+ "type": "New Feature",
+ "resolution": "Fixed",
+ "comments": {}
+}

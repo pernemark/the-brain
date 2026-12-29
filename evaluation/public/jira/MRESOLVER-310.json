@@ -1,0 +1,11 @@
+{
+ "key": "MRESOLVER-310",
+ "summary": "Preserve configuration of Enhanced LRM in local repo",
+ "description": "We can configure  {{Enhanced LRM}} with options like {{Split Local Repository}} which change local repo layout.\n\nEg.\n - local repo is created by main Maven process and I want to use this repo as is or with CLRM with IT test, IT tests have sanboxes environment with own Maven settings ... so artifacts in {{outer}} / {{tail}} repo will be not found because layout of local repo is wrong interpreted.\n\nNext case\n - when we change configuration on LRM, new paths will be used and old items will remains in forgotten locations\n\nProposition:\n - create and store LRM configuration in repo and when configuration exist use is as primary\n - when current session has a configuration which is different from stored in repo inform user by warn that should simply remove/clean repo to take new configuration on place.",
+ "type": "Improvement",
+ "resolution": "",
+ "comments": {
+  "17689683": "To me this looks related to MRESOLVER-163.",
+  "17689926": "It is different than 163 - in this issue we need / should preserver configuration for LRM in case to know which configuration was used during initialization given LRM.\n\nYes I know we can have many corner cases.\n\nBut we can start working on 163 and next extend it for this issue."
+ }
+}

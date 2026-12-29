@@ -1,0 +1,8 @@
+{
+ "key": "MRESOLVER-318",
+ "summary": "Support dynamic core count expressions for thread configurations",
+ "description": "Resolver has several spots where user can configure \"thread count\" for some components. These should support \"dynamic core count\" expressions as well (ie. \"1.5C\") in very same manner as Maven -T param does.\nMoreover, there are pool managing code spread across several components, try to clean up this by introducing a common reused utility.",
+ "type": "Improvement",
+ "resolution": "Fixed",
+ "comments": {}
+}

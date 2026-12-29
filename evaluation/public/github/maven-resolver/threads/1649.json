@@ -1,0 +1,9 @@
+{
+ "number": 1649,
+ "kind": "issue",
+ "title": "Minio went rogue; deprecate and drop it",
+ "body": "### Affected version\n\nmaster\n\n### Bug description\n\nMinIO went from OSS to something else, just drop its use.",
+ "comments": [
+  "This is true for (go) Minio server, unsure what is happening with their Minio Java Client... let's wait a bit and see."
+ ]
+}

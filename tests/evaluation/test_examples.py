@@ -54,15 +54,21 @@ async def test_examples_replay_through_the_harness() -> None:
 
 def test_nothing_under_evaluation_names_a_foreign_host() -> None:
     hosts = re.compile(r"https?://([A-Za-z0-9.-]+)")
+    public = ROOT / "public"
     for path in ROOT.rglob("*"):
         if path.is_file():
+            # The public corpus (M11-2) is other people's texts, which name the hosts they name.
+            # What its results can cite, the manifest, is held to the rule below.
+            if path.is_relative_to(public) and path != public / "manifest.toml":
+                continue
             text = path.read_text(encoding="utf-8")
+            made_up = path.is_relative_to(ROOT / "synthetic") or path.is_relative_to(public)
             if path.is_relative_to(ROOT / "synthetic"):
                 # The synthetic corpus cites what its fake systems serve: the reserved ``.test``
                 # domain and the invented organisation of the GitHub fake.
                 text = text.replace("https://github.com/synthetic-org/", "")
+            if path.is_relative_to(public):
+                text = text.replace("https://github.com/apache/", "")  # the recorded organisation
             for host in hosts.findall(text):
-                reserved = path.is_relative_to(ROOT / "synthetic") and host.endswith(
-                    ".example.test"
-                )
+                reserved = made_up and host.endswith(".example.test")
                 assert reserved or host == "example.org" or host.endswith(".example.org"), path.name

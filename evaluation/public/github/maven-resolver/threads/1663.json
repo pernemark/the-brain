@@ -1,0 +1,7 @@
+{
+ "number": 1663,
+ "kind": "issue",
+ "title": "Prefix file discovery conflicts",
+ "body": "### Affected version\n\n2.0.13\n\n### Bug description\n\nPrefix file discovery conflicts, when multiple threads/processes are about to discover prefix files (ie parallel tests)",
+ "comments": []
+}

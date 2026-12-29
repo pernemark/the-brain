@@ -1,0 +1,8 @@
+{
+ "key": "MRESOLVER-313",
+ "summary": "Artifact file permissions are 0600 and not implicitly set by umask",
+ "description": "With introduction of FileUtils, and widespread use of CollocatedTempFile, one problem occurs: in both \"temp file\" cases Files.createTempFile is being used, that uses 0600 permissions instead to rely on umask.\n\nIn case of TempFile this is OK, but in case of CollocatedTempFile this is NOT OK, as these files are usually moved to their \"final\" place (like artifact in local repo once downloaded and verified).",
+ "type": "Bug",
+ "resolution": "Fixed",
+ "comments": {}
+}

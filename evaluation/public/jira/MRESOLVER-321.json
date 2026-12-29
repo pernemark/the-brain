@@ -1,0 +1,10 @@
+{
+ "key": "MRESOLVER-321",
+ "summary": "Resolver may end up in busy loop without any possibility to be stopped",
+ "description": "As reported by users, under some conditions (MRESOLVER-316) resolver is able to spin itself into busy loop, without possibility to stop it (ie. by interrupting the thread of it).\n\nExample report: [https://github.com/apache/maven-resolver/pull/236]\n\nThe reproducer (until MRESOLVER-316 is fixed) is present in PR above (the demo code and the diff for it).\n\nWhile the PR proposes a code change, that is not covering all, as in case of MRESOLVER-316 bug, the endless loop happens in visitor bit (DependencyVisitor visiting DependencyNodes).",
+ "type": "Improvement",
+ "resolution": "Fixed",
+ "comments": {
+  "17689685": "While this still stands (resolver thread during visiting depNodes cannot be interrupted), IMHO this came up as \"symptom handling\" for MRESOLVER-316 (user could not interrupt resolver in endless loop) that is fixed, so am pulling this issue out of 1.9.5 for now."
+ }
+}

@@ -1,0 +1,9 @@
+{
+ "number": 1657,
+ "kind": "pull",
+ "title": "Bugfix: Java 25 broke test",
+ "body": "As test was naively using `new File(\"\")` assuming its method `file.list()` will return `null` on cleanup in `teardown()` method.\n\nBut, it turns out it was an old Java bug fixed in\nJava 25, and once GH matrix got Java 25 introduced, it broke the build.\n\nRefs:\n* https://bugs.openjdk.org/browse/JDK-8024695\n* https://inside.java/2025/11/03/quality-heads-up/\n\nThanks to @person",
+ "comments": [
+  "@person-0147 Please assign appropriate label to PR according to the type of change."
+ ]
+}
