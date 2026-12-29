@@ -182,7 +182,19 @@ def test_the_setting_chooses_the_client_and_unset_warns_once(
         assert caplog.records == []
         unset = adapters.production_extractors(Settings())
         assert [unset.candidates(essence) for essence in wire.MEDIA_TYPES] == [(), (), ()]
-    assert len(caplog.records) == 1
+    assert [r.getMessage() for r in caplog.records] == [
+        "office files are not read: office_extractor_endpoint is not set"
+    ]
+
+
+def test_the_warning_says_what_tika_still_reads(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.WARNING, logger=adapters.__name__):
+        chosen = adapters.production_extractors(Settings(tika_endpoint="http://t:1"))
+    read = {essence: bool(chosen.candidates(essence)) for essence in wire.MEDIA_TYPES}
+    assert read == {wire.DOCX: True, wire.PPTX: True, wire.XLSX: False}
+    assert [r.getMessage() for r in caplog.records] == [
+        "office_extractor_endpoint is not set: docx and pptx go to Tika, xlsx is not read"
+    ]
 
 
 # --- bounds (criterion 4) -------------------------------------------------------------------
