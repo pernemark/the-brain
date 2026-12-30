@@ -182,33 +182,41 @@ async def serve(plan_path: Path) -> None:
 # ---- the data ----------------------------------------------------------------------------------
 
 
-async def prepare(url: str, levels: Sequence[int]) -> dict[str, Any]:
+async def prepare(
+    url: str, levels: Sequence[int], own_lists: Sequence[tuple[int, int]] = ()
+) -> dict[str, Any]:
+    """A root for each of ``levels`` hidden assets that share one access list, and for each
+    ``(hidden, principals)`` of ``own_lists`` a root whose hidden assets have a list of their own
+    with that many principals."""
     async with await psycopg.AsyncConnection.connect(url, autocommit=True) as conn:
         source = await new_enabled_source(conn)
         for name in ("svc1", "svc2"):
             await new_service(conn, name, [source], (READER,))
 
-        async def docs(count: int, principal: str, marker: str) -> list[Any]:
+        async def docs(count: int, principal: str, marker: str, own: int = 0) -> list[Any]:
             made = await bulk_docs(conn, source, count, marker)
             async with conn.transaction():
                 for doc in made:
-                    await grant(conn, doc.asset_id, principal)
+                    mine = [f"github:team/own-{doc.asset_id.hex}-{k}" for k in range(own)]
+                    await grant(conn, doc.asset_id, *(mine or [principal]))
             return made
 
-        async def root(hidden: int, principal: str = READER) -> str:
+        async def root(hidden: int, principal: str = READER, own: int = 0) -> str:
             top = (await docs(1, principal, "root"))[0]
             near = (await docs(1, READER, "near"))[0]
             edges = [BulkEdge(top.asset_id, "url:https://example.test/n", near.asset_id, [top])]
             if hidden:
                 edges += [
                     BulkEdge(one.asset_id, f"url:https://example.test/h/{n}", top.asset_id, [one])
-                    for n, one in enumerate(await docs(hidden, OTHERS, "hidden"))
+                    for n, one in enumerate(await docs(hidden, OTHERS, "hidden", own))
                 ]
             await bulk_edges(conn, edges)
             return str(top.asset_id)
 
         roots = {str(level): await root(level) for level in levels}
         roots["0b"] = await root(0)
+        for hidden_count, own in own_lists:
+            roots[f"{hidden_count}x{own}"] = await root(hidden_count, own=own)
         roots["hidden-root"] = await root(500, OTHERS)
         roots["never"], roots["never-b"] = str(uuid4()), str(uuid4())
         shown = await docs(20, READER, "hit")
@@ -393,8 +401,9 @@ def say(line: str) -> None:
 # ---- the cases ---------------------------------------------------------------------------------
 
 
-async def direct(url: str, plan: dict[str, Any], count: int, tmp: Path) -> None:
-    """Decision 2: the walk alone, called directly, and the longest stretch of the loop."""
+async def direct(url: str, plan: dict[str, Any], counts: dict[str, int], tmp: Path) -> None:
+    """Decision 2: the walk alone, called directly, and the longest stretch of the loop, for each
+    root that ``counts`` names, so many times."""
     settings = pool_settings(url, tmp)
     principals = frozenset({parse_principal(READER)})
     subject = Subject("service", "svc1", list(principals))
@@ -403,10 +412,12 @@ async def direct(url: str, plan: dict[str, Any], count: int, tmp: Path) -> None:
     watch = Watch([], [])
     async with await psycopg.AsyncConnection.connect(url, autocommit=True) as conn:
         for depth in DEPTHS:
-            walks: dict[str, list[float]] = {"0": [], "500": [], "0b": []}
+            walks: dict[str, list[float]] = {name: [] for name in counts}
             stretches: dict[str, list[float]] = {name: [] for name in walks}
-            for n in range(count):
+            for n in range(max(counts.values())):
                 for name in list(walks)[:: 1 if n % 2 == 0 else -1]:
+                    if n >= counts[name]:
+                        continue
                     done = asyncio.Event()
                     ticker = asyncio.ensure_future(watch.tick(done))
                     await asyncio.sleep(0)
@@ -428,6 +439,8 @@ async def direct(url: str, plan: dict[str, Any], count: int, tmp: Path) -> None:
                     if not found_one.edges:  # a refused walk would measure nothing
                         raise RuntimeError("the direct walk showed no edge")
             for name in walks:
+                over = sum(taken > STEP for taken in walks[name])
+                say(f"direct depth {depth}, {name} hidden: {over} walks over one step")
                 say(f"direct depth {depth}, {name} hidden: walk {spread(walks[name])}")
                 say(f"direct depth {depth}, {name} hidden: loop stretch {spread(stretches[name])}")
 
@@ -556,11 +569,18 @@ async def main(sizes: argparse.Namespace) -> None:
         began = time.monotonic()
         with tempfile.TemporaryDirectory() as directory:
             tmp = Path(directory)
-            plan = await prepare(url, LEVELS)
+            counts = dict.fromkeys(("0", "500", "0b"), sizes.walks)
+            if sizes.direct_only:  # criterion 1, lists of their own
+                counts |= dict.fromkeys(("500x5", "500x100", "500x1000"), sizes.walks)
+                counts |= dict.fromkeys(("7500", "7500x5"), sizes.alone)
+                own = ((500, 5), (500, 100), (500, 1000), (7500, 5))
+                plan = await prepare(url, (0, 500, 7500), own)
+            else:
+                plan = await prepare(url, LEVELS)
             plan |= {"url": url, "port": sizes.port}
             (tmp / "plan.json").write_text(json.dumps(plan))
             say("## walk alone, called directly (decision 2)")
-            await direct(url, plan, sizes.walks, tmp)
+            await direct(url, plan, counts, tmp)
             if sizes.direct_only:
                 say(f"after: {machine()}, took {time.monotonic() - began:.0f} s")
                 return
