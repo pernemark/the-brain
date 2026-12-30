@@ -25,6 +25,8 @@ from starlette.types import Receive
 STEP: Final = 0.25
 """Seconds. One value for every caller, item, depth and limit, and no setting: an operator could
 only make it wrong. The figures behind it are in ``docs/status.md`` (M10-21)."""
+_EARLY: Final = 0.002
+"""Seconds by which :class:`ExactTimer` wakes before its time; more than the loop's rounding."""
 _GRAIN: Final = 1e-9  # so that a time of exactly one step is not two by rounding
 
 
@@ -36,14 +38,45 @@ class ClientLeft(Exception):
     """The client left while it waited for its turn. Fixed text."""
 
 
+class Alarm(Protocol):
+    """What :meth:`Timer.call_at` gives back."""
+
+    def cancel(self) -> object: ...
+
+
 class Timer(Protocol):
     """The part of an event loop that the turns use."""
 
     def time(self) -> float: ...
 
+    def call_at(self, when: float, callback: Callable[..., object], *args: Any) -> Alarm: ...
+
+
+class ExactTimer:
+    """The running loop's clock, with a wake-up whose lateness does not depend on when the work
+    ended (decision 1).
+
+    The loop rounds a wait up to a whole millisecond, so ``loop.call_at`` rings up to that much
+    late, by the fraction at which the wait began: the time of an answer would still tell how long
+    its work took. So a task sleeps to :data:`_EARLY` before the time and then lets the loop turn
+    until the time is there. It keeps nothing. The task needs no holder: a sleeping task is held by
+    the loop's timer and a yielding one by its ready queue."""
+
+    def time(self) -> float:
+        return asyncio.get_running_loop().time()
+
     def call_at(
         self, when: float, callback: Callable[..., object], *args: Any
-    ) -> asyncio.TimerHandle: ...
+    ) -> asyncio.Task[None]:
+        """``callback(*args)`` at ``when`` and never before; cancel the task to drop it."""
+
+        async def ring() -> None:
+            await asyncio.sleep(when - _EARLY - self.time())
+            while self.time() < when:
+                await asyncio.sleep(0)
+            callback(*args)
+
+        return asyncio.get_running_loop().create_task(ring())
 
 
 Left = Callable[[], Awaitable[None]]
@@ -71,9 +104,7 @@ async def _ended(leaving: asyncio.Future[None]) -> None:
 class Turns:
     """One for each app."""
 
-    def __init__(
-        self, step: float = STEP, timer: Callable[[], Timer] = asyncio.get_running_loop
-    ) -> None:
+    def __init__(self, step: float = STEP, timer: Callable[[], Timer] = ExactTimer) -> None:
         self._step = step
         self._timer = timer
         # The callers that have a turn, and for each those that wait for one.
