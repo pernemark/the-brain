@@ -401,11 +401,15 @@ def say(line: str) -> None:
 # ---- the cases ---------------------------------------------------------------------------------
 
 
-async def direct(url: str, plan: dict[str, Any], counts: dict[str, int], tmp: Path) -> None:
+async def direct(
+    url: str, plan: dict[str, Any], counts: dict[str, int], tmp: Path, mapped: int = 1
+) -> None:
     """Decision 2: the walk alone, called directly, and the longest stretch of the loop, for each
-    root that ``counts`` names, so many times."""
+    root that ``counts`` names, so many times, for a caller with ``mapped`` mapped principals."""
     settings = pool_settings(url, tmp)
-    principals = frozenset({parse_principal(READER)})
+    others = [f"github:team/held-{n}" for n in range(mapped - 1)]
+    principals = frozenset(parse_principal(one) for one in (READER, *others))
+    caller = f"direct, caller with {mapped} mapped,"
     subject = Subject("service", "svc1", list(principals))
     # The run's principals are the subject's, its own one included, else nothing is read.
     scope = EffectiveScope(frozenset({UUID(plan["source"])}), subject.principals, narrowed=False)
@@ -440,9 +444,11 @@ async def direct(url: str, plan: dict[str, Any], counts: dict[str, int], tmp: Pa
                         raise RuntimeError("the direct walk showed no edge")
             for name in walks:
                 over = sum(taken > STEP for taken in walks[name])
-                say(f"direct depth {depth}, {name} hidden: {over} walks over one step")
-                say(f"direct depth {depth}, {name} hidden: walk {spread(walks[name])}")
-                say(f"direct depth {depth}, {name} hidden: loop stretch {spread(stretches[name])}")
+                say(f"{caller} depth {depth}, {name} hidden: {over} walks over one step")
+                say(f"{caller} depth {depth}, {name} hidden: walk {spread(walks[name])}")
+                say(
+                    f"{caller} depth {depth}, {name} hidden: loop stretch {spread(stretches[name])}"
+                )
 
 
 async def measure(client: Client, sizes: argparse.Namespace) -> None:
@@ -581,6 +587,10 @@ async def main(sizes: argparse.Namespace) -> None:
             (tmp / "plan.json").write_text(json.dumps(plan))
             say("## walk alone, called directly (decision 2)")
             await direct(url, plan, counts, tmp)
+            if sizes.direct_only:  # callers with many principals: 256 is MAX_SCOPE, and 500
+                many = {name: n for name, n in counts.items() if not name.startswith("7500")}
+                for mapped in (256, 500):
+                    await direct(url, plan, many, tmp, mapped)
             if sizes.direct_only:
                 say(f"after: {machine()}, took {time.monotonic() - began:.0f} s")
                 return

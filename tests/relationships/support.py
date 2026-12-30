@@ -147,9 +147,9 @@ class CountingConnection:
         self.inner = inner
         self.statements = 0
 
-    async def execute(self, query: Any, params: Any = None) -> Any:
+    async def execute(self, query: Any, params: Any = None, **options: Any) -> Any:
         self.statements += 1
-        return await self.inner.execute(query, params)
+        return await self.inner.execute(query, params, **options)
 
 
 async def new_enabled_source(conn: AConn, *, enabled: bool = True) -> UUID:

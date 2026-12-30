@@ -25,13 +25,13 @@ class FailOnSecond:
         self.inner, self.marker = inner, marker
         self.seen = 0
 
-    async def execute(self, query: Any, params: Any = None) -> Any:
+    async def execute(self, query: Any, params: Any = None, **options: Any) -> Any:
         text = query.decode() if isinstance(query, bytes) else str(query)
         if self.marker in text:
             self.seen += 1
             if self.seen == 2:
                 return await self.inner.execute(b"SELECT 1 / 0")
-        return await self.inner.execute(query, params)
+        return await self.inner.execute(query, params, **options)
 
 
 @pytest.mark.usefixtures("set_read_on")

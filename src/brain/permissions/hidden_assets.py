@@ -155,7 +155,9 @@ async def not_hidden(
         "window": freshness.default_seconds,
         "windows": json.dumps(dict(freshness.overrides)),
     }
-    cursor = await conn.execute(_GROUPS.encode(), params)
+    # Never prepared: with a generic plan PostgreSQL does not hash ``held``, and each principal of
+    # each list is compared with each of the subject's in turn.
+    cursor = await conn.execute(_GROUPS.encode(), params, prepare=False)
     groups = [_Group(*row) for row in await cursor.fetchall()]
     left: set[UUID] = set()
     for group in groups:
