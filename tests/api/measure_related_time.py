@@ -351,6 +351,18 @@ def alone(told: dict[str, list[tuple[float, float]]]) -> str:
     return "; ".join(out)
 
 
+def together(rows: list[dict[str, list[tuple[float, float]]]]) -> str:
+    """Criterion 1, all one-at-a-time rows: how often each side of a pair was slower, summed."""
+    out = []
+    for name in ("test", "control"):
+        got = [pair for row in rows for pair in row[name]]
+        out.append(
+            f"{name}: second slower {sum(y > x for x, y in got)}, first slower "
+            f"{sum(x > y for x, y in got)} of {len(got)}"
+        )
+    return "; ".join(out)
+
+
 def bursts(told: dict[str, list[tuple[float, float]]]) -> str:
     """By the step of the last answer: how often the second of a pair ended later or earlier."""
     out = []
@@ -451,13 +463,16 @@ async def measure(client: Client, sizes: argparse.Namespace) -> None:
     stop.set()
     await asyncio.gather(*beside)
 
+    rows = []
     for depth in DEPTHS:
         say(f"## one at a time, depth {depth}")
         for label, send in (("HTTP", client.walk), ("MCP", client.tool)):
             side = at_depth(send, depth)
             got = await cases(sizes.alone, side, ("0", "500"), ("0", "0b"))
+            rows.append(got)
             say(f"{label}, 0 / 500 hidden: {alone(got)}")
             got = await cases(sizes.alone, side, ("never", "hidden-root"), ("never", "never-b"))
+            rows.append(got)
             say(f"{label}, never / hidden root: {alone(got)}")
 
         say(f"## bursts of one identity, depth {depth} (step of the last answer)")
@@ -485,6 +500,9 @@ async def measure(client: Client, sizes: argparse.Namespace) -> None:
                 f"{level} hidden: {later} of {len(taken)} answers after the first step; "
                 f"walk {spread(told['walks'])}"
             )
+
+    say(f"## one at a time, the {len(rows)} rows together")
+    say(together(rows))
 
 
 def burst(client: Client, n: int, depth: int, kind: str = "one") -> Side:
