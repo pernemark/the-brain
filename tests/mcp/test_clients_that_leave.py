@@ -11,8 +11,11 @@ from typing import Any
 import psycopg
 import pytest
 
+from tests.api.run_support import new_service
 from tests.mcp.leave_support import Leaving, leaving
+from tests.mcp.support import Headers
 from tests.mcp.test_limits_and_failures import said
+from tests.search.support import ALICE
 
 pytestmark = pytest.mark.anyio
 
@@ -26,13 +29,31 @@ BOUND = 60
 CANARY = "LEAKCANARYM1016"
 
 
-async def leave(world: Leaving, tool: str, mode: str, clients: int) -> None:
+async def callers(world: Leaving, tool: str) -> list[Headers | None]:
+    """Who calls ``tool``, in turn. ``related`` has one walk at a time for each identity
+    (M10-21), so as many services as the pool has places; the other tools are alice's."""
+    if tool != "related":
+        return [None]
+    found = await world.db.watch.execute(
+        "SELECT source_id FROM assets WHERE id = %s", (world.asset,)
+    )
+    row = await found.fetchone()
+    assert row is not None
+    names = [f"leaves-{number}" for number in range(POOL)]
+    for name in names:
+        await new_service(world.db.watch, name, [row[0]], (ALICE,))
+    return [world.mcp.bearer(name, "service") for name in names]
+
+
+async def leave(
+    world: Leaving, tool: str, mode: str, clients: int, who: list[Headers | None]
+) -> None:
     """``clients`` clients ask and leave, one after the other: each once its statement waits for
     the lock, or, when no place is free, once its call has reached the read API."""
     for number in range(1, clients + 1):
         _, before = await world.db.look()
         free = world.pool.held < PLACES[tool]
-        async with world.client(tool, mode):
+        async with world.client(tool, mode, headers=who[(number - 1) % len(who)]):
             await world.arrived(number)
             if free:
                 await world.waits(before + 1)
@@ -42,8 +63,9 @@ async def leave(world: Leaving, tool: str, mode: str, clients: int) -> None:
 @pytest.mark.parametrize("tool", PLACES)
 async def test_what_runs_in_the_database_is_bounded_by_the_pool(tool: str, mode: str) -> None:
     async with leaving(database_pool_max=POOL, api_run_timeout_seconds=BOUND) as world:
+        who = await callers(world, tool)  # before the lock, which its writes would wait for
         await world.db.hold()
-        await leave(world, tool, mode, CLIENTS)
+        await leave(world, tool, mode, CLIENTS, who)
         active, waiting = await world.db.look()
         assert (active, waiting, world.db.most) == (PLACES[tool],) * 3
         assert world.db.most <= POOL
@@ -59,11 +81,13 @@ async def test_what_runs_in_the_database_is_bounded_by_the_pool(tool: str, mode:
         await world.ended()
         for name in PLACES:
             assert not (await world.mcp.call(name, world.arguments(name), mode=mode)).error
+        # `related` needs three callers for three places; for that tool they are registered.
+        first, second, third = who if tool == "related" else await callers(world, "related")
         await world.db.hold()  # every place of the pool is there: `related` takes all of them
         async with (
-            world.client("related", mode) as one,
-            world.client("related", mode) as two,
-            world.client("related", mode) as three,
+            world.client("related", mode, headers=first) as one,
+            world.client("related", mode, headers=second) as two,
+            world.client("related", mode, headers=third) as three,
         ):
             await world.waits(POOL)
             await world.db.release()

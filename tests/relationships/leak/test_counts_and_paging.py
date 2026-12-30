@@ -73,6 +73,7 @@ async def test_limit_and_more(aconn: AConn, limit: int, more: bool) -> None:
     assert len(outputs.out1.edges) == limit
 
 
+@pytest.mark.usefixtures("set_read_off")
 async def test_the_budget_counted_over_all_hops(
     aconn: AConn, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -98,6 +99,50 @@ async def test_the_budget_counted_over_all_hops(
     await scenario.switch_off()
     outputs = await differential(scenario)
     assert len(outputs.out1.edges) == VISIBLE
+
+
+@pytest.mark.usefixtures("set_read_on")
+async def test_the_budget_counts_hidden_candidates_with_the_set_read(
+    aconn: AConn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scenario = await ladder(aconn)
+    await scenario.switch_on()
+    rows: list[int] = []
+    counted: list[int] = []
+    real_edges, real_candidates = store_reads.edges, store_reads.candidates
+
+    async def edges_spy(conn: AConn, ids: Sequence[UUID], **kw: Any) -> Any:
+        found = await real_edges(conn, ids, **kw)
+        rows.append(len(found.edges))
+        return found
+
+    async def candidates_spy(conn: AConn, ids: Sequence[UUID], **kw: Any) -> Any:
+        found = await real_candidates(conn, ids, **kw)
+        counted.append(found.count)
+        return found
+
+    async def everything(*args: Any, **kw: Any) -> frozenset[UUID]:
+        assets: bytes = args[3]
+        return frozenset(UUID(bytes=assets[at : at + 16]) for at in range(0, len(assets), 16))
+
+    monkeypatch.setattr(store_reads, "edges", edges_spy)
+    monkeypatch.setattr(store_reads, "candidates", candidates_spy)
+    with monkeypatch.context() as off:
+        off.setattr(traversal, "not_hidden", everything)
+        await scenario.graph.call(scenario.root.asset_id)
+    budget_off = sum(rows)
+    rows.clear()
+    counted.clear()
+    unpatched = await scenario.graph.call(scenario.root.asset_id)
+    assert len(counted) == 3
+    assert sum(counted) == budget_off
+    assert sum(rows) < budget_off  # the hidden ones have no rows
+    monkeypatch.setattr(traversal, "CANDIDATE_BUDGET", budget_off)
+    counted.clear()
+    at_budget = await scenario.graph.call(scenario.root.asset_id)
+    assert sum(counted) == budget_off
+    assert public_view(at_budget) == public_view(unpatched)
+    await scenario.switch_off()
 
 
 async def test_budget_side_channel_is_above_budget_only(

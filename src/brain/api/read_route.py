@@ -161,7 +161,7 @@ def mount(
                 raise StoreUnavailable("the content store is not available")
             return await _answer(run, wanted, chosen, found, decoder.work)
 
-        made = await read_in_run(request, response, read, admission=slot())
+        made = await read_in_run(request, response, read, admission=lambda _caller: slot())
         if made is None:
             raise not_found()
         return respond(made)

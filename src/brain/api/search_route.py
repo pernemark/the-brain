@@ -91,6 +91,6 @@ def mount(
                 raise EnginesUnavailable("search is not available")
             return await _answer(run, chosen, found)
 
-        return respond(await read_in_run(request, response, read, admission=slot()))
+        return respond(await read_in_run(request, response, read, admission=lambda _caller: slot()))
 
     app.add_api_route("/search", search_items, methods=["GET"])

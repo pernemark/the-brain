@@ -10,7 +10,8 @@ Who may see an edge, an endpoint or a piece of evidence is decided by the traver
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
@@ -32,33 +33,89 @@ _CURRENT = (
     "JOIN asset_revisions rv ON rv.id = e.evidence_revision_id AND rv.crawl_status = 'fetched'"
 )
 _STATUS = "(%(rejected)s OR e.review_status <> 'rejected')"
-_WHERE = {
+# The relationships an index gives for the ids, and which of them count with a deleted object.
+_NEAR = {
     "out": "r.subject_asset_id = ANY(%(ids)s)",
-    "in": "r.object_asset_id = ANY(%(ids)s) AND o.deleted_at IS NULL",
-    "both": (
-        "(r.subject_asset_id = ANY(%(ids)s) "
-        "OR (r.object_asset_id = ANY(%(ids)s) AND o.deleted_at IS NULL))"
-    ),
+    "in": "r.object_asset_id = ANY(%(ids)s)",
+    "both": "(r.subject_asset_id = ANY(%(ids)s) OR r.object_asset_id = ANY(%(ids)s))",
+}
+_LIVE = {
+    "out": "true",
+    "in": "o.id IS NOT NULL",
+    "both": "(r.subject_asset_id = ANY(%(ids)s) OR o.id IS NOT NULL)",
 }
 
 
-def _query(direction: str) -> str:
+def _picked(direction: str, name: str = "picked", subjects: str = "", ids: bool = False) -> str:
+    """The candidate edges, in the order in which a limit cuts them.
+
+    The relationships of the ids are found first, by their indexes alone, and every other row is
+    then looked up for each of them: the planner otherwise reads all of ``assets`` for a node
+    with many edges, and the time of a hidden edge is what M10-21 keeps small."""
+    of = f"FROM relationship_evidence e {_CURRENT} WHERE e.relationship_id = r.id AND {_STATUS}"
+    column, join, live = "", "", f"EXISTS (SELECT 1 {of})"
+    if ids:  # with the pick, the assets of each edge's current evidence, in the same look
+        column = ", ev.evidence"
+        join = (
+            "CROSS JOIN LATERAL (SELECT string_agg(uuid_send(e.evidence_asset_id), ''::bytea) "
+            f"AS evidence {of}) ev "
+        )
+        live = "ev.evidence IS NOT NULL"
     return (
-        "WITH picked AS (SELECT r.id, r.subject_asset_id, r.predicate, r.object_key, "
-        "CASE WHEN o.deleted_at IS NULL THEN r.object_asset_id END AS object_asset_id "
-        "FROM relationships r JOIN assets s ON s.id = r.subject_asset_id AND s.deleted_at IS NULL "
-        f"LEFT JOIN assets o ON o.id = r.object_asset_id WHERE {_WHERE[direction]} "
-        "AND (%(predicates)s::text[] IS NULL OR r.predicate = ANY(%(predicates)s)) "
-        f"AND EXISTS (SELECT 1 FROM relationship_evidence e {_CURRENT} "
-        f"WHERE e.relationship_id = r.id AND {_STATUS}) "
+        f"WITH {name} AS (WITH near AS MATERIALIZED (SELECT r.id, r.subject_asset_id, r.predicate, "
+        f"r.object_key, r.object_asset_id FROM relationships r WHERE {_NEAR[direction]} {subjects}"
+        "AND (%(predicates)s::text[] IS NULL OR r.predicate = ANY(%(predicates)s))) "
+        "SELECT r.id, r.subject_asset_id, r.predicate, r.object_key, "
+        f"o.id AS object_asset_id{column} "
+        "FROM near r "
+        "JOIN LATERAL (SELECT 1 FROM assets s WHERE s.id = r.subject_asset_id "
+        "AND s.deleted_at IS NULL OFFSET 0) s ON true "
+        "LEFT JOIN LATERAL (SELECT id FROM assets WHERE id = r.object_asset_id "
+        f"AND deleted_at IS NULL OFFSET 0) o ON true {join}"
+        f"WHERE {_LIVE[direction]} AND {live} "
         "ORDER BY r.subject_asset_id, r.predicate, r.object_key LIMIT %(limit)s) "
-        "SELECT p.id, p.subject_asset_id, p.predicate, p.object_key, p.object_asset_id, "
+    )
+
+
+def _query(direction: str, among: bool, uncut: bool = False) -> str:
+    """The edges and their evidence; with ``among``, only what these assets hold. ``uncut`` says
+    that the limit cuts nothing, so other subjects need not be picked at all."""
+    target = "p.object_asset_id"
+    kept = ""
+    subjects = "AND r.subject_asset_id = ANY(%(among)s) " if among and uncut else ""
+    if among:
+        target = "CASE WHEN p.object_asset_id = ANY(%(among)s) THEN p.object_asset_id END"
+        kept = "AND p.subject_asset_id = ANY(%(among)s) AND e.evidence_asset_id = ANY(%(among)s) "
+    return (
+        f"{_picked(direction, subjects=subjects)}"
+        f"SELECT p.id, p.subject_asset_id, p.predicate, p.object_key, {target}, "
         "e.id, e.evidence_asset_id, e.evidence_revision_id, e.anchor, e.method, "
         "e.review_status, e.qualifier, e.score "
         f"FROM picked p JOIN relationship_evidence e ON e.relationship_id = p.id {_CURRENT} "
-        f"WHERE {_STATUS} ORDER BY p.subject_asset_id, p.predicate, p.object_key, "
+        f"WHERE {_STATUS} {kept}ORDER BY p.subject_asset_id, p.predicate, p.object_key, "
         "e.evidence_asset_id, e.evidence_revision_id, e.anchor, e.method, e.qualifier NULLS FIRST"
     )
+
+
+# Every asset of the picked edges, as one value of 16 bytes for each: nothing is made of an id.
+_ASSETS = (
+    "SELECT count(*), coalesce(string_agg(uuid_send(subject_asset_id) "
+    "|| coalesce(uuid_send(object_asset_id), ''::bytea) || evidence, ''::bytea), ''::bytea) "
+    "FROM chosen"
+)
+
+
+@dataclass(frozen=True, repr=False)
+class Candidates:
+    """The edges a read with this limit picks: their number, and every asset they name (ends and
+    current evidence), 16 bytes for each, repeats included. No access decision, and nothing here
+    is shown."""
+
+    count: int
+    assets: bytes
+
+    def __repr__(self) -> str:
+        return "<Candidates>"
 
 
 def _checked(asset_ids: object, direction: object, predicates: object, limit: object) -> list[UUID]:
@@ -85,18 +142,23 @@ async def edges(
     predicates: frozenset[str] | None = None,
     include_rejected: bool = False,
     limit: int = vocab.MAX_EDGES,
+    among: Collection[UUID] | None = None,
+    uncut: bool = False,
 ) -> Edges:
-    """The edges of ``asset_ids`` (``out``: they are the subject; ``in``: the resolved object)."""
+    """The edges of ``asset_ids`` (``out``: they are the subject; ``in``: the resolved object).
+
+    With ``among``, the same ``limit`` edges are picked first, and of them only the edges whose
+    subject is in ``among``, with the evidence of those assets and no other object; an edge
+    without such evidence is left out. ``truncated`` is then ``False``. ``uncut``: the caller knows
+    that ``limit`` cuts no edge of these ids (:func:`candidates` counted fewer); it changes
+    nothing but the work."""
     ids = _checked(asset_ids, direction, predicates, limit)
     if not ids:
         return Edges((), False)
-    params = {
-        "ids": ids,
-        "predicates": None if predicates is None else sorted(predicates),
-        "rejected": include_rejected,
-        "limit": limit + 1,
-    }
-    cursor = await conn.execute(_query(direction), params)
+    params = _params(ids, predicates, include_rejected, limit + 1 if among is None else limit)
+    if among is not None:
+        params["among"] = list(among)
+    cursor = await conn.execute(_query(direction, among is not None, uncut), params)
     grouped: dict[UUID, list[Any]] = defaultdict(list)
     heads: dict[UUID, tuple[Any, ...]] = {}
     for row in await cursor.fetchall():
@@ -117,6 +179,38 @@ async def edges(
         for head in heads.values()
     ]
     return Edges(tuple(result[:limit]), len(result) > limit)
+
+
+def _params(
+    ids: list[UUID], predicates: frozenset[str] | None, rejected: bool, limit: int
+) -> dict[str, Any]:
+    return {
+        "ids": ids,
+        "predicates": None if predicates is None else sorted(predicates),
+        "rejected": rejected,
+        "limit": limit,
+    }
+
+
+async def candidates(
+    conn: AConn,
+    asset_ids: Sequence[UUID],
+    *,
+    direction: str,
+    predicates: frozenset[str] | None = None,
+    include_rejected: bool = False,
+    limit: int = vocab.MAX_EDGES,
+) -> Candidates:
+    """What :func:`edges` picks with these arguments, as ids alone."""
+    ids = _checked(asset_ids, direction, predicates, limit)
+    if not ids:
+        return Candidates(0, b"")
+    params = _params(ids, predicates, include_rejected, limit)
+    cursor = await conn.execute((_picked(direction, "chosen", ids=True) + _ASSETS).encode(), params)
+    row = await cursor.fetchone()
+    if row is None:
+        raise InvalidClaim("the candidate read gave no row")
+    return Candidates(int(row[0]), bytes(row[1]))
 
 
 # Live assets whose current revision (joined on both ids) is ``fetched``. Ids only: no content.

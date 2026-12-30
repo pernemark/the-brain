@@ -362,6 +362,47 @@ async def test_the_root_check_comes_before_any_edge_read(
     assert order[:2] == ["verify", "edges"]
 
 
+async def test_a_root_that_may_not_be_seen_has_no_candidate_read(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    invisible = await rooted(world, "HIDDEN-ROOT", EDITORS)
+    control = await rooted(world, "root", READERS)
+    reads: list[list[UUID]] = []
+    real = store_reads.candidates
+
+    async def spy(conn: AConn, asset_ids: Sequence[UUID], **kw: Any) -> Any:
+        reads.append(list(asset_ids))
+        return await real(conn, asset_ids, **kw)
+
+    monkeypatch.setattr(store_reads, "candidates", spy)
+    assert await world.walk(invisible.asset_id) == EMPTY
+    assert await world.walk(uuid4()) == EMPTY
+    assert reads == []
+    await world.walk(control.asset_id)
+    assert reads == [[control.asset_id]]
+
+
+async def test_the_root_check_comes_before_the_candidate_read(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = await rooted(world, "root", READERS)
+    order: list[str] = []
+    real_candidates, real_verify = store_reads.candidates, verify_hits
+
+    async def candidates_spy(conn: AConn, asset_ids: Sequence[UUID], **kw: Any) -> Any:
+        order.append("candidates")
+        return await real_candidates(conn, asset_ids, **kw)
+
+    async def verify_spy(conn: AConn, subject: Any, scope: Any, hits: Any, **kw: Any) -> Any:
+        order.append("verify")
+        return await real_verify(conn, subject, scope, hits, **kw)
+
+    monkeypatch.setattr(store_reads, "candidates", candidates_spy)
+    monkeypatch.setattr(traversal, "verify_hits", verify_spy)
+    await world.walk(root.asset_id)
+    assert order[:2] == ["verify", "candidates"]
+
+
 # ---- criterion 5: counts and conflicts leak nothing -----------------------------------------
 
 
@@ -545,11 +586,11 @@ async def test_a_sql_error_in_the_evaluator_aborts_the_snapshot(
 
 
 class FailingStore(CountingConnection):
-    async def execute(self, query: Any, params: Any = None) -> Any:
+    async def execute(self, query: Any, params: Any = None, **options: Any) -> Any:
         text = query.decode() if isinstance(query, bytes) else str(query)
         if "relationship_evidence" in text:
             raise psycopg.OperationalError("injected")
-        return await super().execute(query, params)
+        return await super().execute(query, params, **options)
 
 
 async def test_a_failing_store_query_propagates(world: World) -> None:

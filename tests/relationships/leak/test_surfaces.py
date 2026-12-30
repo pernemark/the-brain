@@ -90,13 +90,13 @@ class FailOnHopTwo:
         self.inner = inner
         self.edge_reads = 0
 
-    async def execute(self, query: Any, params: Any = None) -> Any:
+    async def execute(self, query: Any, params: Any = None, **options: Any) -> Any:
         text = query.decode() if isinstance(query, bytes) else str(query)
         if "WITH picked AS" in text:
             self.edge_reads += 1
             if self.edge_reads == 2:
                 return await self.inner.execute(b"SELECT 1 / 0")
-        return await self.inner.execute(query, params)
+        return await self.inner.execute(query, params, **options)
 
 
 def chain(error: BaseException) -> list[BaseException]:

@@ -6,8 +6,9 @@ borrowed), then borrows one connection, opens one snapshot (``brain.api.snapshot
 :class:`RunSnapshot` on that same connection. Identity, entitlement, scope and every read of the
 operation come from one ``REPEATABLE READ READ ONLY`` snapshot; the snapshot ends and the connection
 goes back to the pool before :func:`read_in_run` returns, so a route builds its whole answer from
-what ``read`` returned. A route may give an ``admission`` around the borrow and the read
-(``search``: ``brain.api.hold_bound``).
+what ``read`` returned. A route may give an ``admission`` around the borrow and the read; it is
+given the caller that signed in (``search`` and ``read``: ``brain.api.hold_bound``; ``related``:
+``brain.api.walk_turns``).
 
 Answers. The refusals of ``authenticate_run`` (429, 401, 400, 503) come first; then 403 for an
 unknown or disabled service identity; any other failure in the run (borrowing the connection, the
@@ -43,6 +44,7 @@ from brain.api.run_identity import (
     scope_in,
 )
 from brain.api.snapshot import Connection, snapshot, timeout_ms
+from brain.core.identity import Caller
 from brain.core.run_bound import run_bound
 from brain.permissions.decision_cache import DecisionCache
 from brain.permissions.permission_policy import Freshness
@@ -106,13 +108,14 @@ async def read_in_run[T](
     response: Response,
     read: Callable[[RunSnapshot], Awaitable[T]],
     *,
-    admission: AbstractAsyncContextManager[None] | None = None,
+    admission: Callable[[Caller], AbstractAsyncContextManager[None]] | None = None,
 ) -> T:
     """``read`` on one connection in one snapshot as the request's caller, or a fixed refusal.
 
-    ``admission``, when given, is entered after authentication and the rate limit, before the
-    connection is borrowed, and left after the connection is given back; its failure to enter is
-    the run's 503. The hold bound starts once it is entered."""
+    ``admission``, when given, is called with the authenticated caller. What it gives is entered
+    after authentication and the rate limit, before the connection is borrowed, and left after the
+    connection is given back, for an answer and for an error alike; its failure to enter is the
+    run's 503. The hold bound starts once it is entered."""
     configured = _configured(request)
     if configured is None:
         raise _unavailable(_NO_CONFIG) from None
@@ -128,7 +131,7 @@ async def read_in_run[T](
     refused: int | None = None
     error = ""
     try:
-        async with admission or nullcontext():
+        async with nullcontext() if admission is None else admission(run.caller):
             began = asyncio.get_running_loop().time()
             # The hold bound (M12-10 decision 7): the borrow, the snapshot, the scope and the read,
             # on the client side, the ending after them too (M12-56); every statement in the

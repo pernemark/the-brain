@@ -6,6 +6,10 @@ Every asset whose id, key or evidence could reach the result is first passed thr
 each evidence asset (at the evidence row's own revision). ``graph_calc`` combines those decisions.
 Nothing else here decides who may see anything.
 
+Hidden candidates (M10-21). The candidates of a hop are read as ids, ``hidden_assets`` leaves out
+those that are certainly not visible, and rows are read for the rest only. It only leaves out:
+every asset that is shown still passes ``verify_hits``.
+
 Bounds. Every capped call is cut into pieces within its cap, in a fixed order (by asset id), so
 no refusal or error depends on how much of the graph is hidden: ``store_reads.edges`` gets at
 most ``PIECE`` frontier ids and the candidate budget left as its limit;
@@ -31,6 +35,7 @@ import psycopg
 
 from brain.core.principals import Subject
 from brain.permissions.decision_cache import DecisionCache
+from brain.permissions.hidden_assets import not_hidden
 from brain.permissions.hit_verification import MAX_HITS, Hit, verify_hits
 from brain.permissions.permission_policy import Freshness
 from brain.permissions.scope_policy import EffectiveScope, answers_for
@@ -113,6 +118,18 @@ class _Walk:
                     # The end of this batch: never later than the asset's own (D-j, a safe bound).
                     self.until[kept.asset.id] = found.fresh_until
 
+    async def may_see(self, assets: bytes) -> frozenset[UUID]:
+        """The assets that are not certainly hidden, with those already verified in this call."""
+        left = await not_hidden(
+            self.conn,
+            self.subject,
+            self.scope,
+            assets,
+            freshness=self.freshness,
+            clock=self.clock,
+        )
+        return left | self.verified.keys()
+
     async def _at_current(self, asset_ids: list[UUID]) -> list[Hit[None]]:
         """Hits at each asset's current ``fetched`` revision, read in pieces of ``PIECE`` ids."""
         current: dict[UUID, UUID] = {}
@@ -151,23 +168,28 @@ class _Walk:
 
 
 async def _candidates(
-    conn: AConn, frontier: Sequence[UUID], predicates: frozenset[str] | None, budget: int
+    walk: _Walk, frontier: Sequence[UUID], predicates: frozenset[str] | None, budget: int
 ) -> tuple[list[Edge], int]:
-    """One hop's candidate edges and the budget left. Pieces of at most ``PIECE`` ids."""
+    """One hop's candidate edges and the budget left. Pieces of at most ``PIECE`` ids.
+
+    The candidates are picked as ids first and counted, hidden ones too. Rows are read only for
+    what ``hidden_assets`` leaves, so a hidden candidate costs next to nothing here (M10-21)."""
     found: dict[UUID, Edge] = {}
     pieces = 0
     for piece in _pieces(frontier, PIECE):
         if budget <= 0:
             break
-        read = await store_reads.edges(
-            conn,
-            list(piece),
-            direction="both",
-            predicates=predicates,
-            include_rejected=True,
-            limit=budget,
-        )
-        budget -= len(read.edges)
+        args: dict[str, Any] = {
+            "direction": "both",
+            "predicates": predicates,
+            "include_rejected": True,
+            "limit": budget,
+        }
+        picked = await store_reads.candidates(walk.conn, list(piece), **args)
+        kept = await walk.may_see(picked.assets)
+        uncut = picked.count < budget
+        read = await store_reads.edges(walk.conn, list(piece), among=kept, uncut=uncut, **args)
+        budget -= picked.count
         pieces += 1
         for edge in read.edges:
             found.setdefault(edge.id, edge)
@@ -228,7 +250,7 @@ async def related(
             break
         if len(frontier) > 2 * (MAX_LIMIT + 1):
             raise RuntimeError("the frontier exceeds its bound")
-        edges, budget = await _candidates(conn, frontier, predicates, budget)
+        edges, budget = await _candidates(walk, frontier, predicates, budget)
         edges = [edge for edge in edges if edge.id not in seen]
         seen.update(edge.id for edge in edges)
         await walk.check(edges)

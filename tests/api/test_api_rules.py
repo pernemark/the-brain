@@ -57,7 +57,15 @@ INSTALLED = frozenset({"run_identity", "run_reads"})
 ALLOWED_SESSION_SQL = {"snapshot.py": re.compile(r"SET LOCAL statement_timeout = %d")}
 # M12-10 decision 8: the only classes whose instances keep containers they change. They hold
 # client keys, labels from fixed sets and numbers (criterion 9 tests this).
-STATEFUL = frozenset({("rate_limiter.py", "RateLimiter"), ("request_metrics.py", "RequestMetrics")})
+# M10-21 decision 3: ``Turns`` holds the kind and name of a service identity and, for each waiting
+# request, a future that gets one time. No asset, person, query, answer or decision.
+STATEFUL = frozenset(
+    {
+        ("rate_limiter.py", "RateLimiter"),
+        ("request_metrics.py", "RequestMetrics"),
+        ("walk_turns.py", "Turns"),
+    }
+)
 INSTANCE_MUTATORS = MUTATORS | {"move_to_end", "pop", "popitem", "clear", "remove", "discard"}
 MECHANISMS = re.compile(r"jwt|jose|oidc|oauth|saml|cookie|session|ldap|kerberos", re.IGNORECASE)
 RUN_ONLY_NAMES = frozenset({"run_context", "resolve"})
