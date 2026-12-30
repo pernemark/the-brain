@@ -5,12 +5,18 @@ still pass ``brain.permissions.hit_verification.verify_hits`` before anything of
 ``brain.relationships.traversal`` is the only module that may import this one
 (``tests/permissions/test_hidden_assets_callers.py``). It exists so that what a caller may not see
 costs next to nothing: no object is made for an asset that is left out, so the time of an answer
-says little about how many there are.
+says little about how many there are. PostgreSQL still reads the access list of each of them, so the
+time grows with the length of the lists (decision 7).
 
 The rule stays ``permission_policy.decide``, alone. PostgreSQL groups the assets by every fact of
-the rule except the asset, its evidence id and ``read_at``, as ``set_visibility`` does, and gives
-the earliest and the latest ``read_at`` of a group. A group is left out when the current revision
-of its assets is not ``fetched``, or when the rule itself shows that none of them can be visible:
+the rule except the asset, its evidence id and ``read_at``, as ``set_visibility`` does, and, in
+place of the access list, by whether the list holds ``public`` or one of the subject's principals,
+compared exactly as the rule compares them. So the number of groups does not depend on the lists.
+The rule is asked with ``(public,)`` for a list that does and ``()`` for one that does not. A list
+that does and also holds a malformed principal is therefore kept, and ``verify_hits`` refuses it.
+PostgreSQL gives the earliest and the latest ``read_at`` of a group. A group is left out when the
+current revision of its assets is not ``fetched``, or when the rule itself shows that none of them
+can be visible:
 
 - it refuses the group's facts even with evidence read this moment (no other ``read_at`` helps);
 - it refuses the latest ``read_at``, which is not after now (an older one is no fresher);
@@ -35,7 +41,7 @@ from uuid import UUID
 
 import psycopg
 
-from brain.core.principals import Subject
+from brain.core.principals import PUBLIC, Subject
 from brain.permissions import permission_policy
 from brain.permissions.evaluator import FACTS_FROM
 from brain.permissions.permission_policy import AssetFacts, Freshness
@@ -52,7 +58,9 @@ _GROUPS = (
     "encode(substring(%(ids)s::bytea FROM n * 16 + 1 FOR 16), 'hex')::uuid AS id "
     "FROM generate_series(0, octet_length(%(ids)s::bytea) / 16 - 1) AS n) "
     "SELECT a.source_id, s.connector_type, s.enabled, gone.deleted, "
-    "a.current_evidence_id IS NOT NULL, e.status, e.principals, r.id IS NOT NULL, "
+    "a.current_evidence_id IS NOT NULL, e.status, "
+    "CASE WHEN e.principals IS NOT NULL THEN EXISTS (SELECT 1 FROM unnest(e.principals) AS p "
+    "WHERE p = ANY(%(held)s::text[])) END, r.id IS NOT NULL, "
     "CASE WHEN e.read_at > %(now)s THEN 2 WHEN e.read_at <= %(now)s - make_interval(secs => "
     "coalesce((%(windows)s::jsonb ->> s.connector_type)::int, %(window)s)) THEN 0 ELSE 1 END, "
     "extract(epoch FROM min(e.read_at)), extract(epoch FROM max(e.read_at)), "
@@ -75,7 +83,7 @@ class _Group(NamedTuple):
     deleted: bool
     has_evidence: bool
     status: str | None
-    principals: list[str] | None
+    named: bool | None  # whether the list holds one of the subject's; null without one
     fetched: bool
     age: int | None  # only splits the groups; not read
     earliest: Decimal | None
@@ -108,7 +116,7 @@ def _certainly_not(
             deleted=group.deleted,
             evidence_id=_SOME if group.has_evidence else None,
             status=group.status,
-            principals=None if group.principals is None else tuple(group.principals),
+            principals=None if group.named is None else (PUBLIC,) if group.named else (),
             read_at=read_at,
         )
         return not permission_policy.decide(subject, scope, facts, now, freshness=freshness).visible
@@ -143,6 +151,7 @@ async def not_hidden(
     params = {
         "ids": assets,
         "now": now,
+        "held": [PUBLIC, *(one.value for one in subject.principals)],
         "window": freshness.default_seconds,
         "windows": json.dumps(dict(freshness.overrides)),
     }

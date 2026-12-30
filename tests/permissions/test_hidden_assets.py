@@ -6,17 +6,18 @@ from __future__ import annotations
 import random
 from collections.abc import Sequence
 from dataclasses import replace
+from decimal import Decimal
 from typing import Any, cast
 from uuid import UUID, uuid4
 
 import psycopg
 import pytest
 
-from brain.permissions.hidden_assets import not_hidden
+from brain.permissions.hidden_assets import _certainly_not, _Group, not_hidden
 from brain.permissions.hit_verification import Hit, verify_hits
 from brain.permissions.scope_policy import EffectiveScope
 from tests.permissions import set_support as s
-from tests.permissions.set_support import ALICE, NOW, TEAM, WINDOWS, Item
+from tests.permissions.set_support import ALICE, NOW, OTHERS, TEAM, WINDOWS, Item
 from tests.permissions.support import AConn, user
 from tests.permissions.test_set_visibility_property import SPOILS, Corpus, corpus, made_set
 
@@ -59,7 +60,56 @@ async def test_each_reason_is_left_out_beside_an_asset_that_stays(
         assert await left(corpus.conn, corpus, ids) == {good.id, bad.id}
         return
     assert await shown(corpus, [good.id, bad.id]) == {good.id}
+    if reason == "malformed principal":  # the list names the subject: left for ``verify_hits``
+        assert await left(corpus.conn, corpus, ids) == {good.id, bad.id}
+        return
     assert await left(corpus.conn, corpus, ids) == {good.id}
+
+
+async def test_a_malformed_principal_beside_none_of_the_subjects_is_left_out(
+    corpus: Corpus,
+) -> None:
+    good = Item(corpus.long)
+    bad = replace(good, id=uuid4(), principals=(OTHERS, "no-kind"))
+    await s.add(corpus.conn, [good, bad])
+    assert await shown(corpus, [good.id, bad.id]) == {good.id}
+    assert await left(corpus.conn, corpus, [good.id, bad.id]) == {good.id}
+
+
+def seconds(age: float) -> Decimal:
+    """The ``read_at`` that is ``age`` seconds old at ``NOW``, as PostgreSQL gives it."""
+    return Decimal(str(NOW.timestamp())) - Decimal(str(age))
+
+
+@pytest.mark.parametrize(
+    ("earliest", "latest", "out"),
+    [
+        (7200, 5, False),  # stale and fresh
+        (5, -60, False),  # fresh and to come
+        (7200, -60, False),
+        (7200, 7200, True),
+        (-60, -60, True),
+    ],
+)
+async def test_a_group_of_mixed_age_is_not_left_out(
+    corpus: Corpus, earliest: int, latest: int, out: bool
+) -> None:
+    """The split by age in the statement only makes the groups smaller: the proofs hold without."""
+    group = _Group(
+        source_id=corpus.long,
+        connector_type="fake",
+        enabled=True,
+        deleted=False,
+        has_evidence=True,
+        status="known",
+        named=True,
+        fetched=True,
+        age=None,
+        earliest=seconds(earliest),
+        latest=seconds(latest),
+        assets=b"",
+    )
+    assert _certainly_not(ALICE, corpus.scope, group, NOW, WINDOWS) is out
 
 
 @pytest.mark.parametrize("seed", [1, 2, 3])
