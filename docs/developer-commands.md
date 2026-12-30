@@ -1557,6 +1557,10 @@ its pooled connection (M12-10). Settings:
     who only waits. **A machine with room to spare makes it harder.** The figures are in `docs/status.md` (M10-21).
   - An item with very many hidden relationships is answered a step later than one without, when its walk takes longer than a
     step (`docs/status.md` says from how many).
+  - **Open, not closed: long access lists.** The database reads the list of each hidden item, so a walk grows with the length
+    of the lists (500 hidden items with 1,000 principals each: about 50 ms longer on a CI runner; with 5 each: about 6 ms,
+    as with one shared list). One request at a time still leaves at the first step there. Long lists make the loaded case above
+    easier, and lower the number of hidden items at which an answer leaves a step later.
 
 ## Search over HTTP (M10-3)
 
