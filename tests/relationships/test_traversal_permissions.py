@@ -586,11 +586,11 @@ async def test_a_sql_error_in_the_evaluator_aborts_the_snapshot(
 
 
 class FailingStore(CountingConnection):
-    async def execute(self, query: Any, params: Any = None) -> Any:
+    async def execute(self, query: Any, params: Any = None, **options: Any) -> Any:
         text = query.decode() if isinstance(query, bytes) else str(query)
         if "relationship_evidence" in text:
             raise psycopg.OperationalError("injected")
-        return await super().execute(query, params)
+        return await super().execute(query, params, **options)
 
 
 async def test_a_failing_store_query_propagates(world: World) -> None:
