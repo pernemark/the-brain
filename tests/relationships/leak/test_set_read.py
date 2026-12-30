@@ -7,11 +7,13 @@ import dataclasses
 import random
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
 import pytest
 
+from brain.permissions import hidden_assets
 from brain.relationships import store_reads, traversal
 from brain.relationships.related_types import Related
 from tests.relationships.support import (
@@ -144,13 +146,22 @@ async def test_a_budget_that_ends_within_hidden_edges(
         assert len(got.edges) == edges, budget
 
 
+@pytest.mark.parametrize("lists", ["one shared", "one each"])
 async def test_five_hundred_hidden_relationships_make_no_object_and_no_statement(
-    aconn: AConn, monkeypatch: pytest.MonkeyPatch
+    aconn: AConn, monkeypatch: pytest.MonkeyPatch, lists: str
 ) -> None:
     source = await new_enabled_source(aconn)
     root, v = [await conditioned(aconn, (source, source), "visible") for _ in range(2)]
-    first = BulkEdge(root.asset_id, "url:https://example.test/shown", v.asset_id, [root])
-    await bulk_edges(aconn, [first])
+    # One hidden asset from the start: the object of an edge that is shown.
+    (behind,) = await bulk_docs(aconn, source, 1, "BEHIND")
+    await grant(aconn, behind.asset_id, OTHERS if lists == "one shared" else "github:team/behind")
+    await bulk_edges(
+        aconn,
+        [
+            BulkEdge(root.asset_id, "url:https://example.test/shown", v.asset_id, [root]),
+            BulkEdge(root.asset_id, "url:https://example.test/behind", behind.asset_id, [root]),
+        ],
+    )
     made: list[UUID] = []
     verified: list[UUID] = []
     real_edge, real_row = vars(store_reads)["Edge"], vars(store_reads)["EvidenceRow"]
@@ -172,17 +183,28 @@ async def test_five_hundred_hidden_relationships_make_no_object_and_no_statement
     monkeypatch.setattr(store_reads, "EvidenceRow", row)
     monkeypatch.setattr(traversal, "verify_hits", verify)
 
-    async def measured() -> tuple[str, int]:
+    decided: list[None] = []
+    policy = vars(hidden_assets)["permission_policy"]
+
+    def decide(*args: Any, **kw: Any) -> Any:
+        decided.append(None)
+        return policy.decide(*args, **kw)
+
+    monkeypatch.setattr(hidden_assets, "permission_policy", SimpleNamespace(decide=decide))
+
+    async def measured() -> tuple[str, int, int]:
         made.clear()
         verified.clear()
+        decided.clear()
         counting = CountingConnection(aconn)
         result = await walk(counting, source, source, root.asset_id, 3)  # type: ignore[arg-type]
-        return without_bound(result), counting.statements
+        return without_bound(result), counting.statements, len(decided)
 
     without = await measured()
     hidden = await bulk_docs(aconn, source, 500, "HIDDEN")
-    for doc in hidden:
-        await grant(aconn, doc.asset_id, OTHERS)
+    for n, doc in enumerate(hidden):
+        own = [f"github:team/own-{n}-{k}" for k in range(3)]
+        await grant(aconn, doc.asset_id, *([OTHERS] if lists == "one shared" else own))
     await bulk_edges(
         aconn,
         [
