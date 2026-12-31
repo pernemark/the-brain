@@ -2033,7 +2033,9 @@ uv run python -m brain.operations.service_identity disable NAME
   random values of the stored rows, so nothing that is held can be worked out from it, and a set that is written again gives another one.
 - **An operator's name is given nothing:** `operator`, `operator-mcp` and every name in `BRAIN_OPERATOR_IDENTITIES` can only be looked at.
 - **A new identity signs in only with a line for it in the caller tokens file** ("Caller tokens").
-- `disable`, and a set that takes away, also end the requests that would give it back ("How to stop a confirmed request").
+- `disable`, and a set that takes away or gives nothing new, also end the requests that would give something or switch the identity on
+  ("How to stop a confirmed request"), also when the set changes nothing: setting an identity to what it holds, nothing included, ends a
+  confirmed request that would widen it. A set that gives and takes away nothing leaves them.
 - Exit codes: 0 success, 1 failed (with "could not be ended": run it again until it ends with 0), 2 usage, 3 refused. `--json` prints
   one object.
 
@@ -2087,7 +2089,7 @@ These five change something, at once and without a person. Each is the console's
 | `sync_source` | `source` | queues a sync of a source that is on |
 | `unapprove_source` | `source` | takes the approval of its credentials away |
 | `disable_service_identity` | `name` | switches a reading identity off, and ends what would switch it on again |
-| `set_identity_sources`, `set_identity_principals` | `name`, `expected_digest`, `sources` or `principals`, all required | the whole new set. One that only takes away is made at once; one that gives anything, also beside taking away, waits for a person |
+| `set_identity_sources`, `set_identity_principals` | `name`, `expected_digest`, `sources` or `principals`, all required | the whole new set. One that gives nothing new is made at once, and ends the requests that would widen the identity, also when it changes nothing; one that gives anything, also beside taking away, waits for a person |
 
 These four, and `edit_source` for settings that a person has confirmed, change nothing when they are called (M13-25). The answer is a
 request that a person confirms in the console; then the console carries it out in that person's name:
