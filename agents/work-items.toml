@@ -988,6 +988,14 @@ depends = ["M06-16", "M06-17", "M06-18"]
 security_critical = true
 title = "fix(connectors): every form of a refused sign-in ends the use of the password"
 
+# After M06-23, which changes the same file.
+[[item]]
+key = "M06-24"
+issue = 929
+lane = "connector/confluence"
+depends = ["M06-18", "M06-23"]
+title = "fix(connector/confluence): a sign-in page is not stored as the content of an attachment"
+
 # Before M06-11 and M06-14: lanes.toml may change only in the pull request of an item that is on main.
 [[item]]
 key = "M06-21"
@@ -1063,6 +1071,14 @@ lane = "infra"
 depends = ["M07-6", "M07-17", "M12-85"]
 shared = ["compose.yaml"]
 title = "fix(infra): leftovers of the extraction services and their guide"
+
+# From the M07 verification. Before the first real source: it raises the versions of two adapters.
+[[item]]
+key = "M07-19"
+issue = 928
+lane = "extraction"
+depends = ["M07-6", "M07-15", "M07-17"]
+title = "feat(extraction): a slide without text is recorded, and the figures of a chart on a slide are read"
 
 [[item]]
 key = "M07-7"
@@ -1836,6 +1852,14 @@ issue = 816
 lane = "evaluation"
 depends = ["M11-1", "M10-3", "M10-4"]
 title = "test(evaluation): the scorecard runs end to end on a synthetic corpus"
+
+# From the M11 verification.
+[[item]]
+key = "M11-7"
+issue = 927
+lane = "evaluation"
+depends = ["M11-4"]
+title = "test(evaluation): the scorecard measures the revocation of a web page"
 
 # ---- M12 -------------------------------------------------------------------------------
 
