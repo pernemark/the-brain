@@ -110,7 +110,11 @@ def test_a_foreign_host_in_our_own_file_of_the_corpus_is_found(tmp_path: Path, n
 
 @pytest.mark.parametrize(
     "link",
-    ["https://wiki.corp.test/x", "https://jira.example.test/jira/browse/OTHER-1"],
+    [
+        "https://wiki.corp.test/x",
+        "https://jira.example.test/jira/browse/OTHER-1",
+        "https://docs.example.test/zz/other",  # a host of the manifest, not a link of it
+    ],
 )
 def test_a_link_of_a_task_that_the_corpus_does_not_hold_is_found(tmp_path: Path, link: str) -> None:
     (tmp_path / "tasks").mkdir()

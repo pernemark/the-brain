@@ -22,7 +22,16 @@ from brain.connectors.files import (
 )
 from brain.connectors.files.backend import ItemAccess
 from tests.connectors.files.recorder import OsRecorder
+from tests.connectors.files.still_above import StillAbove, hold_still
 from tests.connectors.files.support import OUTSIDE_CANARY, OUTSIDE_NAME, Clock
+
+
+@pytest.fixture(autouse=True)
+def still_above(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> StillAbove:
+    """The directories above ``tmp_path`` stand still (``docs/work/M12-120.md`` decision 1)."""
+    still = hold_still(monkeypatch)
+    still.above(tmp_path)
+    return still
 
 
 @pytest.fixture
@@ -44,7 +53,7 @@ def _restore(path: Path) -> None:
 
 
 @pytest.fixture
-def open_root() -> Iterator[Path]:
+def open_root(still_above: StillAbove) -> Iterator[Path]:
     """A root every user may reach (each directory above it searchable by others, unlike pytest's
     own 0700 base), so a change to group, other or named ACL grants shows in the evidence
     (``docs/work/M04-8.md`` criterion 3). Synthetic files only; removed afterwards."""
@@ -56,6 +65,7 @@ def open_root() -> Iterator[Path]:
         pytest.fail("no temporary directory searchable by every user")
     made = Path(tempfile.mkdtemp(prefix="brain-files-", dir=base)).resolve()
     made.chmod(0o755)
+    still_above.above(made)  # ``/tmp``, also where pytest's own base is elsewhere
     path = made / "share"
     path.mkdir(0o755)
     path.chmod(0o755)

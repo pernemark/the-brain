@@ -13,6 +13,7 @@ hard link and kind refused, a missing segment, an oversized attribute and releas
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
@@ -108,6 +109,12 @@ def posix(access: ItemAccess | NtItemAccess) -> ItemAccess:
 async def _entries(share: ShareUnderTest, path: tuple[str, ...] = ()) -> dict[str, Entry]:
     async with share.open() as backend:
         return {e.name: e for e in await backend.list_directory(path)}
+
+
+async def _threads_ended() -> None:
+    """Wait for the threads of cancelled calls: one of them may open a descriptor after the count
+    was already back. The loop, which is this test's own, takes no thread afterwards."""
+    await asyncio.get_running_loop().shutdown_default_executor()
 
 
 class BackendConformance:
@@ -399,6 +406,7 @@ class BackendConformance:
             with anyio.move_on_after(delay):
                 async with share.open() as backend:
                     await backend.access(("d", "f"), file_id)
+        await _threads_ended()
         with anyio.fail_after(5):
             while share.handles() != before:  # a worker thread may still be finishing
                 await anyio.sleep(0.01)
@@ -426,6 +434,7 @@ class BackendConformance:
             with anyio.move_on_after(delay):
                 async with share.open() as backend:
                     await backend.root_access()
+        await _threads_ended()
         with anyio.fail_after(5):
             while share.handles() != before:  # a worker thread may still be finishing
                 await anyio.sleep(0.01)
