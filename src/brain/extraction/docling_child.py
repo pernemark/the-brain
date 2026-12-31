@@ -12,6 +12,8 @@ with one that refuses every image, and no image decoder reads the content.
 The mapping: Word headings give section paths (``section=0`` before the first); headers, footers,
 footnotes, comments, hidden text and pictures are not body content and are left out. Slide *n* is
 the *n*-th of the slide list, hidden slides and hidden shapes included, with its speaker notes.
+The figures of a chart are a table at its slide, and a slide from which no block came is
+``no_text`` (M07-19, ``docling_slides``).
 A sheet element is a table region Docling found (or the section label it split off one), with the
 cell range Docling gives as its position; values are the cached ones as Excel displays them.
 Merged cells are repeated in each row and column they span. A Word table Docling cannot read is
@@ -30,7 +32,12 @@ from brain.extraction.anchor_calc import SectionNumbering, anchor_text
 from brain.extraction.anchors import SectionAnchor, SheetAnchor
 from brain.extraction.docling_blocks_calc import Block, Lost, bounded, lost_table
 from brain.extraction.docling_sandbox import confine, memory_exhausted
-from brain.extraction.docling_slides import slide_blocks, table_rows
+from brain.extraction.docling_slides import (
+    marking_charts,
+    slide_blocks,
+    table_rows,
+    textless_slides,
+)
 from brain.extraction.docling_wire import (
     DOCX,
     MEDIA_TYPES,
@@ -76,7 +83,8 @@ def _refuse_images() -> None:
 
 
 def _convert(essence: str, content: bytes) -> Any:
-    """The ``DoclingDocument`` of the content, with no fetch and no chart parsing."""
+    """The ``DoclingDocument`` of the content, with no fetch and no chart parsing of workbooks."""
+    from docling.backend.mspowerpoint_backend import MsPowerpointDocumentBackend
     from docling.datamodel.backend_options import (
         MsExcelBackendOptions,
         MsPowerpointBackendOptions,
@@ -101,7 +109,9 @@ def _convert(essence: str, content: bytes) -> Any:
         allowed_formats=[InputFormat.DOCX, InputFormat.PPTX, InputFormat.XLSX],
         format_options={
             InputFormat.DOCX: WordFormatOption(backend=MarkingWordBackend, backend_options=word),
-            InputFormat.PPTX: PowerpointFormatOption(backend_options=powerpoint),
+            InputFormat.PPTX: PowerpointFormatOption(
+                backend=marking_charts(MsPowerpointDocumentBackend), backend_options=powerpoint
+            ),
             InputFormat.XLSX: ExcelFormatOption(backend_options=excel),
         },
     )
@@ -140,8 +150,7 @@ def _walk(document: Any, node: Any, group: Any, pictures: bool) -> Iterator[tupl
             continue
         if isinstance(item, PictureItem) and not pictures:
             continue
-        if not isinstance(item, PictureItem):
-            yield item, group, getattr(item, "text", "")
+        yield item, group, getattr(item, "text", "")
         below = _walk(document, item, group, pictures)
         if isinstance(item, TableItem):  # its cells hold their text
             below = (found for found in below if lost_table(found[0]))
@@ -149,21 +158,26 @@ def _walk(document: Any, node: Any, group: Any, pictures: bool) -> Iterator[tupl
 
 
 def _table(item: Any) -> Any:
-    """The data of the table that the item is, or ``None``."""
+    """The data of the table that the item is, or of the chart it shows; else ``None``."""
+    from docling_core.types.doc.items.picture.picture import PictureItem
     from docling_core.types.doc.items.table.table import TableItem
 
-    return item.data if isinstance(item, TableItem) else None
+    if isinstance(item, TableItem):
+        return item.data
+    chart = item.meta.tabular_chart if isinstance(item, PictureItem) and item.meta else None
+    return None if chart is None else chart.chart_data
 
 
 def _word(document: Any) -> Iterator[Block | Lost]:
     from docling_core.types.doc.common.content_layer import ContentLayer
+    from docling_core.types.doc.items.picture.picture import PictureItem
     from docling_core.types.doc.items.table.table import TableItem
     from docling_core.types.doc.labels import DocItemLabel
 
     numbering = SectionNumbering()
     section: str | None = None
     for item, _, text in _walk(document, document.body, None, True):
-        if item.content_layer != ContentLayer.BODY:
+        if item.content_layer != ContentLayer.BODY or isinstance(item, PictureItem):
             continue
         level = None
         if item.label in (DocItemLabel.TITLE, DocItemLabel.SECTION_HEADER) and text.strip():
@@ -244,7 +258,10 @@ def _answer(essence: str, content: bytes) -> bytes:
             layout, items = "slides", slide_blocks(walked, _table)
         else:
             layout, items = "sheets", _sheets(document)
-        answer = encode_document(layout, *bounded(items))
+        blocks, lost, cut = bounded(items)
+        if layout == "slides":
+            lost = textless_slides(blocks, lost, len(document.pages), cut)
+        answer = encode_document(layout, blocks, lost)
     except Exception as error:
         if memory_exhausted():
             return _TOO_LARGE

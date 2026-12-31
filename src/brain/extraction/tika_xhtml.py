@@ -12,8 +12,9 @@ whatever its attachments hold, and an embedded document inside a PDF or a presen
 page or slide of its own. Tika 4.3.0 marks no notes of a ``.pptx`` and no slide of an ``.odp``.
 In the paged and slides layouts, text outside every page or slide is not extracted: each run of it
 is one ``unsupported`` part failure at the page or slide before it. A page of a PDF that has no
-element is ``no_text`` or ``ocr_unreadable`` (``textless_pages_calc``). Text that OCR read takes
-the place of the pages that needed it (``ocr_pages_calc``).
+element is ``no_text`` or ``ocr_unreadable`` (``textless_pages_calc``), and a slide without one
+``no_text`` (``textless_slides_calc``). Text that OCR read takes the place of the pages that needed
+it (``ocr_pages_calc``).
 
 The blocks are collected first, since the layout is known only at the end. The bounds count every
 block, so before the first one that would pass them the reader stops and records the rest as one
@@ -42,6 +43,7 @@ from brain.extraction.line_blocks_calc import SLICE_BYTES
 from brain.extraction.ocr_pages_calc import merge_ocr, pages_needing_ocr
 from brain.extraction.slices import breathe
 from brain.extraction.textless_pages_calc import with_textless_pages
+from brain.extraction.textless_slides_calc import slides_with_text, with_textless_slides
 from brain.extraction.tika_block_calc import Block
 from brain.extraction.tika_blocks_calc import Reader
 from brain.extraction.tika_policy import numbered_layout
@@ -58,6 +60,7 @@ class _Builder:
         self.failures: list[PartFailure] = []
         self.done = False
         self.cut_page: int | None = None
+        self.cut_slide: int | None = None
         self._numbering = SectionNumbering()
         self._section: SectionAnchor | None = None
         self._outside: PageAnchor | SlideAnchor | None = None
@@ -106,6 +109,8 @@ class _Builder:
         self.done = True
         if isinstance(anchor, PageAnchor):
             self.cut_page = anchor.first
+        elif isinstance(anchor, SlideAnchor):
+            self.cut_slide = anchor.number
         self.failures.append(PartFailure(anchor, "too_large"))
 
 
@@ -169,6 +174,9 @@ async def document_of(reader: Reader, ocr: Reader | None = None) -> Document:
             unread=merged.unread,
             read=merged.read,
         )
+    elif layout == "slides":
+        filled = slides_with_text(builder.elements)
+        failures = with_textless_slides(filled, failures, reader.slides, builder.cut_slide)
     return Document(layout, tuple(builder.elements), failures)
 
 

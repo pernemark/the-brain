@@ -204,7 +204,10 @@ async def test_each_slide_gives_its_own_text_and_its_notes_apart(real: World) ->
     for number, (texts, notes) in enumerate(slides, start=1):
         anchor = SlideAnchor(number, False)
         if not texts:
-            assert await stored.read(anchor) == NoExcerpt("nothing_there")
+            empty = await stored.read(anchor)  # M07-19: the slide is named as without text
+            assert isinstance(empty, FoundExcerpt)
+            assert empty.excerpt.text == ""
+            assert [(f.anchor, f.reason) for f in empty.excerpt.failures] == [(anchor, "no_text")]
         else:
             found = await stored.text(anchor)
             assert all(own in found for own in texts)

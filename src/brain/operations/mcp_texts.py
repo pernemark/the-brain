@@ -101,8 +101,9 @@ What each source holds, what is missing and why, as numbers for each collection.
 `id`, `name`, `state`, `last_pass` (when a sync last went through all of it) and `partial`; for \
 each collection the items by state, `reasons` (why an item was denied, skipped or failed) and \
 `gaps`: `not_extracted`, `no_extractor`, `extraction_failed`, `not_indexed`, `index_incomplete`, \
-`pages_without_text` (documents, not pages, with a page from which no text was read: a page \
-with none to read, blank pages among them, and a scanned page or image that OCR did not read), \
+`pages_without_text` (documents, not pages, with a page or slide from which no text was read: \
+one with none to read, blank ones among them, and a scanned page or image that OCR did not \
+read), \
 `code_not_indexed`, `permission_unknown`, `permission_error`, \
 `permission_missing`. A collection whose `external_id` is null stands for the items without one.
 
