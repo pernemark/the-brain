@@ -63,6 +63,11 @@ is chosen from the item's entry (``pass_policy.repository_key``, ``docs/work/M05
 ``source.known`` read per batch with a change (``change_keys.chain_keys``). A view that cannot
 answer fails the call: no batch is returned, never an unchained key.
 
+**Histories** (``docs/work/M05-26.md`` decision 2): a batch that syncs a mirror and every batch
+that goes on in a Git list tell the core the name of the history of that repository, as the mirror
+names it for the head the batch works with; nothing when the mirror has moved on, and nothing of a
+denied repository.
+
 **A returned repository** (``docs/work/M05-17.md``) is one whose entry in that read is ``deleted``
 when the batch reports it. A batch that ends before its Git list ends at the ``:full`` form, as the
 item is live once the batch commits. Every later checkpoint of the list keeps the suffix, and so
@@ -73,13 +78,14 @@ is served and the suffix dropped.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from brain.connectors.github import pass_policy as checkpoints
 from brain.connectors.github import repository_policy as repos
+from brain.connectors.github.batch_policy import Batch, repository_change
 from brain.connectors.github.change_keys import chain_keys
 from brain.connectors.github.git_auth import GitCredentials
-from brain.connectors.github.git_items import GitList, resumed_list, synced_heads
+from brain.connectors.github.git_items import GitList, SyncedHeads, resumed_list, synced_heads
 from brain.connectors.github.git_target_policy import target
 from brain.connectors.github.inventory import Repository, RestApi
 from brain.connectors.github.kept_inventory import BatchInventory, EntryStale, KeptInventory
@@ -94,7 +100,6 @@ from brain.connectors.github.thread_listings import (
 )
 from brain.core.connector_api import (
     MAX_KNOWN_LOOKUP,
-    Change,
     ChangeBatch,
     Checkpoint,
     KnownItem,
@@ -108,61 +113,6 @@ if CHANGES_PER_BATCH > MAX_KNOWN_LOOKUP:  # one lookup holds every id of a batch
     raise RuntimeError("a batch may not hold more ids than one lookup takes")
 
 
-@dataclass(repr=False)
-class _Batch:
-    checkpoint: str
-    changes: list[Change] = field(default_factory=list)
-    syncs: int = 0
-    git: list[int] = field(default_factory=list)  # the indexes of the changes from Git lists
-    states: list[int] = field(default_factory=list)  # and of the repository and thread changes
-    partial: bool = False  # a repository was denied
-
-    def room(self) -> bool:
-        return len(self.changes) < CHANGES_PER_BATCH
-
-    def sync_room(self) -> bool:
-        return self.room() and self.syncs < SYNCS_PER_BATCH
-
-    def report(self, change: Change, checkpoint: str) -> None:
-        self.changes.append(change)
-        self.checkpoint = checkpoint
-
-    def report_state(self, change: Change, checkpoint: str) -> None:
-        self.states.append(len(self.changes))
-        self.report(change, checkpoint)
-
-    def report_git(self, change: Change, checkpoint: str) -> None:
-        self.git.append(len(self.changes))
-        self.report(change, checkpoint)
-
-    def denied(self, repository_id: int) -> None:
-        """Withdraw the changes of a denied repository, but no deletion (module docstring)."""
-        self.partial = True
-        denied = repos.external_id(repository_id)
-        kept = [
-            index
-            for index, change in enumerate(self.changes)
-            if change.collection_id != denied or change.kind == "deleted"
-        ]
-        moved = {old: new for new, old in enumerate(kept)}
-        self.changes = [self.changes[index] for index in kept]
-        self.git = [moved[index] for index in self.git if index in moved]
-        self.states = [moved[index] for index in self.states if index in moved]
-
-
-def repository_change(described: repos.Described) -> Change:
-    """M05-3's repository change with its base key; ``chain_keys`` gives the reported one."""
-    return Change(
-        kind="added",
-        external_id=described.external_id,
-        change_key=f"{described.external_id}:{described.revision}",
-        path=described.path,
-        source_revision=described.revision,
-        title=described.label,
-        collection_id=described.external_id,
-    )
-
-
 @dataclass(frozen=True, repr=False)
 class _Pass:
     source: Source
@@ -172,7 +122,7 @@ class _Pass:
     inventory: BatchInventory
 
     async def repository(
-        self, batch: _Batch, repository: Repository, resume: Position | None
+        self, batch: Batch, repository: Repository, resume: Position | None
     ) -> bool:
         """Report ``repository`` into ``batch``; True when the batch is full and stops here."""
         described = repos.describe(repository.record, repository.id, self.settings.web_origin)
@@ -190,7 +140,7 @@ class _Pass:
             return True
         return await self.threads(batch, repository, described.path, 0)
 
-    async def git(self, batch: _Batch, repository: Repository, resume: Position | None) -> bool:
+    async def git(self, batch: Batch, repository: Repository, resume: Position | None) -> bool:
         """Report the Git part of ``repository``; True when the batch stops here: it is full, or
         it ran a sync (module docstring)."""
         found = target(repository.record, repository.id, self.settings.web_origin)
@@ -200,20 +150,22 @@ class _Pass:
             full = resume.full and (resume.count > 0 or await self.live(repository.id))
             listed = await resumed_list(self.source, found, resume.old, resume.new, full=full)
             if listed is not None:
+                batch.told(repository.id, listed.history)
                 return self.git_list(batch, repository.id, listed, resume.count)
             await self.inventory.confirm(repository)
         if not batch.sync_room():
             return True
         batch.syncs += 1
-        heads = None
+        synced = SyncedHeads(None)
         try:
-            heads = await synced_heads(
+            synced = await synced_heads(
                 self.source, self.client, found, self.credentials, self.settings
             )
         except RepositoryDenied:
             batch.denied(repository.id)
+        batch.told(repository.id, synced.history)
         full = resume is not None and resume.full
-        batch.checkpoint = checkpoints.synced_checkpoint(repository.id, heads, full=full)
+        batch.checkpoint = checkpoints.synced_checkpoint(repository.id, synced.heads, full=full)
         return True
 
     async def live(self, repository_id: int) -> bool:
@@ -223,7 +175,7 @@ class _Pass:
         return entry is not None and not entry.deleted
 
     @staticmethod
-    def git_list(batch: _Batch, repository_id: int, git: GitList, done: int) -> bool:
+    def git_list(batch: Batch, repository_id: int, git: GitList, done: int) -> bool:
         """Report ``git`` after its first ``done`` entries; True when the batch is full."""
         for index, change in enumerate(git.changes[done:], start=done + 1):
             if not batch.room() or len(batch.git) >= GIT_CHANGES_PER_BATCH:
@@ -234,7 +186,7 @@ class _Pass:
             batch.report_git(change, reached)
         return False
 
-    async def threads(self, batch: _Batch, repository: Repository, full: str, after: int) -> bool:
+    async def threads(self, batch: Batch, repository: Repository, full: str, after: int) -> bool:
         """Report the threads of ``repository`` numbered after ``after``; True when the batch is
         full and stops here. The listings are read only when the batch has room; a disabled
         repository has none to read, and one found gone or denied has none."""
@@ -273,7 +225,7 @@ async def changes_batch(
     position = checkpoints.parse(None if checkpoint is None else checkpoint.value)
     start = position.kind == "start"
     usable = BatchInventory(source, client, settings, kept, start=start)
-    batch = _Batch(checkpoints.checkpoint_of(position))
+    batch = Batch(checkpoints.checkpoint_of(position), CHANGES_PER_BATCH, SYNCS_PER_BATCH)
     work = _Pass(source, client, settings, credentials, usable)
     lowest = position.repository_id  # 0 at the start
     reached, complete = checkpoints.START, True
@@ -295,4 +247,10 @@ async def changes_batch(
         reached = checkpoints.returned_checkpoint(reached, entry)
     if complete:
         kept.drop()
-    return ChangeBatch(changes, Checkpoint(reached), complete, partial=batch.partial)
+    return ChangeBatch(
+        changes,
+        Checkpoint(reached),
+        complete,
+        partial=batch.partial,
+        histories=tuple(sorted(batch.histories.items())),
+    )

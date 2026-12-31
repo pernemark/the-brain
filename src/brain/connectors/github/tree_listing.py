@@ -10,6 +10,10 @@ entries of ``tree(new)`` are reported.
   ``skipped`` (``symlink``) and a submodule ``skipped`` (``submodule``), and neither is read; an
   unusable path or an id over the bound is ``skipped`` under its ``file-sha256`` id. Skipped
   entries carry ``git:<entry sha>``.
+- Links (``docs/work/M05-26.md`` decision 1): every entry with an id of its own has its link at the
+  listed head, as ``fetch`` gives it there, and a submodule the link of that commit; an entry under
+  a ``file-sha256`` id has none. So the link of an unchanged file moves with the head, also after
+  the history was rewritten.
 - The window: the head and its first parents, at most :data:`COMMIT_WINDOW` commits, read with
   one ``Mirror.log(new, limit=COMMIT_WINDOW)`` and cut before the first commit equal to ``stop``
   (all of it when ``stop`` is None or not in the chain); second parents of merges are not items.
@@ -31,6 +35,8 @@ entries of ``tree(new)`` are reported.
 
 from __future__ import annotations
 
+import asyncio
+
 from brain.connectors.github import git_path_policy as paths
 from brain.connectors.github.git_target_policy import GitTarget
 from brain.connectors.github.pass_policy import change_key
@@ -44,6 +50,7 @@ from brain.core.connector_api import (
 )
 
 COMMIT_WINDOW = 100
+BUILT_PER_TURN = 1000  # items built before the event loop gets a turn (M05-26 decision 7)
 SYMLINK = "symlink"
 SUBMODULE = "submodule"
 
@@ -60,8 +67,14 @@ def _skip_reason(entry: TreeEntry, reason: str | None) -> str | None:
     return reason
 
 
-def file_listing(found: GitTarget, entry: TreeEntry) -> DiscoveredItem:
-    """The discovered item of one tree entry (module docstring)."""
+def _listed_link(found: GitTarget, entry: TreeEntry, head: str) -> str:
+    if entry.kind == "submodule":
+        return paths.commit_link(found.origin, found.full, head)
+    return paths.file_link(found.origin, found.full, head, entry.path)
+
+
+def file_listing(found: GitTarget, entry: TreeEntry, head: str) -> DiscoveredItem:
+    """The discovered item of one entry of the tree of ``head`` (module docstring)."""
     external_id, id_reason = paths.file_item(found.repository_id, entry.path)
     if id_reason is None:
         path = paths.file_path(found.full, entry.path)
@@ -69,9 +82,10 @@ def file_listing(found: GitTarget, entry: TreeEntry) -> DiscoveredItem:
         path = paths.digest_path(found.full, entry.path)
     reason = _skip_reason(entry, id_reason)
     ref = ItemRef(external_id, path, paths.revision(entry.sha))
+    link = None if id_reason is not None else _listed_link(found, entry, head)
     if reason is None:
-        return DiscoveredItem(ref, collection(found), "available")
-    return DiscoveredItem(ref, collection(found), "skipped", reason)
+        return DiscoveredItem(ref, collection(found), "available", canonical_url=link)
+    return DiscoveredItem(ref, collection(found), "skipped", reason, canonical_url=link)
 
 
 def available(found: GitTarget, entry: TreeEntry | None) -> bool:
@@ -103,8 +117,13 @@ def commit_listing(found: GitTarget, info: CommitInfo) -> DiscoveredItem:
 async def discovered(mirror: Mirror, found: GitTarget, new: str) -> list[DiscoveredItem]:
     """Every file and commit item at the checked head ``new``."""
     entries = sorted(await mirror.tree(new), key=lambda entry: entry.path)
-    items = [file_listing(found, entry) for entry in entries]
-    items += [commit_listing(found, info) for info in await window(mirror, new)]
+    items: list[DiscoveredItem] = []
+    for start in range(0, len(entries), BUILT_PER_TURN):
+        await asyncio.sleep(0)
+        items += [file_listing(found, e, new) for e in entries[start : start + BUILT_PER_TURN]]
+    commits = await window(mirror, new)
+    await asyncio.sleep(0)
+    items += [commit_listing(found, info) for info in commits]
     return items
 
 
