@@ -7,6 +7,10 @@ request with a token starts the pass again from the same ``since``, in the same 
 project that is not configured are left out; an ``updated`` that is not text of the allowed form
 raises. No count rule applies: a pass spans several calls and is ordered by update time.
 
+A pass has a last page (M06-22 decision 6): the checkpoint counts its pages, a restart goes on
+counting, and past ``MAX_REQUESTS`` pages for each project that is read a call raises, so the
+checkpoint stays. Tokens that go round would otherwise never end a pass.
+
 The request budget of a call is 10,100 search and comment requests. Any error raises before a batch
 is returned, so the checkpoint never advances past a page that raised.
 """
@@ -25,10 +29,11 @@ from brain.connectors.jiracloud.listing import (
     ISSUE_FIELDS,
     ISSUE_PAGE,
     OVER_BOUND,
-    ProjectInfo,
     comments,
     search_page,
 )
+from brain.connectors.jiracloud.paging_policy import MAX_REQUESTS
+from brain.connectors.jiracloud.project_policy import ProjectInfo
 from brain.connectors.jiracloud.sync import Tally
 from brain.core.connector_api import Change, ChangeBatch, Checkpoint
 
@@ -79,7 +84,11 @@ async def changes(
     state: PassState,
     now: datetime,
 ) -> tuple[ChangeBatch, Tally]:
-    """One batch from ``state``; ``client`` carries the request budget."""
+    """One batch from ``state``; ``client`` carries the request budget and ``projects`` are those
+    that are read."""
+    pages = state.pages + 1
+    if pages > MAX_REQUESTS * len(projects):
+        raise client.fail("listing")
     by_id = {project.id: project for project in projects}
     jql = changes_jql(tuple(p.id for p in projects), state.since)
     token = state.token
@@ -107,5 +116,5 @@ async def changes(
     if following_token is None:
         following = next_pass(state, now)
     else:
-        following = PassState(state.since, state.pass_start, following_token)
+        following = PassState(state.since, state.pass_start, following_token, pages)
     return ChangeBatch(found, Checkpoint(dump(following)), following_token is None), tally

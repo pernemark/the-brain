@@ -1,16 +1,13 @@
 """What a change at the site does to who sees what, through the real sync and reconcile on
-PostgreSQL (M06-13 criteria 2 and 3). Synthetic.
+PostgreSQL (M06-13 criteria 2 and 3; a project that becomes team-managed is in
+``test_engine_projects.py``). Synthetic.
 
 Visibility is decided only through ``brain.permissions``.
 """
 
 from __future__ import annotations
 
-from datetime import timedelta
-
 import pytest
-
-from brain.connectors.jiracloud.errors import JiraCloudConfigError
 
 from .engine_support import SiteRig
 from .site import G, Space, U, group_holder, user_holder
@@ -154,21 +151,6 @@ async def test_a_group_deleted(rig: SiteRig) -> None:
     for item in (*ALPHA_ITEMS, "21001"):
         assert not await rig.visible(item, STAFF)
     assert await rig.visible("20001", DEVS)
-
-
-async def test_a_project_that_becomes_team_managed_is_hidden(rig: SiteRig) -> None:
-    """The source's configuration no longer holds, so both runs fail and no evidence is renewed:
-    what was read before is visible only until its freshness window has passed."""
-    await _pass(rig)
-    before = await rig.evidence_rows("20001")
-    rig.model.projects["10000"].more = {"style": "next-gen", "simplified": True}
-    for run in (rig.sync, rig.reconcile):
-        with pytest.raises(JiraCloudConfigError):
-            await run()
-        assert (await rig.runs())[-1][1] == "failed"
-    assert await rig.evidence_rows("20001") == before
-    for item in (*ALPHA_ITEMS, *SECURED):
-        assert not await rig.visible(item, DEVS, later=timedelta(days=31))
 
 
 async def test_the_right_to_read_the_members_of_a_level_lost(rig: SiteRig) -> None:

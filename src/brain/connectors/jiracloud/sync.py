@@ -1,8 +1,10 @@
 """``discover`` for Jira Cloud (M06-12 decision 6): each project, issue and comment.
 
-Discover never returns a partial listing: a configured project that is missing, archived or of
-another type than ``software`` or ``business`` raises a config error, and any listing that cannot
-be read to its end raises (:mod:`listing`), so reconcile deletes nothing. An issue of another
+Discover never returns a partial listing: a configured project that is missing or whose answer is
+unknown, and no readable project at all, raise a config error, and any listing that cannot be read
+to its end raises (:mod:`listing`), so reconcile deletes nothing. A project that is not read here
+(:mod:`project_policy`) is its collection and its own item alone, ``skipped`` with
+``project_not_read``: its issues are not read, so reconcile removes them. An issue of another
 project, or an archived one, is left out and counted; a result with a malformed id or key is
 ``skipped`` with a reason code; an issue over the per-issue comment bound is listed without its
 comments (``comments_over_bound``). Each external id is listed once.
@@ -14,20 +16,30 @@ from dataclasses import dataclass, field
 
 from brain.connectors.jiracloud.client import Client
 from brain.connectors.jiracloud.config import JiraCloudConfig
-from brain.connectors.jiracloud.items import Built, Skip, comment_item, issue_item, project_item
+from brain.connectors.jiracloud.items import (
+    Built,
+    Skip,
+    comment_item,
+    issue_item,
+    project_item,
+    project_title,
+)
+from brain.connectors.jiracloud.items_policy import collection_id, project_path, project_ref
 from brain.connectors.jiracloud.listing import (
     OVER_BOUND,
-    ProjectInfo,
     comments,
     issues,
     read_project,
+    readable,
 )
+from brain.connectors.jiracloud.project_policy import NotReadProject, ProjectInfo
 from brain.core.connector_api import DiscoveredCollection, DiscoveredItem, Discovery, ItemRef
 
 COMMENTS_OVER_BOUND = "comments_over_bound"
 LEFT_OUT = "left_out"
+PROJECT_NOT_READ = "project_not_read"
 SKIPPED = "skipped"
-SYNC_REASONS = frozenset({COMMENTS_OVER_BOUND, LEFT_OUT, SKIPPED})
+SYNC_REASONS = frozenset({COMMENTS_OVER_BOUND, LEFT_OUT, PROJECT_NOT_READ, SKIPPED})
 
 
 @dataclass
@@ -37,6 +49,7 @@ class Tally:
     left_out: int = 0
     skipped: int = 0
     over_bound: int = 0
+    not_read: int = 0
     seen: set[str] = field(default_factory=set)
 
     def __repr__(self) -> str:
@@ -81,13 +94,28 @@ async def _project_items(
             _add(found, tally, comment_item(project, built, comment))
 
 
+def _not_read_item(project: NotReadProject) -> DiscoveredItem:
+    """The project's own item. The reason stands as its revision, which no content has: so the
+    reconcile writes it over a project synced before, and fetches the item again when
+    the project is read again (its content revision does not change with ``archived``)."""
+    ref = ItemRef(project_ref(project.id), project_path(project.key), PROJECT_NOT_READ)
+    return DiscoveredItem(ref, collection_id(project.key), "skipped", PROJECT_NOT_READ)
+
+
 async def discover(client: Client, config: JiraCloudConfig) -> tuple[Discovery, Tally]:
     tally = Tally()
     collections: list[DiscoveredCollection] = []
     found: list[DiscoveredItem] = []
+    projects: list[ProjectInfo | NotReadProject] = []
     for key in config.projects:
         project = await read_project(client, key)
-        built = project_item(project)
-        collections.append(DiscoveredCollection(built.collection_id, built.title))
+        projects.append(project)
+        title = project_title(project.key, project.body)
+        collections.append(DiscoveredCollection(collection_id(project.key), title))
+        if isinstance(project, NotReadProject):
+            tally.not_read += 1
+            found.append(_not_read_item(project))
+            continue
         await _project_items(client, project, found, tally)
+    readable(projects)
     return Discovery(collections, found), tally

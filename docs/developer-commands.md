@@ -2800,10 +2800,21 @@ projects = [{ key = "EXAMPLE" }]
   administer the whole site. Which scopes the reads need has not been tried on a real site.
 - **The token expires**, within a year at most. The source then fails with a sign-in error, and its content disappears from
   results once the freshness window has passed. Store the new token before that.
-- **Projects that are not read:** team-managed projects and service projects (also business types other than `software` and
-  `business`) are refused: the run of the whole source fails with a configuration error. A project that becomes team-managed
-  stays visible to its former readers until the freshness window has passed; the source's other projects are not renewed
-  either, so their content is then hidden too. Take that project out of `projects`.
+- **Projects that are not read** (`docs/work/M06-22.md`): archived, deleted and team-managed projects, service projects and
+  product discovery projects. Such a project alone is left out: its collection and its own item stay, the item listed as
+  `skipped` with the reason `project_not_read`, and the log of `discover` counts them (`projects_not_read`). The next reconcile
+  removes its issues and comments, and nobody sees its item; a sync alone removes nothing. When the project can be read again,
+  a reconcile brings it back.
+- **What fails the whole source** with a configuration error, and deletes and renews nothing: a configured project that the site
+  does not give (`404` or `410`: a wrong key, or the account may not see it), an answer about a project that is not understood,
+  and no configured project that can be read. What was read before stays visible until the freshness window has passed. Correct
+  `projects` or the account's rights.
+- **A sync that fails with `a Jira listing could not be read to its end`** can be a pass of changes over its last page: 10,000
+  pages of up to 50 issues for each project that is read. The pass keeps its checkpoint, so every later sync of this source
+  fails the same way, and nothing resets it. The reconcile goes on and brings the changes at its own schedule. Look first for
+  why the site pages without end. To have the sync back, remove the source (`DELETE /api/sources/{id}`, or the console) and add
+  it again under a new name; its first sync starts from the beginning. The new source is approved and switched on anew, and
+  until it has read the site nothing of it is found.
 - **Freshness.** Set `BRAIN_PERMISSION_FRESHNESS__jiracloud` no longer than the reconcile interval.
 - **Identities** (`docs/work/M06-11.md` decision 9). Readers are named by account id and group id: the identity mapping must
   give a caller the `jiracloud:` principals of their own account and groups, and remove them when the membership ends.

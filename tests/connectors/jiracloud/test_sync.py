@@ -3,10 +3,12 @@ Synthetic."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 import pytest
 
+from brain.connectors.jiracloud.checkpoint_policy import parse
 from brain.connectors.jiracloud.errors import (
     JiraCloudConfigError,
     JiraCloudError,
@@ -257,7 +259,8 @@ async def test_refused_token_restarts_the_pass_from_the_same_since() -> None:
     wire = transport(site)
     again = await connector().changes(source(wire, config("ALPHA", "BETA")), second.next_checkpoint)
     assert [c.external_id for c in again.changes] == [c.external_id for c in second.changes]
-    assert again.next_checkpoint == second.next_checkpoint
+    before, after = parse(second.next_checkpoint.value), parse(again.next_checkpoint.value)
+    assert after == replace(before, pages=before.pages + 1)  # a restart goes on counting
     searches = [u for u in wire.urls_asked() if "/search/jql" in u]
     assert len(searches) == 2
     assert "nextPageToken" not in searches[1]
@@ -296,10 +299,8 @@ async def test_skipped_and_left_out() -> None:
     assert await _discovered(site) == ALL
 
 
-@pytest.mark.parametrize(
-    "more", [{"style": "next-gen"}, {"archived": True}, {"deleted": True}, {"style": None}]
-)
-async def test_a_project_that_cannot_be_synced(more: dict[str, object]) -> None:
+@pytest.mark.parametrize("more", [{"style": None}, {"projectTypeKey": "other"}])
+async def test_a_project_answer_that_is_unknown(more: dict[str, object]) -> None:
     site = small_site()
     site.projects["10001"].more = more
     with pytest.raises(JiraCloudConfigError):
