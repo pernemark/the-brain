@@ -188,3 +188,9 @@ def test_digest_changes_with_one_byte_not_with_order(tmp_path: Path) -> None:
     one(other, task_text("b"), "b")
     one(other, task_text("a"), "a")
     assert load_tasks(other).digest == first.digest
+
+
+@pytest.mark.parametrize("kind", ["jiracloud", "confluencecloud"])
+def test_cloud_source_types_are_accepted(tmp_path: Path, kind: str) -> None:
+    one(tmp_path, VALID.replace('"web"', f'"{kind}"'))
+    assert load_tasks(tmp_path).tasks[0].essential[0].source_type == kind

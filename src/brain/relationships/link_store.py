@@ -8,18 +8,22 @@ its own and takes no access decision.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Final
 from uuid import UUID
 
 import psycopg
 
 AConn = psycopg.AsyncConnection[Any]
 
+# The source types whose items are Jira issues, as an SQL list (M06-20): self-hosted and Cloud.
+JIRA_TYPES: Final = "('jira', 'jiracloud')"
+
 # The collections of enabled Jira sources whose id is a project key of the parser's grammar, and
 # the digest of that set, from one statement.
 _KEYS = (
     'WITH k AS (SELECT DISTINCT c.external_id COLLATE "C" AS key FROM collections c '
-    "JOIN sources s ON s.id = c.source_id AND s.enabled AND s.connector_type = 'jira' "
+    "JOIN sources s ON s.id = c.source_id AND s.enabled "
+    f"AND s.connector_type IN {JIRA_TYPES} "
     "WHERE c.external_id COLLATE \"C\" ~ '^[A-Z][A-Z0-9_]{1,9}$') "
     "SELECT coalesce(array_agg(key ORDER BY key), '{}'), "
     "encode(sha256(convert_to(coalesce(string_agg(key, E'\\n' ORDER BY key), ''), 'UTF8')), "
