@@ -166,7 +166,7 @@ async def test_a_replayed_reconcile_writes_the_link_once(
     await rig.sync()
     await rig.reconcile()
     rig.backend.links["a"] = MOVED
-    real = getattr(reconcile, "_pass_note" if ended == "after the write" else "_write")
+    real = getattr(reconcile, "pass_note" if ended == "after the write" else "_write")
 
     async def fails(*args: Any) -> None:
         raise ConnectorError("the attempt ends here")

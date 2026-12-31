@@ -76,7 +76,7 @@ from dataclasses import replace
 from datetime import datetime
 from uuid import UUID
 
-from brain.core import coverage, engine_finish, engine_source, known_binding
+from brain.core import engine_finish, engine_source, known_binding
 from brain.core.catalog import checkpoints, evidence, lost_content, runs, snapshot, sources
 from brain.core.catalog.snapshot import AssetState
 from brain.core.connector_api import Discovery, Source
@@ -85,6 +85,7 @@ from brain.core.engine_env import Env, job_source
 from brain.core.item_writes import hide_item
 from brain.core.job_types import Job, read_clock
 from brain.core.known_binding import BoundConnector
+from brain.core.reconcile_end import pass_note
 from brain.core.reconcile_order_calc import in_order, listed_names, unlisted
 from brain.core.reconcile_read import Reader, refused_unit
 from brain.core.reconcile_write import Unit, Writer, write_unit
@@ -219,15 +220,7 @@ async def _run(
         await _write(env, w, totals, [Unit(ext, before[ext], delete=True) for ext in gone])
     if (failure := reader.failure) is not None:  # after every write that needs no read
         raise failure
-    await _pass_note(env, w, checked.partial)
-
-
-async def _pass_note(env: Env, w: Writer, partial: bool) -> None:
-    """The source's pass note, after the last write: a run that failed before writes none."""
-    async with env.connect() as conn, conn.transaction():
-        now = read_clock(env.clock)
-        await checkpoints.lock(conn, w.source_id, now)
-        await coverage.finish_pass(conn, w.source_id, partial, now)
+    await pass_note(env, w, checked.partial)
 
 
 async def _collections(env: Env, w: Writer, discovery: Discovery) -> None:
