@@ -3304,6 +3304,30 @@ depends = ["M12-85"]
 security_critical = true
 title = "fix(operations): setting a reading identity to nothing also ends a request that would widen it"
 
+# A change of the connector contract, so before its use in M12-125. Files of every connector are authorised by name.
+[[item]]
+key = "M12-124"
+issue = 920
+lane = "core"
+depends = ["M06-16", "M06-23"]
+title = "feat(core): a connector says that it refuses the settings, and which one"
+
+# From the M10 verification.
+[[item]]
+key = "M12-125"
+issue = 914
+lane = "operations"
+depends = ["M12-124"]
+title = "fix(operations): a dry run says that the connector refuses the settings, and which one"
+
+# After verify_hits has decided, as M12-122.
+[[item]]
+key = "M12-126"
+issue = 924
+lane = "search"
+depends = ["M12-122"]
+title = "fix(search): a snippet does not end right after the words of the query"
+
 # After M07-17, which has the lane.
 [[item]]
 key = "M12-115"
@@ -3322,3 +3346,28 @@ depends = ["M13-21", "M13-22", "M13-23", "M13-25", "M13-30", "M13-33", "M13-36"]
 security_critical = true
 shared = [".github/workflows/ci.yml", "migrations/"]
 title = "test: the operator MCP server end to end, with hostile text, and parity without a gap"
+
+# Rule (a). The parity that the M13 verification found missing. Two files of core are authorised by name.
+[[item]]
+key = "M13-42"
+issue = 916
+lane = "operations"
+depends = ["M12-85", "M13-24"]
+security_critical = true
+title = "fix(operations): over MCP a reading identity can be given as many sources and principals as fit a request"
+
+# From the M13 verification.
+[[item]]
+key = "M13-43"
+issue = 918
+lane = "operations"
+depends = ["M13-24"]
+title = "fix(operations): list_sources says that a reconcile fails"
+
+# Words of the page, found by M13-24.
+[[item]]
+key = "M13-44"
+issue = 921
+lane = "console"
+depends = ["M13-24"]
+title = "fix(console): the page does not say that a source without a sync schedule starts by itself"

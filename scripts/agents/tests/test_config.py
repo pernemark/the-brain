@@ -200,6 +200,7 @@ def test_security_critical_items_are_built_by_sonnet_and_reviewed_by_opus():
 # were added flagged on 2026-12-29; M06-20 and M06-21 are not.
 # M06-22 (rule (a): what a listing leaves out), M06-23 (rule (b): how often a refused password is sent) and M12-123 (rule (a): a
 # right that comes back) were added flagged on 2026-12-31; M12-120, M12-121 and M12-122 (after verify_hits, as M08-21) are not.
+# M13-42 (rule (a): what a reading identity may be given) was added flagged on 2026-12-31; M12-124 to M12-126, M13-43 and M13-44 are not.
 # M10-20 (rule (a), as M10-14: stored text by an id) was added flagged on 2026-12-29; M08-32, the order of verified hits, is not.
 # M13-32, examples and a check for tests, is not flagged.
 # M07-5 was flagged on 2026-12-23 by an Architect ruling during its implementation (docs/work/M07-5.md,
@@ -218,7 +219,7 @@ SECURITY_CRITICAL_FROM_M04 = {
     "M13-15", "M13-16", "M13-17", "M13-18", "M13-19", "M13-20", "M13-21", "M13-22",
     "M13-23", "M13-24", "M13-25", "M13-26", "M13-27", "M13-28", "M13-29", "M13-30",
     "M13-31", "M13-33", "M13-34", "M13-35", "M13-36", "M13-37", "M13-38", "M13-39",
-    "M13-40", "M13-41",
+    "M13-40", "M13-41", "M13-42",
 }
 
 
