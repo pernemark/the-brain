@@ -152,7 +152,7 @@ async def test_again_after_a_reconcile_that_did_not_end_whole(rig: Rig, how: str
     else:  # a new item that no sync brought, and whose fetch fails
         hold(rig, "c", "h2", "c1")
         rig.connector.fail_fetch["c"] = RateLimited()
-    with pytest.raises(Exception, match="."):
+    with pytest.raises((ConnectorError, RateLimited)):
         await rig.reconcile()
     rig.connector.hooks.clear()
     rig.connector.fail_fetch.clear()

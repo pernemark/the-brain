@@ -53,7 +53,7 @@ async def link(rig: Rig, older: str, ext: str = "a") -> str:
 
 async def waits_for_a_lock(rig: Rig) -> None:
     async with asyncio.timeout(20):
-        while not await rig.rows("SELECT 1 FROM pg_locks WHERE NOT granted"):  # noqa: ASYNC110
+        while not await rig.rows("SELECT 1 FROM pg_locks WHERE NOT granted"):
             await asyncio.sleep(0.01)
 
 

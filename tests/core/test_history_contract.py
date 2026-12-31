@@ -4,6 +4,7 @@ of it and what the kit's rule ``history-named`` finds. Synthetic data only.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import logging
 from collections.abc import AsyncIterator
@@ -11,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from brain.core.connector_api import ChangeBatch, Checkpoint, Discovery, Source
+from brain.core.connector_api import ChangeBatch, Checkpoint, Discovery, InvalidValue, Source
 from brain.testing import connector_contract
 from brain.testing.connector_contract import ContractFailure, run_contract
 from brain.testing.fake_connector import FakeBackend, FakeConnector
@@ -38,7 +39,7 @@ class Tampered(HookedConnector):
         return batch
 
     async def discover(self, source: Source) -> Discovery:
-        listing = await super().discover(source)
+        listing: Discovery = await super().discover(source)
         if self.listed is not None:
             for collection in listing.collections:
                 object.__setattr__(collection, "history", self.listed)
@@ -77,7 +78,7 @@ async def test_bad_histories_of_a_batch_refuse_the_batch(
 ) -> None:
     tampered(rig).histories = bad
     name(rig, "h2")
-    with caplog.at_level(logging.DEBUG), pytest.raises(Exception, match=".") as info:
+    with caplog.at_level(logging.DEBUG), pytest.raises(InvalidValue) as info:
         await rig.sync()
     assert await stored(rig) == ("h1", "h1")
     assert SECRET not in caplog.text
@@ -89,11 +90,9 @@ async def test_a_bad_history_in_a_listing_is_the_collections_own_fault(
     rig: Rig, bad: Any, caplog: pytest.LogCaptureFixture
 ) -> None:
     tampered(rig).listed = bad
-    with caplog.at_level(logging.DEBUG):
-        try:
-            await rig.reconcile()
-        except Exception as error:
-            assert SECRET not in str(error)
+    # A blank name fails the listing, any other bad one refuses its collection.
+    with caplog.at_level(logging.DEBUG), contextlib.suppress(InvalidValue):
+        await rig.reconcile()
     assert await stored(rig) == ("h1", "h1")
     assert SECRET not in caplog.text
 
