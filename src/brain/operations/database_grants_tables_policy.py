@@ -51,6 +51,7 @@ def _read(*columns: str) -> dict[str, Columns]:
 
 _CHANGED: Final = (SELECT, INSERT, UPDATE, DELETE)
 _RETIRES: Final = {UPDATE: ("retired_at",)}  # the console's: confirmed requests (M13-25)
+_NAMED: Final = ("name", "history", "history_listed")  # the worker's: never ``retired_at``
 _LOCK: Final = {UPDATE: ("updated_at",)}  # to lock a row, on a column that decides nothing
 # Who carries requests out: never who confirmed one.
 _ENDS: Final = ("state", "started_at", "lease_until", "finished_at", "result", "failed_code")
@@ -74,12 +75,7 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
     },
     "collections": {
         API: _read("id", "source_id", "retired_at", "history"),
-        # Not ``retired_at``: the worker brings no retired collection back.
-        WORKER: {
-            **_on(SELECT),
-            INSERT: ("source_id", "external_id", "name", "history", "history_listed"),
-            UPDATE: ("name", "history", "history_listed"),
-        },
+        WORKER: {**_on(SELECT), INSERT: ("source_id", "external_id", *_NAMED), UPDATE: _NAMED},
         CONSOLE: {**_read("id", "source_id", "external_id", "name", "retired_at"), **_RETIRES},
         OPERATOR: {**_on(SELECT), **_RETIRES},
         PURGE: {**_on(SELECT, DELETE), UPDATE: ("name",)},  # a lock
