@@ -2029,6 +2029,10 @@ uv run python -m brain.operations.service_identity disable NAME
 
 - **A set replaces the whole set,** and prints what it took away and added. With no `--source` or `--principal` the identity holds none:
   no source is never every source. A removed source is refused; one that is switched off can be named.
+- **The command takes any number. A call over MCP takes a set as large as 256 KiB of JSON** with the name and the digest (M13-42):
+  about 6,000 principals of 40 characters, about 24,000 of the shortest. A larger one is `too_large` with the field and nothing is
+  changed: use the command. The exception: a call whose body is over 320 KiB is 413 `too_large` with no field, whatever the tool;
+  names written with JSON escapes can meet that while the set would fit.
 - **`enable` takes the digest of what `show` printed,** so what is switched on is what you looked at. The digest is made from
   random values of the stored rows, so nothing that is held can be worked out from it, and a set that is written again gives another one.
 - **An operator's name is given nothing:** `operator`, `operator-mcp` and every name in `BRAIN_OPERATOR_IDENTITIES` can only be looked at.
@@ -2089,7 +2093,7 @@ These five change something, at once and without a person. Each is the console's
 | `sync_source` | `source` | queues a sync of a source that is on |
 | `unapprove_source` | `source` | takes the approval of its credentials away |
 | `disable_service_identity` | `name` | switches a reading identity off, and ends what would switch it on again |
-| `set_identity_sources`, `set_identity_principals` | `name`, `expected_digest`, `sources` or `principals`, all required | the whole new set. One that gives nothing new is made at once, and ends the requests that would widen the identity, also when it changes nothing; one that gives anything, also beside taking away, waits for a person |
+| `set_identity_sources`, `set_identity_principals` | `name`, `expected_digest`, `sources` or `principals`, all required | the whole new set. One that gives nothing new is made at once, and ends the requests that would widen the identity, also when it changes nothing; one that gives anything, also beside taking away, waits for a person. A set is at most 256 KiB of JSON ("Service identities that read content") |
 
 These four, and `edit_source` for settings that a person has confirmed, change nothing when they are called (M13-25). The answer is a
 request that a person confirms in the console; then the console carries it out in that person's name:

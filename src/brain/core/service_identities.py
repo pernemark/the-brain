@@ -229,11 +229,11 @@ async def set_principals(
         async with conn.transaction():
             await _require(conn, name)
             await conn.execute("DELETE FROM service_identity_principals WHERE name = %s", (name,))
-            for principal in stored:
-                await conn.execute(
-                    "INSERT INTO service_identity_principals (name, principal) VALUES (%s, %s)",
-                    (name, principal),
-                )
+            await conn.execute(
+                "INSERT INTO service_identity_principals (name, principal) "
+                "SELECT %s, unnest(%s::text[])",
+                (name, stored),
+            )
     except psycopg.errors.IntegrityError:
         # The driver's text echoes the failing row: say nothing of it.
         raise InvalidServiceIdentity("the database rejected a principal") from None
@@ -249,11 +249,11 @@ async def set_sources(
         async with conn.transaction():
             await _require(conn, name)
             await conn.execute("DELETE FROM service_identity_sources WHERE name = %s", (name,))
-            for source_id in stored:
-                await conn.execute(
-                    "INSERT INTO service_identity_sources (name, source_id) VALUES (%s, %s)",
-                    (name, source_id),
-                )
+            await conn.execute(
+                "INSERT INTO service_identity_sources (name, source_id) "
+                "SELECT %s, unnest(%s::uuid[])",
+                (name, stored),
+            )
     except psycopg.errors.IntegrityError:
         raise InvalidServiceIdentity("the database rejected a source") from None
 

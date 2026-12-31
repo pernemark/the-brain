@@ -143,17 +143,27 @@ const STALE = "This request no longer fits what the identity holds, or the ident
 const SIGN_IN = "A caller signs in as this identity only with a line for it in the caller tokens "
   + "file of the deployment.";
 
-const listed = (rows) => (rows.length === 0 ? line("", "None.")
-  : within(make("ul", "places"), ...rows.map((each) => within(make("li", "place"), ...each))));
+// One by one: a set can have more names than a call takes arguments.
+function listed(rows) {
+  if (rows.length === 0) return line("", "None.");
+  const list = make("ul", "places");
+  for (const each of rows) list.append(within(make("li", "place"), ...each));
+  return list;
+}
 const sourceRows = (sources) => sources.map(({ name, state }) =>
   [boxed(name), state === "on" ? "" : ` (${SOURCE_STATES.get(state) ?? "unknown"})`]);
 const boxedRows = (values) => values.map((value) => [boxed(value)]);
 
-/** What one side of a set gives or takes, or nothing when the step changes no set of that kind. */
+/** What one side of a set gives or takes, with the number in its heading, or nothing when the
+ *  step changes no set of that kind. */
 function side(title, { sources, principals }) {
-  const rows = [...sources.map((each) => ["Source ", boxed(each)]),
-    ...(principals ?? []).map((each) => ["Principal ", boxed(each)])];
-  return rows.length === 0 ? [] : [make("h3", "", title), listed(rows)];
+  const names = principals ?? [];
+  const rows = sources.map((each) => ["Source ", boxed(each)])
+    .concat(names.map((each) => ["Principal ", boxed(each)]));
+  if (rows.length === 0) return [];
+  const numbers = [[sources, "source"], [names, "principal"]]
+    .filter(([each]) => each.length > 0).map(([each, unit]) => count(each.length, unit));
+  return [make("h3", "", `${title} ${numbers.join(" and ")}`), listed(rows)];
 }
 
 /** The card of a change of a service identity: what it holds, what is added and taken away. */

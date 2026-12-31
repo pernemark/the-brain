@@ -18,6 +18,7 @@ from fastapi import FastAPI
 import brain
 from brain.api.app import create_app
 from brain.config import Settings
+from brain.core.operator_request_policy import MCP, plan
 from brain.mcp import tool_texts
 from brain.operations import mcp_texts
 from brain.operations import operator_tools_policy as table
@@ -496,3 +497,22 @@ def test_a_tool_without_a_kind_is_red_and_is_not_served(
 
 def test_a_kind_of_no_tool_is_red(found: frozenset[str]) -> None:
     assert differ(found, kinds={**KINDS, "wipe": DIRECT}) == ["wipe: a kind of no tool"]
+
+
+@pytest.mark.parametrize(
+    ("tool", "argument"),
+    [("set_identity_sources", "sources"), ("set_identity_principals", "principals")],
+)
+def test_a_set_of_an_identity_has_no_bound_in_number(tool: str, argument: str) -> None:
+    """The command has none (``docs/work/M13-42.md``): neither has the tool's schema nor the step.
+    How large a set may be is said in bytes."""
+    (described,) = [each for each in mcp_texts.TOOLS if each.name == tool]
+    assert "maxItems" not in described.input_schema["properties"][argument]
+    step = {
+        "action": f"identity_set_{argument}",
+        "name": "helper",
+        "expected_digest": "0" * 64,
+        argument: [f"n{number}" for number in range(100_000)],
+    }
+    (checked,) = plan([step], channel=MCP, unconfirmed=False).steps
+    assert len(checked[argument]) == 100_000

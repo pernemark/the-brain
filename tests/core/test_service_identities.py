@@ -221,6 +221,13 @@ async def test_principals_are_validated_before_the_database_is_touched(principal
         await si.set_principals(NoDatabase(), "svc", [principal])  # type: ignore[arg-type]
 
 
+async def test_a_large_set_is_validated_whole_before_the_database_is_touched() -> None:
+    """One wrong principal at the end of many: no row is written for those before it (M13-42)."""
+    many = [f"fake:group/{number}" for number in range(5000)]
+    with pytest.raises(InvalidServiceIdentity):
+        await si.set_principals(NoDatabase(), "svc", [*many, "public"])  # type: ignore[arg-type]
+
+
 @pytest.mark.parametrize("bad", ["fake:group/a", b"fake:group/a", 5, [None], [P("fake:group/a")]])
 async def test_principals_must_be_a_collection_of_strings(aconn: AConn, bad: Any) -> None:
     name = fresh_name()
