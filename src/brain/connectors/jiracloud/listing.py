@@ -1,5 +1,8 @@
 """Jira Cloud listings: configured projects, a project's issues, an issue's comments.
 
+**Projects** (M06-22): each configured one is read or not read here (:mod:`project_policy`); an
+unknown answer, and no readable project at all, are a configuration error.
+
 **Issues** (decision 6): ``/search/jql`` pages by an opaque ``nextPageToken`` and gives no total.
 A project is read twice, ``ORDER BY created ASC, key ASC``: first with the fields of an item, then
 the ids only. An id that only the second listing has is read on its own and added. A page with
@@ -14,7 +17,7 @@ comment items for an issue above 10,000 comments or 200 requests (:data:`OVER_BO
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from collections.abc import Sequence
 
 from brain.connectors.jiracloud.client import Client, Query
 from brain.connectors.jiracloud.errors import JiraCloudConfigError, JiraCloudError
@@ -27,9 +30,12 @@ from brain.connectors.jiracloud.paging_policy import (
     offset_page,
     token_page,
 )
+from brain.connectors.jiracloud.project_policy import (
+    NotReadProject,
+    ProjectInfo,
+    checked_project,
+)
 
-PROJECT_TYPES = ("software", "business")
-PROJECT_STYLE = "classic"  # company-managed; a team-managed project is not read
 ISSUE_PAGE = 50
 ID_PAGE = 1000
 COMMENT_PAGE = 100
@@ -47,40 +53,22 @@ class Restart(Exception):
     """A count rule asks for the comment listing to be read again from ``startAt`` 0."""
 
 
-@dataclass(frozen=True, repr=False)
-class ProjectInfo:
-    id: str
-    key: str
-    body: dict[str, object]
-
-    def __repr__(self) -> str:
-        return "<ProjectInfo>"
-
-
-def checked_project(body: object, key: str | None) -> ProjectInfo | None:
-    """The project of ``body`` when it is a synced project (company-managed, type ``software`` or
-    ``business``, neither archived nor deleted, numeric id, the key ``key`` when given)."""
-    if type(body) is not dict:
-        return None
-    ident = numeric_id(body.get("id"))
-    found = body.get("key")
-    if ident is None or type(found) is not str or not found or (key is not None and found != key):
-        return None
-    if body.get("projectTypeKey") not in PROJECT_TYPES or body.get("style") != PROJECT_STYLE:
-        return None
-    # The documented example of a live project has neither field.
-    if body.get("archived", False) is not False or body.get("deleted", False) is not False:
-        return None
-    return ProjectInfo(ident, found, body)
-
-
-async def read_project(client: Client, key: str) -> ProjectInfo:
-    """The configured project ``key``; a missing, archived or unsupported one is a config error."""
+async def read_project(client: Client, key: str) -> ProjectInfo | NotReadProject:
+    """The configured project ``key``; a missing one and an unknown answer are a config error."""
     body = await client.get(("project", key), project=True)
     project = checked_project(body, key)
     if project is None:
         raise JiraCloudConfigError("project")
     return project
+
+
+def readable(projects: Sequence[ProjectInfo | NotReadProject]) -> list[ProjectInfo]:
+    """The configured projects that are read. None at all is a config error: far more often a
+    mistake in the settings than a site whose every project was archived, so nothing is deleted."""
+    found = [project for project in projects if isinstance(project, ProjectInfo)]
+    if not found:
+        raise JiraCloudConfigError("project")
+    return found
 
 
 async def search_page(

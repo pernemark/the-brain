@@ -36,7 +36,7 @@ from brain.connectors.jiracloud.client import (
 )
 from brain.connectors.jiracloud.config import JiraCloudConfig, parse_config
 from brain.connectors.jiracloud.errors import JiraCloudError
-from brain.connectors.jiracloud.listing import read_project
+from brain.connectors.jiracloud.listing import read_project, readable
 from brain.connectors.jiracloud.principal_policy import NAMESPACE
 from brain.connectors.jiracloud.session import check_site, signed_in, still_signed_in
 from brain.core.connector_api import (
@@ -106,6 +106,7 @@ class JiraCloudConnector:
                     "skipped": tally.skipped,
                     "left_out": tally.left_out,
                     "comments_over_bound": tally.over_bound,
+                    "projects_not_read": tally.not_read,
                 }
             },
         )
@@ -127,7 +128,7 @@ class JiraCloudConnector:
         try:
             await check_site(outer, config)
             account = await signed_in(outer)
-            projects = [await read_project(outer, key) for key in config.projects]
+            projects = readable([await read_project(outer, key) for key in config.projects])
             batch, tally = await change_listing.changes(budgeted, config, projects, state, now)
             await still_signed_in(outer, account)
         except Unrequestable:
