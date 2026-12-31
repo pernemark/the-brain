@@ -83,6 +83,8 @@ def _ends(room: int, after: str = " " + "z" * 400) -> str:
         ("cherry " + FILL + "quince " + "n" * 180 + " medlar " + FILL, "cqm", 308),
         # A word twice in one window, once with room, counts whole there: more than "sloe".
         ("sloe " + FILL + "quince " + "n" * 180 + " quince " + FILL, ["sloe", "quince"], 306),
+        # Two occurrences that one window just holds are counted once there: less than "pears".
+        ("quince" + "n" * 288 + "quince " + FILL + "pears", ["pears", "quince"], 602),
     ],
 )
 def test_room_after_a_word(body: str, words: list[str] | str, start: int) -> None:
