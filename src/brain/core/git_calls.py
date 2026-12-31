@@ -57,6 +57,7 @@ class GitCall:
     stdout_limit: int = MAX_STDOUT
     trace_dir: Path | None = None
     watch: Callable[[], bool] | None = None
+    pass_fds: tuple[int, ...] = ()
 
     def __repr__(self) -> str:
         return "<GitCall>"

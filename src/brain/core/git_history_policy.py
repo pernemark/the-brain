@@ -1,7 +1,10 @@
 """The name of the history of a mirror's branch, as a rule over its refs (pure; no I/O).
 
 ``docs/work/M12-108.md``. ``refs/brain/history/<name>`` with 32 hex digits as ``<name>`` is kept
-for as long as every head that was synced under it is still in the branch. The refs read here are
+for as long as every head that was synced under it is still in the branch. The ref names the head
+it was last confirmed for (``docs/work/M12-114.md``): each sync that keeps the name moves it with
+``refs/brain/synced``, and where the two differ, as after a worker of an earlier release that
+moves ``synced`` alone, there is no name. The refs read here are
 ``refs/brain/synced``, the head the last one-branch sync installed, and those below
 :data:`HISTORY_PREFIX`; ``git_history`` reads them and ``git_sync`` writes them.
 """
@@ -70,8 +73,12 @@ def current_name(refs: BrainRefs) -> str | None:
 
 
 def name_for(refs: BrainRefs, head: str) -> str | None:
-    """:func:`current_name`, only if ``head`` is the commit ``refs/brain/synced`` names."""
-    return current_name(refs) if refs.synced == (head, "commit") else None
+    """:func:`current_name`, only if ``head`` is the commit that ``refs/brain/synced`` names and
+    that the name's own ref names."""
+    name = current_name(refs)
+    if name is None or refs.synced != (head, "commit") or refs.history[0][1] != head:
+        return None
+    return name
 
 
 def history_lines(
@@ -83,8 +90,10 @@ def history_lines(
 
     Git's files backend moves one ref file after another: all creations and updates in the order
     given, and only then the deletions. With the new name first, every state between has either
-    the old refs, or two names (no name for a reader), or the new refs."""
+    the old refs, or two names (no name for a reader), or the new refs. A name that stays is moved
+    with its former value; between it and ``synced`` the two differ, which is no name."""
     if keep and after is not None:
-        return [], []
+        ((ref, sha, _),) = refs.history
+        return ([] if sha == after else [f"update {ref} {after} {sha}"]), []
     first = [] if after is None else [f"create {HISTORY_PREFIX}{fresh} {after}"]
     return first, [f"delete {ref} {sha}" for ref, sha, _ in refs.history]
