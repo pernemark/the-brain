@@ -11,7 +11,7 @@ decisions 6, 8 and 9; ``docs/work/M05-10.md`` decisions 1 to 3;
   checkpoint, the full one for a ``:full`` suffix (no sync; None when the mirror no longer holds
   them, so the caller syncs again). Without a mirror the list is empty: the Git part is over for
   this pass, and the next pass syncs with no ``old`` and lists every file. It has the name of the
-  history of ``new``, none when the mirror has moved on. Within a run only
+  history of ``new``, none for an empty list or when the mirror has moved on. Within a run only
   ``fetch`` and a failed sync remove a mirror, so a sync here could repeat without end.
 - :func:`synced_heads`: one checked sync of a ``changes`` pass, and only its heads and the name of
   the new one's history: nothing is
@@ -67,7 +67,8 @@ class SyncedHeads:
 @dataclass(frozen=True, repr=False)
 class GitList:
     """A repository's Git list for ``(old, new)``, the full one with ``full``; empty with a marker
-    reason. ``history`` is the name of the history of ``new``, None to tell the core nothing."""
+    reason. ``history`` is the name of the history of ``new``, None to tell the core nothing, as
+    for an empty list, which reads no name (``docs/work/M05-26.md`` decision 10)."""
 
     old: str | None
     new: str | None
@@ -121,14 +122,16 @@ async def discovered_git(
 async def _listed(
     mirror: Mirror, found: GitTarget, old: str | None, new: str | None, full: bool
 ) -> GitList:
-    history = None if new is None else await mirror.history(new)  # of the batch's head
     try:
         listed = await git_list(mirror, found, old, new, full=full)
-        return GitList(old, new, listed, full, history)
     except MirrorFailed as error:
         if listing_marker(error) is None:
             raise
-    return GitList(old, new, [], full)
+        return GitList(old, new, [], full)
+    history = None
+    if new is not None and listed:  # of the batch's head; an empty list has no link to name
+        history = await mirror.history(new)
+    return GitList(old, new, listed, full, history)
 
 
 async def resumed_list(

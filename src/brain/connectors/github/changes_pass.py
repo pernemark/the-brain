@@ -63,10 +63,10 @@ is chosen from the item's entry (``pass_policy.repository_key``, ``docs/work/M05
 ``source.known`` read per batch with a change (``change_keys.chain_keys``). A view that cannot
 answer fails the call: no batch is returned, never an unchained key.
 
-**Histories** (``docs/work/M05-26.md`` decision 2): a batch that syncs a mirror and every batch
-that goes on in a Git list tell the core the name of the history of that repository, as the mirror
-names it for the head the batch works with; nothing when the mirror has moved on, and nothing of a
-denied repository.
+**Histories** (``docs/work/M05-26.md`` decisions 2 and 10): a batch that syncs a mirror and every
+batch that goes on in a Git list that has an entry tell the core the name of the history of that
+repository, as the mirror names it for the head the batch works with; nothing when the mirror has
+moved on, and nothing of a denied repository. An empty Git list reads no name.
 
 **A returned repository** (``docs/work/M05-17.md``) is one whose entry in that read is ``deleted``
 when the batch reports it. A batch that ends before its Git list ends at the ``:full`` form, as the

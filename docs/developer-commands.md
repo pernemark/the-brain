@@ -2879,10 +2879,17 @@ by hand. An ordinary push asks for no reconcile.
 
 - **What is accepted: until that reconcile reaches an item,** a current citation has the former link, for whoever could read the
   item before and for whoever joins their team. The item of a commit that was removed is still found until then.
-- **To end it at once when something was removed on purpose,** there is no command of its own. Set the source's
-  `reconcile_schedule` to a time a few minutes ahead (`onboard update`, or the console; a change of only the schedules keeps the
-  binding), and set it back afterwards. Then look at the source's runs: only a reconcile that **succeeded** has reached
-  everything. One that is held back by a rate limit, or whose listing was not whole, has not.
+- **To end it at once when something was removed on purpose.** No command starts a reconcile. Two ways exist:
+  - **A sync** (the console's "Sync now", or the next one of the schedule). While no whole reconcile has listed the new history,
+    the end of each pass asks for one again, at most one in a clock hour. This is the way after a reconcile that failed or whose
+    listing was not whole.
+  - **Another `reconcile_schedule`,** set back afterwards (`onboard update`, or the console; a change of only the schedules keeps
+    the binding). The scheduler takes the latest due time that is past, so a time of day that was not in the schedule before gives
+    a job at the next tick, for its last due time, and one more when it comes.
+
+  Neither adds a job beside a reconcile that is queued, runs or waits for the end of a rate limit: that one does the same work.
+  Then look at the source's runs: only a reconcile that **succeeded** has reached everything. One that is held back by a rate
+  limit, or whose listing was not whole, has not.
 - **Removing something needs more than this.** GitHub's documentation ("Removing sensitive data from a repository") says that
   after a rewrite the commits may still be reached by their ids in cached views at GitHub and through pull requests that refer to
   them, until GitHub Support removes them. Follow that page. The platform also keeps the removed text in its mirror and content

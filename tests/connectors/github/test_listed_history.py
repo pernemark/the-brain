@@ -262,13 +262,12 @@ async def test_the_cost_of_a_pass_in_which_nothing_was_pushed(
 
     monkeypatch.setattr(Mirror, "history", counted)
     monkeypatch.setattr(GitHubConnector, "fetch", fetching)
-    # A sync has two batches that tell the name (decision 2): the one that syncs, and the one
-    # that goes on in the Git list.
-    for run, reads in ((rig.sync, 2), (rig.reconcile, 1)):
+    # The batch that syncs reads the name; the Git list after it is empty and reads none.
+    for run in (rig.sync, rig.reconcile):
         asked.clear()
         fetched.clear()
         await run()
-        assert len(asked) == reads  # one repository
+        assert len(asked) == 1  # one repository
         assert [ext for ext in fetched if "/file/" in ext] == []
     # A rewrite: the file that stayed as it was is not fetched again.
     await rewrite(rig, {README: INDEX, CELLAR: TEXT, b"new.md": b"new\n"})
