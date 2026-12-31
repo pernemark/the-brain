@@ -135,19 +135,15 @@ def _is_flag(value: object) -> bool:
     return type(value) is bool
 
 
-MAX_SCOPE: Final = 256
-"""The sources, or the principals, that one change of a reading identity names at most."""
-
-
 def _is_digest(value: object) -> bool:
     return type(value) is str and len(value) == 64 and set(value) <= set("0123456789abcdef")
 
 
 def _scope(value: object) -> bool:
-    """Up to :data:`MAX_SCOPE` texts, each once. None at all is a value: it means nothing."""
+    """Texts, each once; none at all is a value: it means nothing. How many is no bound of its own
+    (M13-42): the bytes of the step that holds them are (``MAX_STEPS_BYTES`` beside the queue)."""
     return (
         type(value) is list
-        and len(value) <= MAX_SCOPE
         and all(_is_text(each) and each != "" for each in value)
         and len(set(value)) == len(value)
     )

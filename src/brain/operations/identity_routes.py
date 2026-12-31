@@ -8,6 +8,11 @@ sent back; it is compared, and the two sets with it, under the lock of the ident
 gives something, also one that takes something else away with it, is stored as a request that a
 person confirms, and answered 202.
 
+**A set is as large as the step that holds it** (M13-42): the JSON of a stored request, as the
+table counts it. A larger one is ``too_large`` with its field, whether it would be made at once or
+wait, and before the identity is read, so the answer says nothing of what is held. The body has
+the same bound; only one written with more bytes than its step meets it.
+
 **No principal is in an answer:** they can be addresses of people. A client gets numbers.
 
 Order and refusals are those of ``request_routes``.
@@ -23,6 +28,8 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from brain.core.operator_request_policy import MCP, InvalidSteps, plan
+from brain.core.operator_request_row import document_of
+from brain.core.operator_requests import MAX_STEPS_BYTES
 from brain.operations import identity_commands, operator_access
 from brain.operations import request_body_policy as rules
 from brain.operations import service_identity_commands as commands
@@ -135,13 +142,18 @@ class IdentityRoutes(RequestTransactions):
         return OK, dict(written)
 
     async def _set(self, operator: Operator, request: Request, kind: str) -> Answer:
-        raw = await body_of(request, rules.MAX_ASK_BYTES, self._reads.timeout)
+        try:
+            raw = await body_of(request, rules.MAX_ASK_BYTES, self._reads.timeout)
+        except Refused as refused:
+            raise Refused(refused.code, kind) from None  # `too_large`: say of which field
         body = rules.fields(raw, rules.NAME, rules.DIGEST, kind)
         asked = {"action": _ACTIONS[kind], **body}
         try:  # the shape of a step, whether it is stored as one or not
             (checked,) = plan([asked], channel=MCP, unconfirmed=False).steps
         except InvalidSteps:
             raise Refused(rules.INVALID) from None
+        if document_of([checked], MAX_STEPS_BYTES) is None:  # before anything is compared
+            raise Refused(rules.TOO_LARGE, kind)
         name, expected, values = checked[rules.NAME], checked[rules.DIGEST], checked[kind]
         step = Step(_STEP, _no_lease)
 
