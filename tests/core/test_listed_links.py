@@ -180,8 +180,15 @@ def move(rig: Rig) -> None:
     rig.backend.items["a"].collection = "c2"
 
 
+def leave(rig: Rig) -> None:
+    """Out of every collection: the stored one stays where the item is not fetched."""
+    rig.backend.items["a"].collection = None
+
+
 @pytest.mark.parametrize("how", ["failed", "refused", "not confirmed"])
-@pytest.mark.parametrize("what", [rename, edit, move], ids=["path", "revision", "collection"])
+@pytest.mark.parametrize(
+    "what", [rename, edit, move, leave], ids=["path", "revision", "collection", "no collection"]
+)
 async def test_an_entry_that_is_not_the_stored_item_writes_no_link(
     rig: Rig, what: Callable[[Rig], None], how: str
 ) -> None:
@@ -201,7 +208,7 @@ async def test_an_entry_that_is_not_the_stored_item_writes_no_link(
         assert how == "refused"
     stored = await rig.one(
         "SELECT a.path, k.external_id, r.source_revision FROM assets a "
-        "JOIN collections k ON k.id = a.collection_id "
+        "LEFT JOIN collections k ON k.id = a.collection_id "
         "JOIN asset_revisions r ON r.id = a.current_revision_id WHERE a.id = %s",
         before[0],
     )

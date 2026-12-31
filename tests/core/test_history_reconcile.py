@@ -162,6 +162,19 @@ async def test_again_after_a_reconcile_that_did_not_end_whole(rig: Rig, how: str
     assert len(await asked(rig)) == 2
 
 
+async def test_a_reconcile_that_sees_a_new_history_first_and_fails_lists_nothing(
+    rig: Rig,
+) -> None:
+    """No sync has named ``h2``. Red on: ``history_listed`` written by a run that failed."""
+    await listed(rig)
+    name(rig, "h2")
+    hold(rig, "c", "h2", "c1")
+    rig.connector.fail_fetch["c"] = RateLimited()
+    with pytest.raises(RateLimited):
+        await rig.reconcile()
+    assert await stored(rig) == ("h2", "h1")
+
+
 async def _fail(*args: object) -> None:
     raise ConnectorError("the run ends here")
 
