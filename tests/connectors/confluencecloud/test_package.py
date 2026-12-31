@@ -112,10 +112,18 @@ def test_policy_modules_have_no_io_clock_or_log() -> None:
             assert not {"open", "now", "utcnow", "today"} & _names(tree), name
 
 
-def test_no_factory_no_registration() -> None:
-    banned = {"register", "registered_types", "Registry", "factory", "ConnectorFactory"}
+def test_nothing_registers_and_only_the_connector_module_has_a_factory() -> None:
+    banned = {"register", "registered_types", "Registry", "ConnectorFactory"}
+    factories: list[tuple[str, str]] = []
     for name, tree in _trees().items():
         assert not banned & _names(tree), name
+        factories += [
+            (name, node.name)
+            for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
+            and "factory" in node.name.lower()
+        ]
+    assert factories == [("connector.py", "factory")]
 
 
 def test_exports() -> None:

@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from brain.connectors.confluence import config as confluence
+from brain.connectors.confluencecloud import config as confluencecloud
 from brain.connectors.files import config_policy as files
 from brain.connectors.github import sync_config_policy as github
 from brain.connectors.jira import config as jira
@@ -21,6 +22,7 @@ from tests.console.test_form import press
 
 PARSERS: dict[str, Callable[[Any], object]] = {
     "confluence": confluence.parse_config,
+    "confluencecloud": confluencecloud.parse_config,
     "files": files.parse,
     "github": github.parse_settings,
     "jira": jira.parse_config,

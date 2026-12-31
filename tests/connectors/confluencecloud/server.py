@@ -156,8 +156,9 @@ class Cloud(ReplayTransport):
     """Serves ``model``'s present state.
 
     ``fail`` answers a path holding the text with that status; ``limit`` gives the headers of a
-    429 for a path, or None; ``tamper`` changes the decoded body of a path before it is sent;
-    ``hook`` is awaited with each path first."""
+    429 for a path, or None; ``enforce`` shows the account only what no view restriction of it or
+    of anything above it leaves it out of; ``tamper`` changes the decoded body of a path before it
+    is sent; ``hook`` is awaited with each path first."""
 
     def __init__(self, model: Model, api: str = BASE) -> None:
         super().__init__([])
@@ -172,6 +173,7 @@ class Cloud(ReplayTransport):
         self.account: dict[str, Any] | None = {"type": "known", "accountId": "u-bot"}
         self.redirect: str | None = None  # where a download is redirected to
         self.redirect_again = False
+        self.enforce = False
 
     def paths(self) -> list[str]:
         return [urlsplit(sent.url).path for sent in self.sent]
@@ -277,6 +279,17 @@ class Cloud(ReplayTransport):
             "_links": self._links({"webui": webui}),
         }
 
+    def seen(self, node: Node) -> bool:
+        """Whether the connector's account may read ``node`` (only asked when ``enforce``)."""
+        if not self.enforce:
+            return True
+        mine = {("user", "u-bot")}
+        mine |= {("group", g) for g, who in self.model.groups.items() if "u-bot" in who}
+        return all(
+            n.state != "VIEW_RESTRICTED" or mine & set(n.readers)
+            for n in (*self.chain(node.id), node)
+        )
+
     def chain(self, ident: str) -> list[Node]:
         """What stands above ``ident``, top first."""
         found: list[Node] = []
@@ -318,9 +331,11 @@ class Cloud(ReplayTransport):
             return self._spaces(names[1:], query)
         if head == "attachments":
             made = model.attachments.get(names[1])
-            return None if made is None else self.attachment(made)
+            if made is None or not self.seen(model.nodes[made.holder]):
+                return None
+            return self.attachment(made)
         node = model.nodes.get(names[1])
-        if node is None or node.type + "s" != head:
+        if node is None or node.type + "s" != head or not self.seen(node):
             return None
         if len(names) == 2:
             return self.content(node, query.get("body-format") == "storage")
@@ -352,7 +367,10 @@ class Cloud(ReplayTransport):
             entries = [
                 self.content(n)
                 for n in model.nodes.values()
-                if n.space == space["id"] and n.type + "s" == names[1] and n.status == "current"
+                if n.space == space["id"]
+                and n.type + "s" == names[1]
+                and n.status == "current"
+                and self.seen(n)
             ]
             return self._list(entries, query)
         if names[1] == "permissions":
@@ -417,10 +435,11 @@ class Cloud(ReplayTransport):
         found = []
         if "type in" in cql:
             for node in model.nodes.values():
-                if node.type in ("page", "blogpost") and node.space in spaces:
+                if node.type in ("page", "blogpost") and node.space in spaces and self.seen(node):
                     found.append(self.result(node.type, node, expanded))
         for made in model.attachments.values():
-            if model.nodes[made.holder].space in spaces:
+            holder = model.nodes[made.holder]
+            if holder.space in spaces and self.seen(holder):
                 found.append(self.result("attachment", made, expanded))
         return self._list(found, query)
 

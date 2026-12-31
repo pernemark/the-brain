@@ -24,6 +24,7 @@ from brain.core.fetch_policy import normal_host, parse_origin, split_authority
 
 WEB: Final = "web"
 CONFLUENCE: Final = "confluence"
+CONFLUENCECLOUD: Final = "confluencecloud"
 JIRA: Final = "jira"
 JIRACLOUD: Final = "jiracloud"
 GITHUB: Final = "github"
@@ -120,7 +121,12 @@ def parsed(connector_type: str, text: str) -> tuple[str, str, int]:
     if found is None or REFUSED.search(trimmed):
         raise FetchRefused("url")
     scheme, authority = found[1].lower(), found[2]
-    if connector_type in (CONFLUENCE, JIRA, JIRACLOUD):  # their connectors read `:0443` as 443
+    if connector_type in (
+        CONFLUENCE,
+        CONFLUENCECLOUD,
+        JIRA,
+        JIRACLOUD,
+    ):  # their connectors read `:0443` as 443
         authority = re.sub(r":0+([1-9][0-9]*)$", r":\1", authority)
     if scheme not in ("http", "https"):
         raise FetchRefused("scheme")
@@ -142,7 +148,7 @@ def url(connector_type: str, value: object, where: str, use: str = READ) -> Addr
     return Address(use, written, where, understood=False)
 
 
-# The Jira Cloud connector's rule for ``api_base_url`` (its ``https_url`` and path rule).
+# The Cloud connectors' rule for ``api_base_url`` (their URL and path rules, which are the same).
 _CLOUD_HOST: Final = re.compile(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?")
 _CLOUD_PATH: Final = re.compile(r"[A-Za-z0-9._~!$&'()*+,;=:@/-]*")
 _CLOUD_PORT: Final = re.compile(r"[0-9]{1,5}")
@@ -167,14 +173,14 @@ def _cloud_api_taken(text: str) -> bool:
     if _CLOUD_PATH.fullmatch(path) is None or "//" in path or {".", ".."} & set(path.split("/")):
         return False
     shown = host if not colon or int(port) == 443 else f"{host}:{int(port)}"
-    # The connector keys an instance on it: a path's ``/`` and ``,`` take three characters each.
+    # Each connector keys an instance on it: a path's ``/`` and ``,`` take three characters each.
     return len(shown) + len(path) + 2 * (path.count("/") + path.count(",")) <= _MAX_INSTANCE
 
 
-def cloud_api(value: object, where: str) -> Address:
-    """``api_base_url`` of a Jira Cloud source, where the credential goes: what the connector would
+def cloud_api(connector_type: str, value: object, where: str) -> Address:
+    """``api_base_url`` of a Cloud source, where the credential goes: what the connector would
     refuse is not understood, so nothing is ever ``known`` of it."""
-    found = url(JIRACLOUD, value, where)
+    found = url(connector_type, value, where)
     if found.understood and _cloud_api_taken(found.written):
         return found
     return Address(READ, found.written, where, understood=False)
