@@ -3320,6 +3320,14 @@ lane = "operations"
 depends = ["M12-124"]
 title = "fix(operations): a dry run says that the connector refuses the settings, and which one"
 
+# After verify_hits has decided, as M12-122.
+[[item]]
+key = "M12-126"
+issue = 924
+lane = "search"
+depends = ["M12-122"]
+title = "fix(search): a snippet does not end right after the words of the query"
+
 # After M07-17, which has the lane.
 [[item]]
 key = "M12-115"
