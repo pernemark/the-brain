@@ -3326,7 +3326,7 @@ key = "M12-126"
 issue = 924
 lane = "search"
 depends = ["M12-122"]
-title = "fix(search): a snippet does not end right after the words of the query"
+title = "fix(search): a snippet shows a word as it was written in the query"
 
 # After M07-17, which has the lane.
 [[item]]
