@@ -16,7 +16,6 @@ from brain.core.git_history_policy import (
     HISTORY_PREFIX,
     BrainRefs,
     brain_refs,
-    current_name,
     history_lines,
     name_for,
 )
@@ -48,11 +47,12 @@ async def of_head(context: Context, git_dir: Path, head: str) -> str | None:
 
 
 async def keeps_name(context: Context, quarantine: Path, refs: BrainRefs, after: str) -> bool:
-    """Whether the present name goes on to ``after``: there is one, and the synced head is
-    ``after`` or an ancestor of it. Asked in the quarantine, before anything is installed."""
-    if current_name(refs) is None or refs.synced is None or refs.synced[1] != "commit":
+    """Whether the present name goes on to ``after``: there is one, it was last confirmed for the
+    synced head, and that head is ``after`` or an ancestor of it. Asked in the quarantine, before
+    anything is installed."""
+    before = refs.synced_sha
+    if before is None or name_for(refs, before) is None:
         return False
-    before = refs.synced[0]
     return before == after or await _is_ancestor(context, quarantine, before, after)
 
 

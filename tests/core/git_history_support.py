@@ -101,6 +101,21 @@ class History:
     def mirror(self) -> Path:
         return self.root / str(SOURCE) / "r1.git"
 
+    def older_sync(self, branch: str = "main") -> str | None:
+        """What a worker of a release before M12-108 leaves in the mirror after a sync of
+        ``branch``: the branch and ``refs/brain/synced`` move in one transaction, and the ref of
+        the history's name is not known to it."""
+        head = self.git("rev-parse", "--verify", f"refs/heads/{branch}")
+        self.mirror_git("fetch", "-q", "--no-write-fetch-head", str(self.repo), head)
+        refs = self.refs()
+        zero = "0" * 40
+        lines = [
+            f"update refs/heads/{branch} {head} {refs.get(f'refs/heads/{branch}', zero)}",
+            f"update {SYNCED} {head} {refs.get(SYNCED, zero)}",
+        ]
+        self.mirror_git("update-ref", "--stdin", stdin="".join(f"{a}\n" for a in lines).encode())
+        return head
+
     def mirror_git(self, *args: str, stdin: bytes | None = None) -> str:
         return run_git(*args, cwd=self.mirror, input=stdin).decode("ascii").strip()
 

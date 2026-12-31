@@ -1,6 +1,7 @@
 """``MirrorStore.sync``: named branches from a remote into a mirror (``docs/work/M05-7.md`` 3, 7).
 
-Under the mirror's lock:
+Under the mirror's lock, and after the lock files that a killed ``update-ref`` left in it are
+removed (``docs/work/M12-114.md`` decision 2):
 
 1. ``ls-remote --heads`` (traced, smart protocol v2 required) says which requested branches the
    remote has, matched on the full refname.
@@ -8,7 +9,8 @@ Under the mirror's lock:
    again, watched for the size bound while it runs; the quarantine is then checked and its packs
    installed.
 3. The mirror's refs move in one ``update-ref --stdin`` transaction, each with the old value read
-   under the lock. A branch the remote no longer has is deleted.
+   under the lock. A branch the remote no longer has is deleted. This ``git`` inherits the lock's
+   descriptor, so the lock is held until it has ended, also where its worker has not.
 
 The same transaction ends with the line of ``refs/brain/synced`` (``docs/work/M05-14.md``
 decisions 1 and 2), the head the last sync installed: when ``branches`` names exactly one branch,
@@ -20,7 +22,8 @@ with an id the sync has just checked; ``Mirror.synced`` reads it.
 The transaction also keeps ``refs/brain/history/<name>`` (``docs/work/M12-108.md``), the name of
 the branch's history: kept while the synced head stays or is an ancestor of the new one (asked in
 the quarantine before ``install``), else a new one, and none without a synced head
-(``git_history``).
+(``git_history``). A name that is kept moves to the new head, and only one whose ref names the
+synced head is kept (``docs/work/M12-114.md`` decision 1).
 
 With ``require_related`` (``docs/work/M05-9.md`` decision 5) a changed branch must share history
 with the key's previous heads, checked in the quarantine before ``install``
@@ -80,16 +83,18 @@ async def sync(
     spec = await context.remote.prepare(url, credential)
     await checked_binary(context)
     location = context.location
-    async with location.lock(checked_key, context.lock_timeout):
+    async with location.lock(checked_key, context.lock_timeout) as held:
         location.clean(checked_key)
         fresh = not location.exists(checked_key)
+        if not fresh:
+            location.unlock_refs(checked_key)
         target = location.temporary("n", checked_key) if fresh else location.mirror(checked_key)
         try:
             if fresh:
                 args = ("init", "--quiet", "--bare", "--template=", str(target))
                 await context.local(None, args)
             result = await _into(
-                context, location, checked_key, target, spec, names, require_related
+                context, location, checked_key, target, spec, names, require_related, held
             )
             mirror = location.mirror(checked_key)
             if fresh:
@@ -122,6 +127,7 @@ async def _into(
     spec: RemoteSpec,
     names: tuple[str, ...],
     require_related: bool,
+    held: int,
 ) -> dict[str, str | None]:
     setup = context.setup()
     refs = tuple(f"refs/heads/{name}" for name in names)
@@ -175,7 +181,8 @@ async def _into(
     extra = [*extra, *_synced_lines(after, synced), *last]
     transaction = _transaction(first, old, new, names, extra)
     if transaction:
-        await context.local(target, ("update-ref", "--stdin"), stdin=transaction)
+        args = ("update-ref", "--stdin")
+        await context.local(target, args, stdin=transaction, pass_fds=(held,))
     return {name: new.get(name) for name in names}
 
 
