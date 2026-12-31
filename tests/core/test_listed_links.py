@@ -112,6 +112,20 @@ async def test_whom_the_reconcile_lets_in_never_gets_the_former_link(
         assert MOVED.encode() in body
 
 
+async def test_a_link_that_moves_before_the_fetch_is_that_of_the_fetch(rig: Rig) -> None:
+    """M05-26 criterion 10: the link moves between ``discover`` and ``fetch`` of one reconcile, and
+    what the ``fetch`` gave stands. Red on: the listing's link written over content just brought."""
+    rig.add("a", b"text of a", "g")
+
+    async def moved() -> None:
+        rig.backend.links["a"] = MOVED
+
+    rig.connector.hooks["discovered"] = moved
+    await rig.reconcile()
+    assert rig.connector.fetched == ["a"]
+    assert await links(rig, "a") == (MOVED, MOVED)
+
+
 # --- criterion 2: what is not written -------------------------------------------------------------
 
 
