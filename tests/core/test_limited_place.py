@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from brain.core.connector_api import Change, Discovery, RateLimited
+from brain.core.connector_api import Change, ConnectorError, Discovery, RateLimited
 from tests.core.coverage_support import check, state_of
 from tests.core.group_support import Grouped
 from tests.core.limit_support import (
@@ -384,3 +384,33 @@ async def test_an_item_without_text_that_a_sync_left_out(hold: HoldRig, state: s
     # the source denies it still; the skip was the listing's, so a fetch brings the content
     assert await state_of(hold.rig, B1) == (INDEXED if state == "skipped" else before)
     await check(hold.rig)
+
+
+async def test_a_failed_item_keeps_its_coverage_at_a_limit(hold: HoldRig) -> None:
+    """From the review of PR #895 (``docs/work/M12-116.md``). Mutation: ``left_step`` keeps
+    ``denied`` alone."""
+    hold.rig.connector.fail_fetch[B1] = ConnectorError("synthetic")
+    await run_sync(hold, batch(change(hold, B1, "k0")))
+    assert (await state_of(hold.rig, B1))[0] == "failed"  # type: ignore[index]
+    failed = await state_of(hold.rig, B1)
+    hold.rig.connector.fail_fetch.clear()
+    hold.quietly(lambda: hold.relist(B1, "A"))
+    limit_at(hold, "fetch", "sync")
+    await limited_sync(hold, batch(change(hold, B1, "k1")))
+    assert await is_in(hold, B1, "A")
+    assert await state_of(hold.rig, B1) == failed
+
+
+async def test_an_item_whose_question_met_the_limit_and_did_not_move_is_not_written(
+    hold: HoldRig,
+) -> None:
+    """From the review of PR #895. Mutation: ``reconcile_place.place`` writes without comparing
+    the listed collection with the stored one."""
+    hold.quietly(
+        lambda: setattr(hold.rig.backend.items[B1], "principals", principals(hold, "g", "h"))
+    )
+    before = await hold.contents([B1])
+    limit_at(hold, "question", "reconcile")
+    await limited_reconcile(hold, "limited")
+    assert await hold.contents([B1]) == before
+    assert await state_of(hold.rig, B1) == INDEXED

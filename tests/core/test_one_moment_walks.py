@@ -31,7 +31,7 @@ from typing import Any
 import psycopg
 import pytest
 
-from brain.core import content_confirm, ingest_item, reconcile_read
+from brain.core import content_confirm, group_size_calc
 from brain.core.connector_api import ConnectorError, ItemTooLarge, RateLimited
 from brain.permissions import evaluator
 from brain.permissions.permission_policy import Freshness
@@ -341,7 +341,7 @@ async def test_nobody_sees_what_he_never_had(
     counted: Counter[str] = Counter()
     for seed in range(part * EACH, (part + 1) * EACH):
         size = (1, 3, 50)[seed % 3]
-        for module in (content_confirm, ingest_item, reconcile_read):
+        for module in (content_confirm, group_size_calc):
             monkeypatch.setattr(module, "MOST", size)
         async with make_rig(engine_url, connector_cls=kind) as rig:  # type: ignore[arg-type]
             walk = Walk(rig, seed, textless)

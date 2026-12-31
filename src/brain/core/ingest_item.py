@@ -18,11 +18,11 @@ checkpoint row is locked. What happens to a change:
 * a permission read that does not say ``at_one_moment`` is made again before the question
   (``docs/work/M12-104.md``), also one of content that was not to be had; with ``permissions_of``
   and ``still_gives`` the first read of the waiting entries is one call too, after every ``fetch``;
-* an entry whose question is open **waits** (:func:`flush`): up to ``content_confirm.MOST`` are
-  asked for at once, a connector without the call is asked at once, and they are asked before a
-  second entry of one of them and at the end of the batch. At a rate limit, at the question or
-  before it, nothing of a waiting entry is written but what its read takes away, and it is left
-  out;
+* an entry whose question is open **waits** (:func:`flush`): as many as ``ctx.group`` says
+  (``brain.core.group_size_calc``) are asked for at once, a connector without the call is asked at
+  once, and they are asked before a second entry of one of them and at the end of the batch. At a
+  rate limit, at the question or before it, nothing of a waiting entry is written but what its
+  read takes away, and it is left out;
 * a ``CatalogError`` from that savepoint rolls it back (a restore with it) and the failure record
   of M01-9 8a runs in a new savepoint: a ``failed`` log row, a ``failed`` revision when the change
   carries a source revision, and ``error`` evidence (none on a deleted asset).
@@ -76,7 +76,7 @@ from brain.core.connector_api import Change, RateLimited
 from brain.core.connector_refusals import RefusedChange
 from brain.core.content_confirm import DENIED as DENIED_ANSWER
 from brain.core.content_confirm import GONE as GONE_ANSWER
-from brain.core.content_confirm import MOST, Asker, Claim, fetched_claim, resolve
+from brain.core.content_confirm import Asker, Claim, fetched_claim, resolve
 from brain.core.engine_reasons import CONTRACT_VIOLATION
 from brain.core.ingest_apply import write
 from brain.core.ingest_writes import (
@@ -161,7 +161,7 @@ async def _read_and_apply(ctx: Context, conn: psycopg.AsyncConnection[Any], chan
             await write(ctx, conn, change, fetch, read)
             return
         ctx.waiting.append(Waiting(change, fetch, claim))
-    if not connector.answers_still_gives or len(ctx.waiting) >= MOST:
+    if not connector.answers_still_gives or len(ctx.waiting) >= ctx.group.size:
         await flush(ctx, conn)
 
 
@@ -206,6 +206,8 @@ async def flush(ctx: Context, conn: psycopg.AsyncConnection[Any]) -> None:
         ctx.limit = await resolve(asker, claims)
     for entry in waiting:
         await _answered(ctx, conn, entry)
+    if ctx.limit is None:
+        ctx.group.written()
 
 
 async def _answered(ctx: Context, conn: psycopg.AsyncConnection[Any], entry: Waiting) -> None:

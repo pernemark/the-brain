@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from brain.connectors.github import git_path_policy as paths
-from brain.core import ingest_item
+from brain.core import group_size_calc
 from brain.testing import services
 from brain.testing.fake_git import Content, add_commits
 from brain.testing.postgres import temporary_database
@@ -156,7 +156,9 @@ async def test_more_threads_than_one_budget(rig: OrgRig, reads: ItemReads) -> No
     assert list(dict.fromkeys(threads_read)) == names  # in order
     numbers = [int(name.rsplit("/", 1)[1]) for name in threads_read]
     again = [b for a, b in pairwise(numbers) if b <= a]
-    assert again == [51, 101]  # each attempt begins behind the last group that was written
+    # each attempt begins behind the last group that was written: the second asks for 12, then 24
+    # at once (``docs/work/M12-116.md``), and meets the limit in the group after those
+    assert again == [51, 87]
     fetched = [name for method, name in reads.asked if method == "fetch" and "/issue/" in name]
     assert len(fetched) <= len(threads_read) + 2  # the one that met the limit, once an attempt
 
@@ -175,16 +177,15 @@ async def test_threads_that_fetch_finds_gone(rig: OrgRig, reads: ItemReads) -> N
     budget = Budget(rig, size=170, left=170)  # a thread that is there costs 9 (M05-22)
     rig.transport.limited = budget.meets
     job_id = await enqueue(rig, "sync", budget.now)
-    for number in (1, 2):
+    # groups of 50 and 12 do not fit a window of 170 requests; later attempts ask fewer at once
+    # (``docs/work/M12-116.md``), so the job ends within its five attempts
+    for number in (1, 2, 3, 4):
         budget.now = (await limited_attempt(rig, budget, job_id)).run_after
         assert all([(await rig.asset(name))[2] for name in gone])
         assert [reads.asked.count(("fetch", name)) for name in gone] == [number] * 3
-    # fewer threads than a group, and a window too small for all of them: nothing but the
-    # deletions would ever be written (``docs/work/M12-100.md`` decision 8)
-    budget.size = 5000
     await complete_job(rig, budget, job_id)
-    assert [reads.asked.count(("fetch", name)) for name in gone] == [3] * 3
-    assert max(reads.requests[name] for name in gone) <= 3 * 2
+    assert [reads.asked.count(("fetch", name)) for name in gone] == [5] * 3
+    assert max(reads.requests[name] for name in gone) <= 5 * 2
     assert await rig.live(f"{ITEM}/issue/") == {f"{ITEM}/issue/{n}" for n in range(4, 41)}
 
 
@@ -194,7 +195,7 @@ async def test_changed_then_deleted(
 ) -> None:
     """A file changed before the limit and deleted by the push after it, with and without the
     team's access taken at the same time."""
-    monkeypatch.setattr(ingest_item, "MOST", 1)  # three files: each is asked and written by itself
+    monkeypatch.setattr(group_size_calc, "MOST", 1)  # each file is asked and written by itself
     names = [b"many/a.md", b"many/b.md", b"many/c.md"]
     victim = file(names[0])
     await push(rig, dict.fromkeys(names, b"first\n"))

@@ -90,6 +90,7 @@ from brain.core.catalog.snapshot import AssetState
 from brain.core.connector_api import Discovery, Source
 from brain.core.engine_counts import Counts, log_refused
 from brain.core.engine_env import Env, job_source
+from brain.core.group_size_calc import GroupSize
 from brain.core.item_writes import hide_item
 from brain.core.job_types import Job, read_clock
 from brain.core.known_binding import BoundConnector
@@ -209,6 +210,7 @@ async def _run(
     # functions are pure and nothing else changes what they are given.
     order = await asyncio.to_thread(in_order, discovery.items, before, read_before, job_created_at)
     reader = Reader(env, w, totals, connector, source, before, read_before, order.covered_from)
+    reader.group = GroupSize(w.job_attempt)
     for start in range(0, len(order.items), size):
         units = await reader.read(order.items[start : start + size], start)
         if units:
