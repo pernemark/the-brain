@@ -17,7 +17,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.worker.console_process import LIMIT, REPO, Site, free_port, until
+from tests.worker.console_process import LIMIT, REPO, Site, until
 from tests.worker.mcp_port_support import connect, everything, request
 
 BLANKS = b" " * 31_000
@@ -109,7 +109,7 @@ def site(own_database_url: str, tmp_path: Path) -> Site:
 def test_no_line_of_blanks_costs_a_listener_anything(site: Site, module: str) -> None:
     port = site.port
     if module in ("brain.api", "brain.mcp"):
-        port = site.fields["http_port"] = free_port()
+        port = site.fields["http_port"] = site.http_port
     with running(site, module, port) as child:
         # The first request of a kind loads what it needs, which is not what is measured.
         assert serves(port)
