@@ -174,6 +174,37 @@ def test_each_action_alone_and_together(
     assert "Sync schedule17 3 * * 1-5Reconcile scheduleno schedule" in text
 
 
+UNSCHEDULED = (
+    "Switch onSwitch the source on. It has no sync schedule: it is read only when somebody starts "
+    "a sync. What is read can be found by everybody who may see it."
+)
+
+
+@pytest.mark.parametrize(
+    ("schedule", "reconcile", "words"),
+    [
+        ("0 * * * *", "0 2 * * *", SENTENCES["enable"]),
+        (None, None, UNSCHEDULED),
+        (None, "0 2 * * *", UNSCHEDULED),
+    ],
+    ids=["a sync schedule", "none", "a reconcile schedule alone"],
+)
+def test_switch_on_says_what_the_sync_schedule_allows(
+    schedule: str | None,
+    reconcile: str | None,
+    words: str,
+    reader: Reader,
+    page: Page,
+    fake: RequestConsole,
+) -> None:
+    row = fake.row("issue-tracker")
+    row.schedule, row.reconcile_schedule = schedule, reconcile
+    for steps in ([ENABLE], SET_UP):
+        fake.asked.clear()
+        reader.request(fake.ask(steps=steps))
+        assert page.texts("ol.steps > li")[-1].startswith(words)
+
+
 def test_every_reader_is_said_from_the_review(
     reader: Reader, page: Page, fake: RequestConsole
 ) -> None:

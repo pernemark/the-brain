@@ -5,7 +5,8 @@
 // Each entry has:
 //   name      what the list and the outcome call it;
 //   keys      the further keys of its step, each with the check of its value;
-//   sentence  what it does, from its step, in the page's words alone;
+//   sentence  what it does, from its step, in the page's words alone; `enable` also looks at the
+//             sync schedule of the source on the screen;
 //   shows     what stands under the sentence: `names` (a key of the step), the credentials'
 //             `uses`, the `schedules`, who will see the content (`access`), and `proposed`, the
 //             form of what the server proposes (request_proposed.js);
@@ -87,9 +88,11 @@ export const ACTIONS = new Map([
   ["enable", {
     name: "Switch on",
     keys: {},
-    sentence: () => "Switch the source on. If it was never read, its first sync starts shortly; "
-      + "from then on it is read by its schedule. What is read can be found by everybody who may "
-      + "see it.",
+    // Only a schedule that is on the screen as null is known to be missing.
+    sentence: (step, proposed, detail) => `Switch the source on. ${detail?.schedule === null
+      ? "It has no sync schedule: it is read only when somebody starts a sync."
+      : "If it was never read, its first sync starts shortly; from then on it is read by its "
+        + "schedule."} What is read can be found by everybody who may see it.`,
     shows: { schedules: true, access: true },
     by: "console",
     source: true,

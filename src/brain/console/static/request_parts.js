@@ -84,7 +84,7 @@ function stepOf(step, detail, proposed) {
     return within(item, line("", "As it was asked: ", boxed(step)));
   }
   const { names: key, uses, schedules: times, access } = entry.shows;
-  within(item, make("h3", "", entry.name), line("", ...nodes(entry.sentence(step, proposed))));
+  within(item, make("h3", "", entry.name), line("", ...nodes(entry.sentence(step, proposed, detail))));
   if (key !== undefined) item.append(names(step, key, uses, detail?.review));
   if (times && detail !== null) item.append(facts(schedules(detail)));
   if (access && detail !== null) item.append(whoSees(detail.review));
