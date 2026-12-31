@@ -143,10 +143,7 @@ paths = [
   "tests/core/test_reconcile_groups.py",
   # From `github`, `core`, `search` (M12-101).
   "tests/connectors/github/test_change_keys.py",
-  "tests/core/test_reconcile_order.py",
   "tests/core/test_state_pieces_loop.py",
-  "tests/search/test_lost_locks.py",
-  "tests/worker/test_console_mcp.py",
   # The confirmed reads of M12-100, shared out: `core` had no room for them.
   "tests/core/test_confirmed_walks_callless.py",
 ]
@@ -158,12 +155,10 @@ beside = [
   "tests/core/test_state_pieces_loop.py",
   "tests/search/test_code_search_hidden_content.py",
   "tests/search/test_combined_evidence.py",
-  "tests/search/test_lost_locks.py",
   "tests/search/test_opensearch_roles.py",
 ]
 alone = [
   "tests/api/leak/test_related.py",
-  "tests/worker/test_console_mcp.py",
 ]
 
 # The rest of the GitHub connector and most of the worker, whose tests start real processes. A new
@@ -795,6 +790,8 @@ ignore = [
   "tests/core/test_confirmed_walks_call.py",
   "tests/core/test_confirmed_walks_callless.py",
   "tests/core/test_confirmed_walks_copy.py",
+  "tests/core/test_git_history_faults.py",  # `ghwork` runs it (M12-121)
+  "tests/core/test_evidence_turns.py",  # `ghwork` runs it (M12-121)
 ]
 beside = [
   "tests/core/catalog/test_coverage_recorder.py",
@@ -905,10 +902,8 @@ beside = [
 ]
 alone = [
   "tests/core/test_embeddings_guard.py",
-  "tests/core/test_evidence_turns.py",
   "tests/core/test_fetch_limits.py",
   "tests/core/test_fetch_transport.py",
-  "tests/core/test_git_history_faults.py",
   "tests/core/test_http_embedder_retries.py",
   "tests/core/test_own_task.py",
 ]
@@ -968,6 +963,8 @@ alone = [
   "tests/connectors/files/test_smb_group_bytes.py",
   "tests/core/test_secret_hang.py",
   "tests/operations/test_onboard_key_paths.py",
+  "tests/worker/test_console_mcp.py",
+  "tests/relationships/leak/test_matrix.py",
 ]
 
 # Relationships but one file, the leak suite of the MCP server (M10-8) but one file, and two files
@@ -996,6 +993,7 @@ ignore = [
   "tests/mcp/leak/test_same_rules.py",  # `misc` runs it (M12-82)
   # Run by `purge` (M12-101).
   "tests/relationships/test_related_across_sources.py",
+  "tests/relationships/leak/test_matrix.py",  # `office` runs it (M12-121)
 ]
 beside = [
   "tests/api/test_read_end_to_end.py",
@@ -1027,7 +1025,6 @@ alone = [
   "tests/relationships/leak/test_counts_and_paging.py",
   "tests/relationships/leak/test_current_evidence.py",
   "tests/relationships/leak/test_fresh_until.py",
-  "tests/relationships/leak/test_matrix.py",
   "tests/relationships/leak/test_pieces.py",
   "tests/relationships/leak/test_set_read.py",
   "tests/relationships/leak/test_surfaces.py",
@@ -1041,8 +1038,6 @@ alone = [
 slug = "oper"
 paths = [
   "tests/operations",
-  # From `github` (M12-115).
-  "tests/worker/test_console_ports_end.py",
   # The confirmed reads of M12-100, shared out: `core` had no room for them.
   "tests/core/test_confirmed_limits_callless.py",
 ]
@@ -1091,6 +1086,7 @@ ignore = [
   "tests/operations/test_request_confirm.py",
   "tests/operations/test_request_decisions.py",
   "tests/operations/test_request_place.py",
+  "tests/operations/test_console_credentials.py",  # `purge` runs it (M12-121)
 ]
 beside = [
   "tests/operations/test_catalog_metrics.py",
@@ -1151,7 +1147,6 @@ beside = [
 alone = [
   "tests/operations/test_console_connection_test.py",
   "tests/operations/test_console_cost.py",
-  "tests/operations/test_console_credentials.py",
   "tests/operations/test_console_directory.py",
   "tests/operations/test_cost_metrics.py",
   "tests/operations/test_dry_run.py",
@@ -1161,7 +1156,6 @@ alone = [
   "tests/operations/test_mcp_places.py",
   "tests/operations/test_read_path.py",
   "tests/operations/test_scrape_cost.py",
-  "tests/worker/test_console_ports_end.py",
 ]
 
 # The purge of operations and of the core's content, the bucket check and files of other shards: a
@@ -1204,6 +1198,8 @@ alone = [
   "tests/api/leak/test_search.py",
   "tests/operations/test_purge_metrics.py",
   "tests/worker/test_onboard_disable.py",
+  "tests/worker/test_console_ports_end.py",
+  "tests/operations/test_console_credentials.py",
 ]
 
 # Everything else and one search file. tests/search/leak must not join tests/api in one
@@ -1353,6 +1349,7 @@ paths = [
   "tests/core/test_reconcile_groups_same.py",
   # The confirmed reads of M12-100, shared out: `core` had no room for them.
   "tests/core/test_confirmed_evidence.py",
+  "tests/core/test_reconcile_order.py",
 ]
 beside = [
   "tests/connectors/github/test_engine.py",
@@ -1361,12 +1358,15 @@ beside = [
   "tests/core/test_reconcile_limited.py",
   "tests/operations/test_console_write_access.py",
   "tests/search/test_code_index_groups.py",
+  "tests/search/test_lost_locks.py",
 ]
 alone = [
   "tests/core/test_job_query_plans.py",
   "tests/operations/test_gaps_cli.py",
   "tests/worker/test_console_end.py",
   "tests/worker/test_console_requests.py",
+  "tests/core/test_git_history_faults.py",
+  "tests/core/test_evidence_turns.py",
 ]
 
 # Single files of the core, the database roles, the gap report, search, the connectors and the MCP
