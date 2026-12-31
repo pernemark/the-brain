@@ -182,7 +182,12 @@ def test_a_module_added_to_a_suite_and_run_nowhere_is_not_measured(
 
 
 def test_every_module_of_the_suites_is_in_a_shard_of_the_real_map() -> None:
-    selections = [shard["args"].split() for shard in ci_shards.load_map(ci_shards.DEFAULT_MAP)]
+    # One selection for each pytest process of a shard (M12-121).
+    selections = [
+        selection.split()
+        for shard in ci_shards.load_map(ci_shards.DEFAULT_MAP)
+        for selection in ci_shards.parts(shard).values()
+    ]
     for module in gate.leak_modules(ROOT):
         path = f"{module.replace('.', '/')}.py"
         assert any(

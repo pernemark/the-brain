@@ -3760,9 +3760,12 @@ CI=true uv run python scripts/dev/ci_shards.py run free --junit-dir <tmp>   # a 
 uv run python scripts/dev/ci_shards.py times <tmp>   # judge the map by the JUnit files of several runs, <tmp>/<run>/junit-<slug>.xml (the map's header says how to fetch them)
 uv run python scripts/dev/ci_shards.py check         # every test id is in exactly one shard (collection only, no services)
 uv run pytest tests/search                           # run one directory; a shard is its `paths` and `--ignore`s (`matrix`), with the BRAIN_TEST_* services below
+uv run python scripts/dev/ci_shards.py run-shard <slug> --junit-dir <tmp>   # a shard with services, as CI runs it (M12-121, below)
 uv run python -m pytest scripts/dev/test_ci_shards.py -q   # tests of the check
 uv run python -m pytest scripts/dev/test_scorecard_gate.py -q   # tests of the judge of the job `scorecard` (M11-4; how to run it: evaluation/README.md)
 ```
+
+**A shard in two processes (M12-121).** A shard with `beside` runs those files in a second pytest process next to the rest, and the files of `alone` after both, with nothing beside them. A new test file needs no line: it runs in the first process. Put it in `alone` when it is a leak suite (`check` refuses one with a neighbour), has a limit on time or memory, or stops a process. The second process has PostgreSQL, OpenSearch, object store and stand-ins of its own; `run-shard` reads their addresses from `BESIDE_BRAIN_TEST_*` and starts nothing while one is missing or the same as the first's. To run such a shard here, start two sets of services (two `test-services.sh` suffixes and a second PostgreSQL, OpenSearch and object store) and export the second set's variables with the prefix `BESIDE_`. Without them, run the shard's parts one by one: `ci_shards.parts` names them.
 
 ## Backend tests against real services
 
