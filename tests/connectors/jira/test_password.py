@@ -28,7 +28,13 @@ from brain.core.fetch_adapters import Hop
 from brain.core.secret_refs import SecretReader
 from brain.operations import settings_review_policy
 from brain.testing.connector_contract import run_contract
-from brain.testing.fake_fetch import Exchange, Replayed, ReplayTransport, replay_fetcher
+from brain.testing.fake_fetch import (
+    FAKE_PUBLIC_ADDRESS,
+    Exchange,
+    Replayed,
+    ReplayTransport,
+    replay_fetcher,
+)
 
 from .kit_scenario import ACTIONS, LIMIT, World, scenario
 from .limit_support import CALLS, COMMENT, ISSUE, PERMISSIONS, Clock, every_read
@@ -67,7 +73,13 @@ def password_source(
         dict(raw) if raw is not None else password_config(),
         SecretReader(SECRETS.__getitem__),
         SourceLimits() if limit is None else SourceLimits(max_item_bytes=limit),
-        replay_fetcher(transport, source_id=sid, allow=allow),
+        # The target of the redirect test resolves: followed, the redirect would reach it.
+        replay_fetcher(
+            transport,
+            source_id=sid,
+            allow=allow,
+            answers={"elsewhere.example.test": (FAKE_PUBLIC_ADDRESS,)},
+        ),
     )
 
 
