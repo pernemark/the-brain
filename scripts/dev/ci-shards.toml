@@ -11,6 +11,17 @@
 # own, or the check fails.
 # `slug` is at most 6 characters (it names the stand-in project, `ci<run id>-<slug>`).
 #
+# Two processes in one job (M12-121). A shard with services runs `ci_shards.py run-shard <slug>`:
+# - its own process runs `paths` but what `beside` and `alone` name;
+# - `beside` runs in a second pytest process next to it, with PostgreSQL, OpenSearch, object store
+#   and stand-ins of its own (`BESIDE_BRAIN_TEST_*`), so the two share the runner and no service;
+# - `alone` runs after both, with no neighbour: leak suites (`check` refuses one with a neighbour),
+#   files with a limit on time or memory and files that stop a process. A file of `alone` may come
+#   from another shard's directory: ignore it there.
+# A new test file lands in the first process of the shard that holds its directory. `times` shows a
+# line for each process: `<slug>`, `<slug>-2` and `<slug>-alone`; a job takes its set-up, then the
+# longer of the first two, then the third.
+#
 # How the map is judged (M12-82): by medians, never by one job. A runner is up to twice as slow as
 # another and a run has eighteen test jobs, so one of them nearly always meets a slow one: a single
 # job over 12 minutes is no finding. Fetch the JUnit files of eight runs or more, one directory per
@@ -18,26 +29,11 @@
 #   gh run download <run id> --pattern 'junit-*' --dir <tmp>/<run id>
 #   mv <tmp>/<run id>/*/junit-*.xml <tmp>/<run id>/
 #   uv run python scripts/dev/ci_shards.py times <tmp>
-# It prints each shard's median, lowest and highest sum of test seconds and marks a median over
-# 530 s (a median job of 11 minutes): with eight runs or more, that is a reason to move whole files
-# between shards. A job adds about 130 s of set-up to its test time.
+# It prints each process's median, lowest and highest sum of test seconds and marks a median over
+# 530 s: with eight runs or more, that is a reason to move whole files between processes.
 #
-# The numbers (M12-115). The aim stays 530 s for every shard and is NOT met: the fifteen shards with
-# services hold 8411 s by medians, 461 s over fifteen times 530, and the three plain jobs have about
-# 4 s left. M12-115 evened the shards out: by the Architect's ruling (docs/work/M12-115.md, amendment)
-# one with services holds at most 575 s, a plain one 530. The limits of M12-101 (500 s for a shard
-# that names directories) are gone. A new test file lands where the map says; read `times` again
-# before the next move. A shard with services over 620 s by medians is a reason for a new item.
-#
-# Seconds of test time per shard under this map, the sum over the shard's files of each file's median
-# in 16 green runs of `ci` of `main` from 52371598339 to 52431536876 (a file that came with `main`
-# during them: in the runs that have it):
-# services: ghcyc 563, ghmore 550, github 547, conn 566, search 550, srcs 571, extr 566, core 559,
-# office 568, page 565, oper 556, purge 556, rest 567, ghwork 564, misc 561; in the plain jobs
-# memmix 373, memurl 331 (`mem`), ghfree 529, pgfree 529 (`free`), exfree 527 (`doc`).
-#
-# The set-up of a job with services is about 130 s: about 60 s for its service containers, 45 s for
-# the stand-ins, the rest checkout, uv and the environment. A plain job's is about 20 s.
+# The mark (M12-121): by medians, the median job with services takes at most 750 s, none of them
+# more, and no run has one over 1100 s.
 #
 # The lever of M12-101: the tests' stand-in of the Zoekt indexer looks into its spool five times a
 # second, not every 2 s (scripts/dev/test-services.sh). The files whose tests reach the real indexer
@@ -113,6 +109,7 @@ paths = [
   # From `github` (M12-115).
   "tests/connectors/github/test_team_reread.py",
   "tests/worker/test_off_ends_requests.py",
+  "tests/core/test_reconcile_groups.py",
 ]
 beside = [
   "tests/connectors/github/test_gone_cycles.py",
@@ -132,7 +129,6 @@ alone = [
 slug = "ghmore"
 paths = [
   "tests/connectors/github/test_shared_evidence.py",
-  "tests/relationships/test_infer_pipeline.py",
   # Moved by the runs of `main` after #652 (M12-65, amendment point 6).
   "tests/search/test_code_search_hidden_content.py",
   "tests/search/test_combined_evidence.py",
@@ -140,7 +136,6 @@ paths = [
   "tests/connectors/jira/test_engine.py",
   # From `extr`, `core` and `conn` (M12-83): the same.
   "tests/search/test_opensearch_roles.py",
-  "tests/core/test_reconcile_groups.py",
   # From `github`, `core`, `search` (M12-101).
   "tests/connectors/github/test_change_keys.py",
   "tests/core/test_state_pieces_loop.py",
@@ -151,7 +146,6 @@ beside = [
   "tests/connectors/github/test_change_keys.py",
   "tests/connectors/jira/test_engine.py",
   "tests/core/test_confirmed_walks_callless.py",
-  "tests/core/test_reconcile_groups.py",
   "tests/core/test_state_pieces_loop.py",
   "tests/search/test_code_search_hidden_content.py",
   "tests/search/test_combined_evidence.py",
@@ -172,6 +166,7 @@ paths = [
   "tests/extraction/test_adapter_runtime.py",
   # The confirmed reads of M12-100, shared out: `core` had no room for them.
   "tests/core/test_confirmed_walks_call.py",
+  "tests/relationships/test_infer_pipeline.py",
 ]
 ignore = [
   "tests/connectors/github/test_public_removed_file.py",  # `corpus` runs it (M11-2)
@@ -210,7 +205,6 @@ ignore = [
   "tests/connectors/github/test_engine.py",
   "tests/connectors/github/test_request_costs.py",
   # Run by `conn`, `extr`, `ghmore`, `misc`, `purge` (M12-101).
-  "tests/worker/test_console_leaving.py",
   "tests/worker/test_console_mcp_bound.py",
   "tests/worker/test_console_ports.py",
   "tests/connectors/github/test_change_keys.py",
@@ -277,6 +271,7 @@ alone = [
   "tests/extraction/test_adapter_runtime.py",
   "tests/worker/test_database_roles.py",
   "tests/worker/test_main.py",
+  "tests/worker/test_console_leaving.py",
 ]
 
 # The other connectors without the web memory tests and the files that other shards run. A new file
@@ -298,7 +293,6 @@ paths = [
   # From `core`, `oper`, `github`, `ghcyc` (M12-101).
   "tests/core/test_reconcile_hidden.py",
   "tests/operations/test_frozen_path.py",
-  "tests/worker/test_console_leaving.py",
   "tests/operations/test_request_tools.py",
   # From `core` (M12-115).
   "tests/core/test_operator_request_loop.py",
@@ -462,7 +456,6 @@ alone = [
   "tests/connectors/web/test_url_refusals.py",
   "tests/core/test_operator_request_loop.py",
   "tests/operations/test_frozen_path.py",
-  "tests/worker/test_console_leaving.py",
   "tests/worker/test_h11_patterns_listeners.py",
 ]
 
@@ -701,6 +694,7 @@ alone = [
   "tests/extraction/test_tika_xhtml.py",
   "tests/operations/test_request_runner.py",
   "tests/worker/test_console_mcp_bound.py",
+  "tests/worker/test_console_requests.py",
 ]
 
 # The rest of the core. A new file of the core lands here.
@@ -1200,6 +1194,7 @@ alone = [
   "tests/worker/test_onboard_disable.py",
   "tests/worker/test_console_ports_end.py",
   "tests/operations/test_console_credentials.py",
+  "tests/operations/test_runner_purge.py",
 ]
 
 # Everything else and one search file. tests/search/leak must not join tests/api in one
@@ -1213,7 +1208,6 @@ paths = [
   "tests/test_audit_allowlist.py",
   "tests/test_package.py",
   "tests/search/test_combined_usable.py",
-  "tests/operations/test_runner_purge.py",  # from `oper` (M13-22), which had no room
   # What a restore brings back (M12-84): `oper`, where they would land, is over its 400 s, and this
   # shard's job took 515 s in the median of three runs, with its 130 s of set-up. They took 14 s in
   # their first run (51872280046), and the shard 377 s.
@@ -1308,7 +1302,6 @@ alone = [
   "tests/api/test_run_timeout.py",
   "tests/api/test_search_engines.py",
   "tests/api/test_search_ready.py",
-  "tests/operations/test_runner_purge.py",
   "tests/permissions/leak/test_catalog_leaks.py",
   "tests/permissions/leak/test_coverage_leaks.py",
   "tests/permissions/leak/test_evaluation_leaks.py",
@@ -1335,7 +1328,6 @@ paths = [
   "tests/connectors/github/test_engine.py",  # from `github`
   "tests/connectors/github/test_request_costs.py",  # from `github`
   "tests/worker/test_console_end.py",  # from `office`
-  "tests/worker/test_console_requests.py",  # `github` had no room (M13-29); about 45 s, the job 525 s
   "tests/worker/test_console_confirm.py",  # the same (M13-18), with Chrome
   "tests/search/test_code_index_groups.py",  # from `extr`
   "tests/core/test_job_query_plans.py",  # from `extr`
@@ -1364,9 +1356,9 @@ alone = [
   "tests/core/test_job_query_plans.py",
   "tests/operations/test_gaps_cli.py",
   "tests/worker/test_console_end.py",
-  "tests/worker/test_console_requests.py",
   "tests/core/test_git_history_faults.py",
   "tests/core/test_evidence_turns.py",
+  "tests/mcp/leak/test_same_rules.py",
 ]
 
 # Single files of the core, the database roles, the gap report, search, the connectors and the MCP
@@ -1382,7 +1374,6 @@ paths = [
   "tests/search/test_combined_without_code.py",
   "tests/search/test_code_search_selection.py",  # from `search`, as the one below it
   "tests/search/test_late_writes.py",
-  "tests/mcp/leak/test_same_rules.py",  # from `page`, as the two below it
   "tests/connectors/files/test_smb_changes.py",
   "tests/connectors/jira/test_kit.py",
   "tests/connectors/files/test_smb_read_races.py",  # from `conn`
@@ -1417,7 +1408,6 @@ beside = [
 alone = [
   "tests/connectors/files/test_smb_limits.py",
   "tests/extraction/test_office_container.py",
-  "tests/mcp/leak/test_same_rules.py",
   "tests/operations/test_gap_permissions.py",
   "tests/search/test_code_search_selection.py",
 ]
