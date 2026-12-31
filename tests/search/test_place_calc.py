@@ -70,9 +70,13 @@ def passage(document: Document, query: str) -> tuple[str, str]:
         # A word in many places counts for less than a shorter one in a single place.
         (("harvest",) * 4 + ("figs",), "harvest figs", "slide=5", "figs"),
         # A word as it was written stands in the later place alone (M12-126).
-        (("int c;", "Build it with C++"), "C++", "slide=2", "Build it with C++"),
-        (("a c note", "Written in C#"), "c#", "slide=2", "Written in C#"),
-        (("net of pears", "The .NET build"), ".NET", "slide=2", "The .NET build"),
+        (("int c;", "Build it with C++"), "C++?", "slide=2", "Build it with C++"),
+        (("a c note", "Written in C#"), "(C#)", "slide=2", "Written in C#"),
+        (("net of pears", "The .NET build"), ".NET.", "slide=2", "The .NET build"),
+        # The written form absent: the first place with the bare word.
+        (("int c;", "a c note"), "C++", "slide=1", "int c;"),
+        # Both close together.
+        (("int c; C++", "C++"), "C++", "slide=1", "int c; C++"),
         # An equal sum: the first place.
         (("plum", "pear"), "pear plum", "slide=1", "plum"),
     ],
@@ -94,8 +98,8 @@ def test_the_snippet_is_the_window_of_the_rarest_word_and_the_first_one_on_a_tie
 
 
 def test_the_words_of_the_query() -> None:
-    assert query_words(QUESTION) == ["What", "is", "the", "yield", "of", "quince", "quince?"]
-    assert query_words("(a-b) ?? c++ A-B") == ["a-b", "(a-b)", "c", "c++"]
+    assert query_words(QUESTION) == ["What", "is", "the", "yield", "of", "quince"]
+    assert query_words("(a-b) ?? c++ A-B") == ["a-b", "c", "c++"]
     assert query_words(" ".join(f"t{n:02}" for n in range(40))) == [f"t{n:02}" for n in range(32)]
 
 
