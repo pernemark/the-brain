@@ -60,9 +60,19 @@ def later_migration_problems(directory: Path) -> list[str]:
     ]
 
 
+# M12-106 adds two columns of its own to ``collections`` and nothing else: the tripwire reports that
+# file, which its item's security review reads. Every other report fails.
+_HISTORY_COLUMNS = (
+    "ALTER TABLE collections ADD COLUMN history text, ADD COLUMN history_listed text;"
+)
+
+
 def test_later_migrations_leave_retirement_alone(tmp_path: Path) -> None:
     assert own_migration(MIGRATIONS).name == "0011_collection_retirement.sql"
-    assert later_migration_problems(MIGRATIONS) == []
+    (history,) = sorted(MIGRATIONS.glob("*_link_history.sql"))
+    assert later_migration_problems(MIGRATIONS) == [f"{history.name}: collections table"]
+    statements = [line for line in history.read_text("utf-8").splitlines() if "collections" in line]
+    assert [line for line in statements if not line.startswith("--")] == [_HISTORY_COLUMNS]
 
     def tree(name: str, files: dict[str, str]) -> Path:
         root = tmp_path / name

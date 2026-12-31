@@ -111,7 +111,9 @@ async def _apply(
             title=None if keeps_text else title_of(content, change.title),
             canonical_url=content.canonical_url if content else None,
             collection_id=await collection_of(conn, ctx.source_id, change.collection_id),
-            revision=revision_for(fetch, change.source_revision),
+            revision=revision_for(
+                fetch, change.source_revision, ctx.histories.get(change.collection_id or "")
+            ),
         ),
     )
     if applied.kind is None or applied.asset_id is None:

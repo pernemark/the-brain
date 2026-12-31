@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.api.older_link_support import told_of_now
+from tests.api.older_link_support import keep_link, kept_link, told_of_now
 from tests.mcp.older_support import extract, readers
 
 from .engine_support import SiteRig
@@ -75,6 +75,7 @@ async def test_the_link_of_a_comment_whose_issue_moved(rig: SiteRig) -> None:
     await rig.reconcile()
     await extract(rig)
     older = (await rig.current_revision(COMMENT))[0]
+    former = await kept_link(rig, COMMENT, older)
     assert STAFF in (await rig.current_evidence(COMMENT))[1]
     assert OPS not in (await rig.current_evidence(COMMENT))[1]
     rig.model.move(ISSUE, "10001", "BETA-77", stamp=False)
@@ -87,6 +88,7 @@ async def test_the_link_of_a_comment_whose_issue_moved(rig: SiteRig) -> None:
     ticket.updated = ticket.comments[NOTE].updated = rig.model.stamp()
     await rig.sync()
     await rig.reconcile()
+    await keep_link(rig, COMMENT, older, former)
     async with readers(rig, [STAFF], [OPS]) as seen:
         await told_of_now(
             seen,

@@ -10,7 +10,35 @@ import json
 from collections.abc import Sequence
 
 from brain.api.citation_policy import captured_text
+from tests.core.engine_support import Rig
 from tests.mcp.older_support import AFTER, BEFORE, Readers, extract
+
+
+async def kept_link(rig: Rig, ext: str, revision: str) -> str:
+    """The link stored with the revision."""
+    found = await rig.one(
+        "SELECT r.canonical_url FROM asset_revisions r JOIN assets a ON a.id = r.asset_id "
+        "WHERE a.source_id = %s AND a.external_id = %s AND r.source_revision = %s",
+        rig.source_id,
+        ext,
+        revision,
+    )
+    return str(found)
+
+
+async def keep_link(rig: Rig, ext: str, revision: str, link: str) -> None:
+    """Put ``link`` with the revision again. Where the item is fetched again while the revision is
+    current, the row takes the new link (M12-106 decision 5); a revision nothing fetched again
+    keeps the one of its capture, and the citation of such a row is what is looked at here."""
+    await rig.rows(
+        "UPDATE asset_revisions r SET canonical_url = %s FROM assets a "
+        "WHERE a.id = r.asset_id AND a.source_id = %s AND a.external_id = %s "
+        "AND r.source_revision = %s",
+        link,
+        rig.source_id,
+        ext,
+        revision,
+    )
 
 
 async def told_of_now(

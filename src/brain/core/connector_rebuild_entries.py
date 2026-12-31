@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
 from brain.core import connector_text
 from brain.core.connector_errors import InvalidValue
-from brain.core.connector_fields import one_of
+from brain.core.connector_fields import canonical_url, one_of
 from brain.core.connector_fields import path as relative_path
 from brain.core.connector_refusals import RefusedChange, RefusedCollection, RefusedItem
 from brain.core.connector_values import (
@@ -130,6 +130,12 @@ def item_entry(
         if collection not in refused_ids:  # exactly str: it passed the predicate
             raise InvalidValue("an item names a collection that was not discovered")
         refused.append("collection_id")  # a refused collection: the item gets none
+    link = fields["canonical_url"]
+    if "canonical_url" not in refused and link is not None:
+        try:
+            canonical_url(link)
+        except InvalidValue:
+            refused.append("canonical_url")
     if not refused:
         rest = {name: value for name, value in fields.items() if name != "ref"}
         return DiscoveredItem(ItemRef(**ref), **rest)  # type: ignore[arg-type]  # checked there

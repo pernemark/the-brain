@@ -66,6 +66,20 @@ def optional_text(value: object, what: str) -> str | None:
     return None if value is None else text(value, what)
 
 
+def history_pairs(value: object) -> tuple[tuple[str, str], ...]:
+    """``value`` as a tuple of (collection external_id, history), both non-blank strings, with no
+    collection twice."""
+    found: list[tuple[str, str]] = []
+    for pair in as_tuple(value, tuple, "histories"):
+        parts = cast("tuple[object, ...]", pair)
+        if len(parts) != 2:
+            raise InvalidValue("a history is a pair of a collection and a name")
+        found.append((text(parts[0], "collection external_id"), text(parts[1], "history")))
+    if len({collection for collection, _ in found}) != len(found):
+        raise InvalidValue("a collection has two histories")
+    return tuple(found)
+
+
 def aware(value: object, what: str) -> datetime:
     """``value`` as a new stdlib UTC ``datetime`` (:func:`brain.core.utc_times.to_utc`).
 

@@ -40,6 +40,8 @@ class Unit:
     denied: bool = False  # denied when its content was asked for again
     waiting: bool = False  # a limit left its question open: only what its read takes away
     unreached: bool = False  # a limit kept it from being read: only its collection (M12-113)
+    listed: DiscoveredItem | None = None  # ``item`` as listed, before ``leave_place``
+    history: str | None = None  # what the listing named for its collection (M12-106)
 
 
 @dataclass
@@ -56,6 +58,7 @@ class Writer:
     identified: str | None = None
     meter: FetchMeter = field(default_factory=FetchMeter)  # of the attempt
     seen_to: SeenTo | None = None
+    histories: dict[str, str] = field(default_factory=dict)  # the listing's, by external id
 
 
 def leave_place(unit: Unit) -> None:
@@ -84,7 +87,7 @@ def change_of(w: Writer, unit: Unit) -> assets.Change:
             else RevisionInput(item.source_revision, "skipped", reason=item.reason)
         )
     else:
-        revision = revision_for(fetch, item.source_revision)
+        revision = revision_for(fetch, item.source_revision, unit.history)
     return assets.Change(
         w.source_id,
         unit.external_id,

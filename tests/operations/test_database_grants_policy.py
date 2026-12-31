@@ -92,7 +92,8 @@ def test_the_bounds_of_the_worker() -> None:
         assert on(Role.WORKER, table) == set()
     assert on(Role.WORKER, "source_secret_bindings") == {SELECT}
     assert TABLES["sources"][Role.WORKER] == {SELECT: EVERY, UPDATE: ("updated_at",)}  # a lock
-    assert TABLES["collections"][Role.WORKER][UPDATE] == ("name",)
+    # And the history (M12-106); never ``retired_at``.
+    assert TABLES["collections"][Role.WORKER][UPDATE] == ("name", "history", "history_listed")
 
 
 @pytest.mark.parametrize("role", [Role.WORKER, Role.PURGE])

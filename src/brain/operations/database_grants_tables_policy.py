@@ -51,6 +51,7 @@ def _read(*columns: str) -> dict[str, Columns]:
 
 _CHANGED: Final = (SELECT, INSERT, UPDATE, DELETE)
 _RETIRES: Final = {UPDATE: ("retired_at",)}  # the console's: confirmed requests (M13-25)
+_NAMED: Final = ("name", "history", "history_listed")  # the worker's: never ``retired_at``
 _LOCK: Final = {UPDATE: ("updated_at",)}  # to lock a row, on a column that decides nothing
 # Who carries requests out: never who confirmed one.
 _ENDS: Final = ("state", "started_at", "lease_until", "finished_at", "result", "failed_code")
@@ -73,9 +74,8 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
         PURGE: _on(SELECT),
     },
     "collections": {
-        API: _read("id", "source_id", "retired_at"),
-        # Not ``retired_at``: the worker brings no retired collection back.
-        WORKER: {**_on(SELECT), INSERT: ("source_id", "external_id", "name"), UPDATE: ("name",)},
+        API: _read("id", "source_id", "retired_at", "history"),
+        WORKER: {**_on(SELECT), INSERT: ("source_id", "external_id", *_NAMED), UPDATE: _NAMED},
         CONSOLE: {**_read("id", "source_id", "external_id", "name", "retired_at"), **_RETIRES},
         OPERATOR: {**_on(SELECT), **_RETIRES},
         PURGE: {**_on(SELECT, DELETE), UPDATE: ("name",)},  # a lock
@@ -102,13 +102,13 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
     "asset_revisions": {
         API: _read(
             *("id", "asset_id", "source_revision", "canonical_url", "crawl_status", "fetched_at"),
-            *("media_type", "content_hash"),
+            *("media_type", "content_hash", "link_history"),
         ),
         WORKER: {
             **_on(SELECT, INSERT),
             UPDATE: (
                 *("crawl_status", "content_hash", "media_type", "owner", "canonical_url"),
-                *("fetched_at", "reason"),
+                *("fetched_at", "reason", "link_history"),
             ),
         },
         CONSOLE: _read("id", "asset_id", "source_revision", "crawl_status"),

@@ -70,6 +70,10 @@ Rules:
 - ``denied-not-public``: an item the source denies the platform is never reported ``public``.
 - ``discover``: ``discover`` returns a ``Discovery`` with unique items, each with a path, available
   ones fetchable.
+- ``history-named``: once a batch has named the history of a collection, every batch with entries
+  of it that are not ``deleted`` names one (``brain.testing.connector_contract_links``; M12-106).
+- ``listed-link``: an item ``discover`` lists with a ``canonical_url`` has the one a ``fetch``
+  directly after gives (only for available items; M12-106).
 - ``discover-live``: ``discover`` never lists (``available`` or ``skipped``) an item whose last
   reported change is ``deleted``; an item ``added`` again after its deletion is live.
 - ``collection-agree``: for every item both report, ``discover`` and the item's last
@@ -107,6 +111,7 @@ from brain.testing.connector_contract_checks import Checks, ContractFailure, dec
 from brain.testing.connector_contract_group import GroupRule
 from brain.testing.connector_contract_known import KitView
 from brain.testing.connector_contract_limit import LimitSwitch, maybe_await
+from brain.testing.connector_contract_links import HistoryRule
 from brain.testing.connector_contract_replay import (
     MAX_PAGES,
     changes_page,
@@ -126,12 +131,13 @@ async def _drain(
     checkpoint: Checkpoint | None,
     named: frozenset[str],
     view: KitView,
+    histories: HistoryRule,
 ) -> tuple[list[Change], Checkpoint | None]:
     """Every change since ``checkpoint``, each page replayed on a fresh connector."""
     found: list[Change] = []
     for _ in range(MAX_PAGES):
         changes, next_checkpoint, complete = await changes_page(
-            make_connector, source, checkpoint, named
+            make_connector, source, checkpoint, named, histories
         )
         replay, _, _ = await changes_page(make_connector, source, checkpoint, named)
         if signature(changes) != signature(replay):
@@ -184,6 +190,7 @@ async def run_contract(
     checks = Checks(source, namespaces, _named(scenario), view)
     group = GroupRule(checks, make_connector)
     still = StillRule(checks, make_connector, scenario.one_answer)
+    histories = HistoryRule()
     checkpoint: Checkpoint | None = None
     total = 0
     kinds: set[str] = set()
@@ -193,7 +200,9 @@ async def run_contract(
         await maybe_await(step.apply())
         await still.after_apply()
         start = checkpoint
-        changes, checkpoint = await _drain(make_connector, source, checkpoint, checks.named, view)
+        changes, checkpoint = await _drain(
+            make_connector, source, checkpoint, checks.named, view, histories
+        )
         history.append((start, changes))
         total += len(changes)
         kinds.update(c.kind for c in changes)

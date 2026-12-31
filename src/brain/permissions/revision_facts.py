@@ -65,10 +65,17 @@ _REVISION_TEXT = "the source revision is not valid"
 # asset's own id, so a revision of another asset never answers.
 _COLUMNS = (
     "SELECT a.id, a.source_id, a.collection_id, a.path, a.title, a.canonical_url, "
-    "a.current_revision_id, r.id, r.source_revision, r.fetched_at, r.canonical_url, "
+    "a.current_revision_id, r.id, r.source_revision, r.fetched_at, "
+    # An older revision's link may name a commit of a history that the collection has left, or
+    # that nobody named: then it is missing (M12-106 decision 11).
+    "CASE WHEN r.id = a.current_revision_id OR r.link_history IS NOT DISTINCT FROM k.history "
+    "THEN r.canonical_url END, "
     "COALESCE(c.state = 'stale', false)"
 )
-_ASSETS = " FROM assets a LEFT JOIN coverage_items c ON c.asset_id = a.id "
+_ASSETS = (
+    " FROM assets a LEFT JOIN coverage_items c ON c.asset_id = a.id "
+    "LEFT JOIN collections k ON k.id = a.collection_id "
+)
 _CURRENT = (
     f"{_COLUMNS}{_ASSETS}"
     "JOIN asset_revisions r ON r.id = a.current_revision_id AND r.asset_id = a.id "
@@ -113,7 +120,8 @@ UNAVAILABLE: Final = Unavailable.UNAVAILABLE
 @dataclass(frozen=True, repr=False)
 class RevisionFacts:
     """What a citation needs of one revision of an asset the caller may see. ``captured_at`` is in
-    UTC; ``revision_link`` is the link captured with the revision."""
+    UTC; ``revision_link`` is the link stored with the revision: that of its last fetch or listing
+    while it was current (M12-106)."""
 
     asset: VisibleAsset
     revision_id: UUID

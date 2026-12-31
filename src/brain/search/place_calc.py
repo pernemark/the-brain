@@ -10,7 +10,6 @@ the passage is, never who may see it.
 from __future__ import annotations
 
 import re
-import unicodedata
 from collections import Counter
 from collections.abc import Sequence
 from fractions import Fraction
@@ -22,7 +21,7 @@ from brain.extraction.document_policy import is_blank
 from brain.extraction.errors import InvalidAnchor
 from brain.extraction.text_calc import JOIN
 from brain.search.search_errors import IndexRejected
-from brain.search.snippet_calc import MAX_QUERY_TOKENS, SNIPPET_CHARS, SNIPPET_LEAD, snippet
+from brain.search.snippet_calc import query_words, snippet, window
 
 
 def parsed_anchors(texts: Sequence[str]) -> list[Anchor]:
@@ -36,25 +35,6 @@ def parsed_anchors(texts: Sequence[str]) -> list[Anchor]:
     if unusable:
         raise IndexRejected  # outside the handler: nothing of the anchor is chained
     return found
-
-
-def _bare(word: str) -> str:
-    """``word`` without the punctuation and symbols at its two ends."""
-    first, end = 0, len(word)
-    while first < end and unicodedata.category(word[first])[0] in "PS":
-        first += 1
-    while first < end and unicodedata.category(word[end - 1])[0] in "PS":
-        end -= 1
-    return word[first:end]
-
-
-def query_words(text: str) -> list[str]:
-    """The words of the query that choose a place, in its order, none twice in any case."""
-    words: dict[str, str] = {}
-    for token in text.split()[:MAX_QUERY_TOKENS]:
-        if word := _bare(token):
-            words.setdefault(word.lower(), word)
-    return list(words.values())
 
 
 def _fits(starts: list[object], anchors: int, length: int) -> list[int] | None:
@@ -79,24 +59,18 @@ def places(anchors: Sequence[str], body: str, starts: list[int]) -> list[tuple[s
 def _chosen(places: list[tuple[str, str]], words: list[str]) -> tuple[str, str]:
     """The anchor and the snippet of the place that shows most of the query: each word counts its
     length squared divided by the number of places that hold it, and the first place wins a tie.
-    The snippet is from the word that counts most there, else from the start of the place."""
+    The snippet is the window of that place's text alone (``snippet_calc.window``)."""
     patterns = [re.compile(re.escape(word), re.IGNORECASE) for word in words]
     held = [
-        {number: at.start() for number, one in enumerate(patterns) if (at := one.search(text))}
-        for _, text in places
+        {number for number, one in enumerate(patterns) if one.search(text)} for _, text in places
     ]
     holders = Counter(number for found in held for number in found)
     weights = {
         number: Fraction(len(words[number]) ** 2, count) for number, count in holders.items()
     }
     sums = [sum((weights[number] for number in found), Fraction()) for found in held]
-    best = sums.index(max(sums))
-    anchor, text = places[best]
-    start = 0
-    if found := held[best]:
-        heaviest = max(sorted(found), key=weights.__getitem__)
-        start = max(found[heaviest] - SNIPPET_LEAD, 0)
-    return anchor, text[start : start + SNIPPET_CHARS]
+    anchor, text = places[sums.index(max(sums))]
+    return anchor, window(text, words)
 
 
 def shown(

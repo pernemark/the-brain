@@ -59,11 +59,13 @@ TEXT_FIELDS: dict[type, Fields] = {
     DiscoveredCollection: (
         ("external_id", MAX_KEY_BYTES, False),
         ("name", MAX_TITLE_BYTES, False),
+        ("history", MAX_KEY_BYTES, True),
     ),
     # The item's ref is checked as an ItemRef.
     DiscoveredItem: (
         ("collection_id", MAX_KEY_BYTES, True),
         ("reason", MAX_REASON_BYTES, True),
+        ("canonical_url", MAX_URL_BYTES, True),
     ),
     # The item's ref is checked as an ItemRef.
     FetchedItem: (
