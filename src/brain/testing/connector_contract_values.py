@@ -108,7 +108,24 @@ def change_batch(batch: object) -> tuple[tuple[Change, ...], Checkpoint, bool]:
     if type(complete) is not bool:
         raise _fail("complete")
     _partial(batch)
+    histories(batch)
     return changes, checkpoint, complete
+
+
+def histories(batch: object) -> tuple[tuple[str, str], ...]:
+    """The batch's histories, each a pair of exactly ``str`` the core accepts, one per
+    collection."""
+    found = _tuple_of(read(batch, "histories", "histories"), tuple, "histories")
+    for pair in found:
+        if len(pair) != 2 or any(type(part) is not str for part in pair):
+            raise _fail("a history")
+        if not all(text_policy.text_ok(part, text_policy.MAX_KEY_BYTES) for part in pair):
+            raise ContractFailure(TEXT_VALUE, "a history is not text the core accepts")
+        if not all(part.strip() for part in pair):
+            raise ContractFailure(TEXT_VALUE, "a history is blank")
+    if len({collection for collection, _ in found}) != len(found):
+        raise ContractFailure(RULE, "a collection has two histories")
+    return found
 
 
 def _partial(value: object) -> None:
@@ -122,6 +139,7 @@ def discovery(result: Discovery) -> None:
     collections = read(result, "collections", "collections")
     for collection in _tuple_of(collections, DiscoveredCollection, "collections"):
         _texts(collection, ("external_id", "name"), "a collection")
+        _optional_texts(collection, ("history",), "a collection")
     for item in _tuple_of(read(result, "items", "items"), DiscoveredItem, "items"):
         ref(read(item, "ref", "a discovered item ref"), "a discovered item ref")
         _optional_texts(item, ("collection_id", "reason", "canonical_url"), "a discovered item")

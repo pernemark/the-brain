@@ -69,6 +69,13 @@ them as they were read. One without it answers ``fetch`` from the source at the 
 never from a copy (connector rule 22, ``docs/work/README.md``). ``PermissionEvidence.at_one_moment``
 says that the evidence was true at one moment of its reading; unsaid it is False.
 
+Links and histories (``docs/work/M12-106.md``): ``discover`` may give each item the link its
+``fetch`` would give now (``DiscoveredItem.canonical_url``). A source whose links are pinned into
+a history names it (``DiscoveredCollection.history``, and ``ChangeBatch.histories`` in every batch,
+also one that goes on from a checkpoint): the history of the head the call works with, never a
+younger one. The same name means that everything a link captured under it names is still in the
+history; who cannot say that gives a new name, and a name once left never comes back.
+
 Evidence for several items (``docs/work/M12-72.md``): a connector may also have ``permissions_of``
 (:class:`GroupEvidence`), which gives for up to ``MAX_EVIDENCE_GROUP`` items what ``permissions``
 gives for one. Beside a rate limit it returns the answers read before it, and the limit in

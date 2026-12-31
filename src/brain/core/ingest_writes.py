@@ -65,6 +65,7 @@ class Context:
     applied: set[str] = field(default_factory=set)  # items with an entry applied in this batch
     meter: FetchMeter = field(default_factory=FetchMeter)  # of the attempt, over its batches
     waiting: list[Waiting] = field(default_factory=list)  # entries whose question is open
+    histories: dict[str, str] = field(default_factory=dict)  # named by this batch (M12-106)
 
     @property
     def failure(self) -> Exception | None:

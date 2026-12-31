@@ -28,6 +28,7 @@ from brain.core.connector_fields import (
     as_tuple,
     aware,
     canonical_url,
+    history_pairs,
     media_type,
     one_of,
     optional_path,
@@ -59,9 +60,14 @@ class ItemRef:
 class DiscoveredCollection:
     external_id: str
     name: str
+    # The name of the history that the links of this collection are in; None says nothing. The same
+    # name means that everything a link captured under it names is still in the history; a name once
+    # left never comes back (M12-106).
+    history: str | None = field(default=None, repr=False, kw_only=True)
 
     def __post_init__(self) -> None:
         text(self.external_id, "collection external_id")
+        optional_text(self.history, "history")
         if type(self.name) is not str:
             raise InvalidValue("collection name must be a string")
 
@@ -196,9 +202,13 @@ class ChangeBatch:
     complete: bool
     _: KW_ONLY
     partial: bool = False
+    # (collection external_id, history) for each collection whose entries may be fetched with a link
+    # into a history, at most one each: ``DiscoveredCollection.history`` (M12-106).
+    histories: Sequence[tuple[str, str]] = field(default=(), repr=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "changes", as_tuple(self.changes, Change, "changes"))
+        object.__setattr__(self, "histories", history_pairs(self.histories))
         if type(self.next_checkpoint) is not Checkpoint:
             raise InvalidValue("next_checkpoint must be a Checkpoint")
         if type(self.complete) is not bool:

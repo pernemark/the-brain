@@ -324,6 +324,8 @@ async def test_the_guard_calls_the_one_predicate_for_discover(field: str) -> Non
     elif field == "collection.external_id":
         collection = DiscoveredCollection(value, "Wiki")
         item = dataclasses.replace(item, collection_id=value)
+    elif field == "collection.history":
+        collection = with_value(collection, "history", value)
     else:
         collection = DiscoveredCollection("c2", value)
     found = Discovery([DiscoveredCollection("c1", "Docs"), collection], [good_item("x"), item])
@@ -510,7 +512,7 @@ CRITERION_2 = {
         "collection_id": 2048,
     },
     Checkpoint: {"value": 4 * 4096},
-    DiscoveredCollection: {"external_id": 2048, "name": 4096},
+    DiscoveredCollection: {"external_id": 2048, "name": 4096, "history": 2048},
     DiscoveredItem: {"collection_id": 2048, "reason": 4 * 200, "canonical_url": 4 * 2048},
     FetchedItem: {
         "source_revision": 2048,

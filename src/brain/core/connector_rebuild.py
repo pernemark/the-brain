@@ -33,10 +33,10 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from _typeshed import DataclassInstance
 
-from brain.core import connector_text, guard_exceptions
+from brain.core import connector_text, guard_exceptions, text_policy
 from brain.core.connector_errors import ContractViolation, InvalidValue, RateLimited
 from brain.core.connector_evidence import PermissionEvidence
-from brain.core.connector_fields import as_tuple
+from brain.core.connector_fields import as_tuple, history_pairs
 from brain.core.connector_rebuild_entries import (
     change_entry,
     collection_entry,
@@ -118,8 +118,17 @@ def _change_batch(batch: ChangeBatch) -> CheckedBatch:
         change_entry(change, position, checkpoint.value) for position, change in enumerate(changes)
     )
     valid = tuple(entry for entry in entries if type(entry) is Change)
-    partial = field_values(batch, ChangeBatch)["partial"]  # never the class default
-    rebuilt = ChangeBatch(valid, checkpoint, batch.complete, partial=partial)  # type: ignore[arg-type]
+    fields = field_values(batch, ChangeBatch)  # never the class default
+    histories = history_pairs(fields["histories"])
+    if not all(text_policy.text_ok(t, text_policy.MAX_KEY_BYTES) for p in histories for t in p):
+        raise InvalidValue("a history is not text the core accepts")
+    rebuilt = ChangeBatch(
+        valid,
+        checkpoint,
+        batch.complete,
+        partial=fields["partial"],  # type: ignore[arg-type]
+        histories=histories,
+    )
     return CheckedBatch(rebuilt, entries)
 
 

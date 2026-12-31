@@ -17,6 +17,7 @@ With ``partial`` (off by default) every discovery and batch says that the pass w
 
 With ``backend.lists_links`` (off by default) every listed item has the link its ``fetch`` gives
 (M12-106).
+Every batch and listing names ``backend.histories``.
 
 With ``use_known`` (off by default) the connector uses ``source.known`` (M04-15): ``changes``
 reports ``deleted`` for a live known item the backend no longer holds (the sweep's finding is
@@ -122,7 +123,10 @@ class FakeConnectorWithoutStillGives:
 
     async def discover(self, source: Source) -> Discovery:
         self._check(source)
-        collections = [DiscoveredCollection(k, v) for k, v in self.backend.collections.items()]
+        collections = [
+            DiscoveredCollection(k, v, history=self.backend.histories.get(k))
+            for k, v in self.backend.collections.items()
+        ]
         items = []
         for external_id, item in self.backend.items.items():
             if item.deleted:
@@ -163,6 +167,7 @@ class FakeConnectorWithoutStillGives:
             Checkpoint(str(end)),
             end >= len(self.backend.events),
             partial=self.partial,
+            histories=list(self.backend.histories.items()),
         )
 
     def position(self, checkpoint: Checkpoint) -> int:

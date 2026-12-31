@@ -73,9 +73,13 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
         PURGE: _on(SELECT),
     },
     "collections": {
-        API: _read("id", "source_id", "retired_at"),
+        API: _read("id", "source_id", "retired_at", "history"),
         # Not ``retired_at``: the worker brings no retired collection back.
-        WORKER: {**_on(SELECT), INSERT: ("source_id", "external_id", "name"), UPDATE: ("name",)},
+        WORKER: {
+            **_on(SELECT),
+            INSERT: ("source_id", "external_id", "name", "history", "history_listed"),
+            UPDATE: ("name", "history", "history_listed"),
+        },
         CONSOLE: {**_read("id", "source_id", "external_id", "name", "retired_at"), **_RETIRES},
         OPERATOR: {**_on(SELECT), **_RETIRES},
         PURGE: {**_on(SELECT, DELETE), UPDATE: ("name",)},  # a lock
@@ -102,13 +106,13 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
     "asset_revisions": {
         API: _read(
             *("id", "asset_id", "source_revision", "canonical_url", "crawl_status", "fetched_at"),
-            *("media_type", "content_hash"),
+            *("media_type", "content_hash", "link_history"),
         ),
         WORKER: {
             **_on(SELECT, INSERT),
             UPDATE: (
                 *("crawl_status", "content_hash", "media_type", "owner", "canonical_url"),
-                *("fetched_at", "reason"),
+                *("fetched_at", "reason", "link_history"),
             ),
         },
         CONSOLE: _read("id", "asset_id", "source_revision", "crawl_status"),

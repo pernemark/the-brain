@@ -128,6 +128,7 @@ class Running:
         connector = Working(backend, self.type)
         base = f"https://docs.example.org/{self.type}"
         backend.collection("A", "Collection A")
+        backend.histories["A"] = "first"  # the links are in a history (M12-106)
         backend.add("a", "a.md", f"# One\n\n[b]({base}/b)\n".encode(), principals=[reader])
         backend.add("b", "b.md", b"# Two\n\ntext\n", principals=[reader], collection="A")
         backend.add("c", "c.md", b"# Three\n\ntext\n", principals=[reader])
@@ -185,6 +186,7 @@ class Running:
         backend.change("a", b"# One\n\nother text\n")
         backend.set_permissions("c", [other])
         backend.delete("b")
+        backend.histories["A"] = "second"
         await self.code.delete(code, 1, b"one.txt")
         connector.too_large = False
         backend.rename("big", "larger.md")  # the same revision again, now with its content

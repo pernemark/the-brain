@@ -59,6 +59,7 @@ class FakeBackend:
         self.at_one_moment = False  # what its evidence says (``PermissionEvidence``)
         self.links: dict[str, str] = {}  # the link of an item, where it is not the usual one
         self.lists_links = False  # ``discover`` gives each item's link (M12-106)
+        self.histories: dict[str, str] = {}  # the history of a collection's links, if it has one
 
     def link_of(self, external_id: str) -> str:
         return self.links.get(external_id, f"https://example.invalid/items/{external_id}")
