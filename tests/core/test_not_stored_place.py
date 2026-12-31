@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from brain.core import ingest_writes, reconcile_write
+from brain.core import ingest_writes, reconcile_apply
 from brain.core.catalog import evidence, snapshot
 from brain.core.catalog.errors import InvalidInput
 from brain.core.connector_api import Change, Discovery, RateLimited
@@ -397,7 +397,7 @@ async def test_a_failure_record_leaves_a_placed_item_where_it_is(
         hold.refuse_listing(B1)
         hold.connector.hooks["discover"] = placed
     else:
-        monkeypatch.setattr(reconcile_write, "change_of", refuses)
+        monkeypatch.setattr(reconcile_apply, "change_of", refuses)
         hold.connector.hooks["fetch"] = placed
     await hold.rig.reconcile()
     assert hold.connector.hooks == {}

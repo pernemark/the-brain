@@ -26,7 +26,6 @@ from brain.core.catalog import sources
 from brain.core.connector_api import (
     ChangeBatch,
     Checkpoint,
-    DiscoveredItem,
     Discovery,
     FetchedItem,
     ItemRef,
@@ -90,12 +89,7 @@ class HookedConnector(FakeConnector):
         result = await super().discover(source)
         if self.without_revision:
             items = [
-                DiscoveredItem(
-                    ItemRef(item.ref.external_id, item.ref.path, None),
-                    item.collection_id,
-                    item.status,
-                    item.reason,
-                )
+                replace(item, ref=ItemRef(item.ref.external_id, item.ref.path, None))
                 if item.ref.external_id in self.without_revision
                 else item
                 for item in result.items

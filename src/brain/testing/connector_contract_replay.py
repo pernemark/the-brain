@@ -12,6 +12,7 @@ from collections.abc import Callable, Sequence
 from brain.core.connector_api import Change, Checkpoint, Connector, Source
 from brain.testing import connector_contract_values as values
 from brain.testing.connector_contract_failure import ContractFailure
+from brain.testing.connector_contract_links import HistoryRule
 
 MAX_PAGES = 1000
 
@@ -25,6 +26,7 @@ async def changes_page(
     source: Source,
     checkpoint: Checkpoint | None,
     named: frozenset[str],
+    histories: HistoryRule | None = None,
 ) -> tuple[tuple[Change, ...], Checkpoint, bool]:
     """One ``changes`` call on a fresh connector, its result checked for exact types and text
     first."""
@@ -34,6 +36,8 @@ async def changes_page(
         raise ContractFailure("changes", "changes raised an exception") from None
     changes, next_checkpoint, complete = values.change_batch(batch)
     values.batch_text(changes, next_checkpoint, named)
+    if histories is not None:
+        histories.batch(changes, values.histories(batch))
     return changes, next_checkpoint, complete
 
 

@@ -74,6 +74,8 @@ BOUNDS: dict[Role, list[str]] = {
     Role.API: [
         *_writes(*WRITTEN),
         *(f"SELECT 1 FROM {table}" for table in UNREAD),
+        # The history of the last whole listing is the worker's (M12-106).
+        "SELECT history_listed FROM collections",
         "SELECT config FROM sources",
         "SELECT * FROM sources",
         "SELECT name FROM sources",

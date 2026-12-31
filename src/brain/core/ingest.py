@@ -69,8 +69,8 @@ from __future__ import annotations
 import logging
 from uuid import UUID
 
-from brain.core import coverage, engine_finish, engine_source, known_binding
-from brain.core.catalog import checkpoints, runs
+from brain.core import coverage, engine_finish, engine_source, history_reconcile, known_binding
+from brain.core.catalog import checkpoints, histories, runs
 from brain.core.connector_api import Change, Checkpoint
 from brain.core.connector_refusals import RefusedChange
 from brain.core.engine_counts import Counts, log_refused
@@ -158,6 +158,9 @@ async def _batch(env: Env, ctx: Context) -> tuple[bool, bool]:
         batch = await connector.changes(ctx.source, None if saved is None else Checkpoint(saved))
         if len(batch.entries) > env.settings.sync_batch_size:
             raise BatchTooLarge()
+        ctx.histories = batch.histories  # stored before the items, under the lock (M12-106)
+        for collection, history in sorted(ctx.histories.items()):
+            await histories.name_in_batch(conn, ctx.source_id, collection, history)
         for entry in batch.entries:
             if type(entry) is RefusedChange:
                 await handle_refused(ctx, conn, entry)
@@ -177,6 +180,7 @@ async def _batch(env: Env, ctx: Context) -> tuple[bool, bool]:
         )
         if batch.complete:  # the pass ends with this batch: its outcome is the source's note
             await coverage.finish_pass(conn, ctx.source_id, partial, now)
+            await history_reconcile.ask(conn, ctx.source_id, now, env.clock)
     more = not batch.complete
     return more, more and following == saved
 
