@@ -27,9 +27,10 @@ from collections.abc import Iterator
 from typing import Any, NoReturn
 
 from brain.extraction.anchor_calc import SectionNumbering, anchor_text
-from brain.extraction.anchors import MAX_SLIDE, SectionAnchor, SheetAnchor, SlideAnchor
+from brain.extraction.anchors import SectionAnchor, SheetAnchor
 from brain.extraction.docling_blocks_calc import Block, Lost, bounded, lost_table
 from brain.extraction.docling_sandbox import confine, memory_exhausted
+from brain.extraction.docling_slides import slide_blocks, table_rows
 from brain.extraction.docling_wire import (
     DOCX,
     MEDIA_TYPES,
@@ -38,7 +39,7 @@ from brain.extraction.docling_wire import (
     encode_failure,
 )
 from brain.extraction.document import PREAMBLE
-from brain.extraction.document_policy import MAX_HEADING_LEVEL, MAX_TABLE_CELLS
+from brain.extraction.document_policy import MAX_HEADING_LEVEL
 from brain.extraction.errors import InvalidAnchor
 
 _TOO_LARGE = encode_failure("too_large")  # made before there may be no memory to make it
@@ -147,11 +148,11 @@ def _walk(document: Any, node: Any, group: Any, pictures: bool) -> Iterator[tupl
         yield from below
 
 
-def _rows(table: Any) -> tuple[tuple[str, ...], ...] | None:
-    """The table's rows, or ``None`` if its grid is over the cell bound."""
-    if table.data.num_rows * table.data.num_cols > MAX_TABLE_CELLS:
-        return None
-    return tuple(tuple(cell.text for cell in row) for row in table.data.grid)
+def _table(item: Any) -> Any:
+    """The data of the table that the item is, or ``None``."""
+    from docling_core.types.doc.items.table.table import TableItem
+
+    return item.data if isinstance(item, TableItem) else None
 
 
 def _word(document: Any) -> Iterator[Block | Lost]:
@@ -174,39 +175,13 @@ def _word(document: Any) -> Iterator[Block | Lost]:
         if (reason := lost_table(item)) is not None:
             yield Lost(anchor, reason)
         elif isinstance(item, TableItem):
-            rows = _rows(item)
+            rows = table_rows(item.data)
             if rows is None:
                 yield Lost(anchor, "too_large")
             else:
                 yield Block("table", anchor, section, None, "", rows)
         else:
             yield Block("heading" if level else "text", anchor, section, level, text)
-
-
-def _slides(document: Any) -> Iterator[Block | Lost]:
-    from docling_core.types.doc.common.content_layer import ContentLayer
-    from docling_core.types.doc.items.table.table import TableItem
-    from docling_core.types.doc.labels import DocItemLabel
-
-    for item, group, text in _walk(document, document.body, None, True):
-        if item.content_layer == ContentLayer.FURNITURE:
-            continue
-        # Docling's page number is the slide's place in the slide list.
-        number = item.prov[0].page_no if item.prov else int(group.name.rsplit("-", 1)[1]) + 1
-        notes = item.content_layer == ContentLayer.NOTES
-        anchor = anchor_text(SlideAnchor(min(number, MAX_SLIDE), notes))
-        if isinstance(item, TableItem):
-            rows = _rows(item)
-            if rows is None:
-                yield Lost(anchor, "too_large")
-            else:
-                yield Block("table", anchor, None, None, "", rows)
-        elif notes:
-            yield Block("notes", anchor, None, None, text)
-        elif item.label == DocItemLabel.TITLE:
-            yield Block("heading", anchor, None, 1, text)
-        else:
-            yield Block("text", anchor, None, None, text)
 
 
 def _cells(sheet: str, item: Any) -> str | None:
@@ -241,7 +216,7 @@ def _sheets(document: Any) -> Iterator[Block | Lost]:
     for item, group, text in _walk(document, document.body, None, False):
         if item.content_layer == ContentLayer.NOTES:
             continue
-        rows = _rows(item) if isinstance(item, TableItem) else ((text,),)
+        rows = table_rows(item.data) if isinstance(item, TableItem) else ((text,),)
         anchor = _cells(group.name, item)
         if anchor is None:
             first = _first_cell(group.name)
@@ -265,7 +240,8 @@ def _answer(essence: str, content: bytes) -> bytes:
         if essence == DOCX:
             layout, items = "sections", _word(document)
         elif essence == PPTX:
-            layout, items = "slides", _slides(document)
+            walked = _walk(document, document.body, None, True)
+            layout, items = "slides", slide_blocks(walked, _table)
         else:
             layout, items = "sheets", _sheets(document)
         answer = encode_document(layout, *bounded(items))
