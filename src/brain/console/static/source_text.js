@@ -89,9 +89,11 @@ const absent = (value) => value === null || value === undefined;
 
 /** A source that is on. The scheduler takes the latest due time that has passed, so a source that
  *  never synced, or missed a time while it was off, is synced at once. The page does not evaluate
- *  the schedule, so it cannot know whether a time was missed. */
+ *  the schedule, so it cannot know whether a time was missed. Without a sync schedule nothing
+ *  starts by itself. */
 function switchedOn(name, source, now) {
   const on = `${name} is on.`;
+  if (absent(source.schedule)) return `${on} It has no sync schedule: press "Sync now" to read it.`;
   if (absent(source.next_sync_at)) return on;
   if (absent(source.last_sync) && absent(source.last_sync_success_at)) {
     return `${on} Its first sync starts shortly.`;
