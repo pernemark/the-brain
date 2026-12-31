@@ -201,6 +201,7 @@ def test_security_critical_items_are_built_by_sonnet_and_reviewed_by_opus():
 # M06-22 (rule (a): what a listing leaves out), M06-23 (rule (b): how often a refused password is sent) and M12-123 (rule (a): a
 # right that comes back) were added flagged on 2026-12-31; M12-120, M12-121 and M12-122 (after verify_hits, as M08-21) are not.
 # M13-42 (rule (a): what a reading identity may be given) was added flagged on 2026-12-31; M12-124 to M12-126, M13-43 and M13-44 are not.
+# M06-24 (which bytes are taken for a content), M07-19 (as M07-15) and M11-7 were added on 2026-12-31 and are not flagged.
 # M10-20 (rule (a), as M10-14: stored text by an id) was added flagged on 2026-12-29; M08-32, the order of verified hits, is not.
 # M13-32, examples and a check for tests, is not flagged.
 # M07-5 was flagged on 2026-12-23 by an Architect ruling during its implementation (docs/work/M07-5.md,

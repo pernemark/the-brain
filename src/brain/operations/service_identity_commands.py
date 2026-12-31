@@ -9,11 +9,12 @@ identity something to read (:func:`reserved`).
 **What a set does is worked out under the row lock,** by comparing it with what is held: what it
 takes away and what it gives. An empty set means none, never all.
 
-**What was taken away stays away:** ``disable`` and each set that takes something away end the
-queued and taken requests that would give it again (``operator_request_stop.stopping``). Lock
-order: the requests, then the identity. Every change that a request makes is bound to the digest of
-the identity as it was read, which says nothing of what is held, so it also fails after any change
-since.
+**What was taken away stays away:** ``disable`` and each set that takes something away, or gives
+nothing new, end the queued and taken requests that would give it again
+(``operator_request_stop.stopping``). One that gives nothing new has still said what the identity
+may have, also when it holds that already (``docs/work/M12-123.md``). Lock order: the requests,
+then the identity. Every change that a request makes is bound to the digest of the identity as it
+was read, which says nothing of what is held, so it also fails after any change since.
 
 The rows are written through ``brain.core.service_identities`` alone. The connection of a command
 is in autocommit mode; a step or a route gives a :class:`~brain.operations.command_step.Step` and
@@ -260,7 +261,9 @@ async def change(
             await service_identities.set_principals(conn, name, sorted(new))
             added = sorted(found_difference.added)
             removed = sorted(found_difference.removed)
-        if found_difference.removed and held is not None:
+        # Also a set that changes nothing: whoever writes it has said what the identity may have.
+        ends = bool(found_difference.removed) or not found_difference.added
+        if ends and held is not None:
             try:
                 async with conn.transaction():
                     ended = await request_stop.ended(conn, requests, held)
@@ -282,6 +285,6 @@ async def change(
         "added": added,
         "removed": removed,
     }
-    if removed and error is not None:
+    if ends and error is not None:
         raise NotEnded(error, written)
     return written
