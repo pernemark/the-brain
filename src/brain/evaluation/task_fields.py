@@ -10,7 +10,9 @@ from brain.core.connector_api import InvalidValue
 from brain.core.connector_fields import canonical_url
 from brain.core.exact_types import is_exactly
 
-SOURCE_TYPES: Final = frozenset({"web", "files", "github", "confluence", "jira"})
+SOURCE_TYPES: Final = frozenset(
+    {"web", "files", "github", "confluence", "confluencecloud", "jira", "jiracloud"}
+)
 ID_PATTERN: Final = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 CORPUS_PATTERN: Final = re.compile(r"[a-z0-9][a-z0-9.-]{0,63}")
 CALLER_PATTERN: Final = re.compile(r"[a-z][a-z0-9-]{0,31}")
