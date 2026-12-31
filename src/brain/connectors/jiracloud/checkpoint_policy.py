@@ -1,10 +1,12 @@
 """The Jira Cloud ``changes`` checkpoint (M06-12 decision 7). Pure: no I/O.
 
-Compact JSON, at most ``MAX_CHECKPOINT_BYTES``, an object with exactly three keys:
+Compact JSON, at most ``MAX_CHECKPOINT_BYTES``, an object with exactly these keys:
 
 - ``since``: the JQL date (``yyyy-MM-dd HH:mm``) of this pass, or null on the first pass;
 - ``pass_start``: the pass's start, UTC ISO 8601 (``+00:00``);
-- ``token``: the next page's ``nextPageToken``, opaque text of at most 2,048 bytes, or null.
+- ``token``: the next page's ``nextPageToken``, opaque text of at most 2,048 bytes, or null;
+- ``pages``: the pages of this pass read so far (M06-22 decision 6), an integer; a checkpoint
+  written before it has none, which counts as 0.
 
 Any other key, a missing key or a wrong type raises :class:`CheckpointRefused`. When a pass
 completes, the next ``since`` is that pass's start minus 36 hours: JQL dates are in the account's
@@ -37,6 +39,7 @@ class PassState:
     since: str | None
     pass_start: datetime
     token: str | None
+    pages: int = 0
 
     def __repr__(self) -> str:
         return "<PassState>"
@@ -53,7 +56,12 @@ def next_pass(state: PassState, now: datetime) -> PassState:
 
 def dump(state: PassState) -> str:
     value = json.dumps(
-        {"since": state.since, "pass_start": state.pass_start.isoformat(), "token": state.token},
+        {
+            "since": state.since,
+            "pass_start": state.pass_start.isoformat(),
+            "token": state.token,
+            "pages": state.pages,
+        },
         separators=(",", ":"),
         sort_keys=True,
     )
@@ -81,11 +89,14 @@ def parse(value: str) -> PassState:
         data = parse_json(value.encode("utf-8", "surrogatepass"))
     except JsonRefused:
         data = None
-    if type(data) is not dict or set(data) != _KEYS:
+    if type(data) is not dict or set(data) - {"pages"} != _KEYS:
         raise CheckpointRefused("the checkpoint is not valid")
     since, token = data["since"], data["token"]
     if since is not None and (type(since) is not str or _SINCE.fullmatch(since) is None):
         raise CheckpointRefused("the checkpoint since is not a JQL date")
     if token is not None and (type(token) is not str or not token or not fits(token)):
         raise CheckpointRefused("the checkpoint token is not a token")
-    return PassState(since, _time(data["pass_start"]), token)
+    pages = data.get("pages", 0)
+    if type(pages) is not int or pages < 0:
+        raise CheckpointRefused("the checkpoint pages are not a count")
+    return PassState(since, _time(data["pass_start"]), token, pages)

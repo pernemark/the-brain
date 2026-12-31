@@ -4,8 +4,9 @@ The item is read with the clock taken before the read (``fetched_at``). Its cont
 :mod:`content_policy` from its own allow-listed fields; the canonical link is built from
 ``base_url`` only, never from a response's ``self``.
 
-Gone: a 404 or 410 on the item's own read, a project that is no longer configured, archived or of
-another type, an archived issue, and an issue moved to a project that is not configured. A
+Gone: a 404 or 410 on the item's own read, a project that is no longer configured or not read
+here (:mod:`project_policy`), an archived issue, and an issue moved to a project that is not
+configured. A project answer that is unknown raises and deletes nothing. A
 comment is read through its issue's own comment resource, the issue named by the key in the
 item's path (``<project key>/<issue key>/comment-<id>``): a comment of another issue answers 404
 there and is gone. Content above ``max_item_bytes`` is ``ItemTooLarge``.
@@ -28,7 +29,8 @@ from brain.connectors.jiracloud.items_policy import (
     parse_ref,
     project_url,
 )
-from brain.connectors.jiracloud.listing import ISSUE_FIELDS, ProjectInfo, checked_project
+from brain.connectors.jiracloud.listing import ISSUE_FIELDS
+from brain.connectors.jiracloud.project_policy import NotReadProject, ProjectInfo, checked_project
 from brain.core.connector_api import FetchedItem, ItemGone, ItemRef, ItemTooLarge
 
 Clock = Callable[[], datetime]
@@ -42,12 +44,24 @@ def _dict(value: object) -> dict[str, object]:
     return value if type(value) is dict else {}
 
 
-async def _project(client: Client, config: JiraCloudConfig, project_id: str) -> ProjectInfo:
-    body = await client.get(("project", project_id), item=True)
-    project = checked_project(body, None)
-    if project is None or project.id != project_id or project.key not in config.projects:
+def _answer(found: ProjectInfo | NotReadProject | None) -> ProjectInfo | NotReadProject:
+    if found is None:
+        raise JiraCloudError("project")  # unknown: an error, never gone
+    return found
+
+
+def _read_here(project: ProjectInfo | NotReadProject) -> ProjectInfo:
+    if isinstance(project, NotReadProject):
         raise _gone()
     return project
+
+
+async def _project(client: Client, config: JiraCloudConfig, project_id: str) -> ProjectInfo:
+    body = await client.get(("project", project_id), item=True)
+    project = _answer(checked_project(body, None, project_id))
+    if project.key not in config.projects:
+        raise _gone()
+    return _read_here(project)
 
 
 async def _project_of_issue(
@@ -58,10 +72,7 @@ async def _project_of_issue(
     if type(key) is not str or key not in config.projects:
         raise _gone()
     body_project = await client.get(("project", key), item=True)
-    project = checked_project(body_project, key)
-    if project is None:
-        raise _gone()
-    return project
+    return _read_here(_answer(checked_project(body_project, key)))
 
 
 async def _issue(
