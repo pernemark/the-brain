@@ -12,7 +12,13 @@ from typing import Any
 
 import pytest
 
-from brain.core.connector_api import ChangeBatch, Checkpoint, Discovery, InvalidValue, Source
+from brain.core.connector_api import (
+    ChangeBatch,
+    Checkpoint,
+    ContractViolation,
+    Discovery,
+    Source,
+)
 from brain.testing import connector_contract
 from brain.testing.connector_contract import ContractFailure, run_contract
 from brain.testing.fake_connector import FakeBackend, FakeConnector
@@ -78,7 +84,7 @@ async def test_bad_histories_of_a_batch_refuse_the_batch(
 ) -> None:
     tampered(rig).histories = bad
     name(rig, "h2")
-    with caplog.at_level(logging.DEBUG), pytest.raises(InvalidValue) as info:
+    with caplog.at_level(logging.DEBUG), pytest.raises(ContractViolation) as info:
         await rig.sync()
     assert await stored(rig) == ("h1", "h1")
     assert SECRET not in caplog.text
@@ -91,7 +97,7 @@ async def test_a_bad_history_in_a_listing_is_the_collections_own_fault(
 ) -> None:
     tampered(rig).listed = bad
     # A blank name fails the listing, any other bad one refuses its collection.
-    with caplog.at_level(logging.DEBUG), contextlib.suppress(InvalidValue):
+    with caplog.at_level(logging.DEBUG), contextlib.suppress(ContractViolation):
         await rig.reconcile()
     assert await stored(rig) == ("h1", "h1")
     assert SECRET not in caplog.text
