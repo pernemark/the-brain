@@ -21,7 +21,7 @@ from uuid import uuid4
 
 import pytest
 
-from tests.worker.console_process import LIMIT, REPO, Site, free_port, until
+from tests.worker.console_process import LIMIT, REPO, Site, until
 from tests.worker.mcp_port_support import connect, everything, request
 
 READ, UNASKED = 2048, 8192
@@ -45,7 +45,7 @@ class Listener:
         self.module = module
         self.port: int = site.port
         if module in CALLERS:
-            self.port = site.fields["http_port"] = free_port()
+            self.port = site.fields["http_port"] = site.http_port
         self._notes = site.secrets / "notes"
         self._notes.touch()
         with (site.secrets / "log").open("wb") as log:

@@ -37,10 +37,19 @@ VALUE = "canary-credential-value"
 ENTERED = {"token_ref": "console:token"}
 
 
+def free_ports(count: int) -> list[int]:
+    """``count`` different free ports: each socket stays open until the last port is chosen, or
+    the system may give the same port twice. Another process can still take one before its use."""
+    with contextlib.ExitStack() as held:
+        found = [held.enter_context(socket.socket()) for _ in range(count)]
+        for each in found:
+            each.bind(("127.0.0.1", 0))
+        return [int(each.getsockname()[1]) for each in found]
+
+
 def free_port() -> int:
-    with socket.socket() as found:
-        found.bind(("127.0.0.1", 0))
-        return int(found.getsockname()[1])
+    """One port. A process that needs two or more takes them from one :func:`free_ports`."""
+    return free_ports(1)[0]
 
 
 class Site:
@@ -52,7 +61,8 @@ class Site:
         self.secrets = base / "canary-secrets"
         self.entered = base / "canary-entered"
         self.entered.mkdir(mode=0o750)
-        self.port, self.mcp_port = free_port(), free_port()
+        # ``http_port`` is for a test that starts the read API or the readers' MCP server.
+        self.port, self.mcp_port, self.http_port = free_ports(3)
         self.fields: dict[str, Any] = database_fields(user_url or url, self.secrets) | {
             "operator_http_port": self.port,
             "operator_identities": '["operator"]',
