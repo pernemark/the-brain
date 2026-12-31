@@ -14,11 +14,17 @@ from tests.console.page import Page
 NAME = '<img src=x onerror="window.ran=1">'
 FIRST = " Its first sync starts shortly."
 NEXT = " The next scheduled sync is in 12 minutes; one missed while it was off starts shortly."
+NONE = ' It has no sync schedule: press "Sync now" to read it.'
+# A schedule that gives no next time, as the server answers one that does not parse.
+UNPARSED: dict[str, Any] = {"schedule": "not a schedule", "shown": {"next_sync_at": None}}
 
 # what the source is, and what follows "<name> is on."
 CASES: dict[str, tuple[dict[str, Any], str]] = {
-    "no schedule": ({"schedule": None}, ""),
-    "no schedule, synced": ({"schedule": None, "runs": [run()]}, ""),
+    "no schedule": ({"schedule": None}, NONE),
+    "no schedule, synced": ({"schedule": None, "runs": [run()]}, NONE),
+    "no schedule at all": ({"schedule": None, "reconcile_schedule": None}, NONE),
+    "schedule that does not parse": (UNPARSED, ""),
+    "does not parse, synced": ({**UNPARSED, "runs": [run()]}, ""),
     "never synced": ({}, FIRST),
     "synced before": ({"runs": [run()]}, NEXT),
     "never succeeded": ({"runs": [run(status="failed", error="TimeoutError")]}, NEXT),
@@ -65,3 +71,21 @@ def test_from_the_switch_on_of_the_form(
     assert operator.main_button() == "Switch on"
     operator.press_main()
     told(page, text)
+
+
+def test_sync_now_can_be_pressed_after_the_switch(
+    operator: Operator, page: Page, fake: FakeConsole
+) -> None:
+    """Without a schedule the message points to "Sync now", which is there on the source's page."""
+    row, text = add_off(fake, "no schedule")
+    button = (
+        "[...document.querySelectorAll('button')].find(e => e.textContent === 'Sync now').disabled"
+    )
+    operator.detail(row)
+    assert page.js(button) is True
+    page.click(None, ".switch")
+    told(page, text)
+    assert page.js(button) is False
+    page.click("Sync now")
+    page.wait_text("is queued.")
+    assert operator.write_lines()[-1] == "POST api/sources/{id}/sync"

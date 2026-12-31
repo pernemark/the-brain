@@ -339,8 +339,9 @@ def test_the_switch(operator: Operator, page: Page, stub: Stub, fake: FakeConsol
     page.wait("true")
     page.quiet()
     operator.flip("eng-wiki")
-    page.wait_text("eng-wiki is on.")
-    assert "eng-wiki is on." in operator.toasts()
+    told = 'eng-wiki is on. It has no sync schedule: press "Sync now" to read it.'
+    page.wait_text(told)
+    assert told in operator.toasts()
 
 
 @pytest.mark.parametrize(
