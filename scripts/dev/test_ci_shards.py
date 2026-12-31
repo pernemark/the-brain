@@ -7,6 +7,7 @@ by name in the `static` job). Synthetic trees only.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -617,3 +618,193 @@ def test_the_gate_needs_every_other_job_and_counts_them() -> None:
     assert len(needs) == 1
     assert sorted(needs[0].split(", ")) == others
     assert re.findall(r"length == (\d+)", jobs["ci"]) == [str(len(others))]
+
+
+# Two processes in a job with services (M12-121).
+SPLIT_MAP = (
+    '[[shard]]\nslug = "a"\npaths = ["tests/a", "tests/b/test_x.py", "tests/b/test_y.py"]\n'
+    'ignore = ["tests/a/test_skip.py"]\n'
+    'beside = ["tests/a/test_two.py", "tests/b/test_y.py"]\n'
+    'alone = ["tests/a/test_slow.py", "tests/c/leak/test_l.py"]\n'
+)
+
+
+def test_what_beside_and_alone_name_leaves_the_first_process(tmp_path: Path) -> None:
+    (shard,) = ci_shards.load_map(write_map(tmp_path, SPLIT_MAP))
+    skip = "--ignore=tests/a/test_skip.py"
+    others = (
+        "--ignore=tests/a/test_two.py --ignore=tests/b/test_y.py "
+        "--ignore=tests/a/test_slow.py --ignore=tests/c/leak/test_l.py"
+    )
+    # A path given by name is not ignored by pytest, so `test_y.py` is not in the list either.
+    assert ci_shards.parts(shard) == {
+        "a": f"tests/a tests/b/test_x.py {skip} {others}",
+        "a-2": f"tests/a/test_two.py tests/b/test_y.py {skip} "
+        "--ignore=tests/a/test_slow.py --ignore=tests/c/leak/test_l.py",
+        "a-alone": "tests/a/test_slow.py tests/c/leak/test_l.py",
+    }
+    assert json.loads(ci_shards.matrix([shard]))["include"][0]["split"] is True
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '[[shard]]\nslug = "a"\njob = "free"\npaths = ["tests/a"]\nalone = ["tests/a/t.py"]\n',
+        '[[shard]]\nslug = "a"\npaths = ["tests/a"]\nbeside = ["tests/a/test_x.py::test_one"]\n',
+        '[[shard]]\nslug = "a"\npaths = ["tests/a/test_x.py"]\nbeside = ["tests/a/test_x.py"]\n',
+        '[[shard]]\nslug = "a"\npaths = ["tests/a"]\nalone = "tests/a/test_x.py"\n',
+    ],
+)
+def test_bad_beside_and_alone_are_refused(tmp_path: Path, text: str) -> None:
+    with pytest.raises(ValueError, match="shard a"):
+        ci_shards.load_map(write_map(tmp_path, text))
+
+
+@pytest.mark.parametrize(("key", "refused"), [("beside", True), ("alone", False)])
+def test_a_leak_suite_has_no_neighbour(tmp_path: Path, key: str, refused: bool) -> None:
+    text = (
+        '[[shard]]\nslug = "a"\npaths = ["tests/a"]\n'
+        f'beside = ["tests/a/test_two.py"]\n{key} = ["tests/a/leak/test_l.py"]\n'
+        if key == "alone"
+        else '[[shard]]\nslug = "a"\npaths = ["tests/a"]\nbeside = ["tests/a/leak/test_l.py"]\n'
+    )
+    every = ["tests/a/test_one.py::t", "tests/a/test_two.py::t", "tests/a/leak/test_l.py::t"]
+
+    def collect(selection: Sequence[str]) -> list[str]:
+        named = [p for p in selection if not p.startswith("--ignore=")]
+        ignored = [p.split("=", 1)[1] for p in selection if p.startswith("--ignore=")]
+        return [
+            i
+            for i in every
+            if (not named or any(i.startswith(p) for p in named))
+            and i.split("::")[0] not in ignored
+        ]
+
+    found = ci_shards.problems(ci_shards.load_map(write_map(tmp_path, text)), collect)
+    assert any("has a neighbour and holds a leak suite" in m for m in found) is refused
+
+
+ADDRESSES = {
+    "BRAIN_TEST_DATABASE_URL": "postgresql://127.0.0.1:5432/x",
+    "BRAIN_TEST_ZOEKT_SPOOL_DIR": "/one/spool",
+    "BRAIN_TEST_S3_ACCESS_KEY": "synthetic-key",
+}
+SECOND = {
+    "BESIDE_BRAIN_TEST_DATABASE_URL": "postgresql://127.0.0.1:5433/x",
+    "BESIDE_BRAIN_TEST_ZOEKT_SPOOL_DIR": "/two/spool",
+}
+
+
+def test_the_second_process_reads_its_own_addresses() -> None:
+    first, second = ci_shards.environments({**ADDRESSES, **SECOND, "HOME": "/h"})
+    assert first == {**ADDRESSES, "HOME": "/h"}
+    assert second == {
+        **ADDRESSES,
+        "HOME": "/h",
+        "BRAIN_TEST_DATABASE_URL": "postgresql://127.0.0.1:5433/x",
+        "BRAIN_TEST_ZOEKT_SPOOL_DIR": "/two/spool",
+    }
+
+
+@pytest.mark.parametrize("name", ["BRAIN_TEST_DATABASE_URL", "BRAIN_TEST_ZOEKT_SPOOL_DIR"])
+@pytest.mark.parametrize("how", ["the same", "none"])
+def test_a_shared_address_is_refused_and_no_value_is_named(name: str, how: str) -> None:
+    env = {**ADDRESSES, **SECOND}
+    if how == "none":
+        del env[f"BESIDE_{name}"]
+    else:
+        env[f"BESIDE_{name}"] = env[name]
+    with pytest.raises(ValueError, match=name) as raised:
+        ci_shards.environments(env)
+    assert ADDRESSES[name] not in str(raised.value)
+
+
+def split_shard(tmp_path: Path, tests: dict[str, str]) -> list[dict[str, str]]:
+    return [
+        {
+            "slug": "a",
+            "name": "tests-a",
+            "args": tests["one"],
+            "beside": tests["two"],
+            "alone": tests["alone"],
+        }
+    ]
+
+
+def shard_env(monkeypatch: pytest.MonkeyPatch, *, shared: bool = False) -> None:
+    for name in list(os.environ):
+        if name.startswith(("BRAIN_TEST_", "BESIDE_")):
+            monkeypatch.delenv(name)
+    monkeypatch.setenv("BRAIN_TEST_ZOEKT_URL", "http://127.0.0.1:1")
+    second = "http://127.0.0.1:1" if shared else "http://127.0.0.1:2"
+    monkeypatch.setenv("BESIDE_BRAIN_TEST_ZOEKT_URL", second)
+
+
+def reads(port: int, other: int) -> str:
+    """A test that says it runs, waits for the `other` to say so, and expects its own address."""
+    return f"""import os, pathlib, time
+
+def test_it():
+    pathlib.Path('at-{port}').touch()
+    deadline = time.monotonic() + 30
+    while not pathlib.Path('at-{other}').exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert pathlib.Path('at-{other}').exists(), 'the other does not run beside this one'
+    assert os.environ['BRAIN_TEST_ZOEKT_URL'].endswith(':{port}')
+    pathlib.Path('ended-{port}').touch()
+"""
+
+
+def test_run_shard_runs_two_side_by_side_then_the_third_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(ci_shards, "PYTEST", [sys.executable, "-m", "pytest"])
+    shard_env(monkeypatch)
+    alone = (
+        "import os, pathlib\n\ndef test_after():\n"
+        "    assert pathlib.Path('ended-1').exists() and pathlib.Path('ended-2').exists()\n"
+        "    assert os.environ['BRAIN_TEST_ZOEKT_URL'].endswith(':1')\n"
+    )
+    sources = {"one": reads(1, 2), "two": reads(2, 1), "alone": alone}
+    for name, source in sources.items():
+        (tmp_path / f"test_{name}.py").write_text(source, encoding="utf-8")
+    shards = split_shard(tmp_path, {name: f"test_{name}.py" for name in sources})
+    assert ci_shards.run_shard(shards, "a", tmp_path / "junit") == 0
+    written = sorted(p.name for p in (tmp_path / "junit").iterdir())
+    assert written == ["junit-a-2.xml", "junit-a-alone.xml", "junit-a.xml"]
+
+
+def test_run_shard_is_red_for_one_process_and_still_runs_the_one_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(ci_shards, "PYTEST", [sys.executable, "-m", "pytest"])
+    shard_env(monkeypatch)
+    for name, ok in (("one", True), ("two", False), ("alone", True)):
+        source = f"def test_it():\n    assert {ok}\n"
+        (tmp_path / f"test_{name}.py").write_text(source, encoding="utf-8")
+    shards = split_shard(tmp_path, {n: f"test_{n}.py" for n in ("one", "two", "alone")})
+    assert ci_shards.run_shard(shards, "a", tmp_path / "junit") == 1
+    assert (tmp_path / "junit" / "junit-a-alone.xml").is_file()
+
+
+def test_run_shard_starts_nothing_on_a_shared_service(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    shard_env(monkeypatch, shared=True)
+    shards = split_shard(tmp_path, {n: f"test_{n}.py" for n in ("one", "two", "alone")})
+    assert ci_shards.run_shard(shards, "a", tmp_path / "junit") == 1
+    assert "BRAIN_TEST_ZOEKT_URL" in capsys.readouterr().err
+    assert not (tmp_path / "junit").exists()
+
+
+def test_the_workflow_gives_the_second_process_services_of_its_own() -> None:
+    _, jobs = workflow_jobs()
+    tests = jobs["tests"]
+    for service in ("postgres_2", "opensearch_2", "s3_2"):
+        assert f"      {service}:\n        image: ${{{{ matrix.split && " in tests
+    for name in ("DATABASE_URL", "OPENSEARCH_URL", "S3_ENDPOINT"):
+        assert f"BESIDE_BRAIN_TEST_{name}: " in tests
+    assert 'start "cb${GITHUB_RUN_ID}-${{ matrix.slug }}" BESIDE_\n' in tests
+    assert "ci_shards.py run-shard ${{ matrix.slug }}" in tests

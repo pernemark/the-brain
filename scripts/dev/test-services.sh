@@ -245,7 +245,7 @@ YAML
   chmod 0600 "$dir/override.yaml"
 
   echo "test-services: starting $project" >&2
-  local services=(${ONLY:-samba tika zoekt zoekt-indexer opensearch-secure}) options
+  local services=(samba tika zoekt zoekt-indexer opensearch-secure) options
   # The images first, with three tries (M12-88); the start below has one.
   compose_options "$project" "$dir"
   # `tika` is built (M07-6): its base image first, with the same tries, then the build, which is not tried again.
@@ -268,11 +268,10 @@ YAML
   emit() { printf 'export %s=%q\n' "$1" "$2"; }
 
   local smb_port tika_port zoekt_port secure_port
-  has() { [[ " ${services[*]} " == *" $1 "* ]]; }
   smb_port="$(port samba 445)"
-  if has tika; then tika_port="$(port tika 9998)"; fi
+  tika_port="$(port tika 9998)"
   zoekt_port="$(port zoekt 6070)"
-  if has opensearch-secure; then secure_port="$(port opensearch-secure 9200)"; fi
+  secure_port="$(port opensearch-secure 9200)"
   echo "# suffix: $suffix (stop with: scripts/dev/test-services.sh down $suffix)"
   emit BRAIN_TEST_SMB_HOST 127.0.0.1
   emit BRAIN_TEST_SMB_PORT "$smb_port"
@@ -280,16 +279,14 @@ YAML
   emit BRAIN_TEST_SMB_USER brain_test
   emit BRAIN_TEST_SMB_PASSWORD_FILE "$dir/smb_password"
   emit BRAIN_TEST_SMB_SHARE_DIR "$dir/share"
-  has tika && emit BRAIN_TEST_TIKA_URL "http://127.0.0.1:$tika_port"
+  emit BRAIN_TEST_TIKA_URL "http://127.0.0.1:$tika_port"
   emit BRAIN_TEST_ZOEKT_URL "http://127.0.0.1:$zoekt_port"
   emit BRAIN_TEST_ZOEKT_INDEX_DIR "$dir/index"
   emit BRAIN_TEST_ZOEKT_SPOOL_DIR "$dir/spool"
-  if has opensearch-secure; then
   emit BRAIN_TEST_OPENSEARCH_SECURE_URL "https://127.0.0.1:$secure_port"
   emit BRAIN_TEST_OPENSEARCH_SECURE_CA_FILE "$dir/opensearch-tls/ca.pem"
   emit BRAIN_TEST_OPENSEARCH_SECURE_USERNAME admin
   emit BRAIN_TEST_OPENSEARCH_SECURE_PASSWORD_FILE "$dir/opensearch_secure_password"
-  fi
   ok=true
 }
 
