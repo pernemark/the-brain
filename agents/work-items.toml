@@ -970,6 +970,24 @@ lane = "relationships"
 depends = ["M06-13", "M09-8"]
 title = "feat(relationships): an issue key in a text also leads to an issue in Jira Cloud"
 
+# Rule (a): what a listing leaves out is deleted, and who still sees it.
+[[item]]
+key = "M06-22"
+issue = 900
+lane = "connector/jiracloud"
+depends = ["M06-13"]
+security_critical = true
+title = "fix(connector/jiracloud): one project that cannot be read does not stop the others"
+
+# Rule (b): how often a refused password is sent. Files of confluence and confluencecloud are authorised by name.
+[[item]]
+key = "M06-23"
+issue = 901
+lane = "connector/jira"
+depends = ["M06-16", "M06-17", "M06-18"]
+security_critical = true
+title = "fix(connectors): every form of a refused sign-in ends the use of the password"
+
 # Before M06-11 and M06-14: lanes.toml may change only in the pull request of an item that is on main.
 [[item]]
 key = "M06-21"
@@ -3251,6 +3269,40 @@ issue = 888
 lane = "infra"
 depends = ["M13-24"]
 title = "test: a browser that hangs at its start and a port given twice fail no test run"
+
+# Tests only; two files of other lanes are authorised by name.
+[[item]]
+key = "M12-120"
+issue = 902
+lane = "connector/files"
+depends = ["M12-105"]
+title = "test: the race tests of the file share do not depend on what else happens in /tmp"
+
+# After M12-119, which has the lane. The item that M12-115 announces for shards over 620 s.
+[[item]]
+key = "M12-121"
+issue = 903
+lane = "infra"
+depends = ["M12-115", "M12-119"]
+shared = [".github/workflows/ci.yml"]
+title = "ci: a shard of tests takes half its time limit at most"
+
+# After verify_hits has decided, as M08-21.
+[[item]]
+key = "M12-122"
+issue = 904
+lane = "search"
+depends = ["M08-21", "M11-4"]
+title = "feat(search): a snippet shows the lines that answer the query"
+
+# Rule (a): a refused right that comes back. Before M12-111, which has the lane later.
+[[item]]
+key = "M12-123"
+issue = 905
+lane = "operations"
+depends = ["M12-85"]
+security_critical = true
+title = "fix(operations): setting a reading identity to nothing also ends a request that would widen it"
 
 # After M07-17, which has the lane.
 [[item]]

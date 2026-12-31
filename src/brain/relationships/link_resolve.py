@@ -14,6 +14,7 @@ from uuid import UUID
 import psycopg
 
 from brain.relationships.errors import StoreBusy
+from brain.relationships.link_store import JIRA_TYPES
 from brain.relationships.store import RETRYABLE
 from brain.relationships.store_rows import MAX_ATTEMPTS
 
@@ -37,7 +38,7 @@ _PICK = (
     "UNION SELECT r.id FROM relationships r JOIN assets a "
     "ON r.object_key = 'issue:' || split_part(a.path, '/', 2) "
     "AND a.path = split_part(a.path, '/', 1) || '/' || split_part(a.path, '/', 2) "
-    "JOIN sources s ON s.id = a.source_id AND s.connector_type = 'jira' "
+    f"JOIN sources s ON s.id = a.source_id AND s.connector_type IN {JIRA_TYPES} "
     "WHERE a.source_id = %(source)s "
     "UNION SELECT r.id FROM relationships r JOIN assets a "
     "ON r.object_key = 'github:' || lower(split_part(a.path, '/', 1) || '/' "
@@ -74,7 +75,8 @@ _RESOLVE = (
     "'issue', 'github', 'maven', 'sql', 'scip'])), "
     "live AS NOT MATERIALIZED (SELECT a.id, a.source_id, a.collection_id, a.path, a.title, "
     "a.canonical_url, "
-    "s.connector_type, v.id AS revision_id FROM assets a JOIN sources s ON s.id = a.source_id "
+    "s.connector_type, s.enabled, v.id AS revision_id FROM assets a "
+    "JOIN sources s ON s.id = a.source_id "
     "JOIN asset_revisions v ON v.id = a.current_revision_id AND v.asset_id = a.id "
     "AND v.crawl_status = 'fetched' WHERE a.deleted_at IS NULL), "
     "exact AS (SELECT p.id AS rid, l.id AS aid FROM page p JOIN live l "
@@ -97,7 +99,9 @@ _RESOLVE = (
     "WHERE p.object_key LIKE 'openapi:%%' "
     "UNION ALL SELECT p.id, l.id FROM page p JOIN live l "
     f"ON {_HERE} AND l.title = substr(p.object_key, 6) WHERE p.object_key LIKE 'wiki:%%' "
-    "UNION ALL SELECT p.id, l.id FROM page p JOIN live l ON l.connector_type = 'jira' "
+    # An issue of a disabled source is no candidate: the other source's issue is linked.
+    "UNION ALL SELECT p.id, l.id FROM page p JOIN live l ON l.enabled "
+    f"AND l.connector_type IN {JIRA_TYPES} "
     "AND l.path = split_part(substr(p.object_key, 7), '-', 1) || '/' || substr(p.object_key, 7) "
     "WHERE p.object_key LIKE 'issue:%%' "
     "UNION ALL SELECT p.id, l.id FROM page p JOIN live l ON l.connector_type = 'github' "
