@@ -169,8 +169,8 @@ VALUES: dict[tuple[str, str], tuple[list[Any], list[Any]]] = {
     },
     **{
         (action, key): (
-            [[], ["a"], texts(256)],
-            [texts(257), ["a", "a"], [""], [NUL], [SURROGATE], "a", None, [None], [["a"]]],
+            [[], ["a"], texts(10_000)],  # no bound in number (M13-42)
+            [["a", "a"], [""], [NUL], [SURROGATE], "a", None, [None], [["a"]]],
         )
         for action, key in (
             ("identity_set_sources", "sources"),

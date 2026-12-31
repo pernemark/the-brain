@@ -419,8 +419,10 @@ def test_an_identity_is_named_and_its_sets_are_given_whole() -> None:
         whole = {**ONE, kind: []}
         for key in whole:
             assert refusal(name, {k: v for k, v in whole.items() if k != key}) == f"invalid {key}"
-        for value in (None, "wiki", [1], ["a"] * 257):
+        for value in (None, "wiki", [1]):
             assert refusal(name, {**ONE, kind: value}) == f"invalid {kind}"
+        many = [f"a{number}" for number in range(10_000)]  # no bound in number (M13-42)
+        assert app_call(name, {**ONE, kind: many}).method == "PUT"
         assert refusal(name, {**whole, "door": "console"}) == "invalid"
     texts = {tool.name: tool.description or "" for tool in mcp_texts.TOOLS}
     for name in ("disable_service_identity", *IDENTITY_SETS):

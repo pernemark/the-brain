@@ -90,6 +90,10 @@ _TEXTS: Final[Mapping[str, str]] = MappingProxyType(
         ),
     }
 )
+_SET_TOO_LARGE: Final = (
+    "This set is too large for one call: its step may have 256 KiB of JSON. A person makes a "
+    "larger set with the command `python -m brain.operations.service_identity`."
+)
 _OF_AN_IDENTITY: Final[Mapping[tuple[str, str | None], str]] = MappingProxyType(
     {
         (NOT_FOUND, NAME): "There is no service identity of this name.",
@@ -98,6 +102,8 @@ _OF_AN_IDENTITY: Final[Mapping[tuple[str, str | None], str]] = MappingProxyType(
         (INVALID, SOURCES): "There is no source of one of these names.",
         (REMOVED, SOURCES): "One of these sources is removed.",
         (INVALID, PRINCIPALS): "One of these is no principal that a service identity may hold.",
+        (TOO_LARGE, SOURCES): _SET_TOO_LARGE,
+        (TOO_LARGE, PRINCIPALS): _SET_TOO_LARGE,
     }
 )
 _NO_SOURCE: Final = "There is no such source."

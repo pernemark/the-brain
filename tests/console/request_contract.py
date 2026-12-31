@@ -223,7 +223,6 @@ def _is_digest(value: Any) -> bool:
 def _scope(value: Any) -> bool:
     return (
         type(value) is list
-        and len(value) <= 256
         and all(type(each) is str and each != "" and _storable(each) for each in value)
         and len(set(value)) == len(value)
     )
