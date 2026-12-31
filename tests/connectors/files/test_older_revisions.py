@@ -11,7 +11,7 @@ import pytest
 
 from brain.testing import services
 from brain.testing.postgres import temporary_database
-from tests.api.older_link_support import told_of_now
+from tests.api.older_link_support import keep_link, kept_link, told_of_now
 from tests.connectors.files.engine_rig import HOST, files_rig
 from tests.connectors.files.support import (
     BASE_URL,
@@ -83,6 +83,7 @@ async def test_the_link_after_a_move_out_of_a_closed_folder(
         assert owner
         assert OTHER not in owner
         older = (await rig.current_revision(ext))[0]
+        former = await kept_link(rig, ext, older)
         moved = path.rename(hall / "cellar.txt")
         await rig.sync()
         await rig.reconcile()
@@ -91,6 +92,7 @@ async def test_the_link_after_a_move_out_of_a_closed_folder(
         moved.write_text(f"The cellar keeps the {NOW}.\n")
         await rig.sync()
         await rig.reconcile()
+        await keep_link(rig, ext, older, former)
         async with readers(rig, owner, [OTHER]) as seen:
             await told_of_now(
                 seen,

@@ -178,30 +178,31 @@ class Checks:
             "too-large", f"fetch of {self.label(ref.external_id)} did not raise ItemTooLarge"
         )
 
-    async def fetch(self, connector: Connector, step: Step, ref: ItemRef) -> None:
+    async def fetch(self, connector: Connector, step: Step, ref: ItemRef) -> FetchedItem | None:
+        """The item as fetched and checked; None where the step scripts a failure."""
         external_id = ref.external_id
         if external_id in step.too_large:
             await self._too_large(connector, ref)
-            return
+            return None
         label = self.label(external_id)
         try:
             item = await connector.fetch(self.source, ref)
         except ItemTooLarge:
             if external_id in step.failing:
-                return
+                return None
             raise ContractFailure(
                 "fetch", f"{label} raised ItemTooLarge, which the step does not script"
             ) from None
         except ItemGone:
             self._gone("fetch", external_id)
-            return
+            return None
         except ItemDenied:
             if external_id in step.denied:
-                return
+                return None
             raise ContractFailure("fetch", f"{label} raised ItemDenied") from None
         except ConnectorError:
             if external_id in step.failing:
-                return
+                return None
             raise ContractFailure(
                 "fetch", f"{label} raised a ConnectorError the step does not script"
             ) from None
@@ -209,9 +210,9 @@ class Checks:
             raise ContractFailure(
                 "fetch", f"{label} raised an exception that is not a ConnectorError"
             ) from None
-        self._fetched(item, external_id)
+        return self._fetched(item, external_id)
 
-    def _fetched(self, item: object, external_id: str) -> None:
+    def _fetched(self, item: object, external_id: str) -> FetchedItem:
         if type(item) is not FetchedItem:
             raise ContractFailure("fetch", f"{self.label(external_id)} gave no FetchedItem")
         values.fetched(item)
@@ -240,6 +241,7 @@ class Checks:
                 f"one revision of {self.label(external_id)} names two contents",
             )
         self.fetched += 1
+        return item
 
     async def permissions(
         self, connector: Connector, step: Step, ref: ItemRef, *, deleted: bool

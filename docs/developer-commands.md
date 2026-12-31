@@ -2033,7 +2033,9 @@ uv run python -m brain.operations.service_identity disable NAME
   random values of the stored rows, so nothing that is held can be worked out from it, and a set that is written again gives another one.
 - **An operator's name is given nothing:** `operator`, `operator-mcp` and every name in `BRAIN_OPERATOR_IDENTITIES` can only be looked at.
 - **A new identity signs in only with a line for it in the caller tokens file** ("Caller tokens").
-- `disable`, and a set that takes away, also end the requests that would give it back ("How to stop a confirmed request").
+- `disable`, and a set that takes away or gives nothing new, also end the requests that would give something or switch the identity on
+  ("How to stop a confirmed request"), also when the set changes nothing: setting an identity to what it holds, nothing included, ends a
+  confirmed request that would widen it. A set that gives and takes away nothing leaves them.
 - Exit codes: 0 success, 1 failed (with "could not be ended": run it again until it ends with 0), 2 usage, 3 refused. `--json` prints
   one object.
 
@@ -2087,7 +2089,7 @@ These five change something, at once and without a person. Each is the console's
 | `sync_source` | `source` | queues a sync of a source that is on |
 | `unapprove_source` | `source` | takes the approval of its credentials away |
 | `disable_service_identity` | `name` | switches a reading identity off, and ends what would switch it on again |
-| `set_identity_sources`, `set_identity_principals` | `name`, `expected_digest`, `sources` or `principals`, all required | the whole new set. One that only takes away is made at once; one that gives anything, also beside taking away, waits for a person |
+| `set_identity_sources`, `set_identity_principals` | `name`, `expected_digest`, `sources` or `principals`, all required | the whole new set. One that gives nothing new is made at once, and ends the requests that would widen the identity, also when it changes nothing; one that gives anything, also beside taking away, waits for a person |
 
 These four, and `edit_source` for settings that a person has confirmed, change nothing when they are called (M13-25). The answer is a
 request that a person confirms in the console; then the console carries it out in that person's name:
@@ -2724,9 +2726,14 @@ projects = [{ key = "EXAMPLE" }]
   can do everything that its account can do.
 - **A wrong password can lock the account.** One attempt of a job sends a refused password once and then nothing more, but a
   job is tried up to five times and the next scheduled run begins anew. Jira can then ask for a CAPTCHA and refuses every
-  request with a password, the right one too, so a source with a wrong password can lock its account within one run. The run
-  records `sign_in` or `sign_in_locked`. Switch the source off, sign in to Jira once in a browser with that account to lift the
-  lock, store the right password, and switch the source on again.
+  request with a password, the right one too, so a source with a wrong password can lock its account within one run. The
+  worker's log has `jira refused the sign-in` with the reason `sign_in` or `sign_in_locked`; the run records only the class of
+  the error. Switch the source off, sign in to Jira once in a browser with that account to lift the lock, store the right
+  password, and switch the source on again.
+- **Which answers end the use of the password:** a `401`; Jira's login reason header; a redirect (a sign-in page, for one);
+  an answer that cannot be decoded or whose headers are too large; and a `200` that is not JSON. A network fault, a time-out,
+  an answer over the size bound and a `5xx` do not: the next item is read. So a proxy or a maintenance page that answers in
+  one of the first ways also ends the job, and the next one tries again.
 - **Older versions.** The resources the connector reads were compared with the REST reference of Jira 8.5 and 8.13, from the
   documentation only: no installation was tried. Where a version does not give the state of a user, no user is named by name;
   groups and project roles with groups work. Content with a security level stays hidden, as with every self-hosted Jira.
@@ -2755,8 +2762,13 @@ spaces = [{ key = "EXAMPLE" }]
 - **A wrong password can lock the account.** One attempt of a job sends a refused password once and then nothing more, but a
   job is tried up to five times and the next scheduled run begins anew. After a few failures Confluence asks for a CAPTCHA and
   refuses every request with a password, the right one too, so a source with a wrong password can lock its account within one
-  run. The run records `sign_in` or `sign_in_locked`. Switch the source off, sign in to Confluence once in a browser with that
-  account (or have an administrator reset its failed logins), store the right password, and switch the source on again.
+  run. The worker's log has `confluence refused the sign-in` with the reason `sign_in` or `sign_in_locked`; the run records
+  only the class of the error. Switch the source off, sign in to Confluence once in a browser with that account (or have an
+  administrator reset its failed logins), store the right password, and switch the source on again.
+- **Which answers end the use of the password:** a `401`; Confluence's login reason header; a redirect (a sign-in page, for
+  one); an answer that cannot be decoded or whose headers are too large; and a `200` of the REST API that is not JSON. A
+  network fault, a time-out, an answer over the size bound and a `5xx` do not: the next item is read. A download of an
+  attachment may be any type of file, so its type alone says nothing.
 - **Attachments** are asked for with `os_authType=basic`, without which Confluence does not read a password outside its REST
   API.
 - **Older versions.** The resources the connector reads were compared with the REST reference of Confluence 7.4, from the
@@ -2790,10 +2802,21 @@ projects = [{ key = "EXAMPLE" }]
   administer the whole site. Which scopes the reads need has not been tried on a real site.
 - **The token expires**, within a year at most. The source then fails with a sign-in error, and its content disappears from
   results once the freshness window has passed. Store the new token before that.
-- **Projects that are not read:** team-managed projects and service projects (also business types other than `software` and
-  `business`) are refused: the run of the whole source fails with a configuration error. A project that becomes team-managed
-  stays visible to its former readers until the freshness window has passed; the source's other projects are not renewed
-  either, so their content is then hidden too. Take that project out of `projects`.
+- **Projects that are not read** (`docs/work/M06-22.md`): archived, deleted and team-managed projects, service projects and
+  product discovery projects. Such a project alone is left out: its collection and its own item stay, the item listed as
+  `skipped` with the reason `project_not_read`, and the log of `discover` counts them (`projects_not_read`). The next reconcile
+  removes its issues and comments, and nobody sees its item; a sync alone removes nothing. When the project can be read again,
+  a reconcile brings it back.
+- **What fails the whole source** with a configuration error, and deletes and renews nothing: a configured project that the site
+  does not give (`404` or `410`: a wrong key, or the account may not see it), an answer about a project that is not understood,
+  and no configured project that can be read. What was read before stays visible until the freshness window has passed. Correct
+  `projects` or the account's rights.
+- **A sync that fails with `a Jira listing could not be read to its end`** can be a pass of changes over its last page: 10,000
+  pages of up to 50 issues for each project that is read. The pass keeps its checkpoint, so every later sync of this source
+  fails the same way, and nothing resets it. The reconcile goes on and brings the changes at its own schedule. Look first for
+  why the site pages without end. To have the sync back, remove the source (`DELETE /api/sources/{id}`, or the console) and add
+  it again under a new name; its first sync starts from the beginning. The new source is approved and switched on anew, and
+  until it has read the site nothing of it is found.
 - **Freshness.** Set `BRAIN_PERMISSION_FRESHNESS__jiracloud` no longer than the reconcile interval.
 - **Identities** (`docs/work/M06-11.md` decision 9). Readers are named by account id and group id: the identity mapping must
   give a caller the `jiracloud:` principals of their own account and groups, and remove them when the membership ends.
@@ -2829,7 +2852,11 @@ spaces = [{ key = "EXAMPLE" }]           # global and collaboration spaces; no p
   nothing. Which scopes the reads need has not been tried on a real site.
 - **The token expires**, within a year at most. The source then fails with a sign-in error, and its content disappears from
   results once the freshness window has passed. Store the new token before that. A single read with an expired token can be
-  answered as if the item did not exist; the item is then taken for gone until the next reconcile with a good token.
+  answered as if the item did not exist, so before an item counts as gone the connector asks who is signed in; without an
+  account the read is an error and nothing is deleted.
+- **One configured space that cannot be read stops the listing of the whole source.** A space in `spaces` that is missing,
+  archived or of another type fails `discover` with a configuration error: the other spaces are not listed or reconciled
+  either, and their content is hidden once the freshness window has passed. Take that space out of `spaces`.
 - **A site that is changing over to space roles is hidden meanwhile:** which of the two systems holds is not said, so no
   permission is read. It comes back with the first reconcile after the change.
 - **Who sees less here than at the source.** A guest is never let in by access for "all licensed users": only where a group or

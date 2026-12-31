@@ -41,7 +41,9 @@ TABLES = {
         "removed_at",  # migration *_source_removal (M13-4)
         "unconfirmed",  # 0029 (M13-16)
     ],
-    "collections": ["id", "source_id", "external_id", "name", "retired_at"],  # 0011
+    "collections": [  # 0011; the last two, 0035
+        *("id", "source_id", "external_id", "name", "retired_at", "history", "history_listed"),
+    ],
     "assets": [
         "id",
         "source_id",
@@ -67,6 +69,7 @@ TABLES = {
         "evidence_id",
         "fetched_at",
         "reason",
+        "link_history",  # 0035
     ],
     "asset_changes": [
         "id",

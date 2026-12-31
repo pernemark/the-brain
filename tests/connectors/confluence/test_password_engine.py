@@ -11,7 +11,9 @@ import psycopg
 import pytest
 
 from brain.core.catalog import sources
+from brain.core.fetch_adapters import Hop
 from brain.operations import credential_uses
+from brain.testing.fake_fetch import Replayed, SentHop
 
 from .engine_support import USERNAME, SiteRig, site_rig
 from .model import ALL_ITEMS, Model, small_site
@@ -122,3 +124,53 @@ async def test_an_older_version_is_synced_and_seen_by_nobody(older: SiteRig) -> 
         assert await older.current_evidence(ident) == ("unknown", []), ident
         for principal in everybody:
             assert not await older.visible(ident, principal), (ident, principal)
+
+
+# --- refused by another form of answer (M06-23 criterion 2) -------------------------------------
+
+
+REFUSED_ANSWERS: dict[str, tuple[int, tuple[tuple[str, str], ...]]] = {
+    "a redirect": (302, (("Location", "/login"),)),
+    "a 401 that cannot be decoded": (401, (("Content-Encoding", "gzip"),)),
+    "a sign-in page": (200, (("Content-Type", "text/html"),)),
+}
+
+
+def _answering_from_the_third(
+    rig: SiteRig, code: int, headers: tuple[tuple[str, str], ...]
+) -> None:
+    """From the third request on, every request is answered with ``code`` and ``headers``."""
+    real = rig.transport.send
+    first = len(rig.transport.asked)
+
+    async def send(hop: Hop) -> Replayed:
+        if len(rig.transport.asked) - first < 2:
+            return await real(hop)
+        rig.transport.asked.append(hop)
+        rig.transport.sent.append(SentHop(hop.method, hop.url.text, hop.addresses[0], (), b""))
+        return Replayed(code, headers, b"<html>sign in</html>")
+
+    rig.transport.send = send  # type: ignore[method-assign]
+
+
+async def _everything(rig: SiteRig) -> tuple[object, ...]:
+    return (
+        await rig.rows("SELECT * FROM assets ORDER BY external_id"),
+        await rig.rows("SELECT * FROM permission_evidence ORDER BY id"),
+    )
+
+
+@pytest.mark.parametrize("case", REFUSED_ANSWERS)
+async def test_a_reconcile_refused_from_the_third_request_on(rig: SiteRig, case: str) -> None:
+    await rig.sync()
+    await rig.reconcile()
+    before = await _everything(rig)
+    assert len(await rig.rows("SELECT 1 FROM assets WHERE deleted_at IS NULL")) >= 10
+    asked = len(rig.transport.asked)
+    rig.model.trash("1005")  # would be deleted by a reconcile that could list
+    _answering_from_the_third(rig, *REFUSED_ANSWERS[case])
+    with pytest.raises(Exception, match=r"."):
+        await rig.reconcile()
+    assert len(rig.transport.asked) - asked == 3
+    assert (await rig.runs())[-1][1] == "failed"
+    assert await _everything(rig) == before

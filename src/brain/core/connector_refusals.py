@@ -80,6 +80,10 @@ class CheckedBatch:
         return tuple(self.batch.changes)
 
     @property
+    def histories(self) -> dict[str, str]:
+        return dict(self.batch.histories)
+
+    @property
     def next_checkpoint(self) -> Checkpoint:
         return self.batch.next_checkpoint
 

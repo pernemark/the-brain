@@ -55,7 +55,11 @@ async def test_the_upgrade_changes_nothing_of_what_is_seen_now(
 ) -> None:
     upgrade(_before(tmp_path / "before"), empty_database_url)
     async with await psycopg.AsyncConnection.connect(empty_database_url, autocommit=True) as conn:
+        # Today's code fills the old schema: the column of a later migration is there meanwhile
+        # (M12-106).
+        await conn.execute("ALTER TABLE asset_revisions ADD COLUMN link_history text")
         filled = {who: await _filled(conn, [who]) for who in (TEAM, "fake:team/others")}
+        await conn.execute("ALTER TABLE asset_revisions DROP COLUMN link_history")
     assert upgrade(MIGRATIONS, empty_database_url)[0] == OWN
     async with await psycopg.AsyncConnection.connect(empty_database_url, autocommit=True) as conn:
         assert await one(conn, "SELECT count(*), count(revision_id) FROM permission_evidence") == (

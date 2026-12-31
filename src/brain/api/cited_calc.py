@@ -15,7 +15,7 @@ from brain.permissions.revision_facts import RevisionFacts
 
 def citation(facts: RevisionFacts, anchor: Anchor | None) -> Citation | None:
     """The citation of the revision of ``facts``, or ``None`` when it has no usable link: that of
-    an older revision is the asset's, never the one captured with it (``citation_policy``)."""
+    an older revision is the asset's, never the one stored with it (``citation_policy``)."""
     return cite(
         revision_link=facts.revision_link,
         asset_link=facts.asset.canonical_url,

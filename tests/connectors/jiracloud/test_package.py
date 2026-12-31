@@ -65,6 +65,7 @@ MODULES = MAPPING | {
     "listing.py",
     "listing_reads.py",
     "paging_policy.py",
+    "project_policy.py",
     "reads_policy.py",
     "retry_after_policy.py",
     "session.py",

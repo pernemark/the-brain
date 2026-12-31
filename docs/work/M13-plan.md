@@ -241,6 +241,12 @@ One `set_up_source` holds all the steps that a new source needs, in the order cr
 | `... reinstate SOURCE COLLECTION` | `reinstate_collection` | P | M13-25 |
 | `brain.operations.operator_identity show NAME` | `get_operator` | R | M13-20 |
 | `... add NAME`, `enable NAME`, `disable NAME` | `change_operator` | P; one case is **exception 2** | M13-25 |
+| `brain.operations.service_identity list` | `list_service_identities` | R | M12-85 |
+| `... show NAME` | `get_service_identity`; not the principals themselves, see "Limits of tools" | R | M12-85 |
+| `... add NAME`, `enable NAME --expected` | `change_service_identity` | P | M12-85 |
+| `... disable NAME` | `disable_service_identity` | D | M12-85 |
+| `... set-sources NAME --source` | `set_identity_sources` | D when it only takes away; else P | M12-85 |
+| `... set-principals NAME --principal` | `set_identity_principals` | D when it only takes away; else P | M12-85 |
 | `brain.operations.decisions save` | none | **exception 6** | - |
 | `... compare FILE` | none | **exception 6** | - |
 | `... sources-off` | none | **exception 6** | - |
@@ -269,6 +275,17 @@ Added 2026-12-24 (first reviews of PR #660): what an operator does today with ot
 | backup and restore of the database, the bucket and the directory of credentials | none | **exception 6** | - |
 | the hash of one revision's extraction result, to look at its object in the bucket by hand (SQL there) | none: the work is in the bucket itself; `check_content_store` and `repair_content_store` do what the platform can do about it | - | M13-22, M13-33 |
 | login users of the database, their passwords, and who is connected (SQL there) | none | part of **exception 3** | - |
+| deleting the rows of `extraction_parts` of one record, so that the next `extract` job makes the set again ("Parts of large extraction results") | none | **by hand**, a | - |
+| deleting an unused search index while the disk of OpenSearch is full ("An unused index on a full disk") | none; `rebuild_index` and `purge` delete it in every other case | **by hand**, b | - |
+| putting a damaged or missing stored object back from a backup, or deleting a damaged one so that it is fetched again ("Link parsing set aside", "Extraction stalls") | none; `check_content_store` and `repair_content_store` do the rest | **by hand**, c | - |
+
+**By hand** (added 2026-12-31, from the M13 verification, issue #917). No command does these three either: each is a repair of a store after a fault, and none is part of running the platform. If one is needed more than once, it gets a command, and with it a tool.
+
+| | Why no tool | The other way |
+|---|---|---|
+| a | the rows are derived, and a job makes a set that is missing without being asked. That a set is wrong and not the result or its object in the bucket is found by looking at the rows, so whoever deletes them has the database open | the `DELETE` in the guide, as the owner of the tables |
+| b | it is right only when no rebuild, purge or late switch can still come, which the guide has a person find out in three places; an index deleted at the wrong time is the live one. The console and its MCP server have no way to OpenSearch and get none for this | free space on the disk and run `rebuild_index` or `purge` again; else the request in the guide, as the user with the role `brain_index` |
+| c | a backup is outside the platform (**exception 6**), and an object that is deleted without one is gone when the source has it no longer. The console has no right on the bucket. `check_content_store` tells what is missing; that bytes are damaged only their reader finds, in a stall or a log record | the bucket's own tools with the key that the guide gives, then `repair_content_store` and the next reconcile |
 
 ### No action
 
@@ -298,6 +315,8 @@ Settings (`BRAIN_*`) and the platform's own secrets are the deployment's, not co
 **Limits of tools,** each with its other way:
 
 - `retire_collection` and `reinstate_collection` need a source whose settings can be read, since a request about a source carries their digest. For one whose settings cannot, the command does it (`python -m brain.operations.retire`; `docs/work/M12-5.md`).
+- **The principals of a reading identity are not given:** `get_service_identity` says how many there are, `service_identity show` which. They can be addresses of people, and a client passes what it reads on to a model (`docs/work/M12-85.md`, amendment of 2026-12-29). The person who confirms a change sees them in the console; else the command.
+- **A reading identity's sources, and its principals, are at most 256 in one call** of `set_identity_sources` and `set_identity_principals`; the command takes any number. This is a gap and no decision: M13-42 (issue #916) takes the number away and leaves 256 KiB for a call. Until then the command does it, and `disable_service_identity` works for any.
 - **Settings over 64 KiB:** `add_source` and `edit_source` refuse them (M13-17, decision 6; M13-25, decision 2). The console takes up to 256 KiB for a request.
 - **An edit with over 200 changes** cannot be confirmed, since the page would not show all of it (M13-25, decision 3). The person makes it in the form of the source.
 - **The purge and the bucket need the runner,** which is off until an owner switches it on, as the endpoint itself is: `count_purge`, `purge`, `check_content_store`, `repair_content_store` and `ensure_bucket` do nothing before the overlay gives `request-runner` one replica, and such a request is shown as `expired` after 24 hours. It is off so that no update starts a process that deletes for somebody who has suspended the purge because of a legal hold (M13-22, decision 4). Without it the schedule and the commands do this work.
@@ -469,6 +488,9 @@ In the order in which they give the owner something.
 | M13-22 | #635 | infra: the runner with its deployment: purge, bucket check, making the bucket. Nobody can ask for them yet | yes | M13-21 |
 | M13-33 | #706 | operations: the tools for the index, the purge and the bucket, with what the page shows for them | yes | M13-21, M13-22, M13-25, M12-76 |
 | M13-24 | #637 | infra: end to end, hostile text, leaks, no `planned` left; the bar of M13-17 measured again with all tools (a person's `disable` beside a client that calls without a pause; `docs/work/M13-36.md` decision 7) | yes | all of them |
+| M13-42 | #916 | operations: a reading identity can be given as many sources and principals over MCP as fit a request, not 256 (added 2026-12-31 from the verification) | yes | M12-85, M13-24 |
+| M13-43 | #918 | operations: `list_sources` says that a reconcile fails (added 2026-12-31 from the verification) | - | M13-24 |
+| M13-44 | #921 | console: the page does not say that a source without a sync schedule starts by itself (added 2026-12-31) | - | M13-24 |
 
 What the owner has after which item:
 

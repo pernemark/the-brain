@@ -16,7 +16,7 @@ from brain.connectors.github.thread_policy import external_id
 from brain.testing import services
 from brain.testing.fake_git import add_commits
 from brain.testing.postgres import temporary_database
-from tests.api.older_link_support import told_of_now
+from tests.api.older_link_support import keep_link, kept_link, told_of_now
 from tests.connectors.github.git_support import git  # noqa: F401
 from tests.connectors.github.kit_scenario import user
 from tests.connectors.github.org_engine_support import OrgRig, org_rig
@@ -108,6 +108,7 @@ async def test_the_link_after_the_repository_was_renamed(rig: OrgRig) -> None:
     await passes(rig)
     ext = paths.file_id(ALPHA, CELLAR)
     older = (await rig.current_revision(ext))[0]
+    former = await kept_link(rig, ext, older)
     repo.name = "synthetic-cellars"
     rig.remotes.urls[f"https://github.com/{repo.owner}/{repo.name}.git"] = remote
     await add_commits(remote, [{b"docs/other.md": b"Another file.\n"}])
@@ -118,6 +119,7 @@ async def test_the_link_after_the_repository_was_renamed(rig: OrgRig) -> None:
     assert GUEST in (await rig.current_evidence(ext))[1]
     await add_commits(remote, [{CELLAR: cellar(NOW)}])
     await passes(rig)
+    await keep_link(rig, ext, older, former)
     async with readers(rig, [MEMBER], [GUEST]) as seen:
         await told_of_now(
             seen,

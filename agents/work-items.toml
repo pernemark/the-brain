@@ -988,6 +988,14 @@ depends = ["M06-16", "M06-17", "M06-18"]
 security_critical = true
 title = "fix(connectors): every form of a refused sign-in ends the use of the password"
 
+# After M06-23, which changes the same file.
+[[item]]
+key = "M06-24"
+issue = 929
+lane = "connector/confluence"
+depends = ["M06-18", "M06-23"]
+title = "fix(connector/confluence): a sign-in page is not stored as the content of an attachment"
+
 # Before M06-11 and M06-14: lanes.toml may change only in the pull request of an item that is on main.
 [[item]]
 key = "M06-21"
@@ -1063,6 +1071,14 @@ lane = "infra"
 depends = ["M07-6", "M07-17", "M12-85"]
 shared = ["compose.yaml"]
 title = "fix(infra): leftovers of the extraction services and their guide"
+
+# From the M07 verification. Before the first real source: it raises the versions of two adapters.
+[[item]]
+key = "M07-19"
+issue = 928
+lane = "extraction"
+depends = ["M07-6", "M07-15", "M07-17"]
+title = "feat(extraction): a slide without text is recorded, and the figures of a chart on a slide are read"
 
 [[item]]
 key = "M07-7"
@@ -1836,6 +1852,14 @@ issue = 816
 lane = "evaluation"
 depends = ["M11-1", "M10-3", "M10-4"]
 title = "test(evaluation): the scorecard runs end to end on a synthetic corpus"
+
+# From the M11 verification.
+[[item]]
+key = "M11-7"
+issue = 927
+lane = "evaluation"
+depends = ["M11-4"]
+title = "test(evaluation): the scorecard measures the revocation of a web page"
 
 # ---- M12 -------------------------------------------------------------------------------
 
@@ -3304,6 +3328,30 @@ depends = ["M12-85"]
 security_critical = true
 title = "fix(operations): setting a reading identity to nothing also ends a request that would widen it"
 
+# A change of the connector contract, so before its use in M12-125. Files of every connector are authorised by name.
+[[item]]
+key = "M12-124"
+issue = 920
+lane = "core"
+depends = ["M06-16", "M06-23"]
+title = "feat(core): a connector says that it refuses the settings, and which one"
+
+# From the M10 verification.
+[[item]]
+key = "M12-125"
+issue = 914
+lane = "operations"
+depends = ["M12-124"]
+title = "fix(operations): a dry run says that the connector refuses the settings, and which one"
+
+# After verify_hits has decided, as M12-122.
+[[item]]
+key = "M12-126"
+issue = 924
+lane = "search"
+depends = ["M12-122"]
+title = "fix(search): a snippet does not end right after the words of the query"
+
 # After M07-17, which has the lane.
 [[item]]
 key = "M12-115"
@@ -3322,3 +3370,28 @@ depends = ["M13-21", "M13-22", "M13-23", "M13-25", "M13-30", "M13-33", "M13-36"]
 security_critical = true
 shared = [".github/workflows/ci.yml", "migrations/"]
 title = "test: the operator MCP server end to end, with hostile text, and parity without a gap"
+
+# Rule (a). The parity that the M13 verification found missing. Two files of core are authorised by name.
+[[item]]
+key = "M13-42"
+issue = 916
+lane = "operations"
+depends = ["M12-85", "M13-24"]
+security_critical = true
+title = "fix(operations): over MCP a reading identity can be given as many sources and principals as fit a request"
+
+# From the M13 verification.
+[[item]]
+key = "M13-43"
+issue = 918
+lane = "operations"
+depends = ["M13-24"]
+title = "fix(operations): list_sources says that a reconcile fails"
+
+# Words of the page, found by M13-24.
+[[item]]
+key = "M13-44"
+issue = 921
+lane = "console"
+depends = ["M13-24"]
+title = "fix(console): the page does not say that a source without a sync schedule starts by itself"

@@ -28,7 +28,7 @@ from brain.connectors.jiracloud.items_policy import (
     project_ref,
     revision,
 )
-from brain.connectors.jiracloud.listing import ProjectInfo
+from brain.connectors.jiracloud.project_policy import ProjectInfo
 
 INVALID_ID = "invalid_id"
 INVALID_KEY = "invalid_key"
@@ -76,13 +76,16 @@ def _dict(value: object) -> dict[str, object]:
     return value if type(value) is dict else {}
 
 
+def project_title(key: str, body: dict[str, object]) -> str:
+    name = body.get("name")
+    return clean_title(f"{key} {name}" if type(name) is str else key)
+
+
 def project_item(project: ProjectInfo) -> Built:
-    name = project.body.get("name")
-    title = clean_title(f"{project.key} {name}" if type(name) is str else project.key)
     return Built(
         project_ref(project.id),
         project_path(project.key),
-        title,
+        project_title(project.key, project.body),
         project_content(project.body),
         collection_id(project.key),
         None,

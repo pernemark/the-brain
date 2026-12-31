@@ -1798,8 +1798,8 @@ CHANGE_LOG_WRITERS: dict[str, tuple[str, tuple[str, ...]]] = {
         (
             "brain.core.ingest_apply",  # the batch's transaction, which holds the lock
             "brain.core.ingest_writes",
-            "brain.core.reconcile_removal",  # the reconcile's write transaction, likewise
-            "brain.core.reconcile_write",
+            "brain.core.reconcile_apply",  # the reconcile's write transaction, likewise
+            "brain.core.reconcile_removal",
         ),
     ),
     "record_failed": ("brain.core.catalog.failures", ("brain.core.item_writes",)),
@@ -1808,8 +1808,8 @@ CHANGE_LOG_WRITERS: dict[str, tuple[str, tuple[str, ...]]] = {
         (
             "brain.core.ingest_apply",
             "brain.core.ingest_item",
+            "brain.core.reconcile_apply",
             "brain.core.reconcile_removal",
-            "brain.core.reconcile_write",
         ),
     ),
     "purge_items": ("brain.core.catalog.purge", ("brain.operations.purge_run",)),

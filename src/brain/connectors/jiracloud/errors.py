@@ -13,7 +13,7 @@ from brain.core.connector_api import ConnectorError
 ERROR_REASONS = MappingProxyType(
     {
         "config": "the Jira Cloud source configuration is not valid",
-        "project": "a configured Jira project is missing, archived or of an unsupported type",
+        "project": "a configured Jira project is missing or not understood, or none can be read",
         "site": "the configured API address does not belong to the configured Jira site",
         "sign_in": "Jira did not accept the account and token",
         "status": "Jira answered with an unexpected status",

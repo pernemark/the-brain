@@ -226,6 +226,7 @@ class ProcessRunner:
                 env=env,
                 start_new_session=True,
                 preexec_fn=limit,
+                pass_fds=call.pass_fds,
             )
         except OSError:
             failed = True

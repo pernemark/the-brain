@@ -2,7 +2,8 @@
 
 Each contract method checks the source config first, then works through one :class:`Client` that
 lives for that call only, one request at a time. ``discover`` and ``changes`` ask who is signed in
-before their first and after their last request. Log records hold fixed text, counts, reason codes
+before their first and after their last request; ``fetch`` and ``permissions``
+ask before an ``ItemGone`` stands. Log records hold fixed text, counts, reason codes
 and HTTP status codes only, never a title, key, name, id, URL, path, account, principal, token or
 content.
 """
@@ -123,7 +124,9 @@ class ConfluenceCloudConnector:
         failed = False
         try:
             limit = source.limits.max_item_bytes
-            return await content.fetch(client, config, item_ref, self._clock, limit)
+            return await _gone_if_signed_in(
+                client, content.fetch(client, config, item_ref, self._clock, limit)
+            )
         except Unrequestable:
             failed = True
         assert failed
@@ -136,8 +139,9 @@ class ConfluenceCloudConnector:
         try:
             config = parse_config(source.config)
             client = self._client(source, config, "permissions", access_reads.BUDGET)
-            result = await access_reads.permissions(
-                client, config, item_ref.external_id, self._clock
+            result = await _gone_if_signed_in(
+                client,
+                access_reads.permissions(client, config, item_ref.external_id, self._clock),
             )
         except (ItemGone, ItemDenied, PermissionUnknown) as error:
             failure = type(error)(*error.args)
@@ -161,6 +165,16 @@ class ConfluenceCloudConnector:
             extra={"fields": fields},
         )
         return result.evidence
+
+
+async def _gone_if_signed_in[T](client: Client, work: Awaitable[T]) -> T:
+    """``await work``; an ``ItemGone`` of it stands only while an account answers the read of the
+    current user: an expired token can give a 404 (``docs/work/M06-23.md`` decision 4)."""
+    try:
+        return await work
+    except ItemGone:
+        await signed_in(client)
+        raise
 
 
 def platform_clock() -> datetime:

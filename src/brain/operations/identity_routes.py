@@ -3,7 +3,7 @@
 alone; the console's page has no form for them. A client asks for ``identity_add`` and
 ``identity_enable`` with the route of the requests.
 
-**A set is made at once only when it takes away and gives nothing.** The digest of what was read is
+**A set is made at once only when it gives nothing new.** The digest of what was read is
 sent back; it is compared, and the two sets with it, under the lock of the identity. A set that
 gives something, also one that takes something else away with it, is stored as a request that a
 person confirms, and answered 202.
@@ -178,7 +178,7 @@ class IdentityRoutes(RequestTransactions):
     async def _taken(
         self, conn: Connection, kind: str, asked: dict[str, Any], step: Step
     ) -> commands.Fields | None:
-        """A set that only takes away, made now; None when it is written and the requests that
+        """A set that gives nothing new, made now; None when it is written and the requests that
         would undo it are not ended."""
         name = asked[rules.NAME]
         try:

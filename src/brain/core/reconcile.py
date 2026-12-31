@@ -76,8 +76,16 @@ from dataclasses import replace
 from datetime import datetime
 from uuid import UUID
 
-from brain.core import coverage, engine_finish, engine_source, known_binding
-from brain.core.catalog import checkpoints, evidence, lost_content, runs, snapshot, sources
+from brain.core import engine_finish, engine_source, known_binding
+from brain.core.catalog import (
+    checkpoints,
+    evidence,
+    histories,
+    lost_content,
+    runs,
+    snapshot,
+    sources,
+)
 from brain.core.catalog.snapshot import AssetState
 from brain.core.connector_api import Discovery, Source
 from brain.core.engine_counts import Counts, log_refused
@@ -85,6 +93,7 @@ from brain.core.engine_env import Env, job_source
 from brain.core.item_writes import hide_item
 from brain.core.job_types import Job, read_clock
 from brain.core.known_binding import BoundConnector
+from brain.core.reconcile_end import pass_note
 from brain.core.reconcile_order_calc import in_order, listed_names, unlisted
 from brain.core.reconcile_read import Reader, refused_unit
 from brain.core.reconcile_write import Unit, Writer, write_unit
@@ -187,11 +196,13 @@ async def _run(
         w.seen_to, before = await snapshot.take(conn, w.source_id)
         read_before = await evidence.current_of_source(conn, w.source_id)
         lost = await lost_content.of_source(conn, w.source_id)
+        stored = await histories.of_source(conn, w.source_id)  # before ``discover`` (M12-106)
     if lost:  # off the event loop, as the comparison below
         before = await asyncio.to_thread(_with_lost, before, lost)
     checked = await connector.discover(source)
     discovery = checked.discovery
-    await _collections(env, w, discovery)
+    w.histories = {c.external_id: c.history for c in discovery.collections if c.history}
+    await _collections(env, w, discovery, stored)
     size = env.settings.sync_batch_size
     # A long listing is ordered, and compared with the snapshot, off the event loop (M12-70): the
     # functions are pure and nothing else changes what they are given.
@@ -219,18 +230,12 @@ async def _run(
         await _write(env, w, totals, [Unit(ext, before[ext], delete=True) for ext in gone])
     if (failure := reader.failure) is not None:  # after every write that needs no read
         raise failure
-    await _pass_note(env, w, checked.partial)
+    await pass_note(env, w, checked.partial, stored | w.histories)
 
 
-async def _pass_note(env: Env, w: Writer, partial: bool) -> None:
-    """The source's pass note, after the last write: a run that failed before writes none."""
-    async with env.connect() as conn, conn.transaction():
-        now = read_clock(env.clock)
-        await checkpoints.lock(conn, w.source_id, now)
-        await coverage.finish_pass(conn, w.source_id, partial, now)
-
-
-async def _collections(env: Env, w: Writer, discovery: Discovery) -> None:
+async def _collections(
+    env: Env, w: Writer, discovery: Discovery, before: Mapping[str, str]
+) -> None:
     if not discovery.collections:
         return
     async with env.connect() as conn, conn.transaction():
@@ -240,6 +245,10 @@ async def _collections(env: Env, w: Writer, discovery: Discovery) -> None:
                 conn, w.source_id, collection.external_id, collection.name
             )
             w.collections[collection.external_id] = stored.id
+            if collection.history is not None:
+                await histories.name_as_listed(
+                    conn, stored.id, collection.history, before.get(collection.external_id)
+                )
 
 
 async def _write(env: Env, w: Writer, totals: Counts, units: Sequence[Unit]) -> None:

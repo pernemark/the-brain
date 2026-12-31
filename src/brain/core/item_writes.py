@@ -58,7 +58,10 @@ HELD_BACK = "held_back"  # items whose read was not recorded as it was
 logger = logging.getLogger(__name__)
 
 
-def revision_for(fetch: Fetch, source_revision: str | None) -> RevisionInput | None:
+def revision_for(
+    fetch: Fetch, source_revision: str | None, history: str | None = None
+) -> RevisionInput | None:
+    """``history`` is what this run named for the item's collection (M12-106)."""
     content = fetch.content
     if content is not None:
         return RevisionInput(
@@ -69,6 +72,7 @@ def revision_for(fetch: Fetch, source_revision: str | None) -> RevisionInput | N
             owner=content.owner,
             canonical_url=content.canonical_url,
             fetched_at=content.fetched_at,
+            link_history=history,
         )
     if source_revision is None:
         return None

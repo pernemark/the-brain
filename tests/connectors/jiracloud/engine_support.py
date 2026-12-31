@@ -63,7 +63,10 @@ class SiteRig(Rig):
 
 @asynccontextmanager
 async def site_rig(
-    url: str, secrets_dir: Path, monkeypatch: pytest.MonkeyPatch
+    url: str,
+    secrets_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    keys: tuple[str, ...] = ("ALPHA", "BETA"),
 ) -> AsyncIterator[SiteRig]:
     register_once()
     clock = StepClock()
@@ -87,7 +90,7 @@ async def site_rig(
                 conn,
                 name=f"tracker-{uuid4().hex[:8]}",
                 connector_type="jiracloud",
-                config=config("ALPHA", "BETA"),
+                config=config(*keys),
                 schedule="*/5 * * * *",
                 reconcile_schedule="0 3 * * *",
             )
