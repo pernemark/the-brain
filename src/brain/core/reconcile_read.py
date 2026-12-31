@@ -45,7 +45,6 @@ from brain.core.catalog.evidence import CurrentEvidence
 from brain.core.catalog.snapshot import AssetState
 from brain.core.connector_api import RateLimited, Source
 from brain.core.connector_evidence_group import MAX_EVIDENCE_GROUP
-from brain.core.connector_refusals import RefusedItem
 from brain.core.connector_values import DiscoveredItem
 from brain.core.content_confirm import MOST, Asker, resolve
 from brain.core.engine_counts import Counts
@@ -277,11 +276,3 @@ class Reader:
     def _held(self, item: DiscoveredItem) -> Unit:
         ext = item.ref.external_id
         return Unit(ext, self.before.get(ext), item, held=True)
-
-
-def refused_unit(env: Env, before: Mapping[str, AssetState], entry: RefusedItem) -> Unit:
-    """A listed item the guard refused: listed (never a missing-item deletion), neither fetched nor
-    read; its read is ``error``, so an older grant never stays current."""
-    assert entry.external_id is not None
-    ext = entry.external_id
-    return Unit(ext, before.get(ext), read=Read(ERROR, read_clock(env.clock)), refused=entry)

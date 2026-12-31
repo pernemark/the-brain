@@ -95,7 +95,8 @@ from brain.core.job_types import Job, read_clock
 from brain.core.known_binding import BoundConnector
 from brain.core.reconcile_end import pass_note
 from brain.core.reconcile_order_calc import in_order, listed_names, unlisted
-from brain.core.reconcile_read import Reader, refused_unit
+from brain.core.reconcile_read import Reader
+from brain.core.reconcile_unit import refused_unit
 from brain.core.reconcile_write import Unit, Writer, write_unit
 
 logger = logging.getLogger(__name__)
