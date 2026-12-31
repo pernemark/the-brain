@@ -26,6 +26,12 @@ const TEMPLATES = new Map([
     token_ref: "console:token",
     projects: [{ key: "EXAMPLE" }],
   }],
+  ["confluencecloud", {
+    base_url: "https://site.example.org",
+    account: "bot@example.org",
+    token_ref: "console:token",
+    spaces: [{ key: "EXAMPLE" }],
+  }],
   ["jiracloud", {
     base_url: "https://site.example.org",
     account: "bot@example.org",
@@ -42,6 +48,10 @@ const HINTS = new Map([
     + "Write console:password to enter the password here."],
   ["jira", "A Jira without access tokens (before 8.14) takes username and password_ref in place "
     + "of token_ref, over https only. Write console:password to enter the password here."],
+  ["confluencecloud", "A Confluence in Atlassian Cloud; a self-hosted Confluence is the type "
+    + "confluence. account is the account that the token belongs to. A token with scopes needs "
+    + "api_base_url, the address of Atlassian's gateway: the token is then sent there, and "
+    + "base_url, the site without /wiki, is only the link."],
   ["jiracloud", "A Jira in Atlassian Cloud; a self-hosted Jira is the type jira. account is the "
     + "account that the token belongs to. A token with scopes needs api_base_url, the address of "
     + "Atlassian's gateway: the token is then sent there, and base_url is only the link."],

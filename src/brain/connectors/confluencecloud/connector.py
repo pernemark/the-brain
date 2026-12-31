@@ -1,4 +1,4 @@
-"""The Confluence Cloud connector class (M06-15). No factory and no registration (M06-16).
+"""The Confluence Cloud connector class (M06-15) and its factory (M06-16).
 
 Each contract method checks the source config first, then works through one :class:`Client` that
 lives for that call only, one request at a time. ``discover`` and ``changes`` ask who is signed in
@@ -12,8 +12,9 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 
-from brain.connectors.confluencecloud import access_reads, content, sync
+from brain.connectors.confluencecloud import CONNECTOR_TYPE, access_reads, content, sync
 from brain.connectors.confluencecloud import changes as change_listing
 from brain.connectors.confluencecloud.access_policy import AccessResult
 from brain.connectors.confluencecloud.checkpoint_policy import (
@@ -29,6 +30,7 @@ from brain.connectors.confluencecloud.site import signed_in
 from brain.core.connector_api import (
     ChangeBatch,
     Checkpoint,
+    Connector,
     Discovery,
     FetchedItem,
     ItemDenied,
@@ -39,6 +41,8 @@ from brain.core.connector_api import (
     RateLimited,
     Source,
 )
+
+__all__ = ["CONNECTOR_TYPE", "ConfluenceCloudConnector", "factory", "platform_clock"]
 
 logger = logging.getLogger("brain.connectors.confluencecloud")
 
@@ -157,3 +161,12 @@ class ConfluenceCloudConnector:
             extra={"fields": fields},
         )
         return result.evidence
+
+
+def platform_clock() -> datetime:
+    return datetime.now(UTC)
+
+
+def factory() -> Connector:
+    """The connector with the platform's clock. No I/O, no configuration, no secret."""
+    return ConfluenceCloudConnector(platform_clock)

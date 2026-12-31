@@ -617,3 +617,66 @@ async def test_the_account_is_in_no_answer_of_the_review(bench: Bench) -> None:
     await approved_cloud(bench)
     source_id = await draft(bench, cloud(account="account-CANARY@example.org"), "jiracloud")
     assert "account-CANARY" not in str(await review(bench, source_id))
+
+
+# --- Confluence Cloud: the same scenes (M06-16 criterion 5) ---------------------------------------
+
+WIKI_GATEWAY = "https://gateway.example.net/ex/confluence/site-1"
+
+
+def cloud_wiki(**more: Any) -> dict[str, Any]:
+    fixed = {"base_url": CLOUD, "account": "bot@example.org", "token_ref": KEY}
+    return {**fixed, "spaces": [{"key": "ENG"}], **more}
+
+
+async def approved_cloud_wiki(bench: Bench, **more: Any) -> None:
+    source_id = await add(
+        bench.conn, "wiki", connector_type="confluencecloud", config=cloud_wiki(**more)
+    )
+    await approve(bench.conn, source_id, KEY)
+
+
+@pytest.mark.parametrize(
+    ("changed", "use"),
+    [
+        ({}, "known"),
+        ({"api_base_url": WIKI_GATEWAY}, "new"),
+        ({"api_base_url": "https://elsewhere.example.net"}, "new"),
+        ({"api_base_url": CLOUD}, "known"),  # the same place, written as the API address
+    ],
+)
+async def test_a_confluence_drafts_own_api_address_is_where_the_credential_would_go(
+    bench: Bench, changed: dict[str, Any], use: str
+) -> None:
+    await approved_cloud_wiki(bench)
+    source_id = await draft(bench, cloud_wiki(**changed), "confluencecloud")
+    assert (await look(bench, source_id))["use"] == use
+
+
+@pytest.mark.parametrize(
+    "value", [None, "", 7, "http://site.example.org", "not an address"], ids=repr
+)
+async def test_a_confluence_api_address_the_connector_refuses_is_never_known(
+    bench: Bench, value: object
+) -> None:
+    await approved_cloud_wiki(bench)
+    source_id = await draft(bench, cloud_wiki(api_base_url=value), "confluencecloud")
+    assert (await look(bench, source_id))["use"] == "new"
+
+
+@pytest.mark.parametrize(("given", "use"), [(WIKI_GATEWAY, "known"), (None, "new")])
+async def test_an_approved_confluence_api_address_is_the_known_place(
+    bench: Bench, given: str | None, use: str
+) -> None:
+    await approved_cloud_wiki(bench, api_base_url=WIKI_GATEWAY)
+    more = {} if given is None else {"api_base_url": given}
+    source_id = await draft(bench, cloud_wiki(**more), "confluencecloud")
+    assert (await look(bench, source_id))["use"] == use
+
+
+async def test_the_confluence_account_is_in_no_answer_of_the_review(bench: Bench) -> None:
+    await approved_cloud_wiki(bench)
+    source_id = await draft(
+        bench, cloud_wiki(account="account-CANARY@example.org"), "confluencecloud"
+    )
+    assert "account-CANARY" not in str(await review(bench, source_id))

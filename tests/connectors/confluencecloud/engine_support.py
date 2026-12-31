@@ -1,17 +1,16 @@
 """The rig of the Confluence Cloud engine tests: real PostgreSQL, the synthetic site and the real
 sync and reconcile handlers.
 
-The engine obtains connectors through the process-wide registry. The type is registered once per
-test process, over the clock of the test that is running (the product registers it in M06-16).
+The engine obtains connectors through the process-wide registry. The rig registers the package's
+own factory when nothing has, and gives its ``platform_clock`` the clock of the running test.
 The source is created through ``catalog.sources.upsert`` and its token bound through the operator
 path ("Connector items" rule 19).
 """
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
@@ -21,7 +20,7 @@ import pytest
 from psycopg_pool import AsyncConnectionPool
 
 from brain.config import Settings
-from brain.connectors.confluencecloud.connector import ConfluenceCloudConnector
+from brain.connectors.confluencecloud import connector as connector_module
 from brain.core import connector_api, engine_source
 from brain.core.catalog import secret_bindings, sources
 from brain.core.engine_env import Env
@@ -33,24 +32,12 @@ from tests.core.engine_support import Rig, StepClock
 from tests.permissions.support import scope
 from tests.permissions.support import user as subject_of
 
-from .server import TOKEN, Cloud, config, fetcher_of, never_sleep, small_model
-
-_clocks: list[Callable[[], datetime]] = []
-_registered: list[bool] = []
-
-
-def _factory() -> ConfluenceCloudConnector:
-    clock = _clocks[-1] if _clocks else StepClock()
-    return ConfluenceCloudConnector(clock, never_sleep)
+from .server import TOKEN, Cloud, config, fetcher_of, small_model
 
 
 def register_once() -> None:
-    if _registered:
-        return
-    if "confluencecloud" in connector_api.registered_types():
-        pytest.fail("confluencecloud is already registered with another factory in this process")
-    connector_api.register("confluencecloud", _factory)
-    _registered.append(True)
+    if "confluencecloud" not in connector_api.registered_types():
+        connector_api.register("confluencecloud", connector_module.factory)
 
 
 class SiteRig(Rig):
@@ -79,6 +66,7 @@ async def site_rig(
 ) -> AsyncIterator[SiteRig]:
     register_once()
     clock = StepClock()
+    monkeypatch.setattr(connector_module, "platform_clock", clock)
     model = small_model()
     model.add("12", "page", "Second")
     model.add("13", "page", "Third")
@@ -95,7 +83,6 @@ async def site_rig(
         url, min_size=1, max_size=8, timeout=10, open=False
     )
     await pool.open(wait=True)
-    _clocks.append(clock)
     try:
         async with await psycopg.AsyncConnection.connect(url, autocommit=True) as conn:
             created = await sources.upsert(
@@ -130,5 +117,4 @@ async def site_rig(
         rig.cloud = cloud
         yield rig
     finally:
-        _clocks.pop()
         await pool.close()
