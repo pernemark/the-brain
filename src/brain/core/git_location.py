@@ -7,6 +7,11 @@ the root is checked with ``lstat``: a symlink, or anything but a directory, is
 quarantine) are siblings of the mirror, on the same file system, and are removed on every exit
 path and at the next sync of the key.
 
+A ``git update-ref`` that was killed leaves its lock files in the mirror, and every later one that
+moves such a ref ends in an error. :meth:`Location.unlock_refs` removes them
+(``docs/work/M12-114.md`` decision 2). Its caller holds the mirror's lock, whose descriptor the
+process that moves the refs inherits: whoever gets the lock finds no such file that is written.
+
 The root holds the helper directories the ``git`` child uses: an empty ``HOME``, an empty
 read-only hooks directory, a directory for trace files and the CA bundle (``.ca``), built once
 per process from OpenSSL's default CA file and ``fetch_ca_file``.
@@ -149,12 +154,25 @@ class Location:
                 if match is not None and match.group(2) == key:
                     remove_tree(self.source_dir / name)
 
+    def unlock_refs(self, key: str) -> None:
+        """Remove the files that end in ``.lock`` under ``refs/`` of the mirror of ``key``, and
+        its ``packed-refs.lock`` and ``HEAD.lock``. Only for the holder of the key's lock."""
+        mirror = self.mirror(key)
+        _remove_file(mirror / "packed-refs.lock")
+        _remove_file(mirror / "HEAD.lock")
+        refs = directory(mirror / "refs")
+        for parent, _dirs, files in os.walk(refs, onerror=_unlistable, followlinks=False):
+            for name in files:
+                if name.endswith(".lock"):
+                    _remove_file(Path(parent) / name)
+
     def lock_path(self, key: str) -> Path:
         return self.source_dir / f"{key}.lock"
 
     @contextlib.asynccontextmanager
-    async def lock(self, key: str, timeout: float) -> AsyncIterator[None]:
-        """An exclusive ``flock`` on ``<key>.lock``; ``MirrorFailed("busy")`` after ``timeout``."""
+    async def lock(self, key: str, timeout: float) -> AsyncIterator[int]:
+        """An exclusive ``flock`` on ``<key>.lock``; ``MirrorFailed("busy")`` after ``timeout``.
+        Gives the descriptor: a child that inherits it holds the lock until it has ended."""
         self.ready()
         path = self.lock_path(key)
         deadline = time.monotonic() + timeout
@@ -167,9 +185,24 @@ class Location:
                 raise MirrorFailed("busy")
             await asyncio.sleep(LOCK_POLL_SECONDS)
         try:
-            yield
+            yield fd
         finally:
             os.close(fd)
+
+
+def _unlistable(error: OSError) -> None:
+    raise _storage()
+
+
+def _remove_file(path: Path) -> None:
+    """Remove ``path`` if it is a file; a link, a directory or nothing there is left as it is."""
+    try:
+        if stat.S_ISREG(os.lstat(path).st_mode):
+            os.unlink(path)
+    except FileNotFoundError:
+        return
+    except OSError:
+        raise _storage() from None
 
 
 def _scan(fd: int) -> tuple[str, ...]:

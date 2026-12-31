@@ -51,9 +51,9 @@ async def test_the_name_is_kept(rig: History, case: str) -> None:
     head = await rig.sync()
     assert head is not None
     assert await rig.name(head) == name
-    # The ref stays at the head at which the name was given.
+    # The ref names the head that the name was last confirmed for (M12-114).
     assert rig.names() == [name]
-    assert rig.refs()[HISTORY + name] == tip
+    assert rig.refs()[HISTORY + name] == head
     assert rig.refs()[SYNCED] == head
 
 
@@ -122,7 +122,8 @@ async def test_several_branches_have_no_name(rig: History) -> None:
 
 @pytest.mark.parametrize("seed", [1, 2])
 async def test_no_used_name_comes_back(rig: History, seed: int) -> None:
-    """Criterion 3: the changes in a random order, against every head listed under a name."""
+    """Criterion 3: the changes in a random order, against every head listed under a name. Some
+    are synced by a worker of an earlier release, which lists nothing under a name (M12-114)."""
     await rig.build()
     chooser = random.Random(seed)
     under: dict[str, list[str]] = {}
@@ -130,12 +131,29 @@ async def test_no_used_name_comes_back(rig: History, seed: int) -> None:
     former: str | None = None
     current = "main"
     kinds = ["quiet", "push", "amend", "put_back", "forward", "branch", "with", "merge"]
-    kinds += ["unrelated", "removed", "gone"]
+    kinds += ["unrelated", "removed", "gone", "older_push", "older_amend", "older_quiet"]
+    older: str | None = None  # the synced head, where an earlier release installed it
+    unnamed = 0
     steps = kinds * 3
     chooser.shuffle(steps)
     seen: list[str] = [rig.git("rev-parse", "main")]
     for step in steps:
         tip = rig.git("rev-parse", current)
+        if step.startswith("older"):
+            if step == "older_push":
+                await rig.push(branch=current)
+            elif step == "older_amend" and len(rig.git("rev-list", tip).split()) > 1:
+                rig.point(rig.git("rev-parse", f"{tip}~1"), current)
+                await rig.push(branch=current)
+            if not rig.mirror.exists():
+                continue
+            older = rig.older_sync(current)
+            assert older is not None
+            seen.append(older)
+            if older != former:
+                unnamed += 1
+                assert await rig.name(older) is None, step
+            continue
         if step == "push":
             await rig.push(branch=current)
         elif step in ("amend", "put_back"):
@@ -168,7 +186,9 @@ async def test_no_used_name_comes_back(rig: History, seed: int) -> None:
         seen.append(head)
         name = await rig.name(head)
         assert name is not None
-        kept = former is not None and rig.is_ancestor(former, head)
+        confirmed = older in (None, former)  # else the name's ref is behind ``synced``
+        older = None
+        kept = former is not None and confirmed and rig.is_ancestor(former, head)
         if kept:
             assert name == order[-1], step
         else:
@@ -177,6 +197,7 @@ async def test_no_used_name_comes_back(rig: History, seed: int) -> None:
         under.setdefault(name, []).append(head)
         assert all(rig.is_ancestor(listed, head) for listed in under[name]), step
         former = head
+    assert unnamed > 2
     assert len(order) > 5
     assert any(len(set(heads)) > 2 for heads in under.values())
 

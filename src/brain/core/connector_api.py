@@ -36,7 +36,8 @@ a fetched history that shares no commit with the key's previous heads (a fork, o
 previous heads, still passes: it binds a key to its past, not to a repository).
 ``docs/work/M05-14.md``: :meth:`Mirror.synced` gives the head the last one-branch sync installed.
 ``docs/work/M12-108.md``: :meth:`Mirror.history` gives, for that head, a name that stays for as
-long as every head synced under it is still in the branch; None where there is none.
+long as every head synced under it is still in the branch; None where there is none, or where a
+worker of an earlier release has moved the mirror since (``docs/work/M12-114.md``).
 
 Known items (``docs/work/M04-15.md``): ``source.known`` (:class:`KnownItems`) reads what the core
 recorded in the catalog for this source, so a connector can find what it no longer lists and

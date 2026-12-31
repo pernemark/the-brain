@@ -12,7 +12,7 @@ from __future__ import annotations
 import functools
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import UUID
 
@@ -65,12 +65,14 @@ class Context:
         stdout_limit: int = MAX_STDOUT,
         stdin: bytes | None = None,
         ok: bool = False,
+        pass_fds: tuple[int, ...] = (),
     ) -> GitResult:
-        """Run a local call; a non-zero status raises its :func:`failure` unless ``ok``."""
+        """Run a local call; a non-zero status raises its :func:`failure` unless ``ok``. The
+        child inherits the descriptors of ``pass_fds``."""
         call = git_process.local_call(
             self.setup(), git_dir, args, stdout_limit=stdout_limit, stdin=stdin
         )
-        result = await self.runner.run(call)
+        result = await self.runner.run(replace(call, pass_fds=pass_fds))
         if result.status != 0 and not ok:
             raise failure(result)
         return result
