@@ -71,7 +71,8 @@ Rules:
 - ``discover``: ``discover`` returns a ``Discovery`` with unique items, each with a path, available
   ones fetchable.
 - ``history-named``: once a batch has named the history of a collection, every batch with entries
-  of it that are not ``deleted`` names one (``brain.testing.connector_contract_links``; M12-106).
+  of it that are not ``deleted`` and whose ``fetch`` in that step gives a link that names a commit
+  names one (``brain.testing.connector_contract_links``; M12-106).
 - ``listed-link``: an item ``discover`` lists with a ``canonical_url`` has the one a ``fetch``
   directly after gives (only for available items; M12-106).
 - ``discover-live``: ``discover`` never lists (``available`` or ``skipped``) an item whose last
@@ -199,6 +200,7 @@ async def run_contract(
         await still.before_step()
         await maybe_await(step.apply())
         await still.after_apply()
+        histories.step()
         start = checkpoint
         changes, checkpoint = await _drain(
             make_connector, source, checkpoint, checks.named, view, histories
@@ -212,7 +214,9 @@ async def run_contract(
         checks.deleted_expected(step, last)
         connector = make_connector()
         for change in last.values():
-            await checks.item(connector, step, change)
+            item = await checks.item(connector, step, change)
+            if item is not None and item.canonical_url is not None:
+                histories.fetched(change.external_id, item.canonical_url)
         for external_id in sorted((set(step.principals) | step.unknown) - set(last)):
             await checks.stated(connector, step, external_id)
         await group.step(step)
