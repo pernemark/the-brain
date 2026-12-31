@@ -15,9 +15,9 @@ from brain.extraction.excerpt_calc import stands_at
 from brain.extraction.text_calc import element_text
 from brain.search import combined_search
 from brain.search.chunks_calc import CHUNK_CHARS, MAX_ANCHORS, MAX_CHUNKS, Chunk, chunk_document
-from brain.search.place_calc import places, query_words, shown
+from brain.search.place_calc import places, shown
 from brain.search.search_errors import IndexRejected
-from brain.search.snippet_calc import SNIPPET_CHARS
+from brain.search.snippet_calc import SNIPPET_CHARS, query_words
 
 QUESTION = "What is the yield of the quince?"
 PLAN = "Orchard plan. What the plan is about, and how it came to be"
@@ -77,16 +77,16 @@ def test_the_choice(texts: tuple[str, ...], query: str, anchor: str, cut: str) -
     assert passage(deck(*texts), query) == (anchor, cut)
 
 
-def test_the_snippet_starts_at_the_word_that_counts_most_first_in_the_query_on_a_tie() -> None:
+def test_the_snippet_is_the_window_of_the_rarest_word_and_the_first_one_on_a_tie() -> None:
     lead = "w" * 150 + " "
     text = lead + "is " + "x" * 200 + " quince " + "y" * 200 + " medlar"
     for query, word in (
         ("is quince", "quince"),
         ("quince medlar", "quince"),
-        ("medlar quince", "medlar"),
+        ("medlar quince", "quince"),
     ):
         _, cut = passage(deck(text), query)
-        assert cut.index(word) == min(100, text.index(word))
+        assert cut.index(word) == 100
 
 
 def test_the_words_of_the_query() -> None:
