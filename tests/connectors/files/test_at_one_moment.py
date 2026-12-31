@@ -109,6 +109,37 @@ async def test_a_directory_that_differs_at_the_last_look(
     assert not (await _alone(local.src, local.refs[0])).at_one_moment
 
 
+async def test_a_directory_above_the_root_that_moves(
+    local: Local, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An entry made above the share between the read and the look takes the word away, and the
+    file is read all the same (``docs/work/M12-120.md`` decision 3)."""
+    support.settle()
+
+    def differ() -> None:
+        support.settle()
+        stir(local.root.parent)
+
+    _after_the_file(monkeypatch, differ)
+    evidence = await _alone(local.src, local.refs[0])
+    assert not evidence.at_one_moment
+    assert evidence.principal_strings()
+
+
+async def test_what_lies_above_the_test_stands_still(
+    local: Local, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another process's file in ``/tmp`` does not reach the look (``still_above``)."""
+    support.settle()
+
+    def differ() -> None:
+        support.settle()
+        stir(local.root.parent.parent)
+
+    _after_the_file(monkeypatch, differ)
+    assert (await _alone(local.src, local.refs[0])).at_one_moment
+
+
 async def test_a_read_that_was_not_quiet(local: Local, monkeypatch: pytest.MonkeyPatch) -> None:
     """An entry made during each try of the first read of one directory: the read is taken all the
     same, and nothing moves afterwards."""
@@ -117,7 +148,7 @@ async def test_a_read_that_was_not_quiet(local: Local, monkeypatch: pytest.Monke
     stirred: list[None] = []
 
     def get_attribute(link: str) -> bytes | None:
-        if os.stat(link).st_ino == local.dir and len(stirred) < local_access.MAX_READS - 6:
+        if os.stat(link).st_ino == local.dir and len(stirred) < 2:
             stirred.append(None)
             support.settle()
             stir(local.root / "a")

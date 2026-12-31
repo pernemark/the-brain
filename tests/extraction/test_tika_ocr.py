@@ -16,8 +16,11 @@ from brain.extraction.document import Document
 from brain.extraction.document_codec import encode
 from brain.extraction.errors import ExtractorUnavailable
 from brain.extraction.extractor import ExtractionRequest
+from brain.extraction.ocr_pages_calc import merge_ocr, pages_needing_ocr
 from brain.extraction.result import ExtractionFailure, ExtractionResult
+from brain.extraction.tika_xhtml import parse_xhtml
 from tests.extraction.ocr_inputs import png_header
+from tests.extraction.test_image_header import saved
 from tests.extraction.tika_support import FakeTika, xhtml
 
 pytestmark = pytest.mark.anyio
@@ -145,6 +148,49 @@ async def test_runs_of_the_two_reasons_stay_apart() -> None:
     assert lost(document) == [("page=1-2", "no_text"), ("page=3-4", "ocr_unreadable")]
 
 
+# --- cuts and order -------------------------------------------------------------------------------
+
+
+async def test_pages_behind_the_cut_of_the_ordinary_route_are_not_asked_for(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("brain.extraction.tika_blocks_calc.MAX_ELEMENTS", 2)
+    body = page(TEXT) + page() + page(TEXT, TEXT) + page()
+    reader = await parse_xhtml(xhtml(body), PDF)
+    assert reader.cut is not None
+    assert pages_needing_ocr(reader) == (2,)
+
+
+async def test_pages_from_where_the_answer_of_ocr_was_cut_are_not_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("brain.extraction.tika_blocks_calc.MAX_ELEMENTS", 2)
+    ocr = (
+        read_page("<p>First scan</p>")
+        + read_page("<p>Second scan</p><p>Over the bound</p>")
+        + read_page("<p>Third scan</p>")
+    )
+    document = await extract(pdf_fake(page() * 3, ocr))
+    assert text_of(document) == [("page=1", "First scan")]
+    assert lost(document) == [("page=2-3", "ocr_unreadable")]
+
+
+async def test_what_the_merge_cuts_off_is_said(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Neither answer is over the bound alone; the two together are."""
+    monkeypatch.setattr("brain.extraction.ocr_pages_calc.MAX_ELEMENTS", 1)
+    document = await extract(pdf_fake(page(TEXT) + page(), page() + read_page("Read words")))
+    assert text_of(document) == [("page=1", TEXT)]
+    assert ("page=2", "too_large") in lost(document)
+
+
+async def test_what_follows_a_page_stays_behind_what_ocr_read_of_it() -> None:
+    after = "<p>Outside every page.</p>"
+    reader = await parse_xhtml(xhtml(page(TEXT) + page() + after), PDF)
+    ocr = await parse_xhtml(xhtml(page() + read_page("<p>One scan</p><p>Two scan</p>")), PDF)
+    merged = merge_ocr(reader, (2,), ocr)
+    assert [b.text for b in merged.blocks] == [TEXT, "One scan", "Two scan", "Outside every page."]
+
+
 # --- a failed OCR ---------------------------------------------------------------------------------
 
 
@@ -258,6 +304,12 @@ async def test_an_image_goes_to_the_preset_alone_and_is_one_page(media_type: str
     assert fake.paths() == ["/tika-canary/tika/preset/ocr/xml"]
     put = fake.requests[-1]
     assert put.headers["content-type"] == "image/png"  # what the signature says, not the source
+
+
+async def test_a_jpeg_is_sent_as_a_jpeg() -> None:
+    fake = image_fake()
+    await extract(fake, "image/jpeg", saved("JPEG", 321, 123))
+    assert fake.requests[-1].headers["content-type"] == "image/jpeg"
 
 
 async def test_an_image_without_text_says_so() -> None:
