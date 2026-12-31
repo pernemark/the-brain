@@ -8,6 +8,7 @@ const DAY = 24 * HOUR;
 
 const TYPES = new Map([
   ["github", "GitHub"], ["web", "Web"], ["files", "File share"], ["confluence", "Confluence"],
+  ["confluencecloud", "Confluence Cloud"],
   ["jira", "Jira"], ["jiracloud", "Jira Cloud"],
 ]);
 

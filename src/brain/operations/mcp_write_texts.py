@@ -36,6 +36,8 @@ EXAMPLES: Final[Mapping[str, str]] = MappingProxyType(
         '"base_url": "https://files.example.org/share/"}',
         "github": '{"api_url": "https://github.example.org/api/v3", "token_ref": "console:token", '
         '"anonymous_public": false, "organisations": [{"login": "example-org", "id": 1}]}',
+        "confluencecloud": '{"base_url": "https://site.example.org", "account": "bot@example.org", '
+        '"token_ref": "console:token", "spaces": [{"key": "EXAMPLE"}]}',
         "jira": '{"base_url": "https://issues.example.org", "token_ref": "console:token", '
         '"projects": [{"key": "EXAMPLE"}]}',
         "jiracloud": '{"base_url": "https://site.example.org", "account": "bot@example.org", '

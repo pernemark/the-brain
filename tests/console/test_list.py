@@ -196,6 +196,7 @@ def test_every_form_of_schedule(operator: Operator, page: Page, fake: FakeConsol
         ("github", "GitHub"),
         ("files", "File share"),
         ("confluence", "Confluence"),
+        ("confluencecloud", "Confluence Cloud"),
         ("jira", "Jira"),
         ("jiracloud", "Jira Cloud"),
         ("other", "other"),

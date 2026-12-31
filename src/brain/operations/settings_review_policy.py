@@ -23,6 +23,7 @@ from brain.core.connector_api import FetchRefused
 from brain.core.fetch_policy import normal_host
 from brain.operations.address_policy import (
     CONFLUENCE,
+    CONFLUENCECLOUD,
     FILES,
     GITHUB,
     JIRA,
@@ -69,6 +70,11 @@ TABLES: Final[Mapping[str, Mapping[str, str]]] = MappingProxyType(
             "base_url": ADDRESS,
             **dict.fromkeys(("token_ref", "password_ref"), CREDENTIAL),
             **dict.fromkeys(("username", "spaces"), OTHER),
+        },
+        CONFLUENCECLOUD: {
+            **dict.fromkeys(("base_url", "api_base_url"), ADDRESS),
+            "token_ref": CREDENTIAL,
+            **dict.fromkeys(("account", "spaces"), OTHER),
         },
         JIRA: {
             "base_url": ADDRESS,
@@ -149,14 +155,15 @@ def _base_url(connector_type: str, settings: Mapping[str, Any]) -> Iterator[Addr
     yield url(connector_type, settings.get("base_url"), f"{SETTINGS}.base_url")
 
 
-def _jiracloud(settings: Mapping[str, Any]) -> Iterator[Address]:
+def _cloud(connector_type: str, settings: Mapping[str, Any]) -> Iterator[Address]:
     """The platform reads from ``api_base_url`` when the key is there, whatever it holds;
     ``base_url`` is then only the link that readers see."""
     given = "api_base_url" in settings
     if given:
-        yield cloud_api(settings["api_base_url"], f"{SETTINGS}.api_base_url")
+        where = f"{SETTINGS}.api_base_url"
+        yield cloud_api(connector_type, settings["api_base_url"], where)
     use = LINK if given else READ
-    yield url(JIRACLOUD, settings.get("base_url"), f"{SETTINGS}.base_url", use)
+    yield url(connector_type, settings.get("base_url"), f"{SETTINGS}.base_url", use)
 
 
 def _github(settings: Mapping[str, Any]) -> Iterator[Address]:
@@ -209,8 +216,8 @@ def _entries(connector_type: str, settings: Mapping[str, Any]) -> Iterator[Addre
         return _web(settings)
     if connector_type in (CONFLUENCE, JIRA):
         return _base_url(connector_type, settings)
-    if connector_type == JIRACLOUD:
-        return _jiracloud(settings)
+    if connector_type in (CONFLUENCECLOUD, JIRACLOUD):
+        return _cloud(connector_type, settings)
     if connector_type == GITHUB:
         return _github(settings)
     return _share(settings) if connector_type == FILES else iter(())

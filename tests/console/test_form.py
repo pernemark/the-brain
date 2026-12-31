@@ -331,6 +331,7 @@ def test_templates_replace_only_unchanged_settings(operator: Operator, page: Pag
     operator.add()
     assert page.js("[...document.querySelectorAll('option')].map(e => e.textContent)") == [
         "Confluence",
+        "Confluence Cloud",
         "File share",
         "GitHub",
         "Jira",
