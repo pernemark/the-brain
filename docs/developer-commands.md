@@ -2724,9 +2724,14 @@ projects = [{ key = "EXAMPLE" }]
   can do everything that its account can do.
 - **A wrong password can lock the account.** One attempt of a job sends a refused password once and then nothing more, but a
   job is tried up to five times and the next scheduled run begins anew. Jira can then ask for a CAPTCHA and refuses every
-  request with a password, the right one too, so a source with a wrong password can lock its account within one run. The run
-  records `sign_in` or `sign_in_locked`. Switch the source off, sign in to Jira once in a browser with that account to lift the
-  lock, store the right password, and switch the source on again.
+  request with a password, the right one too, so a source with a wrong password can lock its account within one run. The
+  worker's log has `jira refused the sign-in` with the reason `sign_in` or `sign_in_locked`; the run records only the class of
+  the error. Switch the source off, sign in to Jira once in a browser with that account to lift the lock, store the right
+  password, and switch the source on again.
+- **Which answers end the use of the password:** a `401`; Jira's login reason header; a redirect (a sign-in page, for one);
+  an answer that cannot be decoded or whose headers are too large; and a `200` that is not JSON. A network fault, a time-out,
+  an answer over the size bound and a `5xx` do not: the next item is read. So a proxy or a maintenance page that answers in
+  one of the first ways also ends the job, and the next one tries again.
 - **Older versions.** The resources the connector reads were compared with the REST reference of Jira 8.5 and 8.13, from the
   documentation only: no installation was tried. Where a version does not give the state of a user, no user is named by name;
   groups and project roles with groups work. Content with a security level stays hidden, as with every self-hosted Jira.
@@ -2755,8 +2760,13 @@ spaces = [{ key = "EXAMPLE" }]
 - **A wrong password can lock the account.** One attempt of a job sends a refused password once and then nothing more, but a
   job is tried up to five times and the next scheduled run begins anew. After a few failures Confluence asks for a CAPTCHA and
   refuses every request with a password, the right one too, so a source with a wrong password can lock its account within one
-  run. The run records `sign_in` or `sign_in_locked`. Switch the source off, sign in to Confluence once in a browser with that
-  account (or have an administrator reset its failed logins), store the right password, and switch the source on again.
+  run. The worker's log has `confluence refused the sign-in` with the reason `sign_in` or `sign_in_locked`; the run records
+  only the class of the error. Switch the source off, sign in to Confluence once in a browser with that account (or have an
+  administrator reset its failed logins), store the right password, and switch the source on again.
+- **Which answers end the use of the password:** a `401`; Confluence's login reason header; a redirect (a sign-in page, for
+  one); an answer that cannot be decoded or whose headers are too large; and a `200` of the REST API that is not JSON. A
+  network fault, a time-out, an answer over the size bound and a `5xx` do not: the next item is read. A download of an
+  attachment may be any type of file, so its type alone says nothing.
 - **Attachments** are asked for with `os_authType=basic`, without which Confluence does not read a password outside its REST
   API.
 - **Older versions.** The resources the connector reads were compared with the REST reference of Confluence 7.4, from the
@@ -2840,7 +2850,11 @@ spaces = [{ key = "EXAMPLE" }]           # global and collaboration spaces; no p
   nothing. Which scopes the reads need has not been tried on a real site.
 - **The token expires**, within a year at most. The source then fails with a sign-in error, and its content disappears from
   results once the freshness window has passed. Store the new token before that. A single read with an expired token can be
-  answered as if the item did not exist; the item is then taken for gone until the next reconcile with a good token.
+  answered as if the item did not exist, so before an item counts as gone the connector asks who is signed in; without an
+  account the read is an error and nothing is deleted.
+- **One configured space that cannot be read stops the listing of the whole source.** A space in `spaces` that is missing,
+  archived or of another type fails `discover` with a configuration error: the other spaces are not listed or reconciled
+  either, and their content is hidden once the freshness window has passed. Take that space out of `spaces`.
 - **A site that is changing over to space roles is hidden meanwhile:** which of the two systems holds is not said, so no
   permission is read. It comes back with the first reconcile after the change.
 - **Who sees less here than at the source.** A guest is never let in by access for "all licensed users": only where a group or

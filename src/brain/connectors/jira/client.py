@@ -20,6 +20,8 @@ A source that signs in with a password sends ``Credential.basic(<origin>, userna
 source.secret("password_ref"))`` instead. A refusal of it (:mod:`sign_in_policy`) ends the call at
 once with the method's own error, never ``ItemDenied``, and is kept in a :class:`SignIn` that the
 connector shares between its calls: nothing sends that password again (``docs/work/M06-17.md`` 4).
+A redirect, an answer that cannot be decoded or whose headers are too large, and a 200 of another
+media type are refusals too (``docs/work/M06-23.md``).
 
 A 429 is a limit of the source as a whole and is decided before any other reading of the status,
 for every read of every method (``docs/work/M06-10.md``). :class:`Waits` sleeps a short wait and
@@ -32,14 +34,18 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import datetime
-from typing import Literal
+from typing import Literal, NoReturn
 
 from brain.connectors.jira.config import JiraConfig
 from brain.connectors.jira.errors import JiraConfigError, JiraError, JiraTransient
 from brain.connectors.jira.items_policy import encoded, requestable
 from brain.connectors.jira.json_policy import JsonRefused, parse_json
 from brain.connectors.jira.retry_after_policy import retry_after
-from brain.connectors.jira.sign_in_policy import refusal
+from brain.connectors.jira.sign_in_policy import (
+    failed_sign_in,
+    other_than_api,
+    refusal,
+)
 from brain.core.connector_api import (
     ConnectorError,
     Credential,
@@ -181,6 +187,7 @@ class Client:
 
     async def _send(self, url: str) -> HttpResponse:
         error: str | None = None
+        refused: str | None = None
         try:
             return await self._source.fetcher.get(
                 url,
@@ -191,8 +198,12 @@ class Client:
             )
         except ResponseTooLarge:
             error = "too_large"
-        except (FetchFailed, FetchRefused):
+        except (FetchFailed, FetchRefused) as failure:
             error = "fetch"
+            if self._config.username is not None:
+                refused = failed_sign_in(failure.reason)
+        if refused is not None:
+            self._refuse(refused)
         raise self.fail(error) from None
 
     async def _answer(self, url: str) -> HttpResponse:
@@ -214,8 +225,11 @@ class Client:
 
     def _check_sign_in(self, response: HttpResponse) -> None:
         refused = None if self._config.username is None else refusal(response)
-        if refused is None:
-            return
+        if refused is not None:
+            self._refuse(refused)
+
+    def _refuse(self, refused: str) -> NoReturn:
+        """End the use of the password, and this call with it."""
         self._sign_in.refused = refused
         logger.info("jira refused the sign-in", extra={"fields": {"reason": refused}})
         raise self.fail(refused) from None
@@ -245,6 +259,9 @@ class Client:
                 raise JiraConfigError("project") from None
             raise self._status_error(status, item) from None
         if response.media_type != "application/json":
+            refused_as = None if self._config.username is None else other_than_api(response)
+            if refused_as is not None:
+                self._refuse(refused_as)
             raise self.fail("malformed") from None
         refused = False
         try:
