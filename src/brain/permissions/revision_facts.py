@@ -113,7 +113,8 @@ UNAVAILABLE: Final = Unavailable.UNAVAILABLE
 @dataclass(frozen=True, repr=False)
 class RevisionFacts:
     """What a citation needs of one revision of an asset the caller may see. ``captured_at`` is in
-    UTC; ``revision_link`` is the link captured with the revision."""
+    UTC; ``revision_link`` is the link stored with the revision: that of its last fetch or listing
+    while it was current (M12-106)."""
 
     asset: VisibleAsset
     revision_id: UUID

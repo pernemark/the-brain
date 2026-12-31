@@ -29,6 +29,9 @@ _HASH = re.compile(r"[0-9a-f]{64}")
 class RevisionInput:
     """One observation. ``content_hash``: lower-case hex SHA-256, required exactly when fetched.
 
+    ``link_history`` is the history of the item's collection that ``canonical_url`` was captured
+    under (M12-106); without a link it is not stored.
+
     ``reason`` is required for a revision that is not fetched and refused for one that is: a fixed
     code (``denied``, ``max_item_bytes``, an error class), never exception text, content, a path or
     a principal. A later observation of the same non-fetched source revision updates status and
@@ -43,6 +46,7 @@ class RevisionInput:
     canonical_url: str | None = None
     fetched_at: datetime | None = None
     reason: str | None = None
+    link_history: str | None = None
 
     def __post_init__(self) -> None:
         # Exactly `str`, checked before any strip, comparison or hash: a subclass could answer
@@ -53,6 +57,7 @@ class RevisionInput:
             (self.source_revision, text_policy.MAX_KEY_BYTES, False),
             (self.owner, text_policy.MAX_OWNER_BYTES, True),
             (self.canonical_url, text_policy.MAX_URL_BYTES, True),
+            (self.link_history, text_policy.MAX_KEY_BYTES, True),
         )
         if self.content_hash is not None and not is_exactly(self.content_hash, str):
             raise InvalidInput("content hash must be a string")
@@ -88,13 +93,16 @@ async def record(
     (a retry, which may succeed): status and reason change together, and a fetched observation sets
     the reason to null. A fetched revision is never changed, never downgraded by a failed, denied
     or skipped observation (it stays fetched, reason null); seeing it again with another hash
-    raises :class:`RevisionConflict`. ``evidence_id`` is the asset's current evidence at the
+    raises :class:`RevisionConflict`. Only the link of a fetched revision follows: the same content
+    fetched again under another link, or under another history, stores both
+    (``docs/work/M12-106.md`` decisions 5 and 10), and nothing else of the row changes.
+    ``evidence_id`` is the asset's current evidence at the
     moment the revision is first recorded.
     """
     cursor = await conn.execute(
         "INSERT INTO asset_revisions (asset_id, source_revision, content_hash, media_type, owner, "
-        "canonical_url, crawl_status, evidence_id, fetched_at, reason) "
-        "SELECT a.id, %s, %s, %s, %s, %s, %s, a.current_evidence_id, coalesce(%s, now()), %s "
+        "canonical_url, crawl_status, evidence_id, fetched_at, reason, link_history) "
+        "SELECT a.id, %s, %s, %s, %s, %s, %s, a.current_evidence_id, coalesce(%s, now()), %s, %s "
         "FROM assets a WHERE a.id = %s "
         "ON CONFLICT (asset_id, source_revision) DO NOTHING RETURNING id",
         (
@@ -106,6 +114,7 @@ async def record(
             revision.crawl_status,
             revision.fetched_at,
             revision.reason,
+            None if revision.canonical_url is None else revision.link_history,
             asset_id,
         ),
     )
@@ -124,10 +133,23 @@ async def record(
     if status == "fetched":
         if revision.crawl_status == "fetched" and revision.content_hash != stored_hash:
             raise RevisionConflict("a fetched revision was seen again with another content hash")
+        if revision.crawl_status == "fetched" and revision.canonical_url is not None:
+            await conn.execute(
+                "UPDATE asset_revisions SET canonical_url = %s, link_history = %s WHERE id = %s "
+                "AND (canonical_url, link_history) IS DISTINCT FROM (%s, %s::text)",
+                (
+                    revision.canonical_url,
+                    revision.link_history,
+                    revision_id,
+                    revision.canonical_url,
+                    revision.link_history,
+                ),
+            )
         return revision_id
     await conn.execute(
         "UPDATE asset_revisions SET crawl_status = %s, content_hash = %s, "
         "media_type = coalesce(%s, media_type), owner = coalesce(%s, owner), "
+        "link_history = CASE WHEN %s::text IS NULL THEN link_history ELSE %s END, "
         "canonical_url = coalesce(%s, canonical_url), fetched_at = coalesce(%s, now()), "
         "reason = %s WHERE id = %s",
         (
@@ -135,6 +157,8 @@ async def record(
             revision.content_hash,
             revision.media_type,
             revision.owner,
+            revision.canonical_url,
+            revision.link_history,
             revision.canonical_url,
             revision.fetched_at,
             revision.reason,

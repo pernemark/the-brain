@@ -95,6 +95,7 @@ from brain.core.reconcile_apply import apply, failed
 from brain.core.reconcile_calc import CHANGED, run_key
 from brain.core.reconcile_confirm import confirms, keeps, still_skipped
 from brain.core.reconcile_evidence import evidence_only, hidden_since, retired
+from brain.core.reconcile_link import write_link
 from brain.core.reconcile_place import place
 from brain.core.reconcile_removal import delete, refused
 from brain.core.reconcile_unit import Unit, Writer, leave_place
@@ -104,6 +105,9 @@ __all__ = ["Unit", "Writer", "write_unit"]
 
 async def write_unit(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit) -> None:
     listed = unit.item or unit.refused
+    unit.listed = unit.item
+    if unit.item is not None:  # before ``leave_place``
+        unit.history = w.histories.get(unit.item.collection_id or "")
     hold = None
     if listed is not None:  # before the asset's lock
         hold = await retired_reads.hold_of(
@@ -121,6 +125,7 @@ async def write_unit(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit) 
     elif unit.unreached:
         if not stale:
             await place(w, conn, unit, current)
+            await write_link(w, conn, unit)
     elif stale:
         w.counts.add("skipped_concurrent")
         if unit.read is not None and current is not None and current.live:
@@ -134,9 +139,11 @@ async def write_unit(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit) 
         await refused(w, conn, unit, unit.refused)
     elif unit.not_stored and current is not None:
         await _not_stored(w, conn, unit, current)
+        await write_link(w, conn, unit)
     elif unit.waiting:
         await _withdraw(w, conn, unit, current)
         await place(w, conn, unit, current)
+        await write_link(w, conn, unit)
     else:
         hidden = await hidden_since(conn, unit.old, current)
         await _write(w, conn, unit, current, placed=placed, hidden=hidden)
@@ -194,6 +201,7 @@ async def _write(
     assert unit.item is not None
     assert unit.read is not None
     item, read = Counts(), unit.read
+    brought = False
     has_content = unit.fetch is not None and unit.fetch.content is not None
     try:
         async with conn.transaction():
@@ -220,8 +228,10 @@ async def _write(
                     await still_skipped(w, conn, unit, current)
                     if await _written_before(w, conn, unit):
                         read = Read(ERROR, read.now)
-                elif (unit.ingest or unit.recheck) and not await apply(w, conn, unit, item):
-                    read = Read(ERROR, read.now)
+                elif unit.ingest or unit.recheck:
+                    holds, brought = await apply(w, conn, unit, item)
+                    if not holds:
+                        read = Read(ERROR, read.now)
                 after = await snapshot.lock_asset(conn, w.source_id, unit.external_id)
                 if hidden:
                     item.add("left_hidden")
@@ -235,6 +245,8 @@ async def _write(
                     await record_withdrawal(conn, after.id, read, item)
                 else:
                     await record_confirmed(conn, current, after, unit.confirmed, read, item)
+            if not brought:  # with the evidence: whom it lets in sees no former link
+                await write_link(w, conn, unit)
     except UnknownAsset:
         w.counts.add("skipped_concurrent")
         return

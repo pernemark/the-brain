@@ -1,10 +1,10 @@
 """The citation of one result (D4): source link, revision, capture time and anchor (pure).
 
-Every citation links to where the item is now: the asset's ``canonical_url``. The link captured with
-a revision can name a place that the reader was never let into (M10-18), so for a revision that is
+Every citation links to where the item is now: the asset's ``canonical_url``. The link stored with
+a revision (that of its last fetch or listing while it was current, M12-106) can name a place that the reader was never let into (M10-18), so for a revision that is
 not the current one it is never given. Only a commit id is taken from it: when both links have the
 form of a file, or both that of a commit, at a Git host, the asset's is given at that commit. For
-the current revision the captured link takes the place of a missing one of the asset (M10-12).
+the current revision the stored link takes the place of a missing one of the asset (M10-12).
 
 The chosen link must pass the connector contract's link check. A revision with no link that passes
 cannot be cited and is not returned (:func:`cite` gives ``None``). A link that fails is never

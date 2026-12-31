@@ -15,9 +15,12 @@ from brain.core.reconcile_calc import FAILED, run_key
 from brain.core.reconcile_unit import Unit, Writer, change_of
 
 
-async def apply(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit, counts: Counts) -> bool:
-    """Write the item; whether the asset now is what the write makes it (no: a replayed key left it
-    as an earlier attempt wrote it, and the source has changed since)."""
+async def apply(
+    w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit, counts: Counts
+) -> tuple[bool, bool]:
+    """Write the item. Whether the asset now is what the write makes it (no: a replayed key left it
+    as an earlier attempt wrote it, and the source has changed since), and whether this write
+    brought content, so that the link of its ``fetch`` stands (M12-106)."""
     item, fetch = unit.item, unit.fetch
     assert item is not None
     change = change_of(w, unit)
@@ -38,7 +41,8 @@ async def apply(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit, count
             read_clock(w.env.clock),
             behind=behind,
         )
-    return applied.applied or await replays.holds(conn, change)
+    brought = applied.applied and fetch is not None and fetch.content is not None
+    return applied.applied or await replays.holds(conn, change), brought
 
 
 async def failed(w: Writer, conn: psycopg.AsyncConnection[Any], unit: Unit, reason: str) -> None:

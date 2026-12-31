@@ -70,6 +70,8 @@ Rules:
 - ``denied-not-public``: an item the source denies the platform is never reported ``public``.
 - ``discover``: ``discover`` returns a ``Discovery`` with unique items, each with a path, available
   ones fetchable.
+- ``listed-link``: an item ``discover`` lists with a ``canonical_url`` has the one a ``fetch``
+  directly after gives (only for available items; M12-106).
 - ``discover-live``: ``discover`` never lists (``available`` or ``skipped``) an item whose last
   reported change is ``deleted``; an item ``added`` again after its deletion is live.
 - ``collection-agree``: for every item both report, ``discover`` and the item's last

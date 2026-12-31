@@ -79,6 +79,9 @@ class DiscoveredItem:
     collection_id: str | None
     status: Literal["available", "skipped"]
     reason: str | None = None
+    # The canonical link of the item at this path and revision, as the source has it now; None says
+    # nothing (M12-106).
+    canonical_url: str | None = field(default=None, repr=False, kw_only=True)
 
     def __post_init__(self) -> None:
         if type(self.ref) is not ItemRef:
@@ -90,6 +93,8 @@ class DiscoveredItem:
             text(self.reason, "reason of a skipped item")
         else:
             optional_text(self.reason, "reason")
+        if self.canonical_url is not None:
+            canonical_url(self.canonical_url)
 
     @property
     def path(self) -> str | None:

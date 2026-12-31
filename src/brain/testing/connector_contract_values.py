@@ -124,7 +124,7 @@ def discovery(result: Discovery) -> None:
         _texts(collection, ("external_id", "name"), "a collection")
     for item in _tuple_of(read(result, "items", "items"), DiscoveredItem, "items"):
         ref(read(item, "ref", "a discovered item ref"), "a discovered item ref")
-        _optional_texts(item, ("collection_id", "reason"), "a discovered item")
+        _optional_texts(item, ("collection_id", "reason", "canonical_url"), "a discovered item")
         status = read(item, "status", "a discovery status")
         _one_of(status, DISCOVERY_STATUSES, "a discovery status")
 

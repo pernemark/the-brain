@@ -15,6 +15,9 @@ content and path; :class:`FakeConnectorWithoutStillGives` is the variant without
 
 With ``partial`` (off by default) every discovery and batch says that the pass was partial.
 
+With ``backend.lists_links`` (off by default) every listed item has the link its ``fetch`` gives
+(M12-106).
+
 With ``use_known`` (off by default) the connector uses ``source.known`` (M04-15): ``changes``
 reports ``deleted`` for a live known item the backend no longer holds (the sweep's finding is
 logged, so a replay reports it again), and ``permissions`` of a ref without a path resolves the path
@@ -27,6 +30,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import UTC, datetime
+from typing import Literal
 
 from brain.core.connector_api import (
     MAX_KNOWN_PAGE,
@@ -125,10 +129,11 @@ class FakeConnectorWithoutStillGives:
                 continue
             reason = self.backend.skipped.get(external_id)
             ref = ItemRef(external_id, item.path, revision_of(item.content))
-            if reason:
-                items.append(DiscoveredItem(ref, item.collection, "skipped", reason))
-            else:
-                items.append(DiscoveredItem(ref, item.collection, "available"))
+            link = self.backend.link_of(external_id) if self.backend.lists_links else None
+            status: Literal["available", "skipped"] = "skipped" if reason else "available"
+            items.append(
+                DiscoveredItem(ref, item.collection, status, reason or None, canonical_url=link)
+            )
         return Discovery(collections, items, partial=self.partial)
 
     async def sweep(self, source: Source) -> None:
@@ -184,7 +189,7 @@ class FakeConnectorWithoutStillGives:
             media_type="text/plain",
             title=item.path.rsplit("/", 1)[-1],
             path=item.path,
-            canonical_url=f"https://example.invalid/items/{external_id}",
+            canonical_url=self.backend.link_of(external_id),
             owner=None,
             fetched_at=self.clock(),
         )

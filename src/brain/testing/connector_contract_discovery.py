@@ -4,7 +4,8 @@
 fetchable (``discover``); it never lists an item whose last reported change is ``deleted``
 (``discover-live``); for an item both report, ``discover`` and the item's last non-``deleted``
 change name the same collection (``collection-agree``); and every collection a change names is
-one ``discover`` returns (``change-collection``).
+one ``discover`` returns (``change-collection``). An available item listed with a link has the
+one a ``fetch`` directly after gives (``listed-link``, M12-106).
 """
 
 from __future__ import annotations
@@ -62,5 +63,11 @@ async def discovery(checks: Checks, connector: Connector, step: Step) -> int:
             raise ContractFailure("discover", f"{checks.label(item.ref.external_id)} has no path")
         _listed(checks, item.ref.external_id, item.collection_id)
         if item.status == "available":
-            await checks.fetch(connector, step, item.ref)
+            fetched = await checks.fetch(connector, step, item.ref)
+            link = item.canonical_url
+            if fetched is not None and link is not None and link != fetched.canonical_url:
+                raise ContractFailure(
+                    "listed-link",
+                    f"discover and fetch give {checks.label(item.ref.external_id)} two links",
+                )
     return len(ids)

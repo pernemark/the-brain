@@ -57,6 +57,11 @@ class FakeBackend:
         self.limited = False  # a limit of the whole source: every connector call meets it
         self.retry_after: int | None = None
         self.at_one_moment = False  # what its evidence says (``PermissionEvidence``)
+        self.links: dict[str, str] = {}  # the link of an item, where it is not the usual one
+        self.lists_links = False  # ``discover`` gives each item's link (M12-106)
+
+    def link_of(self, external_id: str) -> str:
+        return self.links.get(external_id, f"https://example.invalid/items/{external_id}")
 
     def _log(self, kind: Kind, external_id: str, item: FakeItem) -> None:
         revision = None if kind == "deleted" else revision_of(item.content)
