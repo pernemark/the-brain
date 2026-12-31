@@ -80,7 +80,9 @@ also together with taking something away, waits for a person.** {_TELL}
 
 The {kind} may be as many as fit 256 KiB of JSON with the name and the digest: about 6,000 \
 principals of 40 characters. A larger set is `too_large` and nothing is changed; a person makes it \
-with the command `python -m brain.operations.service_identity`.
+with the command `python -m brain.operations.service_identity`. The one exception: a call whose \
+body is over 320 KiB is answered 413 `too_large` before any tool is known, so write names plainly, \
+not as `\\u` escapes.
 
 `expected_digest` is the `digest` from `get_service_identity`. After `changed`, read it again. \
 `not_ended`: it is written, but requests that would undo that were not ended; read the identity \
