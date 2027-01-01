@@ -145,4 +145,4 @@ def parse_site_config(config: object, crawl: CrawlConfig) -> SiteConfig:
     name = failure.key if failure.key in SITE_KEYS else ""
     if name == "":
         raise WebConfigError("web settings are invalid") from None
-    raise WebConfigError(_message(name, failure.position)) from None
+    raise WebConfigError(_message(name, failure.position), name) from None

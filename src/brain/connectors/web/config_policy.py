@@ -50,7 +50,7 @@ _RULE_KEYS = frozenset({"scheme", "host", "subdomains", "port", "path_prefix"})
 _VISIBLE = frozenset(chr(code) for code in range(0x21, 0x7F)) - frozenset("&=#")
 
 
-class WebConfigError(connector_api.ConnectorError):
+class WebConfigError(connector_api.SettingsRefused):
     """A web setting is refused. The text is fixed: it names the setting, never its value."""
 
 
@@ -247,7 +247,7 @@ def parse_config(config: object) -> CrawlConfig:
         return _parse(config)
     except _Bad as bad:
         failure = bad
-    raise WebConfigError(_message(failure.key, failure.position)) from None
+    raise WebConfigError(_message(failure.key, failure.position), failure.key) from None
 
 
 def parse_rules(include: object, exclude: object = ()) -> Scope:
@@ -258,4 +258,4 @@ def parse_rules(include: object, exclude: object = ()) -> Scope:
         return _scope(config, ())
     except _Bad as bad:
         failure = bad
-    raise WebConfigError(_message(failure.key, failure.position)) from None
+    raise WebConfigError(_message(failure.key, failure.position), failure.key) from None

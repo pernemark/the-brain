@@ -61,5 +61,5 @@ def parse_web_config(config: object) -> WebSettings:
     site = parse_site_config(settings, crawl)
     batch = settings.get("batch_pages", DEFAULT_BATCH_PAGES)
     if type(batch) is not int or not 1 <= batch <= MAX_BATCH_PAGES:
-        raise WebConfigError("web setting 'batch_pages' is invalid")
+        raise WebConfigError("web setting 'batch_pages' is invalid", "batch_pages")
     return WebSettings(crawl, site, batch)
