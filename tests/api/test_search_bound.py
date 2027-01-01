@@ -21,13 +21,14 @@ from pydantic import ValidationError
 from brain.api.snapshot import Connection
 from brain.config import Settings
 from tests.api.bound_support import Bounded, bounded_world
+from tests.api.loop_clock import LoopClock
 from tests.api.run_support import UNAVAILABLE_BODY, raw
 
 pytestmark = pytest.mark.anyio
 
 POOL = 4
 BOUND = 2  # half of the pool
-MARGIN = 2.0  # seconds a loaded machine may take beyond a wait
+MARGIN = 5.0  # seconds a loaded machine may take beyond a wait
 
 
 async def timed(call: Awaitable[httpx.Response]) -> tuple[int, float]:
@@ -62,6 +63,20 @@ async def queued(w: Bounded) -> asyncio.Task[httpx.Response]:
     return task
 
 
+async def refused_after(
+    clock: LoopClock, waiting: asyncio.Task[httpx.Response], wait: float
+) -> httpx.Response:
+    """The answer of ``waiting``, a search without a slot: none after half of ``wait`` seconds of
+    the loop's clock, and one after all of them. Nothing of the wait is slept."""
+    clock.pass_seconds(wait / 2)
+    done, _ = await asyncio.wait([waiting], timeout=0.05)
+    assert not done
+    clock.pass_seconds(wait / 2)
+    done, _ = await asyncio.wait([waiting], timeout=MARGIN)
+    assert done, "the wait for a slot did not end"
+    return waiting.result()
+
+
 async def full_bound_runs(w: Bounded) -> None:
     tasks = await hold(w)
     w.gate.set()
@@ -76,7 +91,14 @@ async def test_slow_engines_leave_connections_for_other_reads() -> None:
         related = [await timed(w.related()) for _ in range(3)]
         assert [status for status, _ in related] == [200, 200, 200]
         assert w.factory.open == BOUND  # pool max - bound stay free
-        done, pending = await asyncio.wait(searches, timeout=10 / 4 + MARGIN)
+        done: set[asyncio.Task[tuple[int, float]]] = set()
+        pending = set(searches)
+        while len(done) < 8 - BOUND:  # the slot wait is 10 / 4 seconds; the hold bound is 10
+            ended, pending = await asyncio.wait(
+                pending, timeout=10 / 4 + MARGIN, return_when=asyncio.FIRST_COMPLETED
+            )
+            assert ended
+            done |= ended
         assert (len(done), len(pending)) == (8 - BOUND, BOUND)
         assert [task.result()[0] for task in done] == [503] * (8 - BOUND)
         assert (len(w.inside), w.peak) == (BOUND, BOUND)
@@ -87,7 +109,7 @@ async def test_slow_engines_leave_connections_for_other_reads() -> None:
 
 async def test_never_more_than_the_bound_inside_the_engines() -> None:
     """2 and 3: searches over the bound wait, get a slot in time and are answered."""
-    async with world() as w:
+    async with world(api_run_timeout_seconds=40) as w:  # wait: 10 s
         first = await hold(w)
         more = [asyncio.create_task(w.search(f"more-{n}")) for n in range(6)]
         await w.until(lambda: w.reads.authenticator.calls == 8)
@@ -97,9 +119,12 @@ async def test_never_more_than_the_bound_inside_the_engines() -> None:
         assert (len(w.inside), w.peak) == (8, BOUND)
 
 
-async def test_a_wait_without_a_slot_is_the_fixed_503(caplog: pytest.LogCaptureFixture) -> None:
+async def test_a_wait_without_a_slot_is_the_fixed_503(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """3 and 8: no connection, no request, the bytes of a failed engine, a quiet log."""
-    async with world(api_searches_max=1, api_run_timeout_seconds=4) as w:
+    async with world(api_searches_max=1, api_run_timeout_seconds=40) as w:  # wait: 10 s
+        clock = LoopClock(monkeypatch)
         w.gate.set()
         w.documents.failing = w.files.failing = True
         failed = await w.search("same")
@@ -108,13 +133,14 @@ async def test_a_wait_without_a_slot_is_the_fixed_503(caplog: pytest.LogCaptureF
         held = await hold(w, 1)
         borrowed, requests = w.factory.borrowed, len(w.documents.entered) + len(w.files.entered)
         caplog.clear()
-        started = time.perf_counter()
         with caplog.at_level(logging.DEBUG):
-            refused = await w.search("same", text="LEAK-CANARY-M10-13")
-        taken = time.perf_counter() - started
+            calls = w.reads.authenticator.calls
+            waiting = asyncio.create_task(w.search("same", text="LEAK-CANARY-M10-13"))
+            await w.until(lambda: w.reads.authenticator.calls > calls)
+            assert (await w.related()).status_code == 200  # a whole run: it has had its turns
+            refused = await refused_after(clock, waiting, 10)
         assert raw(refused) == raw(failed)
-        assert 0.9 <= taken < 1 + MARGIN
-        assert w.factory.borrowed == borrowed
+        assert w.factory.borrowed == borrowed + 1  # the run of ``related``
         assert len(w.documents.entered) + len(w.files.entered) == requests
         fields = [
             r.__dict__.get("fields") for r in caplog.records if r.name == "brain.api.run_reads"
@@ -129,13 +155,17 @@ async def test_a_wait_without_a_slot_is_the_fixed_503(caplog: pytest.LogCaptureF
         assert (await held[0]).status_code == 200
 
 
-async def test_the_hold_bound_starts_when_the_slot_is_there() -> None:
+async def test_the_hold_bound_starts_when_the_slot_is_there(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Decision 4: a wait longer than the hold bound does not use the run's time up."""
-    async with world(api_searches_max=1) as w:  # wait: 2.5 s
+    async with world(api_searches_max=1, api_run_timeout_seconds=60) as w:  # wait: 15 s
+        clock = LoopClock(monkeypatch)
         held = await hold(w, 1)
-        w.reads.configure(run_timeout=1.0)
+        w.reads.configure(run_timeout=6.0)
         second = await queued(w)
-        done, _ = await asyncio.wait([second], timeout=1.3)
+        clock.pass_seconds(7)  # longer than the bound, and 8 seconds short of the slot wait
+        done, _ = await asyncio.wait([second], timeout=0.05)
         assert not done
         w.gate.set()
         assert (await second).status_code == 200
@@ -159,7 +189,7 @@ async def both(w: Bounded, status: int, **search: Any) -> None:
 
 async def test_a_slot_is_given_back_on_every_path() -> None:
     """4: after each way out, the full bound of searches runs again."""
-    async with world() as w:
+    async with world(api_run_timeout_seconds=40) as w:  # a queued search waits 10 s
         w.gate.set()
         await both(w, 200)  # success
         await full_bound_runs(w)
@@ -209,13 +239,13 @@ async def test_a_slot_is_given_back_on_every_path() -> None:
 async def test_other_answers_come_at_once_with_every_slot_taken() -> None:
     """5: 400, 401 and 429 do not wait for a slot."""
     limits = {"api_rate_limit_burst": BOUND + 1, "api_rate_limit_per_second": 1e-9}
-    async with world(**limits) as w:
+    async with world(**limits, api_run_timeout_seconds=40) as w:  # a slot wait: 10 s
         held = await hold(w)
         malformed = w.client.get("/search", headers=w.headers())
         anonymous = w.client.get("/search", params={"query": "x"})
         answers = [await timed(malformed), await timed(anonymous), await timed(w.search())]
         assert [status for status, _ in answers] == [400, 401, 429]
-        assert all(taken < 10 / 4 - 0.5 for _, taken in answers)
+        assert all(taken < MARGIN for _, taken in answers)
         w.gate.set()
         assert [r.status_code for r in await asyncio.gather(*held)] == [200] * BOUND
 

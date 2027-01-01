@@ -58,7 +58,7 @@ async def test_nothing_is_held_after_the_runs_have_ended(world: tuple[Frozen, It
     held, and a further run gets its slot and, once the path is back, its answer."""
     app, item = world
     path = f"/read/{item.asset}"
-    assert (await app.get(path)).status_code == 200
+    await app.warm(path)
     before = await session(app)
     app.store.stuck = True
     held = [asyncio.create_task(timed(app.proxy, app.get(path))) for _ in range(READS_MAX)]
@@ -68,6 +68,7 @@ async def test_nothing_is_held_after_the_runs_have_ended(world: tuple[Frozen, It
     assert app.factory.open == 0
     app.store.release()  # what the runs left behind: a request to the store, not to the database
     borrowed = app.factory.borrowed
+    app.reads.configure(run_timeout=30.0)  # it is to answer: no frozen run any more
     further = asyncio.create_task(app.get(path))
     await until(lambda: app.factory.borrowed > borrowed)  # it has its slot
     app.proxy.thaw()

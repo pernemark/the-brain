@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from tests.console.decide_page.decider import MISSING, Decider, steps, two
-from tests.console.fake_requests import RequestConsole
+from tests.console.fake_requests import ENABLE, RequestConsole
 from tests.console.page import Page
 from tests.console.stub import Stub
 
@@ -88,3 +88,18 @@ def test_from_the_request_to_the_source_that_is_on(
     assert text.count(": done.") == len(wanted)
     assert row.state == "on"
     assert person.verbs() == ["POST confirm"]
+
+
+def test_without_a_schedule_no_first_sync_is_promised_after_the_confirmation(
+    person: Decider, page: Page, fake: RequestConsole
+) -> None:
+    row = fake.row("issue-tracker")
+    row.schedule = row.reconcile_schedule = None
+    asked = fake.ask(steps=[ENABLE])
+    person.shows(asked)
+    assert "It has no sync schedule" in page.text("ol.steps")
+    person.confirm()
+    person.says(f"Request {asked.number} is confirmed.")
+    text = page.text(".content")
+    assert "With a sync schedule it is read by that schedule; without one" in text
+    assert "starts shortly" not in text
