@@ -681,6 +681,11 @@ permissions, then the question. It is asked where somebody could get what they h
 that names somebody new), of up to 50 items at once by a connector that can answer, else by one more `fetch` of each item, whose
 content is not stored. Its bytes cross the network all the same and count as fetched.
 
+- **Fewer at once after a failed attempt (M12-116).** The attempts of a `sync` or `reconcile` job ask for 50, 12, 3, 1 and 1 items
+  at once, whatever the earlier attempt failed for, and double the number after each group that was asked for and written. So a
+  source with a small request limit still gets gains written. A source whose window does not hold one item with its reads and its
+  question stays at `RateLimited`: it needs a larger budget.
+
 - **Read twice (M12-104).** Directly before the question the permissions are read a second time, and only those whom both reads
   name are recorded, unless the connector says that a read was true at one moment (the web connector, and GitHub where its items
   made it so). So a first sync costs one more read of the permissions for each item: by the figures of `docs/work/M12-104.md`

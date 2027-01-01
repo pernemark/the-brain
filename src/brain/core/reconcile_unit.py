@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from uuid import UUID
 
@@ -15,8 +16,9 @@ from brain.core.content_writes import Confirmed
 from brain.core.coverage_policy import reason_ok
 from brain.core.engine_counts import Counts
 from brain.core.engine_env import Env
-from brain.core.item_reads import Fetch, FetchMeter, Read
+from brain.core.item_reads import ERROR, Fetch, FetchMeter, Read
 from brain.core.item_writes import revision_for, title_of
+from brain.core.job_types import read_clock
 from brain.core.reconcile_calc import kind_for, run_key
 
 
@@ -59,6 +61,14 @@ class Writer:
     meter: FetchMeter = field(default_factory=FetchMeter)  # of the attempt
     seen_to: SeenTo | None = None
     histories: dict[str, str] = field(default_factory=dict)  # the listing's, by external id
+
+
+def refused_unit(env: Env, before: Mapping[str, AssetState], entry: RefusedItem) -> Unit:
+    """A listed item the guard refused: listed (never a missing-item deletion), neither fetched nor
+    read; its read is ``error``, so an older grant never stays current."""
+    assert entry.external_id is not None
+    ext = entry.external_id
+    return Unit(ext, before.get(ext), read=Read(ERROR, read_clock(env.clock)), refused=entry)
 
 
 def leave_place(unit: Unit) -> None:
