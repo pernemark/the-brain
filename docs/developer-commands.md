@@ -1280,6 +1280,7 @@ The speaker notes are not the slide: a slide with a picture and notes is `no_tex
 Slides are not looked at from the place where reading stopped (`too_large`). An `.odp` has no marked slides and no such entry.
 In a `.ppt`, the text of the slide master and the slide's header and footer stand at every slide that shows them and are
 found by `search`, but they are not the slide's own (M07-20): a slide with nothing else is listed under `missing` beside them.
+Comments on a slide count as its text, and so does the footer of a `.pptx` that Tika reads: such a slide is not listed.
 Text that stands after the last slide, as a chart's does, is `unsupported` at the slide before it, and a slide without text of
 its own is `no_text` beside that.
 **Known limit:** a picture beside text, a title over a scan for one, is not noticed.
@@ -3249,7 +3250,7 @@ uv run python -m brain.operations.revisions remove --source NAME --item EXTERNAL
   repository's mirror under `BRAIN_GIT_MIRROR_DIR` and start the worker; the next run clones it again. Code search shards made
   before can hold old text until they are archived again; no search gives it. An `extract` job that took a revision before it
   was replaced, and finishes after the removal, can store its extraction result again: nothing reads it and no count shows it,
-  and only the general purge collects it ("Purging deleted content").
+  and only the general purge collects it ("Purging deleted content"; M12-130).
 - **From an MCP client** the same is `count_revisions` and, after a person's confirmation, `remove_revisions`, which the request
   runner carries out ("The request runner"). A confirmation needs a count of the item, of the last 24 hours, that still fits.
 
