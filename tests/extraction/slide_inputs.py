@@ -11,6 +11,7 @@ from typing import Any
 import pptx
 from pptx.chart.data import CategoryChartData
 from pptx.enum.chart import XL_CHART_TYPE
+from pptx.enum.shapes import PP_PLACEHOLDER
 from pptx.opc.package import Part
 from pptx.opc.packuri import PackURI
 from pptx.oxml import parse_xml
@@ -163,4 +164,72 @@ def chart_deck(*builds: Any) -> bytes:
     made = pptx.Presentation()
     for build in builds:
         build(_slide(made))
+    return _saved(made)
+
+
+# --- M07-20: the decks of the recorded ``.ppt`` answers (fixtures/tika/README.md) -----------------
+
+BANNER = "Orchard banner on the master"
+FOOTER = "Orchard footer line"
+
+
+def _on_master(made: Any, text: str) -> None:
+    """A text box on the slide master: made on a scratch slide, then moved."""
+    slide = made.slides.add_slide(made.slide_layouts[_BLANK])
+    box = slide.shapes.add_textbox(Inches(1), Inches(6.5), Inches(6), Inches(0.5))
+    box.text_frame.text = text
+    made.slide_master.shapes._spTree.append(box._element)
+    entry = made.slides._sldIdLst[-1]
+    made.part.drop_rel(entry.get(qn("r:id")))
+    made.slides._sldIdLst.remove(entry)
+
+
+def _footer(slide: Any) -> None:
+    """The layout's footer placeholder, which LibreOffice writes as the footer of the slide."""
+    (holder,) = [
+        shape
+        for shape in slide.slide_layout.placeholders
+        if shape.placeholder_format.type == PP_PLACEHOLDER.FOOTER
+    ]
+    slide.shapes.clone_placeholder(holder)
+    slide.placeholders[holder.placeholder_format.idx].text = FOOTER
+
+
+def _words_picture_blank(made: Any) -> list[Any]:
+    """A slide with a title, one with a picture alone and a blank one."""
+    slides = [_slide(made, "Cellar stock"), _slide(made), _slide(made)]
+    _picture(slides[1].shapes)
+    return slides
+
+
+def _made() -> Any:
+    """A deck that names nobody: a recorded answer holds the properties of the file."""
+    made = pptx.Presentation()
+    made.core_properties.last_modified_by = ""
+    made.core_properties.comments = ""
+    return made
+
+
+def master_deck() -> bytes:
+    """The three slides, under a master with a text box."""
+    made = _made()
+    _on_master(made, BANNER)
+    _words_picture_blank(made)
+    return _saved(made)
+
+
+def footer_deck() -> bytes:
+    """The three slides, each with the footer."""
+    made = _made()
+    for slide in _words_picture_blank(made):
+        _footer(slide)
+    return _saved(made)
+
+
+def chart_before_picture_deck() -> bytes:
+    """A title over a chart and, last, a picture alone: Tika writes the chart's text after the
+    last slide, which is the only one without text of its own."""
+    made = _made()
+    chart(_slide(made, "Orchard plan"))
+    _picture(_slide(made).shapes)
     return _saved(made)

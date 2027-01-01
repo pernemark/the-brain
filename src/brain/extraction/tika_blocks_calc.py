@@ -19,6 +19,9 @@ MAX_DEPTH = 256
 _SKIPPED = frozenset({"head", "script", "style", "object"})
 _SLIDE_CLASSES = frozenset({"slide", "slide-content"})
 _NOTES_CLASSES = frozenset({"notes", "slide-notes"})
+# A ``div`` with the text of the slide master, and the ``p`` of the slide's header and footer:
+# Tika writes them into every slide of a ``.ppt`` (M07-20).
+_MASTER_CLASSES = frozenset({"slide-master-content", "slide-header", "slide-footer"})
 
 
 class Reader:
@@ -39,6 +42,7 @@ class Reader:
         self._page: int | None = None
         self._slide: int | None = None
         self._notes = False
+        self._master = False
         self._skip = 0
         self._depth = 0
         self._frames: list[tuple[str, object]] = []
@@ -66,6 +70,11 @@ class Reader:
             self._flush()
             self._table = Table()
             return "table"
+        if name in ("div", "p") and self._opens_master(attrib):
+            self._flush()
+            self._kinds.append(None)
+            self._master = True
+            return "master"
         if name == "div":
             classes = set(attrib.get("class", "").split())
             if "ocr" in classes and self._page is not None:
@@ -78,6 +87,12 @@ class Reader:
             self._kinds.append(HEADINGS.get(name))
             return "block"
         return None
+
+    def _opens_master(self, attrib: Mapping[str, str]) -> bool:
+        """Text of the master in a slide of the document itself, not in its notes."""
+        inside = self._slide is not None and not (self._notes or self._master)
+        own = not self._embedded and not self._attached
+        return inside and own and not _MASTER_CLASSES.isdisjoint(attrib.get("class", "").split())
 
     def _open_container(self, classes: set[str], attrib: Mapping[str, str]) -> object:
         """A page, slide or notes ``div`` of the document itself. One inside a page or slide, or
@@ -128,6 +143,9 @@ class Reader:
         self._flush()
         if role == "block":
             self._kinds.pop()
+        elif role == "master":
+            self._kinds.pop()
+            self._master = False
         elif role == "embedded":
             self._kinds.pop()
             self._embedded -= 1
@@ -171,9 +189,8 @@ class Reader:
     ) -> None:
         if self.cut is not None:
             return
-        block = Block(
-            text, level, rows, self._page, self.pages, self._slide, self.slides, self._notes
-        )
+        where = (self._page, self.pages, self._slide, self.slides)
+        block = Block(text, level, rows, *where, self._notes, self._master)
         if len(self.blocks) >= MAX_ELEMENTS or self._characters + characters > MAX_DOCUMENT_CHARS:
             self.cut = block
             return

@@ -14,7 +14,7 @@ TIKA_VERSION = "4.3.0"
 TIMEOUT_SECONDS = 240
 HEAP_MIB = 512
 NAME = "tika"
-VERSION = f"4/tika-{TIKA_VERSION}/t{TIMEOUT_SECONDS}s/h{HEAP_MIB}m"
+VERSION = f"5/tika-{TIKA_VERSION}/t{TIMEOUT_SECONDS}s/h{HEAP_MIB}m"
 """The adapter version: its own (the leading number), Tika's, Tika's per-task time-out and the
 parsing JVM's heap, as ``scripts/dev/tika/tika-config.json`` sets them."""
 

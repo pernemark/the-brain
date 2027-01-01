@@ -1278,6 +1278,10 @@ under `missing`, pages in a row of one reason as one entry (`page=2-5`), and the
 and is counted in the same column and gap. A slide with a scan and a blank slide look the same, so a blank one is named as well.
 The speaker notes are not the slide: a slide with a picture and notes is `no_text`, and its notes are read at `slide=n/notes`.
 Slides are not looked at from the place where reading stopped (`too_large`). An `.odp` has no marked slides and no such entry.
+In a `.ppt`, the text of the slide master and the slide's header and footer stand at every slide that shows them and are
+found by `search`, but they are not the slide's own (M07-20): a slide with nothing else is listed under `missing` beside them.
+Text that stands after the last slide, as a chart's does, is `unsupported` at the slide before it, and a slide without text of
+its own is `no_text` beside that.
 **Known limit:** a picture beside text, a title over a scan for one, is not noticed.
 
 **Charts on a slide of a `.pptx`.** The categories, series and values that the file holds for a chart are a table at the slide,
@@ -1290,6 +1294,9 @@ in Word files and workbooks are as before.
 every current revision that either reads, PDFs with their OCR among them, is extracted and indexed once more with its source's
 next run, as described below. Run the Office service and the worker from the same image: a deck
 that an old service answers is recorded under the new version without its slides, and is not read again.
+
+**Upgrading to the version that reads the slide master apart (M07-20).** The Tika adapter's version went up by one, so each
+current revision that Tika reads (every type) is extracted and indexed once more with its source's next run, as described below.
 
 **Upgrading to this version.** The Tika adapter's version went to `3`, so each current revision that Tika reads (**every type,
 not only PDF**) is extracted once more with its source's next run, one at a time in the background, and then indexed again as

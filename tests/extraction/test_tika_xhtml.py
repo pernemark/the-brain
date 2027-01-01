@@ -370,7 +370,7 @@ def test_recorded_answers_are_read_the_same_under_three_hash_seeds() -> None:
         for seed in ("0", "1", "2")
     }
     assert len(outputs) == 1
-    assert len(outputs.pop().splitlines()) == 8
+    assert len(outputs.pop().splitlines()) == 11
 
 
 @pytest.mark.parametrize("name", ["pptx", "ppt", "odp"])

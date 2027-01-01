@@ -1,4 +1,5 @@
-"""The mapping of the slides of the ``docling`` child (M07-5 decisions 4 to 8; no I/O).
+"""The mapping of the slides of the ``docling`` child (M07-5 decisions 4 to 8; it reads the log
+records of Docling).
 
 Nothing of Docling is imported here: the child hands over what it walked, says which items are
 tables, and passes the PowerPoint backend to build on. Docling's labels and content layers are
