@@ -6,6 +6,7 @@ code. Each step moves ``updated_at`` of every repository and thread (decision 4)
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from uuid import UUID, uuid4
@@ -131,8 +132,20 @@ class Plan:
     denied: int | None = None
     too_large: tuple[str, ...] = ()
     rewritten: tuple[str, ...] = ()
+    retitled: tuple[str, ...] = ()
 
 
+def _retitle(w: World) -> None:
+    w.model.repos[ALPHA].threads[1].title = "another title"
+
+
+def link_without_commit(link: str) -> str:
+    """A file's link names the commit it was read at, which path and revision do not
+    (kit rule ``ref-names``)."""
+    return re.sub(r"/blob/(?:[0-9a-f]{40}|[0-9a-f]{64})/", "/blob/", link)
+
+
+RETITLED = f"repo/{ALPHA}/issue/1"
 _REWRITTEN = ("big", "again")  # gone once "main" is forced back to "edit"
 
 
@@ -205,6 +218,7 @@ PLANS = (
     ),
     Plan("reset", head="edit", deleted=(GONE, BIG), rewritten=_REWRITTEN),
     Plan("rule 18", _rule_18, added=_rule_18_items, rewritten=_REWRITTEN),
+    Plan("retitle", _retitle, retitled=(RETITLED,), rewritten=_REWRITTEN),
     Plan(
         "final",
         head="final",
@@ -217,6 +231,7 @@ APP_PLANS = (
     INITIAL,
     EDIT,
     TOO_LARGE,
+    Plan("retitle", _retitle, retitled=(RETITLED,), too_large=(BIG,)),
     Plan(
         "final",
         head="final_big",
@@ -259,6 +274,7 @@ def _step(world: World, expected: World, plan: Plan) -> Step:
         unknown=frozenset(unknown),
         denied=frozenset(denied),
         too_large=frozenset(plan.too_large),
+        retitled=frozenset(plan.retitled),
         # the kit's one way to say that still_gives may answer either way
         failing=frozenset(world.commit(ALPHA, world.remotes.alpha[n]) for n in plan.rewritten),
     )
@@ -288,4 +304,10 @@ def scenario(
         plan.apply(scratch)
         steps.append(_step(world, scratch, plan))
     switch = None if transport is None else limit_switch(transport)
-    return Scenario(built, steps, snapshot=snapshot, rate_limit=switch)
+    return Scenario(
+        built,
+        steps,
+        snapshot=snapshot,
+        rate_limit=switch,
+        link_without_version=link_without_commit,
+    )
