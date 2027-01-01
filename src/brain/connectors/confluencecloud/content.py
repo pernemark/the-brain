@@ -14,6 +14,7 @@ The item is read with the platform clock taken before the read (``fetched_at``).
 
 from __future__ import annotations
 
+from contextlib import suppress
 from datetime import datetime
 
 from brain.connectors.confluencecloud.client import Client, Clock
@@ -37,15 +38,25 @@ from brain.connectors.confluencecloud.items_policy import (
 )
 from brain.connectors.confluencecloud.site import check_listing_site
 from brain.connectors.confluencecloud.sync import CONTENT, SPACE_TYPES
-from brain.core.connector_api import FetchedItem, ItemGone, ItemRef, ItemTooLarge
+from brain.core.connector_api import FetchedItem, ItemGone, ItemRef, ItemTooLarge, SeenItem
 
 
 def _gone() -> ItemGone:
     return ItemGone("the Confluence item is gone or no longer synced")
 
 
-def _too_large() -> ItemTooLarge:
-    return ItemTooLarge("the Confluence item is larger than the limit")
+def _link(config: CloudConfig, body: dict[str, object]) -> str | None:
+    return web_url(config.base_url, as_dict(body.get("_links")).get("webui"))
+
+
+def _too_large(config: CloudConfig, body: dict[str, object], built: Built) -> ItemTooLarge:
+    """The refusal, with the name the metadata of this call gave (M12-117); none without a
+    link."""
+    url = _link(config, body)
+    seen = None
+    if url is not None:
+        seen = SeenItem(built.external_id, built.path, built.revision, built.title, url)
+    return ItemTooLarge("the Confluence item is larger than the limit", seen=seen)
 
 
 def _sent(built: Built | Skip | None, ident: str) -> Built:
@@ -97,7 +108,7 @@ def _item(
     media: str,
     at: datetime,
 ) -> FetchedItem:
-    url = web_url(config.base_url, as_dict(body.get("_links")).get("webui"))
+    url = _link(config, body)
     if url is None:
         raise ConfluenceCloudError("malformed")
     return FetchedItem(
@@ -129,7 +140,7 @@ async def fetch(
         built = _sent(content_item(kind, body, key, space), ref.external_id)
         data = _storage(body)
         if len(data) > limit:
-            raise _too_large()
+            raise _too_large(config, body, built)
         return _item(config, body, built, data, PAGE_MEDIA_TYPE, at)
     body = as_dict(await client.get("v2", ("attachments", ident), item=True))
     check_listing_site(config, body)
@@ -144,11 +155,14 @@ async def fetch(
     built = _sent(attachment_item(body, key, holder[1], holders), ref.external_id)
     size = body.get("fileSize")
     if type(size) is int and size > limit:
-        raise _too_large()
+        raise _too_large(config, body, built)
     parts = ("content", holder[1], "child", "attachment", ident, "download")
-    data = await client.download(parts, (("version", str(built.version)),), limit)
-    if len(data) > limit:
-        raise _too_large()
-    if type(size) is int and len(data) != size:
+    file: bytes | None = None
+    # Over the transport's bound ``file`` stays None: the metadata is read all the same.
+    with suppress(ItemTooLarge):
+        file = await client.download(parts, (("version", str(built.version)),), limit)
+    if file is None or len(file) > limit:
+        raise _too_large(config, body, built)
+    if type(size) is int and len(file) != size:
         raise ConfluenceCloudError("malformed")  # not the file, say a sign-in page
-    return _item(config, body, built, data, media_type(body.get("mediaType")), at)
+    return _item(config, body, built, file, media_type(body.get("mediaType")), at)
