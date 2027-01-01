@@ -103,7 +103,8 @@ class SourceOverview:
     caller's own function made of the settings; None when it was not called. ``unconfirmed``: no
     person has confirmed the settings yet (``source_confirmation``). ``updated_at`` and
     ``approved_at`` (``secret_bindings.approved_at``) are what ``source_state`` is made of
-    (``docs/work/M13-40.md`` decision 1)."""
+    (``docs/work/M13-40.md`` decision 1). ``approved_names``: the names that the stored approval
+    holds, sorted, whether or not it is for the settings of now (``docs/work/M13-45.md``)."""
 
     id: UUID
     name: str
@@ -120,6 +121,7 @@ class SourceOverview:
     last_reconcile_success_at: datetime | None
     updated_at: datetime
     approved_at: datetime | None
+    approved_names: tuple[str, ...]
     unconfirmed: bool = False
     unreadable: bool = False
     derived: Any = None
@@ -146,6 +148,7 @@ def _told(
         "secret_names": (),
         "binding_state": OUTDATED,
         "approved_at": approved_at(bound, None),
+        "approved_names": () if bound is None else tuple(sorted(bound.binding.names)),
     }
     _, _, connector_type, schedule, reconcile, *_, stored = row
     if stored is None:  # not read
@@ -157,6 +160,7 @@ def _told(
         binding = None if bound is None else bound.binding
         effective = effective_names(names, binding, digest, settings_named)
         return {
+            **unknown,
             "secret_names": tuple(sorted(names)),
             "binding_state": binding_state(names, binding, digest, effective),
             "approved_at": approved_at(bound, digest),

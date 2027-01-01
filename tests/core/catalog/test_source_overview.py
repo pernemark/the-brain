@@ -92,6 +92,7 @@ async def test_an_unreadable_row_is_marked_and_hides_no_other(
         await conn.execute("UPDATE sources SET config = %s::jsonb WHERE id = %s", (form, bad.id))
         found = await one_of(conn, "bad")
         assert (found.unreadable, found.secret_names, found.binding_state) == (True, (), "outdated")
+        assert found.approved_names == before.approved_names == (("x",) if bound else ())
         assert (found.id, found.state, found.last_sync) == (bad.id, "on", before.last_sync)
         assert await one_of(conn, "good") == kept
         assert kept.id == good.id
@@ -186,6 +187,7 @@ async def test_the_latest_runs_of_a_source(aconn: AConn, case: str) -> None:
         last_reconcile_success_at=reconcile_ok,
         updated_at=row.updated_at,
         approved_at=None,
+        approved_names=(),
     )
 
 

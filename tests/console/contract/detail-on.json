@@ -47,6 +47,7 @@
           "stored_at": null
         }
       ],
+      "approved_names": ["share_mount"],
       "review": {
         "addresses": [
           {

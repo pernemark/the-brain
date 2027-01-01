@@ -21,6 +21,7 @@ from brain.core.source_secrets import Held
 from brain.operations.console_settings_policy import (
     references,
     settings_digest,
+    shown_name,
     shown_settings,
     source_state,
 )
@@ -224,7 +225,8 @@ def list_answer(
 
 def detail_answer(facts: SourceFacts, now: datetime, directory: Directory) -> dict[str, Any]:
     """``DetailAnswer``: ``GET api/sources/{id}`` and most writes. ``not_needed`` and
-    ``references`` both come from the overview's names, so they cannot disagree."""
+    ``references`` both come from the overview's names, so they cannot disagree.
+    ``approved_names`` are those of the stored approval, also of one for other settings."""
     source = facts.overview
     digest = settings_digest(
         source.connector_type, facts.config, source.schedule, source.reconcile_schedule
@@ -233,6 +235,7 @@ def detail_answer(facts: SourceFacts, now: datetime, directory: Directory) -> di
         **source_json(source, now, directory, digest),
         "settings": shown_settings(facts.config, source.id),
         "references": references(source.secret_names, source.id, directory.stored_at(source.id)),
+        "approved_names": sorted({shown_name(name, source.id) for name in source.approved_names}),
         "review": facts.review,
         "credentials_left": source.state == REMOVED and directory.left(source.id),
         "runs": [run_json(run) for run in facts.runs],

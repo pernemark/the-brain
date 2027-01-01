@@ -18,6 +18,7 @@ from uuid import UUID
 import httpx
 import pytest
 
+from brain.core import operator_request_stop as request_stop
 from brain.core import service_identities as si
 from brain.core.service_identity_held import held
 from tests.operations.confirmed_support import DONE, NAMES, confirmed, in_queue, refusal
@@ -314,6 +315,29 @@ async def test_a_set_is_not_asked_for_on_the_route_of_the_requests(rig: Rig) -> 
     status, found = await rig.asked(json.dumps(body).encode())
     assert (status, found["code"]) == (422, "invalid")
     assert await rig.rows() == 0
+
+
+async def test_a_confirmed_set_whose_requests_were_not_ended_is_not_done(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It takes a principal away, so it ends what would give it back. When that cannot be done the
+    set is written all the same, and nobody may read `done`."""
+    wiki, _ = await filled(rig)
+    step = {"action": "identity_set_principals", "name": NAME, "principals": [ENG]}
+    step["expected_digest"] = await digest(rig)
+
+    async def broken(*_: object) -> None:
+        raise RuntimeError("synthetic")
+
+    monkeypatch.setattr(request_stop, "ended", broken)
+    number = await in_queue(rig.bench, None, step)
+    rig.performer.wake()
+    assert await rig.outcome(number) == (
+        "failed",
+        "unavailable",
+        [("unknown", "unavailable")],
+    )
+    assert await stored(rig) == (True, {ENG}, {wiki})
 
 
 @pytest.mark.parametrize("how", ["disable", "narrow"])

@@ -2097,7 +2097,7 @@ where your deployment does not take it from here, and the new address in each cl
 | Tool | Arguments | Gives |
 |---|---|---|
 | `list_sources` | `state`, `after` (a name), `limit` (1 to 500, default 100) | a short row for each source, removed ones too, with `last_sync` and `last_reconcile` (end and error class) and when each last succeeded (`last_sync_success_at`, `last_reconcile_success_at`); a source fails when one of the two has an `error_class`; `next` is the name to go on after |
-| `get_source` | `source` (its id, required) | the answer of `GET /api/sources/{id}`: settings, digest, names of credentials and since when each is stored (`stored_at`), runs. Its `source_state` is another one when somebody has stored a credential |
+| `get_source` | `source` (its id, required) | the answer of `GET /api/sources/{id}`: settings, digest, names of credentials and since when each is stored (`stored_at`), `approved_names`, runs. `approved_names` are the names that the stored approval holds, as `bound:` of `onboard show`, also when `credential_state` is `outdated` and nothing is sent with it. A name stays there until the next approval or until the approval is taken away, also one that has since become a platform secret's name, or a token pasted where a name belongs. Its `source_state` is another one when somebody has stored a credential |
 | `get_metrics` | `names` (a list) | the text of `/metrics`, or the metrics named |
 | `list_gaps` | `source` (its id), `only_gaps`, `after`, `limit` (1 to 500 collections, default 100), `timeout_seconds` (1 to 120) | `GET /api/gaps`: what each source and collection holds, what is missing and why ("Finding gaps") |
 | `list_collections` | `source` (required), `after` (an external id), `limit` (1 to 1000, default 100) | `GET /api/collections`: the collections of a source, live or retired |
@@ -2490,7 +2490,7 @@ The console process ("Operator console", above) serves these routes: `create_ope
 | Route | Answer |
 |---|---|
 | `GET /api/sources` | Every source, removed ones too, with its state, next runs, credential state and latest runs. The settings of a removed source are not read: `settings_digest` is null and `credential_state` is `outdated` |
-| `GET /api/sources/{id}` | One source with its settings, references, what to look at in them (`review`) and newest 50 runs; 404 for any other value |
+| `GET /api/sources/{id}` | One source with its settings, references, the names that its approval holds (`approved_names`), what to look at in them (`review`) and newest 50 runs; 404 for any other value |
 | `GET /api/gaps` | The object of `gaps --json` in pages, each source with its `id`. Query: `source` (an id), `only_gaps` (`true` or `false`), `after`, `limit` (1 to 500 collections, default 100), `timeout_seconds` (1 to 120) |
 | `GET /api/collections` | The object of `retire list --json`. Query: `source` (required), `after` (an external id), `limit` (1 to 1000, default 100) |
 | `GET /api/collection` | The object of `retire show --json`. Query: `source` and `collection` (an external id), both required |
@@ -2533,7 +2533,8 @@ The console process ("Operator console", above) serves these routes: `create_ope
   an upper-case letter and a digit; or a UUID that stands by itself between `_`, `.` or `-` or at an end of the name (M12-54), as in a token that is a short prefix and a UUID. Of `console:<field>` the field is judged. Name a secret file in lower-case words
   joined by `_`: a name such as `confluenceProductionToken` is refused too. **A limit:** a short token, a password made of words, a
   token of letters of one case and a token cut into short parts are still taken for a name, and operators see them. One that was stored before stays visible until
-  the settings are edited, and an edit that keeps it is refused. Replace it, and rotate the credential at its source.
+  the settings are edited, and an edit that keeps it is refused. If it was approved, it also stays in `approved_names` of `get_source` until the next
+  approval or until the approval is taken away. Replace it, and rotate the credential at its source.
 - **Settings that cannot be read at all** (a number of over 4300 digits, or one too large for a float) can only be written with SQL too.
   That source is listed with the credential state `outdated`, its detail is 503, and `source settings not readable` is logged with its
   id. Every other source works. It can be switched off in the list; its page does not load, so to remove it repair the row with
