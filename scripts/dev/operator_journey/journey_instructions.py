@@ -79,6 +79,14 @@ STACK: Final = (
 APP_ONLY: Final = (
     _ask(15, "change_operator", "enable", name="$operator_off"),
     _ask(16, "change_operator", "disable", name="$operator_on"),
+    _ask(
+        17,
+        "remove_revisions",
+        source="$way",
+        item="$item",
+        revisions=None,
+        expected_digest="$revisions",
+    ),
 )
 
 # The tools of the kind ``direct`` that ask a person because of what they are given.
