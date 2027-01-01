@@ -3376,6 +3376,22 @@ lane = "api"
 depends = ["M08-23"]
 title = "test: the time bound tests of search do not depend on how busy the machine is"
 
+# Tests only, after M12-121, whose aim of 750 s for each shard is not met. A profile first.
+[[item]]
+key = "M12-129"
+issue = 953
+lane = "connector/github"
+depends = ["M12-121"]
+title = "test(connector/github): the slowest test files of CI cost less"
+
+# From the review of M12-111. Low. M13-45 has the lane.
+[[item]]
+key = "M12-130"
+issue = 954
+lane = "operations"
+depends = ["M12-111", "M13-45"]
+title = "fix(operations): a removal is not finished while an extract job can still store its text"
+
 # After M07-17, which has the lane.
 [[item]]
 key = "M12-115"
