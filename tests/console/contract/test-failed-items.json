@@ -7,6 +7,7 @@
       "passed": false,
       "failed_call": null,
       "failed_code": null,
+      "failed_setting": null,
       "collections": 12,
       "items": {
         "available": 40,
@@ -18,7 +19,7 @@
       },
       "complete": true,
       "next_checkpoint": true,
-      "sampled": 9,
+      "sampled": 11,
       "outcomes": {
         "evidence": 1,
         "unknown": 1,
@@ -28,7 +29,9 @@
         "secret-unavailable": 1,
         "fetch-refused": 1,
         "contract-violation": 1,
-        "connector-error": 1
+        "connector-error": 1,
+        "settings-refused": 1,
+        "root-refused": 1
       },
       "fetched_bytes": 48213
     }

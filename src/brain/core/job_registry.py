@@ -8,7 +8,8 @@ when its job is enqueued (``after``):
 
 - ``AFTER_RUN``: when a sync or reconcile run succeeds, in the transaction that marks it
   ``succeeded`` (``brain.core.pipeline_trigger``); also when the last attempt of its job fails with
-  an item whose new content was not stored (``brain.core.engine_finish``);
+  an item whose new content was not stored or a question open at a rate limit
+  (``brain.core.engine_finish``);
 - the kind of another registered pipeline handler: when that kind's job completes for the same run,
   in the transaction that completes it;
 - ``None``: never by the core; its owner enqueues it (for example a reindex operation).

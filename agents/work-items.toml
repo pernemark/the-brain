@@ -995,6 +995,14 @@ lane = "connector/confluence"
 depends = ["M06-18", "M06-23"]
 title = "fix(connector/confluence): a sign-in page is not stored as the content of an attachment"
 
+# From the M06 verification.
+[[item]]
+key = "M06-25"
+issue = 964
+lane = "connector/jira"
+depends = ["M06-23", "M12-124"]
+title = "fix(connector/jira): a sync goes on when its search holds fewer issues than its stored offset"
+
 # Before M06-11 and M06-14: lanes.toml may change only in the pull request of an item that is on main.
 [[item]]
 key = "M06-21"

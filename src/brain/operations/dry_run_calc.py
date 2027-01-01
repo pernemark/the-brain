@@ -3,12 +3,14 @@
 :meth:`Report.as_dict` is exactly the ``Report`` of the console's contract (``docs/work/M13-9.md``
 decision 24). Nothing a connector wrote can reach it: an error is reduced to a code by its type,
 its text is never read, and an entry the guard refused is counted by the name of the refused field.
+The one name a connector gives, that of a refused setting, is taken only when it is a key of the
+source's stored settings (``docs/work/M12-125.md`` decision 2).
 """
 
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Container, Iterable
 from dataclasses import dataclass, field
 from typing import Any, Final
 
@@ -19,8 +21,10 @@ from brain.core.connector_api import (
     ItemDenied,
     ItemGone,
     ItemTooLarge,
+    LocalRootRefused,
     PermissionUnknown,
     SecretUnavailable,
+    SettingsRefused,
 )
 
 DISCOVER: Final = "discover"
@@ -32,6 +36,8 @@ SECRET_UNAVAILABLE: Final = "secret-unavailable"
 FETCH_REFUSED: Final = "fetch-refused"
 CONTRACT_VIOLATION: Final = "contract-violation"
 CONNECTOR_ERROR: Final = "connector-error"
+SETTINGS_REFUSED: Final = "settings-refused"
+ROOT_REFUSED: Final = "root-refused"
 
 EVIDENCE: Final = "evidence"
 EVIDENCE_PUBLIC: Final = "evidence-public"
@@ -42,8 +48,12 @@ _CALL_CODES: Final[tuple[tuple[type[ConnectorError], str], ...]] = (
     (SecretUnavailable, SECRET_UNAVAILABLE),
     (FetchRefused, FETCH_REFUSED),
     (ContractViolation, CONTRACT_VIOLATION),
+    (SettingsRefused, SETTINGS_REFUSED),
+    (LocalRootRefused, ROOT_REFUSED),
 )
 _ITEM_CODES: Final[tuple[tuple[type[ConnectorError], str], ...]] = (
+    # A `PermissionSettingsRefused` is a `PermissionUnknown` too: the settings are the reason.
+    (SettingsRefused, SETTINGS_REFUSED),
     (PermissionUnknown, "unknown"),
     (ItemDenied, "denied"),
     (ItemGone, "gone"),
@@ -62,6 +72,14 @@ def item_code(error: ConnectorError) -> str:
     return next((code for kind, code in _ITEM_CODES if isinstance(error, kind)), CONNECTOR_ERROR)
 
 
+def setting_of(error: ConnectorError, stored: Container[str]) -> str | None:
+    """The setting that ``error`` refuses, when it is a key of the ``stored`` settings."""
+    if not isinstance(error, SettingsRefused):
+        return None
+    name = SettingsRefused("", error.setting).setting  # the form of M12-124 decision 2
+    return name if name is not None and name in stored else None
+
+
 def _sorted(counts: Counter[str]) -> dict[str, int]:
     return {key: counts[key] for key in sorted(counts)}
 
@@ -72,6 +90,7 @@ class Report:
 
     failed_call: str | None = None
     failed_code: str | None = None
+    failed_setting: str | None = None
     collections: int | None = None
     items: Counter[str] = field(default_factory=Counter)
     refused: Counter[str] = field(default_factory=Counter)
@@ -82,8 +101,8 @@ class Report:
     outcomes: Counter[str] = field(default_factory=Counter)
     fetched_bytes: int | None = None
 
-    def fail(self, call: str, code: str) -> None:
-        self.failed_call, self.failed_code = call, code
+    def fail(self, call: str, code: str, setting: str | None = None) -> None:
+        self.failed_call, self.failed_code, self.failed_setting = call, code, setting
 
     def refuse(self, entries: Iterable[tuple[str, ...]]) -> None:
         """Count each refused entry's refused fields (names of the contract, never a value)."""
@@ -105,6 +124,7 @@ class Report:
             "passed": self.passed,
             "failed_call": self.failed_call,
             "failed_code": self.failed_code,
+            "failed_setting": self.failed_setting,
             "collections": self.collections,
             "items": _sorted(self.items),
             "refused": _sorted(self.refused),

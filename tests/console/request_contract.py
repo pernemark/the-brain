@@ -853,6 +853,8 @@ def _report(action: str, result: dict[str, Any], now: str) -> list[str]:
     if report is None:
         ended = outcome == "done" or code == "test_failed"
         return ["report of a test that ended is null"] if ended else []
+    if type(report) is dict:  # one stored before the field was there is shown as before
+        report = {"failed_setting": None, **report}
     return console.problems("POST api/sources/{id}/test", 200, {"now": now, "report": report})
 
 

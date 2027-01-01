@@ -4,7 +4,8 @@ Synthetic data only. ``track`` records which kinds a rig's runs trigger, and ``c
 (an autouse fixture of the test files) requires that every ``pipeline:`` job names a ``succeeded``
 run of that rig and that every ``succeeded`` run has exactly one job per tracked kind. One failed
 run may have them as well, all or none (``docs/work/M12-95.md`` decision 4): that of the last
-attempt of a job, which left an item without its new content (``not_stored``).
+attempt of a job, which left an item without its new content (``not_stored``) or a question open at
+a limit (``left_open``, ``docs/work/M12-127.md``).
 """
 
 from __future__ import annotations
@@ -53,11 +54,11 @@ async def run_ids(rig: Rig, status: str | None = None) -> list[UUID]:
     return [UUID(str(r[0])) for r in found]
 
 
-async def last_and_not_stored(rig: Rig) -> set[str]:
+async def last_attempts_that_may(rig: Rig) -> set[str]:
     """The failed runs that may trigger. A job of these tests has five attempts."""
     found = await rig.rows(
         "SELECT id FROM sync_runs WHERE source_id = %s AND status = 'failed' AND job_attempt = 5 "
-        "AND counts ? 'not_stored'",
+        "AND (counts ? 'not_stored' OR counts ? 'left_open')",
         rig.source_id,
     )
     return {str(row[0]) for row in found}
@@ -66,7 +67,7 @@ async def last_and_not_stored(rig: Rig) -> set[str]:
 async def check_failed(rig: Rig) -> None:
     """No failed run has triggers but the one that may."""
     named = {payload["run_id"] for _, _, payload, _, _ in await triggers(rig)}
-    may = {str(run) for run in await run_ids(rig, "succeeded")} | await last_and_not_stored(rig)
+    may = {str(run) for run in await run_ids(rig, "succeeded")} | await last_attempts_that_may(rig)
     assert named <= may, "a trigger without its succeeded run"
 
 

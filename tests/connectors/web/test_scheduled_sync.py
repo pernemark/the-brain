@@ -332,7 +332,7 @@ async def test_a_stored_rule_that_covers_the_seed_fails_every_run_and_deletes_no
             finally:
                 await database.close()
             assert not report.passed
-            assert (report.failed_call, report.failed_code) == ("discover", "connector-error")
+            assert (report.failed_call, report.failed_code) == ("discover", "settings-refused")
     logged = "".join(f"{x.getMessage()} {x.exc_text} {x.__dict__}" for x in caplog.records)
     captured = capsys.readouterr()
     for text in (logged, captured.out):
