@@ -82,7 +82,7 @@ The read API and the reading MCP server know their callers by the file `caller_t
 The file holds digests, not tokens, so whoever reads it, a backup of it or a rendered manifest can sign in as nobody. Neither
 process accepts an operator token, and the console accepts no caller's token. Do not use one token for two things.
 
-**Do not give a token for a source with real content yet** ("Source onboarding", the note there).
+**Before a token opens a source with real content,** read the note at the beginning of "Source onboarding".
 
 A token and its line, without the token in the shell's history or in an argument (here for the identity `reader`; never choose a
 token yourself, the digest has no salt):
@@ -2649,9 +2649,30 @@ The console process ("Operator console", above) serves these routes: `create_ope
 
 ## Source onboarding
 
-**Before a source with real content:** wait for M12-100 (issue #779) and M12-104 (issue #792), if a caller has a token
-("Caller tokens"). Until then a reader who is let in after an item changed can still be shown its text from before, and rights
-that a connector reads in several requests can let in somebody who never had all of them at one moment.
+**Before a source with real content:** no real source system has been tried; connecting one is a decision of whoever runs the
+installation. **A text that was cleaned at the source stays readable here until a sync has brought the new one.** What is made sure is
+narrower: a reader whom a read of an item's permissions **newly names** gets its text only if the source still gave that text after the
+read (M12-100), and, where the read does not say that it was true at one moment, only if two reads in a row name him (M12-104).
+
+**Known cases that this does not cover.** The list is of the most important ones and not complete; the work files named, with
+`docs/work/M12-106.md` and `docs/work/M12-118.md`, have the rest:
+
+- **Somebody who joins a group or team that the item names already** is not new to the platform, and sees the stored text until the
+  next sync that succeeds, also when something was taken out of it before he joined (`docs/work/M12-100.md`, "Out"). After a rewritten
+  Git history that can last until a reconcile has reached the item ("A GitHub history that was rewritten"). So when something
+  confidential is taken out at the source, run a sync, or a reconcile after a rewritten history, and see that it succeeded before
+  anybody is added to such a group.
+- **A withdrawal that a mixed read hides:** who lost an item, and is still named by a read that was put together while rights changed
+  again, keeps it until the next reconcile that reads it unmixed (`docs/work/M12-104.md`, decision 3).
+- **Changes within the two reads,** seconds apart: a level of rights that is closed and opened again, or an item that is moved
+  (`docs/work/M12-104.md`, decision 1).
+- **A content that comes back unseen** between two reads, on a source whose revision is a hash of the content (`docs/work/M12-100.md`,
+  follow-ups).
+- **A title or link that changes without a new revision** is not always asked about, so a new reader can see the former one
+  (`docs/work/M12-100.md`, amendment 3, point 15).
+- **Earlier revisions** open to whoever joins a group that could read them then. Those stored by a version of the platform before
+  M12-100 and M12-104 keep the readers recorded for them (`docs/work/M10-17.md`, decision 6); to be rid of these, start with a new
+  installation or remove the copies ("Removing an earlier revision").
 
 A source is added with `python -m brain.worker.onboard` (M12-8). Write a definition file (TOML, at most 64 KiB):
 
@@ -2775,7 +2796,7 @@ moved away or hidden from the account so that the search holds no more than that
 
 **A limit:** if the search shrinks but still holds more than the offset, issues that were not read yet move up past it, and nothing
 shows that. The next pass reads those changed since 36 hours before this pass began; older changes come with a reconcile, so give
-the source a `reconcile_schedule`.
+the source a `reconcile_schedule`. A self-hosted Confluence has the same limit, also where its search ends before the offset.
 
 ### A self-hosted Jira without access tokens (M06-17)
 
@@ -3155,7 +3176,9 @@ uv run python -m brain.operations.retire reinstate SOURCE COLLECTION
   folding, prefix or pattern). Put `--` before a value that starts with `-`, or write `--after=ID`.
 - **Retiring** hides every item of the collection from every caller and service identity, on every surface, in the transaction
   that records it. Nothing is deleted, and the operator counts keep the collection's items (marked retired).
-- **Reinstating** shows the items again where their permission evidence is still fresh. After a long retirement nothing shows
+- **Reinstating** shows the items again where their permission evidence is still fresh. **Search finds them only after the next
+  sync, reconcile or `reindex` of the source,** if an index job ran while the collection was retired (each sync has one): that job took
+  them out of the index, and until then the gap report counts them as `not_indexed`. After a long retirement nothing shows
   until a reconcile of the source has refreshed the evidence. An item that the source changed while the collection was retired stays
   hidden until its next change or the next reconcile, since the change may have withdrawn a right (M12-96); after a sync that read the
   source from its beginning, that is the whole collection. **Nothing starts a reconcile but its schedule,** and the command does not
@@ -3587,7 +3610,9 @@ uv run python -m brain.operations.gaps [SOURCE] [--only-gaps] [--json] [--timeou
 - **`SOURCE`** is the exact name of a source (no case folding or pattern). Without it, every source that is not removed is
   shown; a removed one only when named (`state: removed`).
 - **Per source**: `name` (`source` in the lines), `state` (`on`, `off`, `draft`, `removed`), `last_pass` (when the latest sync or
-  reconcile finished) and `partial` (that pass did not observe the whole source). Both are `-` (`null`) if none has finished.
+  reconcile that **succeeded** ended) and `partial` (that pass did not observe the whole source). Both are `-` (`null`) if none has.
+  **The report does not say that syncs fail:** then `last_pass` only stays at an old time. Look at `last_sync` and `last_reconcile`
+  of `list_sources` or `get_source` ("Operator MCP server"), at the console, or at `brain_sync_runs{status="failed"}` of `/metrics`.
 - **Per collection** that has a live item: its external id and name (`-` for the items without one), `retired`, the items in the
   states `discovered`, `indexed` (fetched and stored), `stale`, `denied`, `skipped` and `failed`, `total` (the live items) and
   `without_state` (live items in none of the six; it should be 0). Deleted items count nowhere.
