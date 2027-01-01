@@ -1,8 +1,9 @@
 """What the request runner carries out for an operator who asked for it: ``count_purge``, ``purge``,
-``check_content_store``, ``repair_content_store`` and ``ensure_bucket`` (``docs/work/M13-22.md``
-decision 2). They are the functions of the commands of ``brain.operations.purge``,
-``brain.core.content_check`` and ``brain.core.s3_content_store``, with the same window, limits and
-lock. Nothing here decides what is deleted.
+``count_revisions``, ``remove_revisions``, ``check_content_store``, ``repair_content_store`` and
+``ensure_bucket`` (``docs/work/M13-22.md`` decision 2). They are the functions of the commands of
+``brain.operations.purge``, ``brain.operations.revisions``, ``brain.core.content_check`` and
+``brain.core.s3_content_store``, with the same window, limits and lock. Nothing here decides what
+is deleted.
 
 The core's loop has looked twice before anything here runs: whether a person confirmed the request,
 and whether that person may still act. Two things are held here as well:
@@ -22,6 +23,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, Final
+from uuid import UUID
 
 from brain.core import content_check, content_check_calc
 from brain.core.content_check import LimitReached
@@ -40,7 +42,7 @@ from brain.core.operator_request_steps_policy import (
 )
 from brain.core.operator_requests import Request
 from brain.core.s3_content_store import S3ContentStore
-from brain.operations import purge
+from brain.operations import purge, revisions_calc, revisions_run
 
 LIMIT_SECONDS: Final = 4 * 3600.0
 """How long one request may take."""
@@ -57,6 +59,15 @@ _REFUSALS: Final[Mapping[str, str]] = {
     content_check_calc.UNKNOWN_REFUSAL: "too_many_unknown",
 }
 
+NOT_CONFIRMED: Final = "not_confirmed"
+# A name that is not there any more is `invalid`, and `changed` is said of settings elsewhere; the
+# others are codes of their own.
+_REVISION_CODES: Final[Mapping[str, str]] = {
+    revisions_run.UNKNOWN_SOURCE: "invalid",
+    revisions_run.UNKNOWN_ITEM: "invalid",
+    revisions_calc.UNKNOWN_REVISION: "invalid",
+    revisions_calc.CHANGED: "list_changed",
+}
 Outcome = tuple[str | None, Report | None]
 """The code of a step that failed, None for one that is done, and its report."""
 Sleep = Callable[[float], Awaitable[object]]
@@ -99,6 +110,26 @@ async def _purge(own: Own, request: Request, step: Mapping[str, Any]) -> Outcome
     }
 
 
+async def _count_revisions(own: Own, request: Request, step: Mapping[str, Any]) -> Outcome:
+    found = await revisions_run.count(own.settings, UUID(step["source"]), step["item"])
+    return None, found.report()
+
+
+async def _remove_revisions(own: Own, request: Request, step: Mapping[str, Any]) -> Outcome:
+    if request.decided_at is None or request.decided_by is None:  # no person has confirmed it
+        return NOT_CONFIRMED, None
+    named = step["revisions"]
+    done = await revisions_run.remove(
+        own.settings,
+        UUID(step["source"]),
+        step["item"],
+        None if named is None else [UUID(each) for each in named],
+        step["expected_digest"],
+        operator=request.decided_by,
+    )
+    return INCOMPLETE if done.unfinished else None, done.report()
+
+
 def _shown(found: content_check.Report) -> Report:
     refused = [_REFUSALS[reason] for reason in found.refused]
     return {"counts": found.counts.shown(), "refused": refused}
@@ -139,6 +170,8 @@ Action = Callable[[Own, Request, Mapping[str, Any]], Awaitable[Outcome]]
 ACTIONS: Final[Mapping[str, Action]] = {
     "count_purge": _count_purge,
     "purge": _purge,
+    "count_revisions": _count_revisions,
+    "remove_revisions": _remove_revisions,
     "check_content_store": _check_content_store,
     "repair_content_store": _repair_content_store,
     "ensure_bucket": _ensure_bucket,
@@ -150,6 +183,8 @@ async def _in_order(own: Own, request: Request, ended: Steps) -> str | None:
     for step in request.steps:
         try:
             code, report = await ACTIONS[step["action"]](own, request, step)
+        except revisions_calc.Refused as refused:
+            code, report = _REVISION_CODES.get(refused.code, refused.code), None
         except purge.Refused as refused:
             code, report = purge.CODES[str(refused)], None
         except ContentStoreUnavailable:

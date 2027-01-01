@@ -9,13 +9,14 @@ filtered, cut and answered by one time.
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Final
 from uuid import UUID
 
 import psycopg
+from psycopg.types.json import Jsonb
 
 EXPIRED: Final = "expired"
 LOST: Final = "lost"
@@ -92,15 +93,18 @@ async def get(conn: psycopg.AsyncConnection[Any], number: int) -> Request | None
 
 
 async def last_done(
-    conn: psycopg.AsyncConnection[Any], action: str, before: datetime
+    conn: psycopg.AsyncConnection[Any],
+    action: str,
+    before: datetime,
+    holding: Mapping[str, Any] | None = None,
 ) -> Request | None:
     """The last request with this one action that was done before a time; None when there is none.
-    One that failed does not count."""
+    One that failed does not count. ``holding``: arguments that its step must also hold."""
     cursor = await conn.execute(
         f"SELECT {COLUMNS} FROM operator_requests WHERE state = 'done' AND finished_at < %s "
-        "AND jsonb_array_length(steps) = 1 AND steps -> 0 ->> 'action' = %s "
+        "AND jsonb_array_length(steps) = 1 AND steps -> 0 @> %s "
         "ORDER BY finished_at DESC, number DESC LIMIT 1",
-        (before, action),
+        (before, Jsonb({**(holding or {}), "action": action})),
     )
     row = await cursor.fetchone()
     return None if row is None else Request(*row)

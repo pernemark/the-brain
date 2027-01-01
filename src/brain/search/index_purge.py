@@ -43,6 +43,9 @@ async def purge_replaced(env: Env, conn: ledger.Conn, client: OpenSearchClient) 
         return 0
 
 
+_NAMES = "SELECT EXISTS (SELECT 1 FROM search_index_entries WHERE revision_id = ANY(%s))"
+
+
 def _space(settings: Settings) -> EmbeddingSpace | None:
     """The space the index was built for, from the settings alone: nothing is embedded here."""
     if settings.embeddings_endpoint is None:
@@ -80,6 +83,13 @@ async def source_documents(
             await client.refresh(writer.index)
             await index_sweep.sweep(writer)
             yield writer
+
+
+async def names_revision(conn: ledger.Conn, revision_ids: Sequence[UUID]) -> bool:
+    """Whether a document was made from one of these revisions: the index has not taken a newer
+    one yet (M12-111)."""
+    row = await (await conn.execute(_NAMES, (list(revision_ids),))).fetchone()
+    return row is not None and row[0] is True
 
 
 async def remove(writer: Writer, asset_ids: Sequence[UUID]) -> None:

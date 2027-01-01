@@ -7,6 +7,7 @@ without a person; a default not filled in; a bound moved by one."""
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -24,6 +25,7 @@ EDIT: Step = {
 REPAIR: Step = {"action": "repair_content_store", "allow_missing": True, "allow_unknown": False}
 # The table once more, written out: a step as it is asked, what it is with its defaults, who carries
 # it out, whether a person confirms it over MCP, and whether it is about a source.
+SOURCE_ID = "00000000-0000-4000-8000-00000000000a"
 TABLE: dict[str, tuple[Step, Step, str, bool, bool]] = {
     "credentials": ({"fields": ["token", "user"]}, {}, "console", True, True),
     "approve": ({"references": ["console:token", "wiki.token"]}, {}, "console", True, True),
@@ -63,6 +65,12 @@ TABLE: dict[str, tuple[Step, Step, str, bool, bool]] = {
     "purge": ({}, {}, "runner", True, False),
     "check_content_store": ({}, {}, "runner", False, False),
     "ensure_bucket": ({}, {}, "runner", False, False),
+    "count_revisions": ({"source": SOURCE_ID, "item": "a/b.md"}, {}, "runner", False, False),
+    "remove_revisions": (
+        {"source": SOURCE_ID, "item": "a/b.md", "revisions": None, "expected_digest": "0" * 64},
+        {},
+        *("runner", True, False),
+    ),
     "repair_content_store": (
         {"allow_missing": True, "allow_unknown": False},
         {},
@@ -181,6 +189,28 @@ VALUES: dict[tuple[str, str], tuple[list[Any], list[Any]]] = {
     ("rebuild_index", "grace_seconds"): ([0, 3_600, None], [-1, 3_601, True, False, 0.0, "0"]),
     ("repair_content_store", "allow_missing"): ([True, False], [0, 1, None, "true"]),
     ("repair_content_store", "allow_unknown"): ([True, False], [0, 1, None, "true"]),
+    **{
+        (action, "source"): (
+            [SOURCE_ID],
+            ["", "docs", SOURCE_ID.upper(), SOURCE_ID + "\n", None, 1, [SOURCE_ID]],
+        )
+        for action in ("count_revisions", "remove_revisions")
+    },
+    **{
+        (action, "item"): (
+            ["a", "a" * 2048, "\u00e9" * 1024],
+            ["", "a" * 2049, "\u00e9" * 1025, NUL, SURROGATE, None, 1, True, ["a"]],
+        )
+        for action in ("count_revisions", "remove_revisions")
+    },
+    ("remove_revisions", "revisions"): (
+        [None, [SOURCE_ID], [str(UUID(int=number)) for number in range(1, 101)]],
+        [[], [str(UUID(int=number)) for number in range(101)], [SOURCE_ID] * 2, ["x"], "x", [None]],
+    ),
+    ("remove_revisions", "expected_digest"): (
+        ["0" * 64, "f" * 64],
+        ["", "0" * 63, "0" * 65, "F" * 64, "g" * 64, None, 1, ["0" * 64]],
+    ),
 }
 
 

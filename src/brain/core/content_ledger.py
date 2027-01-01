@@ -38,7 +38,8 @@ _ADOPT = (
     "ON CONFLICT (content_hash) DO NOTHING RETURNING 1"
 )
 _NAMED = (
-    "SELECT EXISTS (SELECT 1 FROM asset_revisions WHERE content_hash = %s), "
+    "SELECT EXISTS (SELECT 1 FROM asset_revisions WHERE content_hash = %s "
+    "AND crawl_status <> 'removed'), "
     "EXISTS (SELECT 1 FROM extractions WHERE result_hash = %s) "
     "OR EXISTS (SELECT 1 FROM extraction_parts WHERE part_hash = %s)"
 )

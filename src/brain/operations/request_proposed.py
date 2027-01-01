@@ -32,12 +32,15 @@ from brain.operations.request_shown_policy import (
     OPERATORS,
     PURGE,
     READERS,
+    REMOVE_REVISIONS,
     count_holds,
+    revisions_count_holds,
 )
 from brain.operations.settings_changes_calc import changes
 from brain.permissions import collection_states
 
 ABSENT: Final = "absent"
+_SOURCE_NAME: Final = "SELECT name FROM sources WHERE id = %s"
 _EVER: Final = datetime(9999, 1, 1, tzinfo=UTC)
 """Before this: the last of all that are done."""
 
@@ -76,6 +79,8 @@ class Proposals:
             return await self._identity(conn, step)
         if action in READERS:
             return await self._reading(conn, step, person)
+        if action == REMOVE_REVISIONS:
+            return await _revisions(conn, step)
         if action in DELETIONS:
             return await self._deletion(conn, action)
         return None
@@ -87,7 +92,9 @@ class Proposals:
             return False
         row = await (await conn.execute("SELECT clock_timestamp()")).fetchone()
         assert row is not None  # one value
-        return count_holds(proposed["last_count"], row[0])
+        if "revisions" not in proposed:
+            return count_holds(proposed["last_count"], row[0])
+        return revisions_count_holds(proposed["last_count"], proposed["revisions"], row[0])
 
     async def _deletion(self, conn: Connection, action: str) -> dict[str, Any]:
         """For a purge the last count and this console's window, for a repair the last check."""
@@ -165,10 +172,26 @@ class Proposals:
         return {"identity": {"name": name, **found}}
 
 
-async def _last_report(conn: Connection, action: str) -> dict[str, Any] | None:
+async def _revisions(conn: Connection, step: Mapping[str, Any]) -> dict[str, Any]:
+    """The card of a removal of revisions: what is asked for, the name of the source, and the last
+    count of this item."""
+    found = await (await conn.execute(_SOURCE_NAME, (step["source"],))).fetchone()
+    of = {"source": step["source"], "item": step["item"]}
+    count = await _last_report(conn, "count_revisions", of)
+    keys = ("source", "item", "revisions", "expected_digest")
+    return {
+        "source_name": None if found is None else found[0],
+        "revisions": {key: step[key] for key in keys},
+        "last_count": count,
+    }
+
+
+async def _last_report(
+    conn: Connection, action: str, holding: Mapping[str, Any] | None = None
+) -> dict[str, Any] | None:
     """The end and the report of the last request of ``action`` that is done; None when there is
-    none. One that failed does not count."""
-    found = await last_done(conn, action, _EVER)
+    none. One that failed does not count. ``holding``: arguments of its step."""
+    found = await last_done(conn, action, _EVER, holding)
     if found is None or found.finished_at is None:
         return None
     match found.result:

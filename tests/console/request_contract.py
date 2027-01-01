@@ -80,6 +80,11 @@ FAILED_CODES = (
     "refused",
     "not_counted",
     "window_changed",
+    "current_revision",
+    "too_young",
+    "list_changed",
+    "index_behind",
+    "too_many",
 )
 FIELDS = (
     "source",
@@ -229,11 +234,28 @@ def _scope(value: Any) -> bool:
 
 
 Arguments = dict[str, tuple[Callable[[Any], bool], Any]]
+_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def _is_source(value: Any) -> bool:
+    return type(value) is str and _UUID.fullmatch(value) is not None
+
+
+def _is_revisions(value: Any) -> bool:
+    return value is None or (
+        type(value) is list
+        and 1 <= len(value) <= 100
+        and all(_is_source(each) for each in value)
+        and len(set(value)) == len(value)
+    )
+
+
 _FLAG: tuple[Callable[[Any], bool], Any] = (_is_flag, NO_DEFAULT)
 _COLLECTION: Arguments = {"collection": (_external_id, NO_DEFAULT)}
 _NAME: Arguments = {"name": (_is_operator, NO_DEFAULT)}
 # An identity's name has the form of an operator's; ``expected_digest``: of what it held.
 _AS_READ: Arguments = {**_NAME, "expected_digest": (_is_digest, NO_DEFAULT)}
+_ITEM: Arguments = {"source": (_is_source, NO_DEFAULT), "item": (_external_id, NO_DEFAULT)}
 STEPS: dict[str, Arguments] = {
     "credentials": {"fields": (_name_list(is_field), NO_DEFAULT)},
     "approve": {"references": (_name_list(_is_reference), NO_DEFAULT)},
@@ -259,6 +281,12 @@ STEPS: dict[str, Arguments] = {
     "rebuild_index": _numbers("lock_wait_seconds", "grace_seconds"),
     "count_purge": {},
     "purge": {},
+    "count_revisions": _ITEM,
+    "remove_revisions": {
+        **_ITEM,
+        "revisions": (_is_revisions, NO_DEFAULT),
+        "expected_digest": (_is_digest, NO_DEFAULT),
+    },
     "check_content_store": {},
     "ensure_bucket": {},
     "repair_content_store": {"allow_missing": _FLAG, "allow_unknown": _FLAG},
@@ -698,6 +726,21 @@ JOB_REPORTS: dict[str, dict[str, Any]] = {
     "check_content_store": _CHECKED,
     "ensure_bucket": {},
     "repair_content_store": _CHECKED,
+    "count_revisions": {
+        "source": filled,
+        "item": filled,
+        "revisions": console.array,
+        "more": _count,
+        "digest": filled,
+    },
+    "remove_revisions": {
+        "source": filled,
+        "item": filled,
+        "removed": console.array,
+        "unfinished": console.array,
+        "held_elsewhere": _count,
+        "waits_until": _or_null(time),
+    },
 }
 
 
@@ -738,6 +781,31 @@ def _job_proposed(action: str, value: dict[str, Any]) -> list[str]:
     return found or job_report_problems(of, value[key]["report"])
 
 
+def _anything(value: Any) -> str | None:
+    return None
+
+
+def _revisions_proposed(value: dict[str, Any]) -> list[str]:
+    """What is proposed for a removal of earlier revisions (``docs/work/M12-111.md`` decision 5):
+    the name of the source, what the step asks for, and the last count of the item."""
+    checks: dict[str, Check] = {
+        "source_name": _or_null(filled),
+        "revisions": obj,
+        "last_count": _or_null(obj),
+    }
+    found = _keys(value, checks, "proposed")
+    if found:
+        return found
+    of: dict[str, Check] = dict.fromkeys(
+        ("source", "item", "revisions", "expected_digest"), _anything
+    )
+    found = _keys(value["revisions"], of, "proposed.revisions")
+    if found or value["last_count"] is None:
+        return found
+    found = _keys(value["last_count"], {"finished_at": time, "report": obj}, "proposed.last_count")
+    return found or job_report_problems("count_revisions", value["last_count"]["report"])
+
+
 def _proposal(detail: dict[str, Any]) -> list[str]:
     """``proposed``, of the form of the one action of a request that has it; and nothing is
     confirmable that is not there whole (``docs/work/M13-25.md`` decisions 3 and 4)."""
@@ -752,6 +820,7 @@ def _proposal(detail: dict[str, Any]) -> list[str]:
             each: functools.partial(_job_proposed, each)
             for each in ("purge", "repair_content_store")
         },
+        "remove_revisions": _revisions_proposed,
     }
     if action not in forms:
         return [] if value is None else ["proposed is given for a request that has no form"]
@@ -764,7 +833,7 @@ def _proposal(detail: dict[str, Any]) -> list[str]:
         or value.get("changes_more", 0) > 0
         or value.get("collection", ()) is None
         or (reading is not None and not reading["current"])
-        or (action == "purge" and value["last_count"] is None)
+        or (action in ("purge", "remove_revisions") and value["last_count"] is None)
     ):
         found.append("confirmable is true for a request that is not shown whole")
     return found

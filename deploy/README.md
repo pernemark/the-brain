@@ -427,6 +427,7 @@ Every entry point of the image:
 | `python -m brain.worker.onboard` | operator pod |
 | `python -m brain.operations.onboard` | no command; it ends with 2 and names `python -m brain.worker.onboard` |
 | `python -m brain.operations.retire` | operator pod |
+| `python -m brain.operations.revisions` | operator pod (`count`); `remove` needs the rights and secrets of the purge (`docs/developer-commands.md`, "Removing an earlier revision") |
 | `python -m brain.operations.decisions` | operator pod ("After a restore of the database") |
 | `python -m brain.operations.gaps` | operator pod |
 | `python -m brain.worker.reindex` | operator pod |

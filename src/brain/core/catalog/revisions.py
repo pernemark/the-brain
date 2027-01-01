@@ -95,7 +95,10 @@ async def record(
     or skipped observation (it stays fetched, reason null); seeing it again with another hash
     raises :class:`RevisionConflict`. Only the link of a fetched revision follows: the same content
     fetched again under another link, or under another history, stores both
-    (``docs/work/M12-106.md`` decisions 5 and 10), and nothing else of the row changes.
+    (``docs/work/M12-106.md`` decisions 5 and 10), and nothing else of the row changes. A
+    ``removed`` revision (``revision_removal``) is not changed by an observation without content;
+    one with content fetches it anew, and is a conflict while the removal of other bytes is not
+    finished.
     ``evidence_id`` is the asset's current evidence at the
     moment the revision is first recorded.
     """
@@ -130,6 +133,13 @@ async def record(
     if existing is None:  # the asset does not exist: the INSERT ... SELECT matched no row
         raise InvalidInput("unknown asset")
     revision_id, status, stored_hash = UUID(str(existing[0])), existing[1], existing[2]
+    if status == "removed":
+        # An operator removed this copy (M12-111). Only the source showing the same revision with
+        # content takes the row back; while the old hash stands, only with those bytes.
+        if revision.crawl_status != "fetched":
+            return revision_id
+        if stored_hash is not None and revision.content_hash != stored_hash:
+            raise RevisionConflict("a revision that is being removed has another content hash")
     if status == "fetched":
         if revision.crawl_status == "fetched" and revision.content_hash != stored_hash:
             raise RevisionConflict("a fetched revision was seen again with another content hash")

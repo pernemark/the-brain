@@ -206,6 +206,14 @@ async def forget(conn: Conn, source_id: UUID, repo_key: str) -> None:
     )
 
 
+async def forget_revisions(conn: Conn, revision_ids: Sequence[UUID]) -> None:
+    """In the caller's transaction: the manifest rows of these revisions (M12-111). A manifest
+    that loses a row is stale, as after a purge (``code_purge``)."""
+    await conn.execute(
+        "DELETE FROM code_index_files WHERE revision_id = ANY(%s)", (list(revision_ids),)
+    )
+
+
 def _columns(keys: Sequence[SnapshotKey]) -> tuple[list[UUID], list[str], list[str]]:
     return (
         [key.source_id for key in keys],

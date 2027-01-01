@@ -170,18 +170,19 @@ SERVED = {
     *("list_service_identities", "get_service_identity", "disable_service_identity"),
     *("set_identity_sources", "set_identity_principals", "change_service_identity"),
     *("reindex_source", "check_index", "count_purge", "check_content_store", "ensure_bucket"),
-    *("rebuild_index", "purge", "repair_content_store"),
+    *("rebuild_index", "purge", "repair_content_store", "count_revisions", "remove_revisions"),
 }
 IDENTITY_WRITES = ("disable_service_identity", "set_identity_sources", "set_identity_principals")
 ON_REQUESTS = (
     *("test_source", "withdraw_request"),
     *("reindex_source", "check_index", "count_purge", "check_content_store", "ensure_bucket"),
+    "count_revisions",
 )
 PERSONS = (
     "set_up_source",
     *("remove_source", "retire_collection", "reinstate_collection", "change_operator"),
     "change_service_identity",
-    *("rebuild_index", "purge", "repair_content_store"),
+    *("rebuild_index", "purge", "repair_content_store", "remove_revisions"),
 )
 
 

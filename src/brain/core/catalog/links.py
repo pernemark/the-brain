@@ -20,7 +20,7 @@ _WRITE = (
     "WITH of_asset AS (UPDATE assets SET canonical_url = %(link)s "
     "WHERE id = %(asset)s AND canonical_url IS DISTINCT FROM %(link)s) "
     "UPDATE asset_revisions SET canonical_url = %(link)s, link_history = %(history)s "
-    "WHERE id = %(revision)s AND asset_id = %(asset)s "
+    "WHERE id = %(revision)s AND asset_id = %(asset)s AND crawl_status <> 'removed' "
     "AND (canonical_url, link_history) IS DISTINCT FROM (%(link)s, %(history)s::text)"
 )
 

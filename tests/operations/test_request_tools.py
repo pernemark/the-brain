@@ -152,6 +152,11 @@ STEPS: dict[str, Json] = {
     "purge": {},
     "check_content_store": {},
     "ensure_bucket": {},
+    "count_revisions": {"source": "00000000-0000-4000-8000-00000000000a", "item": "a/b.md"},
+    "remove_revisions": {
+        **{"source": "00000000-0000-4000-8000-00000000000a", "item": "a/b.md"},
+        **{"revisions": None, "expected_digest": "0" * 64},
+    },
     "repair_content_store": {"allow_missing": True, "allow_unknown": False},
 }
 

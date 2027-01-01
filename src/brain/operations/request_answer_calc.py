@@ -25,7 +25,13 @@ from brain.operations.console_settings_policy import (
     shown_name,
     source_state,
 )
-from brain.operations.request_shown_policy import PURGE, REBUILD, WITH_FORM, whole
+from brain.operations.request_shown_policy import (
+    PURGE,
+    REBUILD,
+    REMOVE_REVISIONS,
+    WITH_FORM,
+    whole,
+)
 
 WAITING: Final = "waiting"
 QUEUED: Final = "queued"
@@ -190,7 +196,7 @@ def why_not(found: Found, digest: str | None) -> str | None:
         return "unreadable" if digest is None else "changed"
     if not (_known(request) and whole(request.steps, found.proposed, found.reader)):
         return "invalid"
-    if not found.counted and any(step["action"] == PURGE for step in request.steps):
+    if not found.counted and any(s["action"] in (PURGE, REMOVE_REVISIONS) for s in request.steps):
         return "not_counted"
     return None
 

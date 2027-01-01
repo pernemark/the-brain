@@ -72,6 +72,40 @@ REPORTS: dict[str, dict[str, Any]] = {
     "purge": {"window_seconds": MONTH, "totals": TOTALS, "stopped": [STOPPED], "stopped_more": 0},
     "check_content_store": CHECKED,
     "repair_content_store": {"counts": COUNTS, "refused": []},
+    "count_revisions": {
+        "source": "00000000-0000-4000-8000-000000000002",
+        "item": "synthetic-item",
+        "revisions": [
+            {
+                "id": "00000000-0000-4000-8000-000000000003",
+                "source_revision": "synthetic-revision",
+                "fetched_at": "2026-12-01T08:15:00.000000Z",
+                "size": 120,
+                "shared": 2,
+                "state": "fetched",
+            }
+        ],
+        "more": 0,
+        "digest": "a" * 64,
+    },
+    "remove_revisions": {
+        "source": "00000000-0000-4000-8000-000000000002",
+        "item": "synthetic-item",
+        "removed": ["00000000-0000-4000-8000-000000000003"],
+        "unfinished": [],
+        "held_elsewhere": 2,
+        "waits_until": None,
+    },
+}
+REVISIONS = {
+    key: REPORTS["count_revisions"]["source" if key == "source" else key]
+    for key in ("source", "item")
+}
+REMOVE: dict[str, Any] = {
+    "action": "remove_revisions",
+    **REVISIONS,
+    "revisions": None,
+    "expected_digest": "a" * 64,
 }
 WORDS = {
     "reindex": ["The job that does it00000000-0000-4000-8000-000000000001"],
@@ -88,6 +122,8 @@ WORDS = {
     ],
     "check_content_store": ["Objects without a record2", "RefusedToo much is missing"],
     "repair_content_store": ["Records in the database901", "RefusedNothing"],
+    "count_revisions": ["Stored, fetched 2026-12-01 08:15 UTC. 120 bytes.", "More revisions"],
+    "remove_revisions": ["stay readable2"],
 }
 
 
@@ -176,9 +212,12 @@ def test_a_rebuild(reader: Reader, page: Page, fake: RequestConsole) -> None:
 
 @pytest.mark.parametrize("action", sorted(WORDS))
 def test_each_report(action: str, reader: Reader, page: Page, fake: RequestConsole) -> None:
-    step = {"rebuild_index": REBUILD, "repair_content_store": repair(False, False)}.get(
-        action, {"action": action}
-    )
+    step = {
+        "rebuild_index": REBUILD,
+        "repair_content_store": repair(False, False),
+        "count_revisions": {"action": action, **REVISIONS},
+        "remove_revisions": REMOVE,
+    }.get(action, {"action": action})
     assert not contract.job_report_problems(action, REPORTS[action])
     fake.asked.clear()
     asked = fake.ask(None, steps=[step]).moved("done")
@@ -213,6 +252,38 @@ def test_a_count_with_a_key_that_the_page_does_not_know(
     last["report"] = {**last["report"], "later": 1}
     reader.request(asks(fake, PURGE, {"window_seconds": MONTH, "last_count": last}))
     assert page.exists(".not-understood")
+
+
+def listed(digest: str = "a" * 64) -> dict[str, Any]:
+    return {
+        "source_name": "wiki",
+        "revisions": {key: value for key, value in REMOVE.items() if key != "action"},
+        "last_count": {
+            "finished_at": COUNTED_AT,
+            "report": {**REPORTS["count_revisions"], "digest": digest},
+        },
+    }
+
+
+def test_what_a_person_reads_before_a_removal_of_revisions(
+    reader: Reader, page: Page, fake: RequestConsole
+) -> None:
+    text = reader.request(asks(fake, REMOVE, listed()))
+    assert "This cannot be undone." in text
+    part = reader.section("What would be removed")
+    for words in ("Source: wiki", "Item: synthetic-item", "Revisions: 1.", "same bytes: 2."):
+        assert words in part, words
+    assert "fetched 2026-12-01 08:15 UTC." in part
+    assert "removing the copy is no cure" in part
+    assert "fetched and stored as new" in part
+    assert not page.exists(".not-understood")
+
+
+def test_a_removal_whose_count_is_of_another_list(
+    reader: Reader, page: Page, fake: RequestConsole
+) -> None:
+    reader.request(asks(fake, REMOVE, listed("b" * 64), why_not="not_counted"))
+    assert "Nobody has counted this list" in reader.section("What would be removed")
 
 
 STOP = {

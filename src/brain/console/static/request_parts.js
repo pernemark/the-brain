@@ -166,7 +166,7 @@ function withoutSettings({ state, source, source_detail: detail, why_not: why })
 function targetParts(request, now) {
   const [step] = request.steps;
   const form = entryOf(step)?.shows.proposed;
-  if (form === "purge" || form === "repair") {
+  if (["purge", "repair", "revisions"].includes(form)) {
     const proposed = proposalOf(request);
     return proposed === null ? [] : [jobPart(form, proposed, now)];
   }

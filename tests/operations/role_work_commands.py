@@ -21,12 +21,21 @@ from brain.core import connector_api, content_check, operator_requests
 from brain.core.connector_api import Source
 from brain.core.content_store import object_key
 from brain.core.s3_content_store import S3ContentStore
-from brain.operations import decisions, gaps, operator_identity, purge, retire, service_identity
+from brain.operations import (
+    decisions,
+    gaps,
+    operator_identity,
+    purge,
+    retire,
+    revisions,
+    service_identity,
+)
 from brain.operations.database_grants_policy import Role
 from brain.testing import services
 from brain.testing.fake_connector import FakeBackend
 from brain.worker import onboard, rebuild_index, reindex
 from tests.core.operator_request_support import put
+from tests.core.retired_support import HOLD_SRC
 from tests.operations.onboard_support import DeskConnector, toml
 from tests.operations.purge_support import CANARY, bucket_of_its_own, purge_world
 from tests.operations.role_work import Place, Work, object_store
@@ -201,6 +210,7 @@ async def operator_work(place: Place) -> AsyncIterator[Work]:
         for step in ("retire", "show", "reinstate"):
             await command(retire.main, step, name, external)
         await command(retire.main, "list", name)
+        await command(revisions.main, "count", "--source", name, "--item", "known")
         report = json.loads(await command(gaps.main, name, "--json"))
         (shown,) = (s for s in report["sources"] if s["name"] == name)
         assert "failed" in str(shown)
@@ -311,7 +321,29 @@ async def purge_work(place: Place) -> AsyncIterator[Work]:
             ledger = "SELECT content_hash FROM content_objects WHERE content_hash = ANY(%s)"
             wanted = [hashlib.sha256(each).hexdigest() for each in (stray, stray + b"lost")]
             assert await world.rows(ledger, wanted) == [(wanted[0],)]
+            await earlier()
             await requested()
+
+        async def earlier() -> None:
+            """An earlier revision is counted and removed (M12-111), with everything that can
+            point at one: extraction, relationship and code index rows."""
+            mark = uuid4().hex[:8]
+            item = f"changed-{mark}"
+            link = f"[a link](https://docs.example.org/docs/kept-{mark}.md)"
+            world.put(f"kept-{mark}", "kept")
+            world.put(item, f"The first text of {mark}.\n\n{link}\n")
+            await world.settle()
+            world.put(item, f"The second text of {mark}.\n")
+            await world.settle()
+            await world.expire()
+            of = ("--source", HOLD_SRC, "--item", item, "--json")
+            listed = json.loads(await command(revisions.main, "count", *of))
+            removal = ("remove", *of, "--all-earlier", "--expected", listed["digest"])
+            done = json.loads(await command(revisions.main, *removal))
+            assert (len(done["removed"]), done["unfinished"]) == (1, []), done
+            counted.update(source=str(world.source()), item=item)
+
+        counted: dict[str, str] = {}
 
         async def requested() -> None:
             """Each action, and one that is refused."""
@@ -321,6 +353,11 @@ async def purge_work(place: Place) -> AsyncIterator[Work]:
             (refused,) = await site.carried(await site.ask(PURGE, needs_person=False))
             assert refused.failed_code == "not_confirmed"
             asked = [await site.ask(step) for step in (PURGE, CHECK, repair(), BUCKET)]
+            asked.append(
+                await site.ask({"action": "count_revisions", **counted}, needs_person=False)
+            )
+            again = {"revisions": None, "expected_digest": "0" * 64}
+            asked.append(await site.ask({"action": "remove_revisions", **counted, **again}))
             for found in await site.carried(*asked):
                 assert found.state == "done", found.result
 
