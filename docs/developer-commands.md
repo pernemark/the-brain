@@ -2533,7 +2533,8 @@ The console process ("Operator console", above) serves these routes: `create_ope
   an upper-case letter and a digit; or a UUID that stands by itself between `_`, `.` or `-` or at an end of the name (M12-54), as in a token that is a short prefix and a UUID. Of `console:<field>` the field is judged. Name a secret file in lower-case words
   joined by `_`: a name such as `confluenceProductionToken` is refused too. **A limit:** a short token, a password made of words, a
   token of letters of one case and a token cut into short parts are still taken for a name, and operators see them. One that was stored before stays visible until
-  the settings are edited, and an edit that keeps it is refused. Replace it, and rotate the credential at its source.
+  the settings are edited, and an edit that keeps it is refused. If it was approved, it also stays in `approved_names` of `get_source` until the next
+  approval or until the approval is taken away. Replace it, and rotate the credential at its source.
 - **Settings that cannot be read at all** (a number of over 4300 digits, or one too large for a float) can only be written with SQL too.
   That source is listed with the credential state `outdated`, its detail is 503, and `source settings not readable` is logged with its
   id. Every other source works. It can be switched off in the list; its page does not load, so to remove it repair the row with
