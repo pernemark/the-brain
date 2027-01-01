@@ -1,10 +1,11 @@
 """The purge of blobs that nothing refers to (``docs/work/M12-6.md`` decision 9; spec D13).
 
 A blob is shared between revisions and sources, so it is removed only when no catalog row refers to
-it: ``asset_revisions.content_hash``, ``extractions.result_hash`` and ``extraction_parts.part_hash``
-(M07-13: the parts of a large result). An ``extractions`` row refers
-to its result, not to its source blob, so its caller first removes the extraction records whose
-source blob no revision names (``brain.extraction.extraction_purge``) and then calls
+it: ``asset_revisions.content_hash`` of a row that is not ``removed`` (M12-111),
+``extractions.result_hash`` and ``extraction_parts.part_hash`` (M07-13: the parts of a large
+result). An ``extractions`` row refers to its result, not to its source blob, so its caller first
+removes the extraction records whose source blob no revision names
+(``brain.extraction.extraction_purge``) and then calls
 :func:`purge_blobs`. The work comes from the whole ledger, never from what another step did: it also
 collects the blobs of rolled-back batches, crashed extract jobs and lost insert races.
 
@@ -37,7 +38,10 @@ from psycopg.pq import TransactionStatus
 
 from brain.core.content_store import ContentStore
 
-__all__ = ["BLOB_GRACE", "BLOB_PAGE", "blob_cutoff", "lock_old_blob", "purge_blobs"]
+__all__ = [
+    *("BLOB_GRACE", "BLOB_PAGE", "blob_cutoff", "lock_old_blob", "purge_blob", "purge_blobs"),
+    "unreferenced_since",
+]
 
 BLOB_GRACE = timedelta(hours=24)
 BLOB_PAGE = 1000
@@ -45,7 +49,8 @@ BLOB_PAGE = 1000
 # `result_hash` and `part_hash` are text and the ledger's key is char(64): the cast on the ledger's
 # side keeps their indexes usable.
 _REFERENCED = (
-    "(EXISTS (SELECT 1 FROM asset_revisions r WHERE r.content_hash = o.content_hash) "
+    "(EXISTS (SELECT 1 FROM asset_revisions r WHERE r.content_hash = o.content_hash "
+    "AND r.crawl_status <> 'removed') "
     "OR EXISTS (SELECT 1 FROM extractions e WHERE e.result_hash = o.content_hash::text) "
     "OR EXISTS (SELECT 1 FROM extraction_parts p WHERE p.part_hash = o.content_hash::text))"
 )
@@ -56,6 +61,9 @@ _PAGE = (
 )
 _LOCK = "SELECT 1 FROM content_objects WHERE content_hash = %s AND stored_at <= %s FOR UPDATE"
 _IS_REFERENCED = f"SELECT {_REFERENCED} FROM content_objects o WHERE o.content_hash = %s"
+_UNREFERENCED = (
+    f"SELECT o.stored_at FROM content_objects o WHERE o.content_hash = %s AND NOT {_REFERENCED}"
+)
 
 
 def blob_cutoff(now: datetime) -> datetime:
@@ -80,7 +88,7 @@ async def purge_blobs(
         async with conn.transaction():
             rows = await (await conn.execute(_PAGE.encode(), page)).fetchall()
         for (content_hash,) in rows:
-            total += await _purge_one(conn, store, content_hash, before)
+            total += await purge_blob(conn, store, content_hash, before)
         if len(rows) < BLOB_PAGE:
             break
         after = rows[-1][0]
@@ -95,10 +103,19 @@ async def lock_old_blob(
     return await (await conn.execute(_LOCK, (content_hash, before))).fetchone() is not None
 
 
-async def _purge_one(
+async def unreferenced_since(
+    conn: psycopg.AsyncConnection[Any], content_hash: str
+) -> datetime | None:
+    """When the blob was last put, if it has a ledger row that nothing refers to."""
+    row = await (await conn.execute(_UNREFERENCED.encode(), (content_hash,))).fetchone()
+    return None if row is None else row[0]
+
+
+async def purge_blob(
     conn: psycopg.AsyncConnection[Any], store: ContentStore, content_hash: str, before: datetime
 ) -> bool:
-    """Whether the blob was deleted: not when it was put again or gained a reference."""
+    """Delete one blob, as :func:`purge_blobs` does each. Whether it was deleted: not when it was
+    put again or gained a reference."""
     async with conn.transaction():
         if not await lock_old_blob(conn, content_hash, before):
             return False

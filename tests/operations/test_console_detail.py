@@ -84,6 +84,7 @@ async def test_the_whole_answer(db_url: str, aconn: AConn, tmp_path: Path) -> No
                     "stored_at": "2026-06-01T08:00:00.123456Z",
                 }
             ],
+            "approved_names": ["console:token"],
             "review": {
                 "addresses": [
                     {

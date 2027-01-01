@@ -14,6 +14,8 @@ from brain.operations.mcp_text_parts import DATA, ERRORS, SOURCE, schema, text, 
 REINDEX_SOURCE: Final = "reindex_source"
 CHECK_INDEX: Final = "check_index"
 COUNT_PURGE: Final = "count_purge"
+COUNT_REVISIONS: Final = "count_revisions"
+REMOVE_REVISIONS: Final = "remove_revisions"
 CHECK_CONTENT_STORE: Final = "check_content_store"
 ENSURE_BUCKET: Final = "ensure_bucket"
 REBUILD_INDEX: Final = "rebuild_index"
@@ -21,7 +23,7 @@ PURGE: Final = "purge"
 REPAIR_CONTENT_STORE: Final = "repair_content_store"
 JOB_TOOLS: Final = (
     *(REINDEX_SOURCE, CHECK_INDEX, COUNT_PURGE, CHECK_CONTENT_STORE, ENSURE_BUCKET),
-    *(REBUILD_INDEX, PURGE, REPAIR_CONTENT_STORE),
+    *(REBUILD_INDEX, PURGE, REPAIR_CONTENT_STORE, COUNT_REVISIONS, REMOVE_REVISIONS),
 )
 """Each but ``reindex_source`` has the name of its action."""
 
@@ -74,6 +76,33 @@ a count of the last 24 hours. {_NO_RUNNER} {_LIMIT_TEXT}
 {DATA}
 
 {ERRORS}, {_REFUSALS}."""
+
+_ITEM: Final = "The external id of the item, as the source names it."
+_COUNT_REVISIONS: Final = f"""\
+Ask for a list of the earlier revisions of one item whose text is still stored; nothing is \
+removed. {_ANSWER} The report has, for at most 100 of them, the `id`, the `source_revision`, when \
+it was fetched, the size, its `state` and `shared`: how many other places hold the same bytes; \
+`more` that are not shown, and the `digest` of the list. No title and no text. {_NO_RUNNER} \
+{_LIMIT_TEXT}
+
+{DATA}
+
+{ERRORS}, {_REFUSALS}."""
+
+_REMOVE_REVISIONS: Final = f"""\
+Ask for the stored copies of named earlier revisions of one item, or of all of them, to be removed \
+for good: the text, what was made of it, and the possibility to read it. It cannot be undone. The \
+current revision is never removed. The same bytes in another item or in the current revision stay \
+readable there. It reaches neither the source and its history, nor the Git mirror, backups or old \
+versions of the bucket, nor whoever has read the text: a password that was in a file must be \
+changed. A person can confirm it only while a `count_revisions` of the last 24 hours has the \
+`expected_digest` that you give: ask for that first. {_ANSWER} {_PERSON}
+
+{_NO_RUNNER} {_LIMIT_TEXT}
+
+{DATA}
+
+{ERRORS}, `too_many_requests` (`retry_after`: seconds)."""
 
 _CHECK_STORE: Final = f"""\
 Ask for the records of the stored files to be compared with the bucket; nothing is changed. \
@@ -143,6 +172,22 @@ SCHEMAS: Final[Mapping[str, Mapping[str, Any]]] = MappingProxyType(
         REINDEX_SOURCE: schema(["source"], {"source": text(SOURCE)}),
         CHECK_INDEX: schema([], {}),
         COUNT_PURGE: schema([], {}),
+        COUNT_REVISIONS: schema(["source", "item"], {"source": text(SOURCE), "item": text(_ITEM)}),
+        REMOVE_REVISIONS: schema(
+            ["source", "item", "revisions", "expected_digest"],
+            {
+                "source": text(SOURCE),
+                "item": text(_ITEM),
+                "revisions": {
+                    "type": ["array", "null"],
+                    "items": {"type": "string"},
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "description": "The ids to remove, from the count; null: all earlier ones.",
+                },
+                "expected_digest": text("The `digest` of the count."),
+            },
+        ),
         CHECK_CONTENT_STORE: schema([], {}),
         ENSURE_BUCKET: schema([], {}),
         REBUILD_INDEX: schema(
@@ -180,6 +225,8 @@ TOOLS: Final = tuple(
         (REINDEX_SOURCE, "Index a source anew", _REINDEX, _ASKED),
         (CHECK_INDEX, "Check the search index", _CHECK_INDEX, _ASKED),
         (COUNT_PURGE, "Count what a purge removes", _COUNT_PURGE, _ASKED),
+        (COUNT_REVISIONS, "Count earlier revisions", _COUNT_REVISIONS, _ASKED),
+        (REMOVE_REVISIONS, "Remove earlier revisions", _REMOVE_REVISIONS, _CONFIRMED),
         (CHECK_CONTENT_STORE, "Check the content store", _CHECK_STORE, _ASKED),
         (ENSURE_BUCKET, "Make the bucket", _ENSURE_BUCKET, _ASKED),
         (REBUILD_INDEX, "Build the index anew", _REBUILD, _CONFIRMED),

@@ -78,8 +78,11 @@ given means none, never all. Sending only some of what it holds takes the rest a
 the answer says how many were `removed`. **Anything that gives it something that it does not hold, \
 also together with taking something away, waits for a person.** {_TELL}
 
+A set that takes something away, or changes nothing, also ends the requests that a person has \
+confirmed and that would widen the identity, as far as they are not carried out yet.
+
 The {kind} may be as many as fit 256 KiB of JSON with the name and the digest: about 6,000 \
-principals of 40 characters. A larger set is `too_large` and nothing is changed; a person makes it \
+{kind} of 40 characters. A larger set is `too_large` and nothing is changed; a person makes it \
 with the command `python -m brain.operations.service_identity`. The one exception: a call whose \
 body is over 320 KiB is answered 413 `too_large` before any tool is known, so write names plainly, \
 not as `\\u` escapes.

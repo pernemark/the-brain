@@ -16,6 +16,9 @@ holds now decides, and a read that was not confirmed for that text gives nobody 
 * Held back, the item keeps what it has: only the collection and the coverage ``stale`` are
   written, and of the read what it takes away.
 * Denied content is seen by nobody: ``error`` evidence, whatever the permissions say.
+* **An item without text** shows its name (``docs/work/M12-118.md``). A read counts for it only if
+  the source still gave the name that is stored after this write. Without that yes, a write that
+  changes the name leaves nobody (``error`` evidence), and of any other the read takes away only.
 
 Nothing here decides who may see content.
 """
@@ -30,7 +33,7 @@ import psycopg
 
 from brain.core import coverage
 from brain.core import coverage_policy as policy
-from brain.core.catalog import assets, evidence, revisions
+from brain.core.catalog import assets, evidence, revisions, shown_names
 from brain.core.catalog.snapshot import AssetState
 from brain.core.engine_counts import Counts
 from brain.core.item_reads import DENIED, ERROR, FETCHED, KNOWN, Content, Fetch, Read
@@ -40,8 +43,11 @@ from brain.core.item_writes import (
     record_withdrawal,
     set_collection,
 )
+from brain.core.name_calc import Name
 
-Confirmed = tuple[str, str] | None  # the revision and path the read counts for
+# what the read counts for: the revision and path of a content, or the name of an item without one
+Confirmed = tuple[str, str] | Name | None
+Names = tuple[Name | None, Name | None]  # the name shown before a write and after it
 
 
 def _holds_text(state: AssetState | None) -> bool:
@@ -60,39 +66,12 @@ async def _as_stored(
     )
 
 
-Shown = tuple[str, str | None, str | None, UUID | None] | None
-
-
 async def shown(
-    conn: psycopg.AsyncConnection[Any], source_id: UUID, external_id: str, read: Read
-) -> Shown:
-    """What an item without text shows: path, title, link and current revision. None: not live,
-    or ``read`` was true at one moment, so that :func:`renamed_unproven` does not ask."""
-    if read.at_one_moment:
-        return None
-    stored = await assets.get(conn, source_id, external_id)
-    if stored is None or stored.deleted_at is not None:
-        return None
-    return stored.path, stored.title, stored.canonical_url, stored.current_revision_id
-
-
-async def renamed_unproven(
-    conn: psycopg.AsyncConnection[Any],
-    source_id: UUID,
-    after: AssetState,
-    was: Shown,
-    read: Read,
-    counts: Counts,
-) -> bool:
-    """Where a write changed what an item without text shows (``was`` before it) and the read was
-    not true at one moment: nobody keeps it, also whom the evidence of before names, and True."""
-    if read.status != KNOWN or read.at_one_moment or _holds_text(after):
-        return False
-    if await shown(conn, source_id, after.external_id, read) == was:
-        return False
-    await evidence.record_unreadable(conn, after.id, ERROR, read.now)
-    count_held_back(counts)
-    return True
+    conn: psycopg.AsyncConnection[Any], source_id: UUID, external_id: str
+) -> Name | None:
+    """The name a live item shows; None for one that is not live."""
+    stored = (await shown_names.of_items(conn, source_id, [external_id])).get(external_id)
+    return None if stored is None or not stored.live else stored.name
 
 
 async def holds_back(
@@ -173,21 +152,28 @@ async def record_confirmed(
     confirmed: Confirmed,
     read: Read,
     counts: Counts,
+    *,
+    names: Names = (None, None),
 ) -> None:
     """Record the read for what the live asset holds now (``after``): as it is, where it counts for
-    that content; else only what it takes away."""
+    that content; else only what it takes away. ``names`` is what :func:`shown` gave before this
+    write and after it, which counts for an item without text."""
     if read.status != KNOWN:
         await record_read(conn, after.id, read, counts)
     elif after.revision_status == DENIED:
         await evidence.record_unreadable(conn, after.id, ERROR, read.now)
         count_held_back(counts)
-    elif confirmed == (after.revision_source, after.path):
-        await record_read(conn, after.id, read, counts)
-    elif not _holds_text(after):  # title and path: only a read that was true at one moment adds
-        if read.at_one_moment:
+    elif not _holds_text(after):
+        was, now = names
+        if read.at_one_moment and isinstance(confirmed, Name) and confirmed == now:
             await record_read(conn, after.id, read, counts)
+        elif now != was:  # nobody keeps it, also not whom the evidence of before names
+            await evidence.record_unreadable(conn, after.id, ERROR, read.now)
+            count_held_back(counts)
         else:
             await _withdraw(conn, after.id, read, counts)
+    elif confirmed == (after.revision_source, after.path):
+        await record_read(conn, after.id, read, counts)
     elif not (
         before is not None
         and before.live

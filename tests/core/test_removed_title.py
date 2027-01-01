@@ -15,6 +15,8 @@ from typing import Any
 
 import pytest
 
+from brain.core import ingest_apply
+from brain.core.catalog.errors import InvalidInput
 from brain.core.connector_api import (
     CheckedConnector,
     ConnectorError,
@@ -157,23 +159,26 @@ async def test_a_reconcile_removes_the_title(hold: HoldRig, why: str) -> None:
 async def test_without_content_the_change_says_what_the_title_is(
     hold: HoldRig, why: str, reported: str | None
 ) -> None:
-    """Mutations: remove the title when the fetch failed; an empty reported title as nothing
-    said."""
+    """The revision moves and the item keeps no text, so where the change names no title none stays
+    (``docs/work/M12-118.md`` decision 8). Mutations: the old title kept beside the new revision;
+    an empty reported title as nothing said."""
     hold.quietly(partial(hold.edit, B1, "second"))
     hold.connector.fail_fetch[B1] = FAILURES[why]
     await run_sync(hold, batch(change(hold, B1, "no content", title=reported)))
     assert (await log(hold, B1))[-1] == ("changed", "no content")
-    assert await title(hold, B1) == (OLD if reported is None else reported or None)
+    assert await title(hold, B1) == (reported or None)
 
 
 @pytest.mark.parametrize("why", list(FAILURES))
-async def test_a_reconcile_without_content_keeps_the_title(hold: HoldRig, why: str) -> None:
-    """Mutation: remove the title when the fetch failed."""
+async def test_a_reconcile_without_content_keeps_no_title_of_another_revision(
+    hold: HoldRig, why: str
+) -> None:
+    """``docs/work/M12-118.md`` decision 8. Mutation: keep ``coalesce``."""
     hold.quietly(partial(hold.edit, B1, "second"))
     hold.connector.fail_fetch[B1] = FAILURES[why]
     await hold.rig.reconcile()
     assert (await log(hold, B1))[-1][0] == "changed"
-    assert await title(hold, B1) == OLD
+    assert await title(hold, B1) is None
 
 
 async def test_an_item_that_stays_unconfirmed_keeps_its_title(hold: HoldRig) -> None:
@@ -248,10 +253,16 @@ async def test_the_failure_record_of_a_new_item_has_only_the_title_of_the_fetch(
     takes the change's title; it stores an empty text."""
     hold.quietly(partial(hold.add, NEW, "B", "g"))
     if fetched is None:
+        # after a fetch that failed no read is recorded that the catalog could refuse (M12-118)
         hold.connector.fail_fetch[NEW] = FAILURES["failed"]
+
+        async def refused(*_: Any, **__: Any) -> None:
+            raise InvalidInput("injected in the evidence write")
+
+        monkeypatch.setattr(ingest_apply, "record_confirmed", refused)
     else:
         titled(hold, NEW, fetched)
-    refuse_the_write(hold, monkeypatch)
+        refuse_the_write(hold, monkeypatch)
     await run_sync(hold, batch(change(hold, NEW, "new", "added", title=reported)))
     assert await log(hold, NEW) == [("failed", "new")]
     assert await hold.seen_by(NEW) == []

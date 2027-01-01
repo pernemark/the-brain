@@ -16,7 +16,8 @@ checkpoint row is locked. What happens to a change:
   collection, ``apply_change`` with the revision and the evidence of that read (also for an
   ``ignored`` change and for a restore);
 * a permission read that does not say ``at_one_moment`` is made again before the question
-  (``docs/work/M12-104.md``), also one of content that was not to be had; with ``permissions_of``
+  (``docs/work/M12-104.md``), also one of content that was not to be had, which asks about its
+  name (``brain.core.ingest_claim``, ``docs/work/M12-118.md``); with ``permissions_of``
   and ``still_gives`` the first read of the waiting entries is one call too, after every ``fetch``;
 * an entry whose question is open **waits** (:func:`flush`): as many as ``ctx.group`` says
   (``brain.core.group_size_calc``) are asked for at once, a connector without the call is asked at
@@ -74,11 +75,12 @@ import psycopg
 from brain.core.catalog import assets, snapshot
 from brain.core.connector_api import Change, RateLimited
 from brain.core.connector_refusals import RefusedChange
-from brain.core.content_confirm import DENIED as DENIED_ANSWER
-from brain.core.content_confirm import GONE as GONE_ANSWER
-from brain.core.content_confirm import Asker, Claim, fetched_claim, resolve
+from brain.core.content_confirm import Asker, fetched_claim, resolve
 from brain.core.engine_reasons import CONTRACT_VIOLATION
+from brain.core.fetch_question import DENIED as DENIED_ANSWER
+from brain.core.fetch_question import GONE as GONE_ANSWER
 from brain.core.ingest_apply import write
+from brain.core.ingest_claim import textless_claim
 from brain.core.ingest_writes import (
     Context,
     Waiting,
@@ -94,8 +96,6 @@ from brain.core.item_reads import (
     DENIED,
     ERROR,
     GONE,
-    KNOWN,
-    Fetch,
     Read,
     read_many,
     read_permissions,
@@ -156,23 +156,18 @@ async def _read_and_apply(ctx: Context, conn: psycopg.AsyncConnection[Any], chan
         ctx.waiting.append(Waiting(change, fetch))
     else:
         read = await read_permissions(connector, ctx.source, change.ref, ctx.clock)
-        claim = _claim(change, fetch, read)
+        if fetch.content is not None:
+            claim = fetched_claim(change.ref, fetch, read)
+        else:  # it shows a name all the same
+            claim = await textless_claim(
+                conn, ctx.source_id, change, fetch, read, has_call=connector.answers_still_gives
+            )
         if claim is None:
             await write(ctx, conn, change, fetch, read)
             return
         ctx.waiting.append(Waiting(change, fetch, claim))
     if not connector.answers_still_gives or len(ctx.waiting) >= ctx.group.size:
         await flush(ctx, conn)
-
-
-def _claim(change: Change, fetch: Fetch, read: Read) -> Claim | None:
-    """That of the content, or, without one, that of a read which is made again: a change without
-    text shows a path and title all the same, whomever the read names."""
-    if fetch.content is not None:
-        return fetched_claim(change.ref, fetch, read)
-    if read.status != KNOWN or read.at_one_moment:
-        return None
-    return Claim(change.ref, fetch, read, change.ref, None)
 
 
 async def _in_order(ctx: Context, conn: psycopg.AsyncConnection[Any], external_id: str) -> None:

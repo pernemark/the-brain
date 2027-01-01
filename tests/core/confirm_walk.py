@@ -37,6 +37,7 @@ from brain.permissions.permission_policy import Freshness
 from brain.testing import fake_backend, fake_connector
 from tests.core.confirm_support import Calling, Callless
 from tests.core.engine_support import Rig, make_rig
+from tests.core.levels_support import refuse
 from tests.permissions.support import scope, user
 
 USERS = ("g1", "g2", "g3", "z")
@@ -80,6 +81,7 @@ class Walk:
         self.unclear = False  # a failed read, or a run inside this one
         self.checked: list[tuple[Any, ...]] = []
         self.reader: psycopg.AsyncConnection[Any] | None = None  # one for all the walk asks
+        self.named_before: dict[str, tuple[Any, ...]] = {}
         for name in self.names:
             self.create(name)
         self.hook()
@@ -196,7 +198,7 @@ class Walk:
             self.backend.denied ^= {name}
         elif k < 0.95:
             if self.rig.connector.fail_fetch.pop(name, None) is None:
-                self.rig.connector.fail_fetch[name] = ItemTooLarge("synthetic")
+                refuse(self.rig, name, ItemTooLarge)
             self.backend.change(name, item.content)
         else:
             self.backend.change(name, item.content)
@@ -301,6 +303,7 @@ class Walk:
 
     async def run(self, kind: str, busy: float, faults: float) -> None:
         seen = await self.seen()
+        self.named_before = await self.stored_names()
         self.reads, self.off, self.unclear = {}, set(), False
         self.never_off = {n for n in self.names if self.readers(n)}
         if self.copy:  # ``fetch`` answers from what the source held when the run began
@@ -366,10 +369,12 @@ class Walk:
         if state == self.checked:
             return  # the ledger only grows: what passed still passes
         for (name, u), (path, digest) in (await self.seen()).items():
-            if digest is None:
-                continue  # no text: the row of an item that was never fetched
-            assert (name, digest, u) in self.given, f"{u} sees a text of {name} never given to him"
+            if digest is not None:
+                assert (name, digest, u) in self.given, (
+                    f"{u} sees a text of {name} never given to him"
+                )
             assert (name, path, u) in self.given_paths, f"{u} sees a path never given: {path}"
+        await self.textless_labels_shown()
         if self.labelled:
             await self.labels_shown()
         await self.by_name()
@@ -392,6 +397,23 @@ class Walk:
                 assert (name, title, u) in self.given_titles, f"{u} sees a title never given"
                 assert (name, link, u) in self.given_links, f"{u} sees a link never given"
             self.shown[name] = tuple(shown)
+
+    async def textless_labels_shown(self) -> None:
+        """Of a row without text, whoever sees it was given the title and link it shows
+        (``docs/work/M12-118.md``): with ``still_gives`` too, as its name is what is asked."""
+        rows = await self.query(
+            "SELECT a.external_id, a.title, a.canonical_url FROM assets a "
+            "JOIN asset_revisions r ON r.id = a.current_revision_id "
+            "WHERE a.source_id = %s AND a.deleted_at IS NULL AND r.content_hash IS NULL",
+            self.rig.source_id,
+        )
+        seen = await self.seen()
+        for name, title, link in rows:
+            for u in (u for item, u in seen if item == name):
+                if title:
+                    assert (name, title, u) in self.given_titles, f"{u} sees a title never given"
+                if link:
+                    assert (name, link, u) in self.given_links, f"{u} sees a link never given"
 
     async def by_name(self) -> None:
         """An older revision is read by its name by nobody who was never given its text (M10-17)."""
@@ -418,6 +440,29 @@ class Walk:
                         f"{u} reads by its name a text of {name} never given to him"
                     )
 
+    async def stored_names(self) -> dict[str, tuple[Any, ...]]:
+        """Revision, path, title and link of each row."""
+        rows = await self.query(
+            "SELECT a.external_id, r.source_revision, a.path, a.title, a.canonical_url "
+            "FROM assets a JOIN asset_revisions r ON r.id = a.current_revision_id "
+            "WHERE a.source_id = %s",
+            self.rig.source_id,
+        )
+        return {row[0]: row[1:] for row in rows}
+
+    async def withheld(self) -> set[str]:
+        """Items without text whose name a write of the run changed and no answer proved: nobody
+        sees those (``docs/work/M12-118.md`` decision 5)."""
+        rows = await self.query(
+            "SELECT a.external_id FROM assets a "
+            "JOIN asset_revisions r ON r.id = a.current_revision_id "
+            "JOIN permission_evidence e ON e.id = a.current_evidence_id "
+            "WHERE a.source_id = %s AND r.content_hash IS NULL AND e.status = 'error'",
+            self.rig.source_id,
+        )
+        now = await self.stored_names()
+        return {str(n) for (n,) in rows if now.get(n) != self.named_before.get(n)}
+
     async def after_run(self, before: dict[tuple[str, str], tuple[str, str | None]]) -> None:
         now = await self.seen()
         if self.unclear:
@@ -438,8 +483,9 @@ class Walk:
                 self.rig.source_id,
             )
         } & self.reused_names
+        withheld = await self.withheld()
         for (name, u), (_, digest) in before.items():
-            if name in conflicted:
+            if name in conflicted or name in withheld:
                 continue
             reads = self.reads.get(name)
             if digest is None or not reads or name not in self.never_off or name in self.off:

@@ -46,6 +46,14 @@ export const CODES = new Map([
   ["not_counted", "Nobody had counted what this would remove. Nothing was done."],
   ["window_changed", "The process that deletes has another retention window now than the one that "
     + "was counted with. Nothing was done."],
+  ["current_revision", "One of the named revisions is the current one. Nothing was removed."],
+  ["list_changed", "The earlier revisions of the item changed after they were counted. Nothing "
+    + "was removed. Count again."],
+  ["too_young", "A stored copy was put less than 24 hours ago. Nothing was removed. Ask again "
+    + "later."],
+  ["index_behind", "The search index has not yet taken the current revision. Nothing was removed. "
+    + "Ask again when it has."],
+  ["too_many", "More than 100 revisions. Nothing was removed. Name at most 100."],
   ["incomplete", "It was not done to its end. What was done stays done. Ask for it again."],
 ]);
 

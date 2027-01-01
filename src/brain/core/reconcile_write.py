@@ -84,10 +84,10 @@ import psycopg
 from brain.core.catalog import evidence, retired_reads, snapshot
 from brain.core.catalog.errors import CatalogError, UnknownAsset
 from brain.core.catalog.snapshot import AssetState
-from brain.core.content_writes import hold_back, record_confirmed, renamed_unproven, shown
+from brain.core.content_writes import hold_back, record_confirmed, shown
 from brain.core.engine_counts import Counts
 from brain.core.engine_reasons import reason_of
-from brain.core.item_reads import DENIED, ERROR, KNOWN, Read
+from brain.core.item_reads import DENIED, ERROR, FETCHED, KNOWN, Read
 from brain.core.item_writes import record_withdrawal
 from brain.core.job_types import read_clock
 from brain.core.principals import in_both
@@ -221,8 +221,9 @@ async def _write(
                 await hold_back(conn, current, collection, recorded, now, item)
                 if hidden:
                     item.add("left_hidden")
+                await write_link(w, conn, unit)
             else:
-                was = await shown(conn, w.source_id, unit.external_id, read)
+                was = await shown(conn, w.source_id, unit.external_id)
                 if unit.recheck and not await confirms(w, conn, unit):
                     item.add("unconfirmed")
                     await still_skipped(w, conn, unit, current)
@@ -232,21 +233,24 @@ async def _write(
                     holds, brought = await apply(w, conn, unit, item)
                     if not holds:
                         read = Read(ERROR, read.now)
+                if not brought:  # before the evidence: the name it is judged against
+                    await write_link(w, conn, unit)
                 after = await snapshot.lock_asset(conn, w.source_id, unit.external_id)
                 if hidden:
                     item.add("left_hidden")
-                elif (
-                    after is None
-                    or not after.live
-                    or await renamed_unproven(conn, w.source_id, after, was, read, item)
-                ):
+                elif after is None or not after.live:
                     pass
-                elif placed and not has_content and unit.confirmed is None:
+                elif (
+                    placed
+                    and not has_content
+                    and unit.confirmed is None
+                    and after.revision_status == FETCHED
+                ):
                     await record_withdrawal(conn, after.id, read, item)
                 else:
-                    await record_confirmed(conn, current, after, unit.confirmed, read, item)
-            if not brought:  # with the evidence: whom it lets in sees no former link
-                await write_link(w, conn, unit)
+                    names = was, await shown(conn, w.source_id, unit.external_id)
+                    seen = unit.confirmed
+                    await record_confirmed(conn, current, after, seen, read, item, names=names)
     except UnknownAsset:
         w.counts.add("skipped_concurrent")
         return

@@ -63,7 +63,7 @@ def needs_ingest(state: AssetState | None, item: DiscoveredItem) -> bool:
         return item.source_revision is not None and state.revision_source != item.source_revision
     if item.source_revision is None:
         return True
-    if state.revision_status in (None, "failed") or state.last_change == "failed":
+    if state.revision_status in (None, "failed", "removed") or state.last_change == "failed":
         return True
     return state.revision_source != item.source_revision
 

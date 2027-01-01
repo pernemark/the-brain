@@ -136,7 +136,7 @@ def test_the_worker_alone_makes_a_manifest_of_the_code_index() -> None:
         for privilege in (INSERT, UPDATE):
             assert {role for role in Role if privilege in on(role, table)} <= {Role.WORKER}
     assert on(Role.PURGE, "code_index_snapshots") == {SELECT, DELETE}
-    assert on(Role.PURGE, "code_index_files") == {SELECT}
+    assert on(Role.PURGE, "code_index_files") == {SELECT, DELETE}  # a removed revision (M12-111)
     changes = TABLES["code_index_snapshots"][Role.WORKER][UPDATE]
     assert set(changes) == {"created_at", "unserved", "waited"}
 

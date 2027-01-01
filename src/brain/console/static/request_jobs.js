@@ -2,7 +2,7 @@
 // (`docs/work/M13-33.md` decision 3). Pure. None of them is carried out by the console. A sentence
 // is a text, or a list of texts and of `{ strong }`; it may use what the server proposes.
 
-import { isCount, orNull, span } from "./request_blocks.js";
+import { isCount, isText, orNull, span } from "./request_blocks.js";
 
 const isFlag = (value) => typeof value === "boolean";
 const RUNNER = "Stop the process 'request-runner'. ";
@@ -25,6 +25,13 @@ function purgeSentence(step, proposed) {
   return "Remove for good the stored copies of what was deleted, retired or removed longer ago than "
     + `${isCount(window) ? span(window) : "the retention window"}. This cannot be undone.`;
 }
+
+const ITEM = { source: isText, item: isText };
+const isIds = (value) => Array.isArray(value) && value.every(isText);
+
+const removalSentence = ({ revisions }) => "Remove for good the stored copies of "
+  + `${revisions === null ? "all earlier revisions" : `named earlier revisions (${revisions.length})`}`
+  + " of one item of a source. This cannot be undone.";
 
 const many = { strong: "however many" };
 const repairSentence = ({ allow_missing: missing, allow_unknown: unknown }) => [
@@ -66,6 +73,22 @@ export const JOBS = [
     does: () => "removes the stored copies for good",
     confirm: "hold",
     stop: { "": { text: `${RUNNER}What was deleted by then cannot be brought back.` } },
+  }],
+  ["count_revisions", {
+    ...direct("runner", "Count earlier revisions",
+      "List the earlier revisions of one item of a source. Nothing is removed."),
+    keys: ITEM,
+  }],
+  ["remove_revisions", {
+    name: "Remove earlier revisions",
+    keys: { ...ITEM, revisions: orNull(isIds), expected_digest: isText },
+    sentence: removalSentence,
+    shows: { proposed: "revisions" },
+    by: "runner",
+    source: false,
+    does: () => "removes the stored copies for good",
+    confirm: "hold",
+    stop: { "": { text: `${RUNNER}What was removed by then cannot be brought back.` } },
   }],
   ["check_content_store", direct("runner", "Check the content store",
     "Compare the records with the bucket. Nothing is changed.")],

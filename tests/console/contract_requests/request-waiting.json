@@ -89,6 +89,7 @@
           "credentials_more": 0
         },
         "references": [{"name": "console:token", "stored": false, "stored_at": null}],
+        "approved_names": [],
         "credentials_left": false,
         "runs": [],
         "runs_limit": 50

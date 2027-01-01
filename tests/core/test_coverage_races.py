@@ -205,7 +205,7 @@ async def test_reconcile_coverage_is_written_inside_the_savepoint_of_its_item(
 
     real = content_writes.record_confirmed
 
-    async def failing_read(*_: Any) -> None:
+    async def failing_read(*_: Any, **__: Any) -> None:
         raise InvalidInput("injected in the evidence write")
 
     rig.add("x", b"one", "g")

@@ -3,8 +3,7 @@
 ``database_grants_policy`` takes it from here for everybody else and has the sequences and the
 functions.
 
-Every table and view of the platform's schema has a row here, also one that no role needs. A role
-without an entry has no right.
+Every table and view of the platform's schema has a row here; a role without an entry has no right.
 
 A right names its columns, or :data:`EVERY` one. The two roles that serve or measure without writing
 (``api``, ``metrics``) have columns throughout, so that a column nobody reads stays closed.
@@ -56,6 +55,8 @@ _LOCK: Final = {UPDATE: ("updated_at",)}  # to lock a row, on a column that deci
 # Who carries requests out: never who confirmed one.
 _ENDS: Final = ("state", "started_at", "lease_until", "finished_at", "result", "failed_code")
 _CARRIES_OUT: Final[Rights] = {**_on(SELECT), UPDATE: _ENDS}
+# What the removal of an earlier revision empties (M12-111), by column.
+_EMPTIES: Final = ("crawl_status", "content_hash", "media_type", "owner", "canonical_url", "reason")
 
 
 def _held(column: str) -> dict[Role, Rights]:  # a reading identity's set; the console: M12-85
@@ -113,7 +114,7 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
         },
         CONSOLE: _read("id", "asset_id", "source_revision", "crawl_status"),
         OPERATOR: _on(SELECT),
-        PURGE: _on(SELECT, DELETE),
+        PURGE: {**_on(SELECT, DELETE), UPDATE: _EMPTIES},
     },
     "asset_changes": {
         WORKER: _on(SELECT, INSERT),
@@ -205,11 +206,7 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
     },
     "operator_requests": {
         # It asks too, for the client of the operator MCP server, and writes what a person decided.
-        CONSOLE: {
-            **_CARRIES_OUT,
-            INSERT: EVERY,
-            UPDATE: (*_ENDS, "decided_by", "decided_at"),
-        },
+        CONSOLE: {**_CARRIES_OUT, INSERT: EVERY, UPDATE: (*_ENDS, "decided_by", "decided_at")},
         WORKER: _CARRIES_OUT,
         PURGE: _CARRIES_OUT,
         # To empty a queue that a restore brought back, and to end the requests that would undo what
@@ -241,9 +238,11 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
         WORKER: _on(SELECT, INSERT, UPDATE),
         CONSOLE: _read("revision_id", "outcome", "extraction_id"),
         OPERATOR: _on(SELECT),
+        PURGE: _on(SELECT, DELETE),
     },
     "extraction_stalls": {
         WORKER: _on(*_CHANGED),
+        PURGE: _on(SELECT, DELETE),
         CONSOLE: _read(
             *("asset_id", "revision_id", "reason", "extractor", "attempts", "first_at", "last_at"),
         ),
@@ -267,9 +266,9 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
         WORKER: {**_on(SELECT, INSERT, DELETE), UPDATE: ("score",)},
         PURGE: _on(SELECT, DELETE),
     },
-    "relationship_inferences": {WORKER: _on(*_CHANGED)},
-    "relationship_vectors": {WORKER: _on(*_CHANGED)},
-    "relationship_links": {WORKER: _on(*_CHANGED)},
+    "relationship_inferences": {WORKER: _on(*_CHANGED), PURGE: _on(SELECT, DELETE)},
+    "relationship_vectors": {WORKER: _on(*_CHANGED), PURGE: _on(SELECT, DELETE)},
+    "relationship_links": {WORKER: _on(*_CHANGED), PURGE: _on(SELECT, DELETE)},
     "search_index_entries": {
         WORKER: _on(*_CHANGED),
         CONSOLE: _read("asset_id", "revision_id", "reason"),
@@ -292,7 +291,8 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
             (CONSOLE, OPERATOR),
             _read("source_id", "repo_key", "snapshot", "asset_id", "revision_id"),
         ),
-        PURGE: _on(SELECT),  # a row goes with its manifest or its asset, by the database
+        # A row goes with its manifest or its asset, or with its revision's removal (M12-111).
+        PURGE: _on(SELECT, DELETE),
     },
     # --- the owner's alone ------------------------------------------------------------------------
     "brain_instance": {},

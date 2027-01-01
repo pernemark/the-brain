@@ -69,8 +69,11 @@ everything about one.
 _GET_SOURCE: Final = f"""\
 Everything about one source as JSON: its settings, the schedules, their `settings_digest` (it \
 stands for exactly these settings and schedules), the names of its credentials (never the value of \
-one that was entered in the console or is kept in a file), and its last runs with their error \
-classes. A secret that somebody wrote into an ordinary setting can be among the settings.
+one that was entered in the console or is kept in a file), `approved_names` (the names that the \
+last approval covers; with `credential_state` `outdated` it is for other settings, and nothing is \
+sent with it; with `missing` or `not_needed` it may be for other settings too), and \
+its last runs with their error classes. \
+A secret that somebody wrote into an ordinary setting can be among the settings.
 
 `unconfirmed` is true while no person has confirmed these settings. `review` is what a person has \
 to look at before that: from where the platform will read (`addresses`), who will see the content \
