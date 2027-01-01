@@ -26,6 +26,7 @@ ERROR_REASONS = MappingProxyType(
         "unrequestable": "a value cannot be requested from Confluence",
         "ref": "the item reference is not one of this connector's",
         "download": "the Confluence attachment download link is not accepted",
+        "attachment_type": "Confluence answered a download with an HTML page, not the attachment",
     }
 )
 

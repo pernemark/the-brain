@@ -131,13 +131,14 @@ class Checks:
                 "live-not-gone", f"{call} of live {self.label(external_id)} raised ItemGone"
             )
 
-    async def item(self, connector: Connector, step: Step, change: Change) -> None:
+    async def item(self, connector: Connector, step: Step, change: Change) -> FetchedItem | None:
         if change.kind == "deleted":
             await self._deleted(connector, step, change.ref)
             await self.permissions(connector, step, change.ref, deleted=True)
-            return
-        await self.fetch(connector, step, change.ref)
+            return None
+        item = await self.fetch(connector, step, change.ref)
         await self.permissions(connector, step, change.ref, deleted=False)
+        return item
 
     async def stated(self, connector: Connector, step: Step, external_id: str) -> None:
         """Evidence the step states for an item it does not report: read with the item's last

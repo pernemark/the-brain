@@ -280,14 +280,14 @@ class Client:
         assert refused
         raise self.fail("malformed") from None
 
-    async def download(self, reference: str, max_bytes: int) -> bytes:
-        """The bytes of an accepted download ``reference`` (a path on the base origin)."""
+    async def download(self, reference: str, max_bytes: int) -> tuple[bytes, str | None]:
+        """The bytes of an accepted download ``reference`` (on the base origin), their type."""
         url = self._config.origin + reference
         if self._config.username is not None:
             url += ("&" if "?" in reference else "?") + BASIC_DOWNLOAD
         response = await self._answer(url, max_bytes, False)
         self._checked(response, True, False)
-        return response.content
+        return response.content, response.media_type
 
     def _status_error(self, status: int, item: bool) -> ConnectorError:
         if status in (404, 410):

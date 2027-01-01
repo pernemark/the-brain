@@ -67,6 +67,15 @@ def test_the_texts_state_the_rules_of_the_routes() -> None:
         assert f"at most {MAX_RUN_SOURCES}" in properties["sources"]["description"]
 
 
+def test_read_says_where_the_link_of_an_older_revision_leads() -> None:
+    (read,) = (tool for tool in tool_texts.TOOLS if tool.name == "read")
+    said = (
+        "The `link` of an older revision is the item as it is now, for code at the commit of the "
+        "cited text while its history still has it."
+    )
+    assert said in (read.description or "")
+
+
 @pytest.mark.parametrize("tool", tool_texts.TOOLS, ids=lambda tool: tool.name)
 def test_every_description_says_what_a_model_needs(tool: Any) -> None:
     text = tool.description
