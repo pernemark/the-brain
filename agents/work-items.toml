@@ -3368,6 +3368,14 @@ depends = ["M12-116", "M12-118"]
 security_critical = true
 title = "fix(core): a reconcile does not succeed while a gain that it read is left open by a limit"
 
+# Tests only, from a red CI run. Best before M12-121 merges.
+[[item]]
+key = "M12-128"
+issue = 946
+lane = "api"
+depends = ["M08-23"]
+title = "test: the time bound tests of search do not depend on how busy the machine is"
+
 # After M07-17, which has the lane.
 [[item]]
 key = "M12-115"
