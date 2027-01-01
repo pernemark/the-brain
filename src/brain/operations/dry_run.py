@@ -38,6 +38,7 @@ from brain.operations.dry_run_calc import (
     Report,
     call_code,
     item_code,
+    setting_of,
 )
 from brain.operations.onboard_confirm import seen
 from brain.operations.onboard_source import INVALID, Ref, Refused, live, load
@@ -54,7 +55,10 @@ logger = logging.getLogger("brain.operations.onboard")
 class _Run:
     """One dry run: the report, and the call it is in."""
 
-    def __init__(self, connector: known_binding.BoundConnector, source: Source) -> None:
+    def __init__(
+        self, connector: known_binding.BoundConnector, source: Source, stored: frozenset[str]
+    ) -> None:
+        self.stored = stored  # the keys of the stored settings
         self.connector = connector
         self.source = source
         self.report = Report()
@@ -112,7 +116,8 @@ class _Run:
             async with timer:
                 await self.steps(sample, timer)
         except ConnectorError as error:
-            self.report.fail(self.call, call_code(error))
+            setting = setting_of(error, self.stored)
+            self.report.fail(self.call, call_code(error), setting)
         except TimeoutError:
             if not timer.expired():
                 raise
@@ -175,7 +180,7 @@ async def dry_run(
     connector = known_binding.BoundConnector(
         engine_source.connector_for(row), known_binding.own_connection(connect)
     )
-    report = await _Run(connector, source).go(sample, timeout_seconds)
+    report = await _Run(connector, source, frozenset(row.config)).go(sample, timeout_seconds)
     fields = {
         "source_id": str(row.id),
         "passed": report.passed,

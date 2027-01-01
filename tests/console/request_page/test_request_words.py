@@ -334,6 +334,24 @@ def test_each_code(group: int, reader: Reader, page: Page, fake: RequestConsole)
         )
 
 
+@pytest.mark.parametrize("stored", [True, False])
+def test_the_report_of_a_test_with_and_without_the_setting(
+    reader: Reader, page: Page, fake: RequestConsole, stored: bool
+) -> None:
+    """A report that was stored before ``failed_setting`` was there is shown (M12-125)."""
+    asked = fake.ask(steps=[TEST]).moved("failed", failed_code="test_failed")
+    asked.result = result(("test", "failed", "test_failed"))
+    report = {**asked.result["steps"][0]["report"], "failed_code": "settings-refused"}
+    report["failed_setting"] = "base_url"
+    if not stored:
+        del report["failed_setting"]
+    asked.result["steps"][0]["report"] = report
+    reader.request(asked)
+    named = ": look at base_url" if stored else ""
+    wanted = f"Test failed. The connector refuses the settings of this source{named}."
+    assert wanted in reader.section("State")
+
+
 def test_the_outcome_of_each_step(reader: Reader, page: Page, fake: RequestConsole) -> None:
     asked = fake.ask(steps=[APPROVE, TEST, ENABLE]).moved("failed", failed_code="stopped")
     asked.result = result(

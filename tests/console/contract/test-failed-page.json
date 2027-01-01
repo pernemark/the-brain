@@ -7,6 +7,7 @@
       "passed": false,
       "failed_call": "page",
       "failed_code": "fetch-refused",
+      "failed_setting": null,
       "collections": 3,
       "items": {
         "available": 7

@@ -27,8 +27,10 @@ from brain.core.connector_api import (
     ItemGone,
     ItemTooLarge,
     LocalRootRefused,
+    PermissionSettingsRefused,
     PermissionUnknown,
     SecretUnavailable,
+    SettingsRefused,
     Source,
 )
 from brain.core.fetch_client import Fetcher
@@ -114,6 +116,7 @@ async def test_a_disabled_bound_source(desk: Desk, secret_reads: list[str]) -> N
         "passed": False,
         "failed_call": None,
         "failed_code": None,
+        "failed_setting": None,
         "collections": 1,
         "items": {"available": 5, "skipped": 1},
         "refused": {},
@@ -407,7 +410,9 @@ async def test_no_connection_is_held_while_the_connector_works(desk: Desk) -> No
         (PermissionUnknown("x"), "connector-error", "unknown"),
         (ItemDenied("x"), "connector-error", "denied"),
         (ItemGone("x"), "connector-error", "gone"),
-        (LocalRootRefused(), "connector-error", "connector-error"),
+        (LocalRootRefused(), "root-refused", "root-refused"),
+        (SettingsRefused("x", "url"), "settings-refused", "settings-refused"),
+        (PermissionSettingsRefused("x", "url"), "settings-refused", "settings-refused"),
         (ConnectorError("x"), "connector-error", "connector-error"),
     ],
 )
