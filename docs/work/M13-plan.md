@@ -228,7 +228,7 @@ One `set_up_source` holds all the steps that a new source needs, in the order cr
 | `brain.worker.onboard check FILE` | `check_source` | R | M13-17 |
 | `... add FILE` | `add_source` | D | M13-17 |
 | `... update NAME FILE` | `edit_source` | D or P, as above | M13-17, M13-25 |
-| `... show NAME` | `get_source` | R | M13-15 |
+| `... show NAME` | `get_source` (the names that an approval holds: M13-45) | R | M13-15, M13-45 |
 | `... bind NAME --digest --secret --source-state` | `set_up_source`, step `approve` | P | M13-39 |
 | `... unbind NAME` | `unapprove_source` | D | M13-17 |
 | `... dry-run NAME --sample --timeout` | `test_source`; `set_up_source`, step `test`; with both options | D; P | M13-29; M13-39 |
@@ -492,6 +492,8 @@ In the order in which they give the owner something.
 | M13-42 | #916 | operations: a reading identity can be given as many sources and principals over MCP as fit a request, not 256 (added 2026-12-31 from the verification) | yes | M12-85, M13-24 |
 | M13-43 | #918 | operations: `list_sources` says that a reconcile fails (added 2026-12-31 from the verification) | - | M13-24 |
 | M13-44 | #921 | console: the page does not say that a source without a sync schedule starts by itself (added 2026-12-31) | - | M13-24 |
+| M13-45 | #940 | operations: `get_source` says which secret names the approval holds, as `onboard show` does (added 2027-01-01 from the second verification) | - | M13-42, M13-43 |
+| M13-46 | #944 | console: a request that no longer waits does not say that a first sync starts shortly (added 2027-01-01 from the review of M13-44) | - | M13-44 |
 
 What the owner has after which item:
 
