@@ -18,9 +18,9 @@ the API, the MCP server and the console, which callers get a token, the purge's 
 call.** A caller is a service identity with a token of its own: `docs/developer-commands.md`, "Caller tokens". The metrics
 listener has no authenticator yet and answers every scrape with `401`. The console works with its operator token.
 
-**Do not connect a source with real content yet.** A reader who is let in after an item changed can still be shown its text from
-before (M12-100, issue #779), and rights that a connector reads in several requests can let in somebody who never had all of
-them at one moment (M12-104, issue #792). Wait for both.
+**Before a source with real content:** no real source system has been tried with The Brain. Whether one may be connected is the
+decision of whoever runs the installation, not of this guide. What the platform does not promise about changes of rights while it
+reads is in `docs/developer-commands.md`, "Source onboarding".
 
 To leave the MCP server out, set its replicas to 0 in your overlay:
 

@@ -3400,6 +3400,14 @@ lane = "operations"
 depends = ["M12-111", "M13-45"]
 title = "fix(operations): a removal is not finished while an extract job can still store its text"
 
+# From the verification of M12. One function of core is authorised by name. Also the note half of #969.
+[[item]]
+key = "M12-131"
+issue = 968
+lane = "operations"
+depends = ["M12-3", "M12-5", "M13-43"]
+title = "fix(operations): the gap report says that a source's syncs fail"
+
 # After M07-17, which has the lane.
 [[item]]
 key = "M12-115"
