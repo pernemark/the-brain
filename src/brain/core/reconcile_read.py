@@ -37,58 +37,38 @@ store's error, since it says when a retry can work.
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from uuid import UUID
 
 from brain.core.catalog import retired_reads
-from brain.core.catalog.evidence import CurrentEvidence
-from brain.core.catalog.snapshot import AssetState
-from brain.core.connector_api import RateLimited, Source
+from brain.core.connector_api import RateLimited
 from brain.core.connector_evidence_group import MAX_EVIDENCE_GROUP
 from brain.core.connector_values import DiscoveredItem
 from brain.core.content_confirm import Asker, resolve
-from brain.core.engine_counts import Counts
-from brain.core.engine_env import Env
 from brain.core.group_size_calc import GroupSize
 from brain.core.item_reads import (
-    DENIED,
-    ERROR,
-    GONE,
-    KNOWN,
     Read,
     read_each,
     read_group,
-    read_permissions,
 )
-from brain.core.job_types import read_clock
-from brain.core.known_binding import BoundConnector
-from brain.core.reconcile_calc import needs_fetch, needs_ingest, only_lost, unconfirmed
+from brain.core.reconcile_calc import needs_ingest
 from brain.core.reconcile_confirm import claims_of, take_answer
+from brain.core.reconcile_item import ItemReading
 from brain.core.reconcile_order_calc import parts
-from brain.core.reconcile_unit import Unit, Writer
-from brain.core.store_refusals import NOT_STORED, Refusals
+from brain.core.reconcile_unit import Unit
+from brain.core.store_refusals import NOT_STORED
 
 LEFT_OUT = "left_out"
 KEPT = "kept"
-CONTENT_LOST = "content_lost"  # fetched only because its stored content is lost
 
 
 @dataclass
-class Reader:
+class Reader(ItemReading):
     """The reads of one attempt. ``covered_from`` is the place of the first covered item."""
 
-    env: Env
-    w: Writer
-    totals: Counts
-    connector: BoundConnector
-    source: Source
-    before: Mapping[str, AssetState]
-    evidence: Mapping[UUID, CurrentEvidence]  # by asset id, from the same snapshot
     covered_from: int
     limit: RateLimited | None = None  # once it is met, nothing is read any more
     unread: str | None = None  # how the items not read are counted: the first of them decides
-    refusals: Refusals = field(default_factory=Refusals)
     _open: list[tuple[int, Unit]] = field(default_factory=list)  # with their places
     group: GroupSize = field(default_factory=lambda: GroupSize(1))  # of the attempt (M12-116)
 
@@ -186,42 +166,6 @@ class Reader:
             return []
         self._open.append((place, unit))
         return [unit]
-
-    async def _read(self, item: DiscoveredItem) -> Unit | None:
-        ext = item.ref.external_id
-        old = self.before.get(ext)
-        ingest, recheck = needs_ingest(old, item), unconfirmed(old, item)
-        fetch = None
-        if needs_fetch(old, item):
-            lost = only_lost(old, item) and not self.refusals.stopped
-            fetch = await self.refusals.fetch(
-                self.connector, self.source, item.ref, self.env.store, self.w.meter
-            )
-            if lost:
-                self.totals.add(CONTENT_LOST)
-            if fetch is None:
-                return await self._not_stored(item, old, recheck)
-        if fetch is not None and fetch.status == GONE:  # like a missing item: no read, no evidence
-            return Unit(ext, old, item, fetch, delete=True)
-        if fetch is not None and fetch.status == DENIED:  # seen by nobody, whatever is read
-            read = Read(ERROR, read_clock(self.env.clock))
-        else:
-            read = await read_permissions(self.connector, self.source, item.ref, self.env.clock)
-        return Unit(ext, old, item, fetch, read, ingest, recheck)
-
-    async def _not_stored(
-        self, item: DiscoveredItem, old: AssetState | None, recheck: bool
-    ) -> Unit | None:
-        """The unit of an item whose content the store did not take; None for one that is not live:
-        it is not made without content. Without ``known`` evidence there is nothing to take away."""
-        if not recheck:
-            self.totals.add(NOT_STORED)
-        if old is None:
-            return None
-        current, read = self.evidence.get(old.id), None
-        if current is not None and current.status == KNOWN:
-            read = await read_permissions(self.connector, self.source, item.ref, self.env.clock)
-        return Unit(old.external_id, old, item, read=read, recheck=recheck, not_stored=True)
 
     async def _together(self, part: Sequence[DiscoveredItem], start: int) -> list[Unit]:
         """The units of items that are not fetched. One without a read was not reached."""
