@@ -36,11 +36,11 @@
 # more, and no run has one over 1100 s.
 #
 # The numbers (M12-121). Seconds of test time per process under this map, the sum over its files
-# of each file's median in the five green attempts of run 53067583047 (a file that came later
-# counts nothing), as first / second / alone: conn 359/368/62, core 549/346/10, extr 453/446/78,
-# ghcyc 413/398/109, ghmore 222/224/261, ghwork 243/230/286, github 312/286/203, misc 381/414/139,
-# office 279/290/237, oper 330/301/140, page 299/232/200, purge 315/315/167, rest 229/249/207,
-# search 288/284/197, srcs 182/152/230; corpus, one process, about 410. The set-up of a job with
+# of each file's median in the five green attempts of run 53080297274 (a file that came later
+# counts nothing), as first / second / alone: conn 501/415/33, core 520/458/10, extr 440/439/76,
+# ghcyc 431/430/110, ghmore 218/240/293, ghwork 231/234/280, github 340/331/194, misc 453/432/81,
+# office 286/296/212, oper 370/371/157, page 307/308/229, purge 282/280/247, rest 396/352/135,
+# search 322/314/205, srcs 184/145/235; corpus, one process, about 394. The set-up of a job with
 # services was 140 to 200 s by medians. The five runs of this map itself, with the jobs' times,
 # are in the body of the pull request of M12-121.
 #
@@ -104,7 +104,6 @@ paths = ["tests/connectors/web/test_pass_memory.py::test_a_view_of_many_pages"]
 slug = "ghcyc"
 paths = [
   "tests/connectors/github/test_access_cycles.py",
-  "tests/connectors/github/test_change_cycles.py",
   "tests/connectors/github/test_gone_cycles.py",
   "tests/connectors/github/test_repository_cycles.py",
   "tests/connectors/github/test_returning_cycles.py",
@@ -114,7 +113,6 @@ paths = [
   # had no room.
   "tests/operations/test_request_confirm.py",
   "tests/operations/test_request_decisions.py",
-  "tests/operations/test_request_place.py",
   # From `github` (M12-115).
   "tests/connectors/github/test_team_reread.py",
   "tests/worker/test_off_ends_requests.py",
@@ -125,7 +123,6 @@ beside = [
   "tests/connectors/github/test_returning_cycles.py",
   "tests/connectors/github/test_team_reread.py",
   "tests/operations/test_request_confirm.py",
-  "tests/operations/test_request_place.py",
   "tests/worker/test_off_ends_requests.py",
   "tests/core/test_confirmed_labels.py",
 ]
@@ -165,6 +162,8 @@ beside = [
 alone = [
   "tests/api/leak/test_related.py",
   "tests/api/test_search_route.py",
+  "tests/search/test_code_search_selection.py",
+  "tests/worker/test_listeners.py",
 ]
 
 # The rest of the GitHub connector and most of the worker, whose tests start real processes. A new
@@ -192,7 +191,6 @@ ignore = [
   "tests/worker/test_h11_patterns_listeners.py",  # `conn` runs it (M12-102)
   "tests/worker/test_listeners.py",  # `rest` runs it (M12-98)
   "tests/connectors/github/test_access_cycles.py",
-  "tests/connectors/github/test_change_cycles.py",
   "tests/connectors/github/test_gone_cycles.py",
   "tests/connectors/github/test_repository_cycles.py",
   "tests/connectors/github/test_returning_cycles.py",
@@ -229,6 +227,7 @@ ignore = [
   "tests/worker/test_console_ports_end.py",  # `oper` runs it (M12-115)
   "tests/connectors/github/test_team_reread.py",  # `ghcyc` runs it (M12-115)
   "tests/worker/test_off_ends_requests.py",  # `ghcyc` runs it (M12-115)
+  "tests/connectors/github/test_still_gives.py",  # `rest` runs it (M12-121)
 ]
 beside = [
   "tests/connectors/github/test_access_binding.py",
@@ -276,6 +275,8 @@ beside = [
   "tests/worker/test_reindex.py",
   "tests/worker/test_request_unavailable.py",
   "tests/worker/test_startup.py",
+  "tests/connectors/github/test_listed_history.py",
+  "tests/connectors/github/test_change_cycles.py",
 ]
 alone = [
   "tests/connectors/github/test_rest_json.py",
@@ -304,9 +305,8 @@ paths = [
   "tests/operations/test_frozen_path.py",
   "tests/operations/test_request_tools.py",
   # From `core` (M12-115).
-  "tests/core/test_operator_request_loop.py",
   # The confirmed reads of M12-100, shared out: `core` had no room for them.
-  "tests/core/test_confirmed_places.py",
+  "tests/core/test_group_size.py",
 ]
 ignore = [
   # Three SMB files that `office` runs (M12-43).
@@ -453,6 +453,8 @@ beside = [
   "tests/connectors/web/test_url_normal_form.py",
   "tests/core/test_store_refuses.py",
   "tests/operations/test_request_tools.py",
+  "tests/connectors/jiracloud/test_engine_projects.py",
+  "tests/core/test_confirmed_places.py",
 ]
 alone = [
   "tests/connectors/files/test_containment.py",
@@ -462,7 +464,6 @@ alone = [
   "tests/connectors/web/test_robots_match_calc.py",
   "tests/connectors/web/test_sitemap_parse.py",
   "tests/connectors/web/test_url_refusals.py",
-  "tests/core/test_operator_request_loop.py",
   "tests/operations/test_frozen_path.py",
   "tests/worker/test_h11_patterns_listeners.py",
 ]
@@ -799,6 +800,7 @@ ignore = [
   "tests/core/test_one_moment.py",  # `misc` runs it (M12-121)
   "tests/core/test_confirmed_labels.py",  # `ghcyc` runs it (M12-121)
   "tests/core/test_clock_step.py",  # `office` runs it (M12-121)
+  "tests/core/test_group_size.py",  # `conn` runs it (M12-121)
 ]
 beside = [
   "tests/core/catalog/test_coverage_recorder.py",
@@ -933,7 +935,6 @@ paths = [
   "tests/connectors/web/test_scheduled_partial.py",
   # From `oper`, `search` and `purge` (M12-83): the same.
   "tests/operations/test_lost_locks.py",
-  "tests/operations/test_onboard_key_paths.py",
   "tests/operations/test_leaving_clients.py",
   "tests/search/test_code_index_unchanged.py",
   "tests/connectors/web/test_scheduled_sync.py",
@@ -968,7 +969,6 @@ beside = [
 alone = [
   "tests/connectors/files/test_smb_group_bytes.py",
   "tests/core/test_secret_hang.py",
-  "tests/operations/test_onboard_key_paths.py",
   "tests/worker/test_console_mcp.py",
   "tests/relationships/leak/test_matrix.py",
 ]
@@ -1020,6 +1020,7 @@ beside = [
   "tests/relationships/test_store_reads.py",
   "tests/relationships/test_vocabulary_policy.py",
   "tests/worker/test_request_steps.py",
+  "tests/search/test_late_writes.py",
 ]
 alone = [
   "tests/mcp/leak/test_matrix.py",
@@ -1037,6 +1038,7 @@ alone = [
   "tests/relationships/leak/test_surfaces.py",
   "tests/relationships/leak/test_surfaces_reads.py",
   "tests/worker/test_request_process.py",
+  "tests/extraction/test_office_container.py",
 ]
 
 # The operator operations without the purge files, two files of the database roles, one of the gap
@@ -1149,6 +1151,7 @@ beside = [
   "tests/operations/test_setup_steps.py",
   "tests/operations/test_shown_state.py",
   "tests/operations/test_unconfirmed_console.py",
+  "tests/operations/test_fact_pages.py",
 ]
 alone = [
   "tests/operations/test_console_connection_test.py",
@@ -1207,6 +1210,9 @@ alone = [
   "tests/worker/test_onboard_disable.py",
   "tests/worker/test_console_ports_end.py",
   "tests/operations/test_console_credentials.py",
+  "tests/api/leak/test_read.py",
+  "tests/core/test_operator_request_loop.py",
+  "tests/operations/test_onboard_key_paths.py",
 ]
 
 # Everything else and one search file. tests/search/leak must not join tests/api in one
@@ -1239,9 +1245,9 @@ paths = [
   # The form's hold (M13-41), about 45 s: `pgfree`, where it would land, had no room.
   "tests/console/test_form_hold.py",
   # The listeners as real processes (M12-98), about 12 s: `github`, where they would land, had no room.
-  "tests/worker/test_listeners.py",
   # The confirmed reads of M12-100, shared out: `core` had no room for them.
   "tests/core/test_confirmed_asking.py",
+  "tests/connectors/github/test_still_gives.py",
 ]
 ignore = [
   "tests/evaluation/test_public_corpus_end_to_end.py",  # `corpus` runs it (M11-2)
@@ -1251,6 +1257,7 @@ ignore = [
   "tests/api/test_read_parts_real.py",  # `page` runs it (M12-83)
   "tests/api/leak/test_between_requests.py",  # `ghcyc` runs it (M12-121)
   "tests/api/test_search_route.py",  # `ghmore` runs it (M12-121)
+  "tests/api/leak/test_read.py",  # `purge` runs it (M12-121)
 ]
 beside = [
   "tests/api/test_api_rules.py",
@@ -1306,9 +1313,12 @@ beside = [
   "tests/permissions/test_revocation_and_cache.py",
   "tests/permissions/test_source_notes.py",
   "tests/test_package.py",
+  "tests/api/test_read_bounds.py",
+  "tests/api/test_read_slides_without_text.py",
+  "tests/api/test_read_parts.py",
+  "tests/api/test_read_pages_without_text.py",
 ]
 alone = [
-  "tests/api/leak/test_read.py",
   "tests/api/test_main.py",
   "tests/api/test_run_timeout.py",
   "tests/api/test_search_engines.py",
@@ -1324,7 +1334,6 @@ alone = [
   "tests/permissions/leak/test_scope_leaks.py",
   "tests/permissions/leak/test_search_hit_leaks.py",
   "tests/permissions/leak/test_snapshot.py",
-  "tests/worker/test_listeners.py",
   "tests/api/test_search_bound.py",
   "tests/api/test_read_store.py",
   "tests/api/test_related_turns.py",
@@ -1363,6 +1372,7 @@ beside = [
   "tests/operations/test_console_write_access.py",
   "tests/search/test_code_index_groups.py",
   "tests/search/test_lost_locks.py",
+  "tests/operations/test_request_place.py",
 ]
 alone = [
   "tests/core/test_job_query_plans.py",
@@ -1383,8 +1393,6 @@ paths = [
   "tests/operations/test_gap_permissions.py",
   "tests/operations/test_role_minimum.py",
   "tests/search/test_combined_without_code.py",
-  "tests/search/test_code_search_selection.py",  # from `search`, as the one below it
-  "tests/search/test_late_writes.py",
   "tests/connectors/files/test_smb_changes.py",
   "tests/connectors/jira/test_kit.py",
   "tests/connectors/files/test_smb_read_races.py",  # from `conn`
@@ -1399,7 +1407,6 @@ paths = [
   "tests/search/test_document_search.py",
   "tests/worker/test_console_shown_state.py",
   # The service for Office files (M07-16), about 80 s: `extr`, where they would land, had no room.
-  "tests/extraction/test_office_container.py",
   "tests/extraction/test_office_service.py",
   # From `purge` (M12-115).
   "tests/search/test_code_index_job.py",
@@ -1415,16 +1422,13 @@ beside = [
   "tests/extraction/test_office_service.py",
   "tests/search/test_code_index_job.py",
   "tests/search/test_combined_without_code.py",
-  "tests/search/test_late_writes.py",
   "tests/core/test_one_moment.py",
   "tests/connectors/jira/test_one_moment.py",
   "tests/core/test_reconcile_limited.py",
 ]
 alone = [
   "tests/connectors/files/test_smb_limits.py",
-  "tests/extraction/test_office_container.py",
   "tests/operations/test_gap_permissions.py",
-  "tests/search/test_code_search_selection.py",
   "tests/core/test_git_history_faults.py",
 ]
 
