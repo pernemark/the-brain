@@ -21,7 +21,10 @@ _KEPT: Final = (
     "unconfirmed",
     "last_sync",
     "last_sync_success_at",
+    "last_reconcile",
+    "last_reconcile_success_at",
 )
+_RUNS: Final = ("last_sync", "last_reconcile")
 _KEPT_OF_A_RUN: Final = ("finished_at", "error_class")
 _FAMILY: Final = "# HELP "
 
@@ -57,8 +60,9 @@ def asks(body: str) -> bool:
 
 def _row(source: dict[str, Any]) -> dict[str, Any]:
     row = {key: source[key] for key in _KEPT}
-    if row["last_sync"] is not None:
-        row["last_sync"] = {key: row["last_sync"][key] for key in _KEPT_OF_A_RUN}
+    for run in _RUNS:
+        if row[run] is not None:
+            row[run] = {key: row[run][key] for key in _KEPT_OF_A_RUN}
     return row
 
 

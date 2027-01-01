@@ -2089,7 +2089,7 @@ where your deployment does not take it from here, and the new address in each cl
 
 | Tool | Arguments | Gives |
 |---|---|---|
-| `list_sources` | `state`, `after` (a name), `limit` (1 to 500, default 100) | a short row for each source, removed ones too; `next` is the name to go on after |
+| `list_sources` | `state`, `after` (a name), `limit` (1 to 500, default 100) | a short row for each source, removed ones too, with `last_sync` and `last_reconcile` (end and error class) and when each last succeeded (`last_sync_success_at`, `last_reconcile_success_at`); a source fails when one of the two has an `error_class`; `next` is the name to go on after |
 | `get_source` | `source` (its id, required) | the answer of `GET /api/sources/{id}`: settings, digest, names of credentials and since when each is stored (`stored_at`), runs. Its `source_state` is another one when somebody has stored a credential |
 | `get_metrics` | `names` (a list) | the text of `/metrics`, or the metrics named |
 | `list_gaps` | `source` (its id), `only_gaps`, `after`, `limit` (1 to 500 collections, default 100), `timeout_seconds` (1 to 120) | `GET /api/gaps`: what each source and collection holds, what is missing and why ("Finding gaps") |
