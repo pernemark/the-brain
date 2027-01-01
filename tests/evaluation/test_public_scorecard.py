@@ -12,6 +12,7 @@ import asyncio
 import json
 import os
 from dataclasses import asdict
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -26,7 +27,17 @@ from tests.evaluation.public_world import public_world
 pytestmark = pytest.mark.anyio
 
 TASKS = CORPUS.parent / "tasks"
-LAG_REASONS = [public_lag.NO_PUBLIC_RIGHT]
+# Why a lag value is not measured, ``<connector type>: <why>`` each; ``scorecard_gate.py`` refuses a
+# missing value without one. Every value of the five connectors is measured now (M11-7).
+LAG_REASONS: list[str] = []
+
+
+def test_the_revocation_and_the_deletion_are_each_measured_at_their_own_moment() -> None:
+    started = datetime(2026, 1, 1, tzinfo=UTC)
+    deleted, revoked = started + timedelta(seconds=1), started + timedelta(seconds=3)
+    assert public_lag.values("web", 5, started, [deleted, revoked]) == public_lag.Values(
+        "web", 5, 3000, 1000
+    )
 
 
 async def test_the_tasks_run_over_the_public_corpus(
@@ -55,3 +66,9 @@ async def test_the_tasks_run_over_the_public_corpus(
 
     body = {"format": 1, "connectors": [asdict(one) for one in lag], "reasons": LAG_REASONS}
     (out / "lag.json").write_text(json.dumps(body), encoding="utf-8")
+    # After the file: the job ``scorecard`` reads what was measured, also when this is red.
+    assert sorted(one.connector_type for one in lag) == sorted(public_lag.CONNECTORS)
+    for one in lag:
+        revoked = one.revocations_millis
+        assert revoked is not None, one
+        assert revoked >= 0, one
