@@ -19,6 +19,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from brain.core import text_policy
+from brain.core.connector_errors import SeenItem
 from brain.core.connector_values import (
     Change,
     Checkpoint,
@@ -56,6 +57,13 @@ TEXT_FIELDS: dict[type, Fields] = {
         ("collection_id", MAX_KEY_BYTES, True),
     ),
     Checkpoint: (("value", MAX_CHECKPOINT_BYTES, False),),
+    SeenItem: (
+        ("external_id", MAX_KEY_BYTES, False),
+        ("path", MAX_PATH_BYTES, False),
+        ("source_revision", MAX_KEY_BYTES, False),
+        ("title", MAX_TITLE_BYTES, False),
+        ("canonical_url", MAX_URL_BYTES, False),
+    ),
     DiscoveredCollection: (
         ("external_id", MAX_KEY_BYTES, False),
         ("name", MAX_TITLE_BYTES, False),

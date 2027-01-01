@@ -95,6 +95,9 @@ Rules:
   gives every live item in its last revision and none that is deleted or of before; with
   ``Scenario.one_answer`` it gives every ref and all evidence is ``public``; without the call, a
   second ``fetch`` after a change never gives the old revision.
+- ``too-large-seen``, ``ref-names``: under which name a refused size was read, and that path and
+  revision settle an item's title and link for a connector with ``still_gives``
+  (``brain.testing.connector_contract_names``; M12-117).
 - ``vacuous``: a run that reported changes fetched at least one item and checked at least one
   piece of evidence.
 """
@@ -112,6 +115,7 @@ from brain.testing.connector_contract_group import GroupRule
 from brain.testing.connector_contract_known import KitView
 from brain.testing.connector_contract_limit import LimitSwitch, maybe_await
 from brain.testing.connector_contract_links import HistoryRule
+from brain.testing.connector_contract_names import NameRules
 from brain.testing.connector_contract_replay import (
     MAX_PAGES,
     changes_page,
@@ -168,7 +172,7 @@ def _named(scenario: Scenario) -> frozenset[str]:
     named: set[str] = set()
     for step in scenario.steps:
         named.update(step.expect, step.principals, step.unknown, step.denied)
-        named.update(step.failing, step.too_large)
+        named.update(step.failing, step.too_large, step.retitled)
     return frozenset(named)
 
 
@@ -191,12 +195,14 @@ async def run_contract(
     group = GroupRule(checks, make_connector)
     still = StillRule(checks, make_connector, scenario.one_answer)
     histories = HistoryRule()
+    names = NameRules(checks, make_connector, scenario)
     checkpoint: Checkpoint | None = None
     total = 0
     kinds: set[str] = set()
     history: list[tuple[Checkpoint | None, list[Change]]] = []
     for step in scenario.steps:
         await still.before_step()
+        names.before_step()
         await maybe_await(step.apply())
         await still.after_apply()
         start = checkpoint
@@ -204,6 +210,7 @@ async def run_contract(
             make_connector, source, checkpoint, checks.named, view, histories
         )
         history.append((start, changes))
+        names.changes(changes)
         total += len(changes)
         kinds.update(c.kind for c in changes)
         checks.keys(changes)  # the structural rules first: they name the precise fault
@@ -217,6 +224,7 @@ async def run_contract(
             await checks.stated(connector, step, external_id)
         await group.step(step)
         await still.step(step)
+        await names.step(step)
     final = scenario.steps[-1]
     discovered = await discovery_rules.discovery(checks, make_connector(), final)
     replay = check_replay_present if scenario.snapshot else check_replay_earlier
@@ -232,6 +240,7 @@ async def run_contract(
         )
     await group.end(scenario.rate_limit, final)
     await still.end(scenario.rate_limit)
+    names.end()
     return ContractReport(
         steps=len(scenario.steps),
         changes=total,
