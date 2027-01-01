@@ -35,7 +35,7 @@ from brain.connectors.jiracloud.client import (
     Waits,
 )
 from brain.connectors.jiracloud.config import JiraCloudConfig, parse_config
-from brain.connectors.jiracloud.errors import JiraCloudError
+from brain.connectors.jiracloud.errors import JiraCloudConfigError, JiraCloudError
 from brain.connectors.jiracloud.listing import read_project, readable
 from brain.connectors.jiracloud.principal_policy import NAMESPACE
 from brain.connectors.jiracloud.session import check_site, signed_in, still_signed_in
@@ -48,6 +48,7 @@ from brain.core.connector_api import (
     ItemGone,
     ItemRef,
     PermissionEvidence,
+    PermissionSettingsRefused,
     PermissionUnknown,
     Source,
 )
@@ -207,10 +208,9 @@ async def _gone_if_signed_in[T](client: Client, work: Awaitable[T]) -> T:
 
 
 def _config_or_unknown(source: Source) -> JiraCloudConfig:
-    failed = False
+    setting: str | None = None
     try:
         return parse_config(source.config)
-    except JiraCloudError:
-        failed = True
-    assert failed
-    raise PermissionUnknown("the Jira source config is not valid")
+    except JiraCloudConfigError as error:
+        setting = error.setting
+    raise PermissionSettingsRefused("the Jira source config is not valid", setting)
