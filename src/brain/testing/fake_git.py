@@ -4,7 +4,9 @@
   mapping of path bytes to content, or a :class:`Commit`), with Git plumbing run through
   ``brain.core.git_process`` in the test process: every tree and commit object is written by
   ``hash-object`` from bytes built here, with fixed synthetic author data and dates, so the same
-  input gives the same object ids on every run. :func:`add_commits` extends a branch.
+  input gives the same object ids on every run. One ``hash-object`` writes all objects of a kind
+  (M12-129): the ids that link them are computed here and compared with the ids Git answers.
+  :func:`add_commits` extends a branch.
 - :func:`local_mirrors` returns the real :class:`MirrorStore` whose remote transport fetches from
   a mapped local repository instead of the network. Everything else is the real store: URL, key
   and path rules, locks, bounds, the protocol and quarantine checks, reads.
@@ -15,6 +17,7 @@ Names: hosts under ``.test``, authors ``Synthetic Author <author@example.invalid
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import os
 import tempfile
 from collections.abc import Iterator, Mapping, Sequence
@@ -90,17 +93,43 @@ async def _git(
     return result
 
 
-async def _write(setup: Setup, repo: Path, kind: str, data: bytes, literally: bool = False) -> str:
-    extra = ("--literally",) if literally else ()
-    result = await _git(setup, repo, "hash-object", "-t", kind, "-w", *extra, "--stdin", stdin=data)
+class _Objects:
+    """The objects of one call, by kind and id, until :meth:`write` gives them to Git."""
+
+    def __init__(self) -> None:
+        self._pending: dict[str, dict[str, bytes]] = {"blob": {}, "tree": {}, "commit": {}}
+
+    def add(self, kind: str, data: bytes) -> str:
+        sha = hashlib.sha1(b"%s %d\x00%s" % (kind.encode(), len(data), data)).hexdigest()
+        self._pending[kind][sha] = data
+        return sha
+
+    async def write(self, setup: Setup, repo: Path) -> None:
+        """One ``hash-object`` for each kind; Git must answer the ids that :meth:`add` gave."""
+        for kind, objects in self._pending.items():
+            if not objects:
+                continue
+            with tempfile.TemporaryDirectory(dir=setup.tmp) as name:
+                for sha, data in objects.items():
+                    (Path(name) / sha).write_bytes(data)
+                paths = "".join(f"{name}/{sha}\n" for sha in objects)
+                args = ("hash-object", "-t", kind, "-w", "--no-filters", "--stdin-paths")
+                result = await _git(setup, repo, *args, stdin=os.fsencode(paths))
+            if result.stdout.decode("ascii").split() != list(objects):
+                raise AssertionError("fake_git computed an id that Git does not")
+
+
+async def _write_literally(setup: Setup, repo: Path, data: bytes) -> str:
+    args = ("hash-object", "-t", "commit", "-w", "--literally", "--stdin")
+    result = await _git(setup, repo, *args, stdin=data)
     return result.stdout.decode("ascii").strip()
 
 
 Entry = tuple[str, str]  # (mode, sha)
 
 
-async def _tree(setup: Setup, repo: Path, files: Mapping[bytes, Entry]) -> str:
-    """Write the tree of ``files`` (nested paths) and return its id."""
+def _tree(objects: _Objects, files: Mapping[bytes, Entry]) -> str:
+    """The tree of ``files`` (nested paths): its id, and its objects in ``objects``."""
     here: dict[bytes, Entry] = {}
     below: dict[bytes, dict[bytes, Entry]] = {}
     for path, entry in files.items():
@@ -110,7 +139,7 @@ async def _tree(setup: Setup, repo: Path, files: Mapping[bytes, Entry]) -> str:
         else:
             here[head] = entry
     for name, inner in below.items():
-        here[name] = ("40000", await _tree(setup, repo, inner))
+        here[name] = ("40000", _tree(objects, inner))
 
     def order(name: bytes) -> bytes:
         return name + b"/" if here[name][0] == "40000" else name
@@ -119,19 +148,19 @@ async def _tree(setup: Setup, repo: Path, files: Mapping[bytes, Entry]) -> str:
         here[name][0].encode() + b" " + name + b"\x00" + bytes.fromhex(here[name][1])
         for name in sorted(here, key=order)
     )
-    return await _write(setup, repo, "tree", data)
+    return objects.add("tree", data)
 
 
-async def _entry(setup: Setup, repo: Path, content: Content) -> Entry | None:
+def _entry(objects: _Objects, content: Content) -> Entry | None:
     if content is None:
         return None
     if isinstance(content, Symlink):
-        return "120000", await _write(setup, repo, "blob", content.target)
+        return "120000", objects.add("blob", content.target)
     if isinstance(content, Submodule):
         return "160000", content.sha
     if isinstance(content, Executable):
-        return "100755", await _write(setup, repo, "blob", content.content)
-    return "100644", await _write(setup, repo, "blob", content)
+        return "100755", objects.add("blob", content.content)
+    return "100644", objects.add("blob", content)
 
 
 async def _snapshot(setup: Setup, repo: Path, branch: str) -> tuple[str | None, dict[bytes, Entry]]:
@@ -163,20 +192,21 @@ async def _commit_all(
 ) -> list[str]:
     tip, files = await _snapshot(setup, path, branch)
     made: list[str] = []
+    objects = _Objects()
     for index, item in enumerate(commits):
         spec = item if isinstance(item, Commit) else Commit(changes=dict(item))
         if spec.orphan:
             tip, files = None, {}
         for name, content in spec.changes.items():
-            entry = await _entry(setup, path, content)
+            entry = _entry(objects, content)
             if entry is None:
                 files.pop(name, None)
             else:
                 files[name] = entry
         if spec.raw is not None:
-            sha = await _write(setup, path, "commit", spec.raw, literally=True)
+            sha = await _write_literally(setup, path, spec.raw)
         else:
-            tree = await _tree(setup, path, files)
+            tree = _tree(objects, files)
             when = spec.when if spec.when is not None else BASE_TIME + 60 * index
             stamp = f"{when} {spec.offset}".encode()
             lines = [b"tree " + tree.encode()]
@@ -184,10 +214,12 @@ async def _commit_all(
                 lines.append(b"parent " + tip.encode())
             lines.append(b"author " + AUTHOR + b" " + stamp)
             lines.append(b"committer " + AUTHOR + b" " + stamp)
-            sha = await _write(setup, path, "commit", b"\n".join(lines) + b"\n\n" + spec.message)
-        await _git(setup, path, "update-ref", f"refs/heads/{branch}", sha)
+            sha = objects.add("commit", b"\n".join(lines) + b"\n\n" + spec.message)
         tip = sha
         made.append(sha)
+    await objects.write(setup, path)
+    if made:
+        await _git(setup, path, "update-ref", f"refs/heads/{branch}", made[-1])
     return made
 
 
