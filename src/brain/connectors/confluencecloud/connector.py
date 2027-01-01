@@ -25,7 +25,7 @@ from brain.connectors.confluencecloud.checkpoint_policy import (
 )
 from brain.connectors.confluencecloud.client import Client, Clock, Method, Sleep, Unrequestable
 from brain.connectors.confluencecloud.config import CloudConfig, parse_config
-from brain.connectors.confluencecloud.errors import ConfluenceCloudError
+from brain.connectors.confluencecloud.errors import ConfluenceCloudConfigError, ConfluenceCloudError
 from brain.connectors.confluencecloud.principal_policy import NAMESPACE
 from brain.connectors.confluencecloud.site import signed_in
 from brain.core.connector_api import (
@@ -38,6 +38,7 @@ from brain.core.connector_api import (
     ItemGone,
     ItemRef,
     PermissionEvidence,
+    PermissionSettingsRefused,
     PermissionUnknown,
     RateLimited,
     Source,
@@ -137,12 +138,14 @@ class ConfluenceCloudConnector:
         failure: Exception | None = None
         result: AccessResult | None = None
         try:
-            config = parse_config(source.config)
+            config = _config_or_unknown(source)
             client = self._client(source, config, "permissions", access_reads.BUDGET)
             result = await _gone_if_signed_in(
                 client,
                 access_reads.permissions(client, config, item_ref.external_id, self._clock),
             )
+        except PermissionSettingsRefused:
+            raise  # of the settings alone, before any request: it keeps the setting's name
         except (ItemGone, ItemDenied, PermissionUnknown) as error:
             failure = type(error)(*error.args)
         except RateLimited:
@@ -175,6 +178,15 @@ async def _gone_if_signed_in[T](client: Client, work: Awaitable[T]) -> T:
     except ItemGone:
         await signed_in(client)
         raise
+
+
+def _config_or_unknown(source: Source) -> CloudConfig:
+    setting: str | None = None
+    try:
+        return parse_config(source.config)
+    except ConfluenceCloudConfigError as error:
+        setting = error.setting
+    raise PermissionSettingsRefused("the Confluence Cloud source config is not valid", setting)
 
 
 def platform_clock() -> datetime:

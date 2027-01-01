@@ -51,51 +51,51 @@ class CloudConfig:
         return f"<CloudConfig {len(self.spaces)} spaces>"
 
 
-def _refused() -> ConfluenceCloudConfigError:
-    return ConfluenceCloudConfigError("config")
+def _refused(setting: str | None = None) -> ConfluenceCloudConfigError:
+    return ConfluenceCloudConfigError("config", setting)
 
 
-def _mapping(value: object) -> dict[str, object]:
+def _mapping(value: object, setting: str | None = None) -> dict[str, object]:
     if type(value) is not dict and type(value) is not MappingProxyType:
-        raise _refused()
+        raise _refused(setting)
     assert isinstance(value, dict | MappingProxyType)
     return dict(value)
 
 
-def _url(value: object) -> tuple[str, str]:
+def _url(value: object, setting: str) -> tuple[str, str]:
     """(origin, path without its trailing ``/``) of an ``https`` URL the instance rules accept."""
     if type(value) is not str:
-        raise _refused()
+        raise _refused(setting)
     try:
         instance_key(value)
     except InvalidValue:
-        raise _refused() from None
+        raise _refused(setting) from None
     parts = urlsplit(value)
     if parts.scheme.lower() != "https":
-        raise _refused()
+        raise _refused(setting)
     host = (parts.hostname or "").lower()
     port = parts.port
     path = parts.path.rstrip("/")
     if _PATH.fullmatch(path) is None or any(s in ("", ".", "..") for s in path.split("/")[1:]):
-        raise _refused()
+        raise _refused(setting)
     authority = host if port is None or port == 443 else f"{host}:{port}"
     return f"https://{authority}", path
 
 
 def _spaces(value: object) -> tuple[str, ...]:
     if type(value) is not list and type(value) is not tuple:
-        raise _refused()
+        raise _refused("spaces")
     assert isinstance(value, list | tuple)
     if not 1 <= len(value) <= MAX_SPACES:
-        raise _refused()
+        raise _refused("spaces")
     keys: list[str] = []
     for raw in value:
-        entry = _mapping(raw)
+        entry = _mapping(raw, "spaces")
         if set(entry) != {"key"}:
-            raise _refused()
+            raise _refused("spaces")
         key = entry["key"]
         if type(key) is not str or SPACE_KEY.fullmatch(key) is None or key in keys:
-            raise _refused()
+            raise _refused("spaces")
         keys.append(key)
     return tuple(keys)
 
@@ -103,21 +103,22 @@ def _spaces(value: object) -> tuple[str, ...]:
 def parse_config(raw: object) -> CloudConfig:
     """The checked config of a source; raise :class:`ConfluenceCloudConfigError` otherwise."""
     config = _mapping(raw)
-    if set(config) - {OPTIONAL_KEY} != KEYS:
-        raise _refused()
+    if set(config) - {OPTIONAL_KEY} != KEYS:  # a missing setting is named, an unknown key not
+        required = ("base_url", "account", "token_ref", "spaces")
+        raise _refused(next((key for key in required if key not in config), None))
     for key in ("account", "token_ref"):
         if type(config[key]) is not str or not config[key]:
-            raise _refused()
+            raise _refused(key)
     account = str(config["account"])
     if _ACCOUNT.fullmatch(account) is None:
-        raise _refused()
-    origin, path = _url(config["base_url"])
+        raise _refused("account")
+    origin, path = _url(config["base_url"], "base_url")
     if urlsplit(str(config["base_url"])).path:
-        raise _refused()
+        raise _refused("base_url")
     api_origin, api_path = origin, path
     separate = OPTIONAL_KEY in config
     if separate:
-        api_origin, api_path = _url(config[OPTIONAL_KEY])
+        api_origin, api_path = _url(config[OPTIONAL_KEY], OPTIONAL_KEY)
     return CloudConfig(
         base_url=origin,
         api_base=api_origin + api_path,
