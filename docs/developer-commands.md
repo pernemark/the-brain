@@ -2768,6 +2768,15 @@ uv run python -m brain.worker.onboard disable team-wiki               # switch i
   | `connector-error` | the connector could not read the source, for any other reason (no answer, a refused sign-in, a folder that is not there) | check that the source answers, the credential and the settings |
   | `timeout` | the dry run did not end in `--timeout` seconds | check the source, or run it with a longer `--timeout` |
 
+### A self-hosted Jira: issues that leave while a sync reads (M06-25)
+
+A sync of a source of type `jira` reads its search in pages of 50 issues and keeps the offset between them. If issues are deleted,
+moved away or hidden from the account so that the search holds no more than that offset, the pass starts again from the beginning.
+
+**A limit:** if the search shrinks but still holds more than the offset, issues that were not read yet move up past it, and nothing
+shows that. The next pass reads those changed since 36 hours before this pass began; older changes come with a reconcile, so give
+the source a `reconcile_schedule`.
+
 ### A self-hosted Jira without access tokens (M06-17)
 
 Use a personal access token (`token_ref`) where there is one: Jira Server and Data Center have them from 8.14 on. Before 8.14

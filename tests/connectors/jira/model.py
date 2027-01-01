@@ -3,7 +3,8 @@
 Synthetic: every key, id, summary, name, user, group and body is invented; hosts are under
 ``example.test``. A kit step or a test changes this model, never an exchange by hand;
 ``site.LiveTransport`` serves the present state for each request. The JQL search
-filters by ``updated`` at minute precision, read as UTC (the synthetic account's time zone).
+filters by ``updated`` at minute precision, read as UTC (the synthetic account's time zone). Asked
+at an offset past its end, it answers an empty page with its ``total``.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ from .server import (
     project,
     reply,
     search,
+    search_page,
     status,
 )
 
@@ -217,7 +219,11 @@ class Model:
                 if t.project in pids and (floor is None or t.updated >= floor)
             ),
         )
-        return search(jql, [self.body(ident) for _, _, ident in mine])
+        found = search(jql, [self.body(ident) for _, _, ident in mine])
+        start = int(parse_qs(urlsplit(url).query).get("startAt", ["0"])[0])
+        if start and start >= len(mine):  # past the end, as Jira answers it (M06-25)
+            found.append(search_page(jql, start, [], len(mine)))
+        return found
 
     def _failing(self) -> list[Exchange]:
         found = []

@@ -14,6 +14,10 @@ the count rules of discover:
 - a listing gets one restart in total, whichever rule triggers it; the next trigger raises.
 
 ``changes`` reads search and comment pages without the count rules (a pass spans several calls).
+Its search can hold fewer issues than the stored offset; :func:`changes_page` then reads it again
+from 0, once (M06-25). A search that shrank but still holds more than the offset has moved unread
+issues up past it, and nothing shows that: what the next pass does not read again (changed more
+than 36 hours before this pass began) comes with a reconcile.
 An issue's comments are bounded per issue, the same in ``discover`` and ``changes``: a ``total``
 above 10,000, or a listing that would need more than 200 requests, gives no comment items
 (:data:`OVER_BOUND`); the issue is still listed.
@@ -34,6 +38,7 @@ from brain.connectors.jira.paging_policy import (
     Page,
     PageRefused,
     offset_page,
+    shrunk,
 )
 
 PROJECT_TYPES = ("software", "business")
@@ -85,11 +90,13 @@ async def read_project(client: Client, key: str) -> ProjectInfo:
     return project
 
 
-async def page(
-    client: Client, parts: tuple[str, ...], query: Query, start: int, key: str, size: int
-) -> Page:
-    asked = (*query, ("startAt", str(start)), ("maxResults", str(size)))
-    body = await client.get(parts, asked)
+async def _answer(
+    client: Client, parts: tuple[str, ...], query: Query, start: int, size: int
+) -> object:
+    return await client.get(parts, (*query, ("startAt", str(start)), ("maxResults", str(size))))
+
+
+def _checked(client: Client, body: object, start: int, key: str) -> Page:
     refused = False
     try:
         return offset_page(body, start, key)
@@ -97,6 +104,25 @@ async def page(
         refused = True
     assert refused
     raise client.fail("malformed") from None
+
+
+async def page(
+    client: Client, parts: tuple[str, ...], query: Query, start: int, key: str, size: int
+) -> Page:
+    return _checked(client, await _answer(client, parts, query, start, size), start, key)
+
+
+async def changes_page(client: Client, query: Query, start: int) -> Page:
+    """The search page of ``changes`` at ``start``. A search that holds no more than ``start``
+    issues is read again from 0, once: that page must give a ``total`` at or below ``start``, else
+    the site contradicts itself and the call raises (M06-25 decisions 2 and 3)."""
+    body = await _answer(client, ("search",), query, start, ISSUE_PAGE)
+    if not shrunk(body, start, "issues"):
+        return _checked(client, body, start, "issues")
+    first = await page(client, ("search",), query, 0, "issues", ISSUE_PAGE)
+    if first.total is None or first.total > start:
+        raise client.fail("malformed")
+    return first
 
 
 def raw_id(result: object) -> str:
