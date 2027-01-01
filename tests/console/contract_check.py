@@ -137,6 +137,7 @@ DETAIL: dict[str, Check] = {
     "settings_digest": filled,
     "source_state": state,
     "references": array,
+    "approved_names": array,
     "review": obj,
     "credentials_left": flag,
     "runs": array,
@@ -244,6 +245,14 @@ def _detail(value: Any, where: str) -> list[str]:
         found.append(f"{where}.references are not the sorted names of the settings")
     if any(name.startswith("ui.") for name in names):
         found.append(f"{where}.references show a stored name")
+    approved = value["approved_names"]
+    texts = all(type(each) is str and each for each in approved)
+    if not texts or approved != sorted(set(approved)):
+        return [*found, f"{where}.approved_names are not sorted names"]
+    if any(name.startswith("ui.") for name in approved):
+        found.append(f"{where}.approved_names show a stored name")
+    if value["credential_state"] == "ready" and not set(names) <= set(approved):
+        found.append(f"{where}.approved_names do not cover a source that is ready")
     if (value["credential_state"] == "not_needed") != (not names):
         found.append(f"{where}.credential_state does not fit the references")
     found += [f"{where}.{each}" for each in review_problems(value["review"], names)]

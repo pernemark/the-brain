@@ -14,8 +14,17 @@ STATE = "takes ids or states, never content"
 CURRENT = "the current revision, which is never removed"
 REMOVAL = "the removal, the purge of blobs or the rights: a removed row is no reference"
 
+# a `removed` row counts as not `fetched`, so the asset's old title and link are let go
+NOT_FETCHED = "asks only whether a row is `fetched`; takes no content"
+# the observation leaves a `removed` row as it is (`revisions.record`), also if it becomes current
+FAILURE = "reads the id and status of the row of a failed observation; takes no content"
+# a `removed` current revision is an item without text; title and link are the asset's own
+NAME = "takes the source revision and status of the current row, never content or its link"
+
 READERS = {
+    "core/catalog/asset_row.py": NOT_FETCHED,
     "core/catalog/evidence.py": FETCHED,
+    "core/catalog/failures.py": FAILURE,
     "core/catalog/held_content.py": FETCHED,
     "core/catalog/known.py": "leaves out `removed`, so that the item is fetched again",
     "core/catalog/links.py": "writes a link of no `removed` row",
@@ -24,6 +33,7 @@ READERS = {
     "core/catalog/replays.py": "compares a replayed change with the current row; gives no text",
     "core/catalog/revision_removal.py": REMOVAL,
     "core/catalog/revisions.py": "`record` and `is_fetched`: see the module",
+    "core/catalog/shown_names.py": NAME,
     "core/catalog/snapshot.py": STATE,
     "core/catalog/stall_list.py": FETCHED,
     "core/content_ledger.py": REMOVAL,
