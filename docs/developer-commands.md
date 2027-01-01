@@ -2650,14 +2650,29 @@ The console process ("Operator console", above) serves these routes: `create_ope
 ## Source onboarding
 
 **Before a source with real content:** no real source system has been tried; connecting one is a decision of whoever runs the
-installation. New readers of an item see its current text only once the source has confirmed it (M12-100), and only those whom two
-reads of its permissions in a row name (M12-104). What these do not cover:
+installation. **A text that was cleaned at the source stays readable here until a sync has brought the new one.** What is made sure is
+narrower: a reader whom a read of an item's permissions **newly names** gets its text only if the source still gave that text after the
+read (M12-100), and, where the read does not say that it was true at one moment, only if two reads in a row name him (M12-104).
 
-- a level of rights that is closed and opened again, or an item that is moved, between those two reads, which are seconds apart
-  (`docs/work/M12-104.md`, decision 1);
-- earlier revisions that a version of the platform before both had stored: who may read them stays as it was recorded
-  (`docs/work/M10-17.md`, decision 6). To be rid of them, start with a new installation or remove the copies ("Removing an
-  earlier revision").
+**Known cases that this does not cover.** The list is of the most important ones and not complete; the work files named, with
+`docs/work/M12-106.md` and `docs/work/M12-118.md`, have the rest:
+
+- **Somebody who joins a group or team that the item names already** is not new to the platform, and sees the stored text until the
+  next sync that succeeds, also when something was taken out of it before he joined (`docs/work/M12-100.md`, "Out"). After a rewritten
+  Git history that can last until a reconcile has reached the item ("A GitHub history that was rewritten"). So when something
+  confidential is taken out at the source, run a sync, or a reconcile after a rewritten history, and see that it succeeded before
+  anybody is added to such a group.
+- **A withdrawal that a mixed read hides:** who lost an item, and is still named by a read that was put together while rights changed
+  again, keeps it until the next reconcile that reads it unmixed (`docs/work/M12-104.md`, decision 3).
+- **Changes within the two reads,** seconds apart: a level of rights that is closed and opened again, or an item that is moved
+  (`docs/work/M12-104.md`, decision 1).
+- **A content that comes back unseen** between two reads, on a source whose revision is a hash of the content (`docs/work/M12-100.md`,
+  follow-ups).
+- **A title or link that changes without a new revision** is not always asked about, so a new reader can see the former one
+  (`docs/work/M12-100.md`, amendment 3, point 15).
+- **Earlier revisions** open to whoever joins a group that could read them then. Those stored by a version of the platform before
+  M12-100 and M12-104 keep the readers recorded for them (`docs/work/M10-17.md`, decision 6); to be rid of these, start with a new
+  installation or remove the copies ("Removing an earlier revision").
 
 A source is added with `python -m brain.worker.onboard` (M12-8). Write a definition file (TOML, at most 64 KiB):
 
