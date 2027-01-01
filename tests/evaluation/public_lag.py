@@ -5,12 +5,15 @@ it are started.
 The definition is M12-2's: from the start of the run (``sync_runs.started_at``) to the end of its
 ``index`` job for the change; to the moment ``GET /read`` answers 404, asked by the caller
 concerned, for the right and for the deletion. A value that a fake cannot make is ``None`` with its
-reason, never an estimate. Replay times: no waiting between runs, no network, no rate limit.
+reason, never an estimate. A web source has no readers of its own: its right is taken from
+everybody, by a page that is still linked and begins to answer 401 (M11-7). Replay times: no waiting
+between runs, no network, no rate limit.
 """
 
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import UUID
@@ -29,7 +32,10 @@ from tests.evaluation.public_world import World
 MARKER = "scorecard lag marker"
 POLL_SECONDS = 0.05
 CONNECTORS = ("web", "files", "github", "confluence", "jira")
-NO_PUBLIC_RIGHT = "web: the replayed pages are public, so there is no reader's right to take away"
+# The pages of the web source that the run takes the right to, deletes and leaves alone.
+WEB_CLOSED = f"{public_fakes.WEB}/da/art-15"
+WEB_DELETED = f"{public_fakes.WEB}/da/art-13"
+WEB_UNTOUCHED = f"{public_fakes.WEB}/da/art-16"
 
 
 @dataclass(frozen=True)
@@ -157,18 +163,18 @@ def _tickets(world: World) -> list[str]:
     return sorted(ident for ident, one in issues.items() if one.level is None)
 
 
-async def _take_and_delete(world: World, kind: str) -> tuple[tuple[str, str] | None, str]:
+async def _take_and_delete(world: World, kind: str) -> tuple[tuple[str, str], str]:
     """Take one reader's right and delete another item of ``kind``; gives the external id and reader
-    of the first (``None`` where the source has no right to take) and the id of the second."""
+    of the first and the id of the second."""
     web = world.web
     if kind == "web":
-        url = f"{public_fakes.WEB}/da/art-13"
-        web.pages[url] = status(404)
+        web.pages[WEB_CLOSED] = status(401)  # still linked: its answer is what takes it away
+        web.pages[WEB_DELETED] = status(404)
         index = web.pages[f"{public_fakes.WEB}/"]
         body = index.body.replace(b'href="/da/art-13"', b'href="/da/art-14"')
         assert body != index.body
         web.pages[f"{public_fakes.WEB}/"] = type(index)(index.status, index.headers, body)
-        return None, url
+        return (WEB_CLOSED, "intern"), WEB_DELETED
     if kind == "files":
         _, closed, removed = sorted(world.share.iterdir())[:3]
         ids = [f"fid:{path.stat().st_ino}" for path in (closed, removed)]
@@ -203,6 +209,15 @@ async def _gone_at(http: httpx.AsyncClient, world: World, items: list[Item]) -> 
     return [seen[item] for item in items]
 
 
+def values(
+    kind: str, changes_millis: int, started: datetime, moments: Sequence[datetime]
+) -> Values:
+    """The values of ``kind``: ``moments`` are the first 404 of the deleted item and of the one
+    whose right was taken, in this order."""
+    deleted, revoked = (_millis(started, moment) for moment in moments)
+    return Values(kind, changes_millis, revoked, deleted)
+
+
 async def _measure(world: World, http: httpx.AsyncClient, kind: str) -> Values:
     changed_at = datetime.now(UTC)
     reader = "planner"
@@ -217,11 +232,18 @@ async def _measure(world: World, http: httpx.AsyncClient, kind: str) -> Values:
 
     taken_at = datetime.now(UTC)
     revoked, deleted = await _take_and_delete(world, kind)
-    items = [Item(await _asset(world, kind, deleted), "planner" if kind == "files" else "intern")]
-    if revoked is not None:
-        items.append(Item(await _asset(world, kind, revoked[0]), revoked[1]))
+    items = [
+        Item(await _asset(world, kind, deleted), "planner" if kind == "files" else "intern"),
+        Item(await _asset(world, kind, revoked[0]), revoked[1]),
+    ]
     for item in items:  # readable until the run sees it
         assert (await _read(http, world, item)).status_code == 200, (kind, item.caller)
+    if kind == "web":
+        untouched = Item(await _asset(world, kind, WEB_UNTOUCHED), revoked[1])
+        assert (await _read(http, world, untouched)).status_code == 200
+        index = world.web.pages[f"{public_fakes.WEB}/"].body
+        assert f'href="{WEB_CLOSED.removeprefix(public_fakes.WEB)}"'.encode() in index
+        asked = len(world.web.sent)
 
     running = asyncio.create_task(world.sync(kind, job="reconcile"))
     gone = asyncio.create_task(_gone_at(http, world, items))
@@ -230,11 +252,17 @@ async def _measure(world: World, http: httpx.AsyncClient, kind: str) -> Values:
     assert done
     async with asyncio.timeout(10):  # the run has ended: what is not 404 now will not be
         moments = await gone
+    if kind == "web":  # the run asked for the closed page and was told to sign in
+        sent, answered = world.web.sent[asked:], world.web.responses[asked:]
+        answers = {(one.url, two.status) for one, two in zip(sent, answered, strict=True)}
+        assert (WEB_CLOSED, 401) in answers
+        assert (await _read(http, world, untouched)).status_code == 200
     _, started = await _run_start(world, kind, "reconcile", taken_at)
-    seen = [_millis(started, moment) for moment in moments]
-    for value in seen:
-        assert 0 <= value <= _millis(taken_at, datetime.now(UTC)), (kind, value)
-    return Values(kind, changes, seen[1] if revoked is not None else None, seen[0])
+    found = values(kind, changes, started, moments)
+    for value in (found.revocations_millis, found.deletions_millis):
+        assert value is not None, found
+        assert 0 <= value <= _millis(taken_at, datetime.now(UTC)), found
+    return found
 
 
 async def measure(world: World) -> list[Values]:
