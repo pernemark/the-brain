@@ -14,6 +14,9 @@ A page answers a request built by the connector with ``startAt`` and ``maxResult
 The page is last when ``isLast`` is true or ``startAt`` + count equals ``total``. The next
 ``startAt`` is the previous one plus the number of entries returned, never plus ``maxResults``.
 Anything else raises :class:`PageRefused` with fixed text.
+
+:func:`shrunk` reads one of these refusals, and one empty last page, as a sign of its own: the
+listing holds no more entries than the offset asked (M06-25).
 """
 
 from __future__ import annotations
@@ -41,6 +44,23 @@ class Page:
 
 def _count(value: object) -> bool:
     return type(value) is int and value >= 0
+
+
+def shrunk(body: object, asked: int, key: str) -> bool:
+    """Whether ``body``, asked at an offset above 0, says that the listing holds no more entries
+    than that offset: ``startAt`` as asked, an empty list, an integer ``total`` from 0 up to and
+    including it, and no ``isLast`` other than true (M06-25 decision 1)."""
+    if asked <= 0 or type(body) is not dict:
+        return False
+    start, total = body.get("startAt"), body.get("total")
+    return (
+        type(start) is int
+        and start == asked
+        and body.get(key) == []
+        and type(total) is int
+        and 0 <= total <= asked
+        and body.get("isLast", True) is True
+    )
 
 
 def offset_page(body: object, asked: int, key: str) -> Page:

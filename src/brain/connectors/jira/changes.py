@@ -8,11 +8,17 @@ gives. Results of a project that is not configured are left out; a malformed id 
 ``updated`` that is not text of the allowed form raises. No count rule applies: a pass spans
 several calls and is ordered by update time, so a ``total`` that grows or falls is normal.
 
+The offset of a checkpoint can be at or past the end of the search, when issues were deleted,
+moved or hidden between two batches. The pass then starts again in the same call, from offset 0
+with the same ``since`` and the same ``pass_start`` (M06-25). A search that shrank but still holds
+more than the offset moves unread issues up past it, and nothing shows that: what the next pass
+does not read again (changed more than 36 hours before this pass began) comes with a reconcile.
+
 The request budget of a call is 10,100 search and comment requests (the configured projects' id
-reads are not counted, at most 1,000): 1 search page and 50 issues of at most 200 comment requests
-each is 10,001, so the per-issue bound always stops first. Past the budget the call raises and the
-checkpoint is kept. Any error raises before a batch is returned, so the checkpoint never advances
-past a page that raised.
+reads are not counted, at most 1,000): 2 search pages (the second after such a restart) and 50
+issues of at most 200 comment requests each is 10,002, so the per-issue bound always stops first.
+Past the budget the call raises and the checkpoint is kept. Any error raises before a batch is
+returned, so the checkpoint never advances past a page that raised.
 """
 
 from __future__ import annotations
@@ -32,8 +38,8 @@ from brain.connectors.jira.listing import (
     MAX_COMMENT_REQUESTS,
     OVER_BOUND,
     ProjectInfo,
+    changes_page,
     comments,
-    page,
     read_project,
 )
 from brain.connectors.jira.sync import Tally
@@ -41,7 +47,7 @@ from brain.core.connector_api import Change, ChangeBatch, Checkpoint
 
 REQUEST_BUDGET = 10_100
 
-assert 1 + ISSUE_PAGE * MAX_COMMENT_REQUESTS <= REQUEST_BUDGET
+assert 2 + ISSUE_PAGE * MAX_COMMENT_REQUESTS <= REQUEST_BUDGET
 assert COMMENT_PAGE == 100
 
 
@@ -92,7 +98,7 @@ async def changes(
         ("jql", changes_jql(tuple(p.id for p in projects), state.since)),
         ("fields", ISSUE_FIELDS),
     )
-    current = await page(client, ("search",), query, state.start, "issues", ISSUE_PAGE)
+    current = await changes_page(client, query, state.start)
     tally = Tally()
     found: list[Change] = []
     for result in current.entries:
