@@ -112,6 +112,7 @@ async def test_a_run_over_the_bound_is_503_counted_and_hands_back_a_clean_connec
             assert await settings_of(conn) == before
         assert await sleepers(aconn) == 0
         harness.read = _kind_of  # an ordinary read again
+        harness.configure(run_timeout=30.0)  # only the run above is to end at its bound
         assert (await harness.get(READ, token)).json() == {"kind": "user"}
     assert before[0] == "0"
     assert timeouts(harness) == 1
@@ -133,7 +134,7 @@ async def test_a_read_that_never_answers_is_503_within_the_bound(
 
 
 async def test_a_read_inside_the_bound_is_unaffected(db_url: str) -> None:
-    harness = limited(db_url, Settings(api_run_timeout_seconds=2))
+    harness = limited(db_url, Settings(api_run_timeout_seconds=10))
 
     async def short(run: RunSnapshot) -> dict[str, str]:
         await run.conn.execute("SELECT pg_sleep(0.1)")

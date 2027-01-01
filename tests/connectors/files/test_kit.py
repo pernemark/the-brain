@@ -199,7 +199,8 @@ async def test_the_kit_passes_as_a_snapshot_source(open_root: Path) -> None:
     _check_acls(open_root)
     world = World(open_root.parent, "kit")
     steps = _steps(world)
-    report = await run_contract(FileShareConnector, Scenario(world.source(), steps, snapshot=True))
+    given = Scenario(world.source(), steps, snapshot=True, title_of_path=support.title_of_path)
+    report = await run_contract(FileShareConnector, given)
     assert report.steps == len(steps) == 15
     assert report.kinds == {"added", "changed", "renamed", "deleted"}
     assert report.too_large >= 1
@@ -212,7 +213,9 @@ async def test_without_snapshot_it_fails_replay_earlier(open_root: Path) -> None
     support.needs_known_evidence()
     _check_acls(open_root)
     world = World(open_root.parent, "earlier")
-    scenario = Scenario(world.source(), _steps(world), snapshot=False)
+    scenario = Scenario(
+        world.source(), _steps(world), snapshot=False, title_of_path=support.title_of_path
+    )
     with pytest.raises(ContractFailure) as raised:
         await run_contract(FileShareConnector, scenario)
     assert str(raised.value).startswith("[replay-earlier]")

@@ -13,7 +13,8 @@ survive being built again from its fields (``brain.core.connector_rebuild``) is 
 :class:`ContractViolation`; content over ``max_item_bytes`` is :class:`ItemTooLarge`; a
 :class:`RateLimited` is replaced by the core's own, holding only its number; and any other
 exception becomes a :class:`ConnectorError` with fixed text. Every result handed on is a new
-instance, never the connector's own. Nothing here turns a failure into evidence: every error path
+instance, never the connector's own; the name beside a refused size too
+(``brain.core.connector_seen``). Nothing here turns a failure into evidence: every error path
 raises.
 
 ``changes`` and ``discover`` return the core's own :class:`CheckedBatch` and
@@ -40,6 +41,7 @@ from typing import TypeVar, cast
 from brain.core import (
     connector_evidence_check,
     connector_rebuild,
+    connector_seen,
     connector_still_gives,
     guard_exceptions,
 )
@@ -76,7 +78,7 @@ NOT_CALLABLE = "the connector's permissions_of cannot be called"
 GIVES_NOT_CALLABLE = "the connector's still_gives cannot be called"
 
 
-def _too_large_outside() -> ConnectorError:
+def _too_large_outside(error: ItemTooLarge) -> ConnectorError:
     """``ItemTooLarge`` is the answer of ``fetch`` only; elsewhere it is a contract violation."""
     return ContractViolation("the connector raised ItemTooLarge outside fetch")
 
@@ -116,8 +118,13 @@ class CheckedConnector:
         """Whether the connector has the optional call ``still_gives``."""
         return self._gives is not None
 
-    async def _guard(self, call: Callable[[], Awaitable[T]], too_large: ConnectorError) -> T:
-        """``await call()``; ``ConnectorError`` passes, ``ItemTooLarge`` becomes ``too_large``, and
+    async def _guard(
+        self,
+        call: Callable[[], Awaitable[T]],
+        too_large: Callable[[ItemTooLarge], ConnectorError],
+    ) -> T:
+        """``await call()``; ``ConnectorError`` passes, ``ItemTooLarge`` becomes what ``too_large``
+        makes of it, and
         ``RateLimited``, subclasses included, a new one of exactly the core's class that holds only
         the connector's ``retry_after``, checked again (it may have been altered).
 
@@ -133,12 +140,13 @@ class CheckedConnector:
         """
         replacement: ConnectorError
         limit: RateLimited | None = None
+        large: ItemTooLarge | None = None
         try:
             return await call()
         except RateLimited as error:
             limit = error
-        except ItemTooLarge:
-            replacement = too_large  # its message may carry a size or another value
+        except ItemTooLarge as error:
+            large = error  # its message may carry a size or another value
         except ConnectorError:
             raise
         except BaseException as error:
@@ -148,6 +156,9 @@ class CheckedConnector:
         if limit is not None:  # read outside the ``except`` block, so nothing is the context
             replacement = connector_rebuild.rate_limited(limit)
             limit = None  # the raised error's traceback keeps this frame, not the connector's error
+        elif large is not None:
+            replacement = too_large(large)
+            large = None
         raise replacement from None
 
     def _check_source(self, source: Source) -> None:
@@ -156,7 +167,7 @@ class CheckedConnector:
 
     async def discover(self, source: Source) -> CheckedDiscovery:
         self._check_source(source)
-        result = await self._guard(lambda: self._inner.discover(source), _too_large_outside())
+        result = await self._guard(lambda: self._inner.discover(source), _too_large_outside)
         if type(result) is not Discovery:
             raise ContractViolation("discover returned something other than a Discovery")
         return await connector_rebuild.discovery(result)
@@ -164,7 +175,7 @@ class CheckedConnector:
     async def changes(self, source: Source, checkpoint: Checkpoint | None) -> CheckedBatch:
         self._check_source(source)
         result = await self._guard(
-            lambda: self._inner.changes(source, checkpoint), _too_large_outside()
+            lambda: self._inner.changes(source, checkpoint), _too_large_outside
         )
         if type(result) is not ChangeBatch:
             raise ContractViolation("changes returned something other than a ChangeBatch")
@@ -173,9 +184,13 @@ class CheckedConnector:
     async def fetch(self, source: Source, item_ref: ItemRef) -> FetchedItem:
         self._check_source(source)
         given, most = replace(item_ref), source.limits.max_item_bytes
-        # A connector may raise ItemTooLarge before reading it all; the core raises its own.
+        # A connector may raise ItemTooLarge before reading it all; the core raises its own, with
+        # the name the connector read, built again (``brain.core.connector_seen``).
         result = await self._guard(
-            lambda: self._inner.fetch(source, given), ItemTooLarge(TOO_LARGE)
+            lambda: self._inner.fetch(source, given),
+            lambda error: ItemTooLarge(
+                TOO_LARGE, seen=connector_seen.seen(error, item_ref.external_id)
+            ),
         )
         if type(result) is not FetchedItem:
             raise ContractViolation("fetch returned something other than a FetchedItem")
@@ -184,14 +199,14 @@ class CheckedConnector:
         if item.ref.external_id != item_ref.external_id:
             raise ContractViolation("fetch returned another item")
         if len(item.content) > most:
-            raise ItemTooLarge(TOO_LARGE)
+            raise ItemTooLarge(TOO_LARGE, seen=connector_seen.of_item(item))
         return item
 
     async def permissions(self, source: Source, item_ref: ItemRef) -> PermissionEvidence:
         self._check_source(source)
         given = replace(item_ref)
         result = await self._guard(
-            lambda: self._inner.permissions(source, given), _too_large_outside()
+            lambda: self._inner.permissions(source, given), _too_large_outside
         )
         if type(result) is not PermissionEvidence:
             raise ContractViolation("permissions returned something other than evidence")
@@ -208,7 +223,7 @@ class CheckedConnector:
         if call is None or not 1 <= len(ids) <= MAX_EVIDENCE_GROUP or len(set(ids)) < len(ids):
             raise ValueError("permissions_of is asked only by its rules")
         given, source_id = tuple(replace(ref) for ref in refs), source.id
-        result = await self._guard(lambda: call(source, given), _too_large_outside())
+        result = await self._guard(lambda: call(source, given), _too_large_outside)
         if type(result) is not EvidenceBatch:
             raise ContractViolation("permissions_of returned something other than a batch")
         return await connector_evidence_check.checked(result, ids, self._namespaces, source_id)
@@ -225,7 +240,7 @@ class CheckedConnector:
         ids = connector_still_gives.asked_ids(refs)
         given = tuple(replace(ref) for ref in refs)
         try:
-            answer = await self._guard(lambda: call(source, given), _too_large_outside())
+            answer = await self._guard(lambda: call(source, given), _too_large_outside)
             return connector_still_gives.checked(answer, ids)
         except RateLimited:
             raise

@@ -33,6 +33,7 @@ from tests.connectors.github.git_support import (
     repository,
     served,
 )
+from tests.connectors.github.kit_scenario import link_without_commit
 from tests.connectors.github.sync_support import (
     Ticks,
     collaborator,
@@ -51,6 +52,15 @@ A = paths.file_id(1001, b"a.md")
 Z = paths.file_id(1001, b"z.md")
 DIGEST = paths.digest_id(1001, LONG)
 COMMITS = f"https://api.github.com/repos/synthetic-org/{name_of(1001)}/commits"
+
+
+def title_of_path(path: str) -> str:
+    """How each path here settles its title, so that no step can change a title alone (kit rule
+    ``ref-names``): a repository's path is its name; a commit's names its id, which settles the
+    message (every commit here has the stand-in's one message); a file's ends in its name."""
+    if "/commit/" in path:
+        return "synthetic commit"
+    return path if path.count("/") == 1 else path.rsplit("/", 1)[-1]
 
 
 def api(step: int, head: str) -> list[Exchange]:
@@ -116,7 +126,14 @@ async def test_deleted_files_pass_kit(tmp_path: Path) -> None:
         Step("final", moved(5, last), {Z: "added"}, {A: READER, Z: READER}, failing=gone),
     ]
     source = replace(built.source, known=KnownItems())  # the kit gives its own view
-    report = await run_contract(make, Scenario(source, steps, snapshot=True))
+    given = Scenario(
+        source,
+        steps,
+        snapshot=True,
+        link_without_version=link_without_commit,
+        title_of_path=title_of_path,
+    )
+    report = await run_contract(make, given)
     assert report.left_deleted >= 1
     assert report.fetched > 0
     assert report.evidence > 0
