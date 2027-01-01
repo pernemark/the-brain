@@ -7,7 +7,7 @@ import pytest
 from brain.connectors.github import (
     ApiError,
     AuthFailed,
-    ConfigInvalid,
+    CallInvalid,
     GitHubClient,
     TokenCredentials,
 )
@@ -157,7 +157,7 @@ async def test_401_refresh_is_per_request() -> None:
 async def test_credential_for_another_origin_is_refused() -> None:
     provider = CountingProvider(origin="https://other.test")
     built = rig(fixture("object_repository.json"), provider=provider)
-    with pytest.raises(ConfigInvalid) as raised:
+    with pytest.raises(CallInvalid) as raised:
         await built.client.get_object(("repositories", 1001))
     assert raised.value.reason == "credential"
     assert built.transport.asked == []

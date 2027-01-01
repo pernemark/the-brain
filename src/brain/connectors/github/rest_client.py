@@ -36,7 +36,7 @@ from brain.connectors.github.records_policy import MAX_ENTRIES, Listing
 from brain.connectors.github.rest_auth import CredentialProvider, TokenCredentials
 from brain.connectors.github.rest_errors import (
     ApiError,
-    ConfigInvalid,
+    CallInvalid,
     failure,
     log_reason,
 )
@@ -151,7 +151,7 @@ class GitHubClient:
         if items_key is not None and type(items_key) is not str:
             raise InvalidValue("items_key must be a str")
         if type(query) is not tuple:
-            raise ConfigInvalid("query")
+            raise CallInvalid("query")
         url = api_config_policy.url(self._api, path, (*query, ("per_page", paging_policy.PER_PAGE)))
         entries: list[dict[str, object]] = []
         seen = {url}
@@ -204,7 +204,7 @@ class GitHubClient:
     async def _credential(self) -> Credential:
         credential = await self._provider.credential()
         if type(credential) is not Credential or credential.origin != self._api.origin:
-            raise ConfigInvalid("credential") from None
+            raise CallInvalid("credential") from None
         return credential
 
     async def _request(self, url: str, etag: str | None, call: _Call) -> HttpResponse | NotModified:
