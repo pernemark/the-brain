@@ -439,7 +439,7 @@ the registrations the composition root (M04-12, `src/brain/worker/registry.py`) 
 `engine.run_worker(...)`; the core never imports a pipeline package. `kind` matches `[a-z][a-z0-9_]{0,62}` and is not `sync`,
 `reconcile` or `run`. `after` is `"run"` (enqueued when a sync or reconcile run succeeds, in the transaction that marks it
 `succeeded`; and by the last attempt of a job that leaves an item without its new content, with the run that it marks `failed`: "A
-content store that refuses writes" below), the kind of another registered handler (enqueued in the transaction that completes that kind's job, for the same run), or
+content store that refuses writes" below; or a question open at a rate limit: "An open question fails a reconcile"), the kind of another registered handler (enqueued in the transaction that completes that kind's job, for the same run), or
 `None` (enqueued by its owner). `job_registry.build` refuses a duplicate kind, a core kind, an unknown `after` and a cycle with
 `InvalidRegistration`, before anything is leased. The worker leases exactly the registered kinds.
 
@@ -687,6 +687,15 @@ content is not stored. Its bytes cross the network all the same and count as fet
   at once, whatever the earlier attempt failed for, and double the number after each group that was asked for and written. So a
   source with a small request limit still gets gains written. A source whose window does not hold one item with its reads and its
   question stays at `RateLimited`: it needs a larger budget.
+- **An open question fails a reconcile (M12-127).** An item whose question the limit left open counts `left_out` and `left_open`,
+  also when this job had read it before, so the next attempt asks for a smaller group, and a job that gets nowhere ends with the
+  limit as its error. Not remembered: a limit that comes before such an item is read again counts it `kept`, the run can succeed,
+  and the gain waits for the next job.
+- **What that delays.** A failed run queues no `extract` and what follows, except in the last attempt of a job that ends with an
+  open question (or with content not stored, M12-95): then it does. So the texts that the run stored wait for the job's attempts
+  (the ordinary waits, about eight minutes in all, and the source's `Retry-After` where it is longer). If the last attempt fails
+  otherwise (a limit that leaves no question open, or a killed worker), they wait until the next `sync` or `reconcile` of the
+  source that succeeds, or whose last attempt queues them.
 
 - **Read twice (M12-104).** Directly before the question the permissions are read a second time, and only those whom both reads
   name are recorded, unless the connector says that a read was true at one moment (the web connector, and GitHub where its items

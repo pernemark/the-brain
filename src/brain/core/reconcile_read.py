@@ -14,11 +14,15 @@ end of each slice the source is asked whether it still gives the content the rea
 connector without ``still_gives`` is asked at once. A limit, there or at a later read, leaves a unit
 with an open question as not reached: of its read only what it takes away is written.
 
-**What a limit does to the run** is decided once, by the item that met it: the first one that was
-not read, in the order of the reads. That is the first of a part without an answer, or, when all
-were answered, the next item that would have been read (one a retired collection holds would not).
-If it is covered, what is not read is ``kept`` and the run succeeds; else it is ``left_out`` and the
-run fails after its writes. If nothing was left to be read, nothing was missed.
+**What a limit does to the run** is decided for the items not read once, by the item that met it:
+the first one that was not read, in the order of the reads. That is the first of a part without an
+answer, or, when all were answered, the next item that would have been read (one a retired
+collection holds would not). If it is covered, what is not read is ``kept``; else it is
+``left_out`` and the run fails after its writes. If nothing was left to be read, nothing was missed.
+
+**A question that a limit leaves open** fails the run too, whatever else was found, since somebody
+may wait to be let in (``docs/work/M12-127.md``). Its item is ``left_out``, covered or not, and
+counted ``left_open``.
 
 **An item a limit keeps from being read**, in the slice where the limit was met, gets the
 collection it is listed in all the same, if that is another than in the snapshot
@@ -37,58 +41,39 @@ store's error, since it says when a retry can work.
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from uuid import UUID
 
 from brain.core.catalog import retired_reads
-from brain.core.catalog.evidence import CurrentEvidence
-from brain.core.catalog.snapshot import AssetState
-from brain.core.connector_api import RateLimited, Source
+from brain.core.connector_api import RateLimited
 from brain.core.connector_evidence_group import MAX_EVIDENCE_GROUP
 from brain.core.connector_values import DiscoveredItem
 from brain.core.content_confirm import Asker, resolve
-from brain.core.engine_counts import Counts
-from brain.core.engine_env import Env
+from brain.core.engine_counts import LEFT_OPEN
 from brain.core.group_size_calc import GroupSize
 from brain.core.item_reads import (
-    DENIED,
-    ERROR,
-    GONE,
-    KNOWN,
     Read,
     read_each,
     read_group,
-    read_permissions,
 )
-from brain.core.job_types import read_clock
-from brain.core.known_binding import BoundConnector
-from brain.core.reconcile_calc import needs_fetch, needs_ingest, only_lost, unconfirmed
+from brain.core.reconcile_calc import needs_ingest
 from brain.core.reconcile_confirm import claims_of, take_answer
+from brain.core.reconcile_item import ItemReading
 from brain.core.reconcile_order_calc import parts
-from brain.core.reconcile_unit import Unit, Writer
-from brain.core.store_refusals import NOT_STORED, Refusals
+from brain.core.reconcile_unit import Unit
+from brain.core.store_refusals import NOT_STORED
 
 LEFT_OUT = "left_out"
 KEPT = "kept"
-CONTENT_LOST = "content_lost"  # fetched only because its stored content is lost
 
 
 @dataclass
-class Reader:
+class Reader(ItemReading):
     """The reads of one attempt. ``covered_from`` is the place of the first covered item."""
 
-    env: Env
-    w: Writer
-    totals: Counts
-    connector: BoundConnector
-    source: Source
-    before: Mapping[str, AssetState]
-    evidence: Mapping[UUID, CurrentEvidence]  # by asset id, from the same snapshot
     covered_from: int
     limit: RateLimited | None = None  # once it is met, nothing is read any more
     unread: str | None = None  # how the items not read are counted: the first of them decides
-    refusals: Refusals = field(default_factory=Refusals)
     _open: list[tuple[int, Unit]] = field(default_factory=list)  # with their places
     group: GroupSize = field(default_factory=lambda: GroupSize(1))  # of the attempt (M12-116)
 
@@ -99,9 +84,11 @@ class Reader:
 
     @property
     def failure(self) -> Exception | None:
-        """What fails the run after its writes: a limit, if an item that is not covered was not read
-        or one waits for its content; else the store's error, if one waits."""
-        if self.limit is not None and (self.unread == LEFT_OUT or self._waiting):
+        """What fails the run after its writes: a limit, if it left a question open, an item that is
+        not covered was not read or one waits for its content; else the store's error, if one
+        waits."""
+        missed = self.unread == LEFT_OUT or self.totals.get(LEFT_OPEN) > 0
+        if self.limit is not None and (missed or self._waiting):
             return self.limit
         return self.refusals.error if self._waiting else None
 
@@ -153,7 +140,7 @@ class Reader:
                     continue
                 if claim.answer is None and not claim.not_stored:  # the limit
                     unit.waiting, unit.read = True, claim.read
-                    self._missed(place)
+                    self._left_open(place)
                     continue
                 if claim.not_stored and not unit.recheck:
                     self.totals.add(NOT_STORED)
@@ -166,6 +153,14 @@ class Reader:
         if self.unread is None:
             self.unread = KEPT if place >= self.covered_from else LEFT_OUT
         self.totals.add(self.unread)
+
+    def _left_open(self, place: int) -> None:
+        """The item at ``place`` was read, and a limit left its question open."""
+        self.totals.add(LEFT_OPEN)
+        if place < self.covered_from:
+            self._missed(place)
+        else:  # it says nothing of the covered items that are not read
+            self.totals.add(LEFT_OUT)
 
     async def _alone(self, item: DiscoveredItem, place: int) -> list[Unit]:
         ext = item.ref.external_id
@@ -186,42 +181,6 @@ class Reader:
             return []
         self._open.append((place, unit))
         return [unit]
-
-    async def _read(self, item: DiscoveredItem) -> Unit | None:
-        ext = item.ref.external_id
-        old = self.before.get(ext)
-        ingest, recheck = needs_ingest(old, item), unconfirmed(old, item)
-        fetch = None
-        if needs_fetch(old, item):
-            lost = only_lost(old, item) and not self.refusals.stopped
-            fetch = await self.refusals.fetch(
-                self.connector, self.source, item.ref, self.env.store, self.w.meter
-            )
-            if lost:
-                self.totals.add(CONTENT_LOST)
-            if fetch is None:
-                return await self._not_stored(item, old, recheck)
-        if fetch is not None and fetch.status == GONE:  # like a missing item: no read, no evidence
-            return Unit(ext, old, item, fetch, delete=True)
-        if fetch is not None and fetch.status == DENIED:  # seen by nobody, whatever is read
-            read = Read(ERROR, read_clock(self.env.clock))
-        else:
-            read = await read_permissions(self.connector, self.source, item.ref, self.env.clock)
-        return Unit(ext, old, item, fetch, read, ingest, recheck)
-
-    async def _not_stored(
-        self, item: DiscoveredItem, old: AssetState | None, recheck: bool
-    ) -> Unit | None:
-        """The unit of an item whose content the store did not take; None for one that is not live:
-        it is not made without content. Without ``known`` evidence there is nothing to take away."""
-        if not recheck:
-            self.totals.add(NOT_STORED)
-        if old is None:
-            return None
-        current, read = self.evidence.get(old.id), None
-        if current is not None and current.status == KNOWN:
-            read = await read_permissions(self.connector, self.source, item.ref, self.env.clock)
-        return Unit(old.external_id, old, item, read=read, recheck=recheck, not_stored=True)
 
     async def _together(self, part: Sequence[DiscoveredItem], start: int) -> list[Unit]:
         """The units of items that are not fetched. One without a read was not reached."""

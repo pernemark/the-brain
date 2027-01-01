@@ -13,11 +13,13 @@ Fencing (M12-9): both writes name the attempt that owns the run (``runs.finish``
 logged as ``run not owned`` (run id only) and ignored. A ``succeeded`` write it refuses raises
 ``RunAbandoned``. Neither enqueues anything then: a swept run never triggers.
 
-**The one failed run that triggers** (``docs/work/M12-95.md`` decision 4): the last attempt of a job
-that leaves an item without its new content (``kinds_after_failure``), whatever its error is. While
-the content store refuses one object for good, no run of the source succeeds, and what the runs did
-store would never be extracted. Only the last attempt, since the attempts of a reconcile share a run
-and so the keys of its triggers. They commit with the ``failed`` run, if the attempt still owns it.
+**The failed runs that trigger** (``kinds_after_failure``): the last attempt of a job that leaves an
+item without its new content (``docs/work/M12-95.md`` decision 4), or, a reconcile, with a question
+that a rate limit left open (``docs/work/M12-127.md``), whatever its error is. While the content
+store refuses one object for good, or the limit meets an open question every time, no run of the
+source succeeds, and what the runs did store would never be extracted. Only the last attempt, since
+the attempts of a reconcile share a run and so the keys of its triggers; the counts are that
+attempt's alone. They commit with the ``failed`` run, if the attempt still owns it.
 
 Both writes add the bytes the attempt fetched and has not yet written (M12-21): after a ``succeed``
 that rolls back, ``fail`` adds them once.
@@ -31,7 +33,7 @@ from uuid import UUID
 
 from brain.core import pipeline_trigger
 from brain.core.catalog import runs
-from brain.core.engine_counts import ERROR_CLASS, Counts, class_name
+from brain.core.engine_counts import ERROR_CLASS, LEFT_OPEN, Counts, class_name
 from brain.core.engine_env import Env
 from brain.core.engine_errors import RunAbandoned
 from brain.core.item_reads import FetchMeter
@@ -43,9 +45,9 @@ logger = logging.getLogger(__name__)
 
 def kinds_after_failure(job: Job, totals: Counts, after_run: tuple[str, ...]) -> tuple[str, ...]:
     """The kinds that ``fail`` enqueues: all, for the last attempt of a job that ends with an item
-    whose content was not stored; else none."""
+    whose content was not stored or whose question a limit left open; else none."""
     last = job.attempts >= job.max_attempts
-    return after_run if last and totals.get(NOT_STORED) else ()
+    return after_run if last and (totals.get(NOT_STORED) or totals.get(LEFT_OPEN)) else ()
 
 
 async def _finish(

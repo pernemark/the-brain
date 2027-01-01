@@ -75,12 +75,15 @@ async def not_under_its_earlier_name(
     done = before_permissions(monkeypatch, connector, rename_and_open)
     await (rig.sync() if handler == "sync" else rig.reconcile())
     assert done
-    if await sees():
-        assert await _name(rig, item) != old
+    shown = await _name(rig, item) if await sees() else None
     await rig.sync()
     await rig.reconcile()
     assert await sees()
-    assert await _name(rig, item) != old
+    new = await _name(rig, item)
+    renamed = [field for field in range(len(old)) if new[field] != old[field]]
+    assert renamed
+    if shown is not None:  # each field by itself: no new path beside an old title
+        assert all(shown[field] != old[field] for field in renamed)
 
 
 async def _act(act: Act) -> None:

@@ -11,6 +11,7 @@ from brain.core import engine_reasons
 logger = logging.getLogger(__name__)
 
 ERROR_CLASS = "error_class"
+LEFT_OPEN = "left_open"  # a reconcile's items whose question a rate limit left open
 
 
 class Counts:
