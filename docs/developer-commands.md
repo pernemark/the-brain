@@ -2794,9 +2794,19 @@ spaces = [{ key = "EXAMPLE" }]
 - **Which answers end the use of the password:** a `401`; Confluence's login reason header; a redirect (a sign-in page, for
   one); an answer that cannot be decoded or whose headers are too large; and a `200` of the REST API that is not JSON. A
   network fault, a time-out, an answer over the size bound and a `5xx` do not: the next item is read. A download of an
-  attachment may be any type of file, so its type alone says nothing.
+  attachment may be any type of file, so its type never ends the use of the password.
 - **Attachments** are asked for with `os_authType=basic`, without which Confluence does not read a password outside its REST
   API.
+- **A page in place of an attachment.** Where a sign-in stands before the pages but not before the REST API, a download can be
+  answered with the sign-in page. A download answered as `text/html` or `application/xhtml+xml`, for an attachment that
+  Confluence records as another type, is an error of that item: nothing of the answer is stored and the other items are
+  read. As after any other failed read, the item is in no search result and cannot be read, in an earlier revision either,
+  until a reconcile or a later version reads it; the earlier revision is kept, not shown. The worker's log has
+  `confluence download refused` with the reason `attachment_type`; the run records only the class of the error. With a token
+  and with a password. **The limit:** for an attachment recorded as HTML, or as `application/octet-stream` (also where
+  Confluence records no usable type), a sign-in page cannot be told from the file and is stored as it. Neither can a page
+  whose answer has no single valid `Content-Type`. What was stored before this check stays until the attachment has a new
+  version.
 - **Older versions.** The resources the connector reads were compared with the REST reference of Confluence 7.4, from the
   documentation only: no installation was tried. Versions before 7.4 are not covered.
 
