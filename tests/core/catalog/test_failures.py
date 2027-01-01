@@ -69,7 +69,7 @@ async def test_a_new_item_gets_its_asset_a_failed_revision_and_a_failed_log_row(
     )  # the failure record writes no evidence: the engine records `error` itself
 
 
-async def test_an_existing_asset_keeps_its_title_url_and_collection(
+async def test_an_existing_asset_takes_no_title_from_a_failure_record(
     aconn: AConn, source_id: UUID
 ) -> None:
     await assets.apply_change(
@@ -89,6 +89,30 @@ async def test_an_existing_asset_keeps_its_title_url_and_collection(
         aconn, source_id, "doc-1", "k2", path="docs/other.md", title="Lost", reason="x",
         source_revision="rev-2",
     )  # fmt: skip
+    asset = await assets.get(aconn, source_id, "doc-1")
+    assert asset is not None
+    # the failed revision takes the text's place: no title or link of the other one beside it
+    # (``docs/work/M12-118.md`` decision 8)
+    assert (asset.path, asset.title, asset.canonical_url) == ("docs/a.md", None, None)
+
+
+async def test_a_failure_that_moves_no_revision_keeps_title_and_url(
+    aconn: AConn, source_id: UUID
+) -> None:
+    added = Change(
+        source_id,
+        "doc-1",
+        "added",
+        "c1",
+        path="docs/a.md",
+        title="Kept",
+        canonical_url="https://example.invalid/kept",
+        revision=RevisionInput("rev-1", content_hash=sha("1")),
+    )
+    await assets.apply_change(aconn, added)
+    await failures.record_failed(
+        aconn, source_id, "doc-1", "k2", path="docs/other.md", title="Lost", reason="x"
+    )
     asset = await assets.get(aconn, source_id, "doc-1")
     assert asset is not None
     assert (asset.path, asset.title, asset.canonical_url) == (

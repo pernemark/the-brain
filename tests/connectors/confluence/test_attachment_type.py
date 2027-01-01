@@ -186,7 +186,7 @@ async def test_the_item_fails_and_a_later_run_reads_it(engine: SiteRig) -> None:
     await engine.sync()
     kind, _, counts = (await engine.runs())[-1]
     assert (kind, counts["failed"]) == ("backfill", 1)
-    assert _downloads(engine) == 1
+    assert _downloads(engine) == 2  # and once more for the name it is shown under (M12-118)
     assert not await _revisions(engine)
     assert await _current(engine) == ("1", "failed", None)
     await _assert_no_page_kept(engine)
@@ -216,7 +216,7 @@ async def test_an_earlier_revision_stays_as_it_is(engine: SiteRig) -> None:
     _sign_in(engine)
     asked = _downloads(engine)
     await engine.sync()
-    assert _downloads(engine) == asked + 1
+    assert _downloads(engine) == asked + 2  # and once more for the name it is shown under
     assert (await engine.runs())[-1][2]["failed"] == 1
     assert await _revisions(engine) == before
     # the engine's record of any failed read of a new version: that version, without content
