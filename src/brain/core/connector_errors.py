@@ -7,6 +7,7 @@ A connector that wraps a library error raises one of these ``from None``.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import ClassVar
 
@@ -89,6 +90,24 @@ class ContractViolation(ConnectorError):
     another item's ref). The result is discarded; nothing from it is used."""
 
 
+@dataclass(frozen=True)
+class SeenItem:
+    """Under which name a refused item was read (``ItemTooLarge.seen``, M12-117): what the source
+    gave in the call that ended in the error.
+
+    It is content: no field is in the ``repr``, and it goes into no message, log record, metric or
+    run error. The constructor checks nothing, so a bad value never turns a refused size into
+    another error: the core checks every field when it builds the value again
+    (``brain.core.connector_seen``) and drops one that does not hold as a whole.
+    """
+
+    external_id: str = field(repr=False)
+    path: str = field(repr=False)
+    source_revision: str = field(repr=False)
+    title: str = field(repr=False)
+    canonical_url: str = field(repr=False)
+
+
 class ItemTooLarge(ContractViolation):
     """The item's content is larger than the source's ``max_item_bytes``. The engine records the
     item ``skipped`` (reason ``max_item_bytes``) by its type, never by reading the message.
@@ -96,7 +115,14 @@ class ItemTooLarge(ContractViolation):
     A connector may raise it from ``fetch`` before reading the whole content (from a size the
     source reports); the core raises its own, with fixed text, in either case. From any other
     method it is a plain :class:`ContractViolation` with fixed text.
+
+    ``seen`` is optional (M12-117): the name the item was read under in this call, never one from a
+    listing, from the ref or from an earlier call. None, the default, says nothing.
     """
+
+    def __init__(self, *args: object, seen: SeenItem | None = None) -> None:
+        super().__init__(*args)
+        self.seen = seen
 
 
 class RegistryError(Exception):

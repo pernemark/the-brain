@@ -64,6 +64,17 @@ first. A limit on one part of the source that the others do not share (one host 
 not this error. The one exception is ``permissions_of`` below, whose answers each stand by
 themselves.
 
+Refused sizes (``docs/work/M12-117.md``): ``ItemTooLarge`` may say in ``seen``
+(:class:`SeenItem`) under which name the item was read: external id, path, revision, title and
+link, all as the source gave them in the call that ends in the error; None says nothing. It is
+content and goes into no message or log. ``CheckedConnector.fetch`` builds it again and drops one
+that does not hold; from any other call there is none.
+
+For a connector with ``still_gives``, path and revision settle the title and the link: at one path
+and one revision an item has one title and one link, in a listing, a change and a ``fetch`` alike.
+Only the part of a link that names a fixed version at the source may differ (kit rule
+``ref-names``).
+
 Still given (``docs/work/M12-99.md``): a connector may also have ``still_gives``
 (:class:`StillGives`), which says of up to ``MAX_STILL_GIVES`` items whether the source still gives
 them as they were read. One without it answers ``fetch`` from the source at the time of the call,
@@ -108,6 +119,7 @@ from brain.core.connector_errors import (
     RegistryError,
     ResponseTooLarge,
     SecretUnavailable,
+    SeenItem,
 )
 from brain.core.connector_evidence import PermissionEvidence, check_namespaces
 from brain.core.connector_evidence_group import (
@@ -248,6 +260,7 @@ __all__ = [
     "Secret",
     "SecretReader",
     "SecretUnavailable",
+    "SeenItem",
     "Source",
     "SourceLimits",
     "StillGives",
