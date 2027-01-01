@@ -9,7 +9,10 @@ The item is read with the platform clock taken before the read (``fetched_at``).
   a storage body raises; it never falls back.
 - **Attachments:** the bytes of the attachment's accepted ``_links.download`` reference
   (:func:`items_policy.download_path`), requested on the base origin with no ``Accept`` header;
-  any other link raises before a download is asked.
+  any other link raises before a download is asked. An HTML answer for an attachment that is
+  not HTML (a sign-in page, for one) is the error ``attachment_type`` of this item and nothing of
+  it is kept (:func:`items_policy.page_for_file`). It is no refused sign-in: one page may answer
+  one file only, and the read of the item, with the same credential, has just been answered.
 - **Gone:** a 404 or 410 on the item's own read, a status other than ``current``, a type other
   than the one its id names, and a space that is not configured (moved out), or for an
   attachment a container that fails discover's rule. Content above ``max_item_bytes`` is
@@ -31,6 +34,7 @@ from brain.connectors.confluence.items_policy import (
     attachment_id,
     attachments_url,
     content_id,
+    page_for_file,
     page_url,
 )
 from brain.core.connector_api import FetchedItem, ItemGone, ItemRef, ItemTooLarge
@@ -107,8 +111,10 @@ async def fetch(
     built = _built(body, ident, config, ("attachment",))
     assert built.download is not None
     assert built.container_id is not None
-    data = await client.download(built.download, limit)
+    data, answered = await client.download(built.download, limit)
     if len(data) > limit:
         raise _too_large()
+    if page_for_file(built.media_type, answered):
+        raise ConfluenceError("attachment_type")
     url = attachments_url(config.base_url, built.container_id)
     return _item(built, data, built.media_type, url, at)

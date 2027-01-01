@@ -161,6 +161,11 @@ class ConfluenceConnector:
             return await content.fetch(client, config, item_ref, self._clock, limit)
         except Unrequestable:
             failed = True
+        except ConfluenceError as error:
+            if error.reason == "attachment_type":  # the run records the class only
+                fields = {"reason": error.reason}
+                logger.info("confluence download refused", extra={"fields": fields})
+            raise
         assert failed
         raise ConfluenceError("unrequestable")
 
