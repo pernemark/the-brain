@@ -1505,7 +1505,9 @@ process answers nobody else while a piece is parsed, and that is before any toke
   (`docs/work/M12-109.md`). Of more callers that arrive at the same moment some wait a second or more, until their systems try again.
 - **What that leaves.** A few clients that open connections and leave at once no longer stop a listener: in trials with 16 to 2,000 that
   wait when the queue is full, a caller and the health routes were answered. **Clients that open connections faster than the listener takes
-  them in, without waiting for one, still keep others out:** with 256 of them calls waited many seconds and some were lost. Each connection
+  them in, without waiting for one, still keep others out:** with 256 of them calls waited many seconds and some were lost. No listener
+  refuses connections over a rate itself: before anything is read it knows an address alone, which an honest caller or a probe
+  can share with the flood (`docs/work/M12-112.md`). Each connection
   that is taken in costs processor time whatever the queue, so bound the rate of new connections and requests of each client in front, and
   the connections of all. A rate for each client does not stop many addresses, and a proxy protects only what passes through it: `/metrics`
   and the health routes are not published there, so for callers inside the cluster the queue and the network policy are the protection.
