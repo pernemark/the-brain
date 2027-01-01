@@ -32,7 +32,8 @@ pytestmark = pytest.mark.anyio
 SOURCES, PRINCIPALS = "sources", "principals"
 KINDS = (SOURCES, PRINCIPALS)
 TOOLS = {SOURCES: "set_identity_sources", PRINCIPALS: "set_identity_principals"}
-# The longest principal id, and a source name that is near the longest.
+# A principal as long as in the example of the tools' text (the longest that there is has
+# `principals.MAX_LENGTH`), and a source name that is near the longest.
 WIDTHS = {SOURCES: 2000, PRINCIPALS: 40}
 
 

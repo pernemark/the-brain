@@ -308,5 +308,27 @@ async def test_what_takes_away_ends_the_requests_that_would_give_it_back(
     assert states == {**dict.fromkeys(numbers, "lost"), kept: "queued"}
 
 
+@pytest.mark.parametrize(
+    "command",
+    [("set-sources", "--source", "docs"), ("set-principals", "--principal", OPS)],
+    ids=["sources", "principals"],
+)
+async def test_a_set_that_gives_and_takes_away_ends_those_requests(
+    stand: Stand, command: tuple[str, str, str]
+) -> None:
+    await stand.source("wiki")
+    await stand.source("docs")
+    await stand.ok("add", NAME)
+    await stand.ok("set-sources", NAME, "--source", "wiki")
+    await stand.ok("set-principals", NAME, "--principal", ENG)
+    step = {"action": "identity_enable", "name": NAME, "expected_digest": await stand.digest()}
+    number = await put(stand.owner, "queued", steps=[step])
+    name, *values = command
+    found = await stand.ok(name, NAME, *values)
+    assert (len(found["added"]), len(found["removed"])) == (1, 1)
+    listed = await operator_requests.list_requests(stand.owner, None, None, 100)
+    assert {each.number: each.state for each in listed} == {number: "lost"}
+
+
 async def test_the_role_has_what_the_commands_need_and_no_more(stand: Stand) -> None:
     assert database_roles.execute("check", stand.prefix, conninfo=stand.url) == []
