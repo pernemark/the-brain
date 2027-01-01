@@ -2,12 +2,13 @@
 I/O). One rule for both adapters that number slides.
 
 ``no_text`` says only that the slide gave no text of its own: a slide with a picture alone and a
-blank slide look the same. The speaker notes are not the slide.
+blank slide look the same. The speaker notes are not the slide, and the caller leaves out what the
+slide master repeats on it (M07-20).
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 
 from brain.extraction.anchors import MAX_SLIDE, SlideAnchor
 from brain.extraction.document import Element, PartFailure
@@ -31,17 +32,24 @@ def _number(failure: PartFailure) -> int:
 
 
 def with_textless_slides(
-    filled: set[int], failures: Sequence[PartFailure], slides: int, cut_at: int | None
+    filled: set[int],
+    failures: Sequence[PartFailure],
+    slides: int,
+    cut_at: int | None,
+    beside: Collection[PartFailure] = frozenset(),
 ) -> tuple[PartFailure, ...]:
     """``failures`` of a deck of ``slides`` slides, and ``no_text`` for each slide that is not in
     ``filled`` and has no failure of its own (one of its notes is none of its own), in the order of
-    the slides. ``cut_at`` is the slide where reading stopped: it and those after it were not
-    looked at."""
+    the slides. A failure of ``beside`` is of text outside every slide and stands at the slide
+    before it: it is not that slide's own. ``cut_at`` is the slide where reading stopped: it and
+    those after it were not looked at."""
     end = min(slides, MAX_SLIDE) if cut_at is None else cut_at - 1
     failed = {
         failure.anchor.number
         for failure in failures
-        if isinstance(failure.anchor, SlideAnchor) and not failure.anchor.notes
+        if isinstance(failure.anchor, SlideAnchor)
+        and not failure.anchor.notes
+        and failure not in beside
     }
     found = list(failures)
     found += (

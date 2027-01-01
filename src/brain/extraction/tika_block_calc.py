@@ -8,7 +8,8 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True, slots=True)
 class Block:
-    """One block, with where it was. ``text`` is ``None`` for one over ``MAX_ELEMENT_CHARS``."""
+    """One block, with where it was. ``text`` is ``None`` for one over ``MAX_ELEMENT_CHARS``.
+    ``master``: what Tika repeats on a slide (its master's text, header or footer)."""
 
     text: str | None
     level: int | None
@@ -18,3 +19,4 @@ class Block:
     slide: int | None
     slides_seen: int
     notes: bool
+    master: bool

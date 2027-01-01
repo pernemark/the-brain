@@ -57,7 +57,7 @@ def test_tika_is_last_and_claims_exactly_its_types() -> None:
     for media_type in CLAIMED:
         tika = offered(settings, media_type)[-1]
         assert (tika.name, tika.family) == ("tika", "generic")
-        assert tika.version == "4/tika-4.3.0/t240s/h512m"
+        assert tika.version == "5/tika-4.3.0/t240s/h512m"
         assert tika.media_types == CLAIMED
     for media_type in ("text/plain", "text/markdown", "text/html", "text/x-python"):
         names = [info.name for info in offered(settings, media_type)]

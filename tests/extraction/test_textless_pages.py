@@ -99,7 +99,7 @@ async def test_a_page_of_blanks_and_an_empty_table_gave_no_text() -> None:
 async def test_a_page_whose_block_is_too_large_keeps_that_reason(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("brain.extraction.tika_blocks_calc.MAX_ELEMENT_CHARS", 10)
+    monkeypatch.setattr("brain.extraction.tika_table_calc.MAX_ELEMENT_CHARS", 10)
     document = await read_xhtml(xhtml("", f"<p>{'x' * 11}</p>", ""), PDF)
     assert shown(document.part_failures) == [
         "page=1 no_text",

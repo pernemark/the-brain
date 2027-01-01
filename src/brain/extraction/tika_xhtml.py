@@ -12,9 +12,11 @@ whatever its attachments hold, and an embedded document inside a PDF or a presen
 page or slide of its own. Tika 4.3.0 marks no notes of a ``.pptx`` and no slide of an ``.odp``.
 In the paged and slides layouts, text outside every page or slide is not extracted: each run of it
 is one ``unsupported`` part failure at the page or slide before it. A page of a PDF that has no
-element is ``no_text`` or ``ocr_unreadable`` (``textless_pages_calc``), and a slide without one
-``no_text`` (``textless_slides_calc``). Text that OCR read takes the place of the pages that needed
-it (``ocr_pages_calc``).
+element is ``no_text`` or ``ocr_unreadable`` (``textless_pages_calc``), and a slide without one of
+its own ``no_text`` (``textless_slides_calc``): the text of the slide master and the slide's header
+and footer, which stay elements, are not its own, and text outside every slide is no failure of the
+slide before it. Text that OCR read takes the place of the pages that needed it
+(``ocr_pages_calc``).
 
 The blocks are collected first, since the layout is known only at the end. The bounds count every
 block, so before the first one that would pass them the reader stops and records the rest as one
@@ -57,6 +59,8 @@ class _Builder:
     def __init__(self, layout: str) -> None:
         self.layout = layout
         self.elements: list[Element] = []
+        self.own: list[Element] = []  # those that are not the master's
+        self.beside: set[PartFailure] = set()  # of text outside every page or slide
         self.failures: list[PartFailure] = []
         self.done = False
         self.cut_page: int | None = None
@@ -92,12 +96,16 @@ class _Builder:
             if anchor != self._outside:
                 self._outside = anchor
                 self._fail(anchor, "unsupported")
+                self.beside.add(PartFailure(anchor, "unsupported"))
         elif block.text is None:
             self._outside = None
             self._fail(anchor, "too_large")
         else:
             self._outside = None
-            self.elements.append(_element(block, anchor, section))
+            element = _element(block, anchor, section)
+            self.elements.append(element)
+            if not block.master:
+                self.own.append(element)
 
     def _fail(self, anchor: PageAnchor | SlideAnchor | SectionAnchor, reason: str) -> None:
         if len(self.failures) >= MAX_PART_FAILURES - 1:
@@ -175,8 +183,13 @@ async def document_of(reader: Reader, ocr: Reader | None = None) -> Document:
             read=merged.read,
         )
     elif layout == "slides":
-        filled = slides_with_text(builder.elements)
-        failures = with_textless_slides(filled, failures, reader.slides, builder.cut_slide)
+        failures = with_textless_slides(
+            slides_with_text(builder.own),
+            failures,
+            reader.slides,
+            builder.cut_slide,
+            builder.beside,
+        )
     return Document(layout, tuple(builder.elements), failures)
 
 
