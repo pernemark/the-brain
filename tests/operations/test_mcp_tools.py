@@ -124,7 +124,8 @@ async def test_the_tools_that_are_listed(db_url: str, aconn: AConn, mode: str) -
         ),
         *("list_service_identities", "get_service_identity", "disable_service_identity"),
         *("set_identity_sources", "set_identity_principals", "change_service_identity"),
-        *("reindex_source", "check_index", "count_purge", "check_content_store", "ensure_bucket"),
+        *("reindex_source", "check_index", "count_purge", "count_revisions"),
+        *("remove_revisions", "check_content_store", "ensure_bucket"),
         *("rebuild_index", "purge", "repair_content_store"),
     ]
     assert [tool.name for tool in mcp_texts.TOOLS] == [tool["name"] for tool in listed]
@@ -147,13 +148,13 @@ async def test_the_tools_that_are_listed(db_url: str, aconn: AConn, mode: str) -
         **dict.fromkeys(
             (
                 *("reindex_source", "check_index", "count_purge"),
-                *("check_content_store", "ensure_bucket"),
+                *("check_content_store", "ensure_bucket", "count_revisions"),
             ),
             again,
         ),
         **{
             name: {**changes, "destructiveHint": True, "idempotentHint": False}
-            for name in ("rebuild_index", "purge", "repair_content_store")
+            for name in ("rebuild_index", "purge", "repair_content_store", "remove_revisions")
         },
         **{
             name: {**changes, "destructiveHint": True, "idempotentHint": False}
@@ -306,6 +307,9 @@ async def test_a_digest_is_given_only_with_its_settings(
             examples[name] = [{}]
         examples["rebuild_index"] = examples["purge"] = [{}]
         examples["repair_content_store"] = [{"allow_missing": False, "allow_unknown": False}]
+        revisions = {"source": str(seeded["on"]), "item": "docs/a.md"}
+        examples["count_revisions"] = [revisions]
+        examples["remove_revisions"] = [{**revisions, "revisions": None, "expected_digest": DIGEST}]
         for tool in mcp_texts.TOOLS:
             for arguments in examples[tool.name]:
                 told = await server.call(tool.name, arguments)

@@ -1,5 +1,5 @@
-// What the page says of a request for the index, the purge or the bucket
-// (`docs/work/M13-33.md` decisions 3 and 4): the last count or check that stands under a request
+// What the page says of a request for the index, the purge, earlier revisions or the bucket
+// (`docs/work/M13-33.md` decisions 3 and 4, `docs/work/M12-111.md` decision 5): the last count or check that stands under a request
 // that waits, and the reports, as a name and a value for each line. One table has the words.
 
 import { unknown } from "./client_text.js";
@@ -44,6 +44,33 @@ function stopped(value) {
     boxed(each.step), " ", boxed(each.state), " ", boxed(each.error_type),
     ...(each.source_id === null ? [] : [" ", boxed(each.source_id)]))))];
 }
+
+const REVISION = {
+  id: isText, source_revision: isText, fetched_at: isText, size: orNull(isCount), shared: isCount,
+  state: (value) => ["fetched", "removing", "removed"].includes(value),
+};
+const STANDS = { fetched: "Stored", removing: "Removed in part", removed: "Removed" };
+const isRevision = (each) => has(each, REVISION)
+  && Object.keys(each).length === Object.keys(REVISION).length;
+
+function revision({ id, source_revision: at, fetched_at: time, size, shared, state }) {
+  return within(make("li", "place"), line("", `${STANDS[state]}, fetched ${stamp(time)} UTC. `,
+    size === null ? "" : `${size} bytes. `, `Other places with the same bytes: ${shared}.`),
+  line("", "Source revision: ", boxed(at)), line("", "Revision: ", boxed(id)));
+}
+
+const listOf = (items) => within(make("ul", "places"), ...items);
+const revisions = (value) => {
+  if (!Array.isArray(value) || !value.every(isRevision)) return null;
+  return value.length === 0 ? ["None"] : [listOf(value.map(revision))];
+};
+const ids = (value) => {
+  if (!Array.isArray(value) || !value.every(isText)) return null;
+  return value.length === 0 ? ["None"]
+    : [listOf(value.map((each) => within(make("li", "place"), boxed(each))))];
+};
+const until = (value) => (value === null ? ["Nothing"]
+  : isText(value) ? [`${stamp(value)} UTC`] : null);
 
 const ITEMS = {
   removed: ["Items of removed sources", number],
@@ -97,6 +124,21 @@ export const REPORTS = {
     stopped: ["Steps that did not finish", stopped],
     stopped_more: ["More steps that did not finish", number],
   },
+  count_revisions: {
+    source: ["Source", text],
+    item: ["Item", text],
+    revisions: ["Earlier revisions", revisions],
+    more: ["More revisions that are not listed", number],
+    digest: ["Digest of this list", text],
+  },
+  remove_revisions: {
+    source: ["Source", text],
+    item: ["Item", text],
+    removed: ["Removed", ids],
+    unfinished: ["Nobody can read them, but their stored bytes are still there", ids],
+    held_elsewhere: ["Revisions that hold the same bytes and stay readable", number],
+    waits_until: ["What is left can go after", until],
+  },
   check_content_store: CHECKED,
   repair_content_store: CHECKED,
   ensure_bucket: {},
@@ -138,18 +180,35 @@ export const JOB_FORMS = [
     window_seconds: orNull(isCount), last_count: orNull((each) => has(each, LAST)),
   })],
   ["repair", (value) => has(value, { last_check: orNull((each) => has(each, LAST)) })],
+  ["revisions", (value) => has(value, {
+    source_name: orNull(isText), last_count: orNull((each) => has(each, LAST)),
+    revisions: (each) => has(each, {
+      source: isText, item: isText, expected_digest: isText,
+      revisions: orNull((list) => Array.isArray(list) && list.every(isText)),
+    }),
+  })],
 ];
 
 /** Whether a purge says what it would remove: without that nobody can confirm it. */
 export const isCounted = (value) => isCount(value.last_count?.report.window_seconds);
 
+/** Whether the count is of the list that the removal expects. */
+export const isListed = (value) =>
+  value.last_count?.report.digest === value.revisions.expected_digest;
+
+const PROPOSED = {
+  purge: ["last_count", "count_purge"],
+  repair_content_store: ["last_check", "check_content_store"],
+  remove_revisions: ["last_count", "count_revisions"],
+};
+
 /** What this page does not know in the count or the check that is proposed. */
 export function proposedStrange({ actions, proposed }) {
   const [action] = actions;
-  const [key, of] = action === "purge" ? ["last_count", "count_purge"]
-    : ["last_check", "check_content_store"];
+  if (!Object.hasOwn(PROPOSED, action)) return [];
+  const [key, of] = PROPOSED[action];
   const last = proposed?.[key];
-  if (!["purge", "repair_content_store"].includes(action) || !isRecord(last?.report)) return [];
+  if (!isRecord(last?.report)) return [];
   return strangeLines(jobReport(of, last.report).strange);
 }
 
@@ -187,6 +246,33 @@ function repairPart(proposed, now) {
   return part;
 }
 
-/** The card of a `purge` or a `repair_content_store` that waits, from what is proposed. */
-export const jobPart = (form, proposed, now) =>
-  (form === "purge" ? purgePart(proposed) : repairPart(proposed, now));
+const NOT_REACHED = "It does not reach the source and its history, the Git mirror until it is made "
+  + "anew, clones, backups and old versions of the bucket, or whoever has already read it. A "
+  + "password that was in a file must be changed: removing the copy is no cure.";
+const NOT_A_BAN = "If the source reports a removed revision as current again, it is fetched and "
+  + "stored as new.";
+
+function revisionsPart(proposed) {
+  const part = card("What would be removed");
+  const { source_name: name, last_count: last, revisions: asked } = proposed;
+  part.append(line("", "Source: ", boxed(name ?? asked.source)),
+    line("", "Item: ", boxed(asked.item)));
+  if (last === null || !isListed(proposed) || !Array.isArray(last.report.revisions)) {
+    part.append(line("is-alarm", "Nobody has counted this list of revisions of the item."));
+    return part;
+  }
+  const taken = last.report.revisions.filter((each) => (asked.revisions === null
+    ? each.state !== "removed" : asked.revisions.includes(each.id)));
+  const shown = revisions(taken);
+  part.append(line("", `Revisions: ${taken.length}. Counted at ${stamp(last.finished_at)} UTC.`),
+    ...(shown === null ? [unknown("revision", boxed(taken))] : shown),
+    line("is-warning has-sign", "This cannot be undone."), line("", NOT_REACHED),
+    line("", NOT_A_BAN));
+  return part;
+}
+
+/** The card of a deletion that waits, from what is proposed. */
+export function jobPart(form, proposed, now) {
+  if (form === "revisions") return revisionsPart(proposed);
+  return form === "purge" ? purgePart(proposed) : repairPart(proposed, now);
+}

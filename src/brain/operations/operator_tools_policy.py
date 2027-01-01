@@ -76,6 +76,7 @@ _TEST: Final = (Use("test_source", by_request=True), _SET_UP)
 _STEP: Final = Line((_SET_UP,))
 _CHANGE: Final = _by("change_operator", "name")
 _ROLES: Final = "brain.operations.database_roles "
+_REVISIONS: Final = "brain.operations.revisions "
 _IDENTITY: Final = "brain.operations.service_identity "
 _SET_SOURCES: Final = "set_identity_sources"
 _SET_PRINCIPALS: Final = "set_identity_principals"
@@ -232,6 +233,15 @@ _COMMANDS: Final[Mapping[str, Line]] = {
     ),
     "brain.operations.purge": _confirmed("purge"),
     "brain.operations.purge --dry-run": _by("count_purge"),
+    _REVISIONS + "count": _by("count_revisions"),
+    _REVISIONS + "count --source": _by("count_revisions", "source"),
+    _REVISIONS + "count --item": _by("count_revisions", "item"),
+    _REVISIONS + "remove": _confirmed("remove_revisions"),
+    _REVISIONS + "remove --source": _confirmed("remove_revisions", "source"),
+    _REVISIONS + "remove --item": _confirmed("remove_revisions", "item"),
+    _REVISIONS + "remove --revision": _confirmed("remove_revisions", "revisions"),
+    _REVISIONS + "remove --all-earlier": _confirmed("remove_revisions", "revisions"),
+    _REVISIONS + "remove --expected": _confirmed("remove_revisions", "expected_digest"),
     "brain.core.content_check": _confirmed("repair_content_store"),
     "brain.core.content_check --dry-run": _by("check_content_store"),
     "brain.core.content_check --allow-missing": _confirmed("repair_content_store", "allow_missing"),

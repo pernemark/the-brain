@@ -16,6 +16,7 @@ fixed text and repeats no value.
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Final
@@ -34,6 +35,8 @@ PERFORMERS: Final = (CONSOLE, WORKER, RUNNER)
 
 MAX_STEPS: Final = 4
 MAX_NAMES: Final = 64
+MAX_REVISIONS: Final = 100
+_UUID: Final = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _CONSOLE_NAME: Final = "console:"
 # The only actions that go together, in this order.
 _SETTING_UP: Final = ("credentials", "approve", "test", "enable")
@@ -139,6 +142,20 @@ def _is_digest(value: object) -> bool:
     return type(value) is str and len(value) == 64 and set(value) <= set("0123456789abcdef")
 
 
+def _is_source(value: object) -> bool:
+    return type(value) is str and _UUID.fullmatch(value) is not None
+
+
+def _is_revisions(value: object) -> bool:
+    """1 to 100 revision ids, each once, or None: all earlier ones."""
+    return value is None or (
+        type(value) is list
+        and 1 <= len(value) <= MAX_REVISIONS
+        and all(_is_source(each) for each in value)
+        and len(set(value)) == len(value)
+    )
+
+
 def _scope(value: object) -> bool:
     """Texts, each once; none at all is a value: it means nothing. How many is no bound of its own
     (M13-42): the bytes of the step that holds them are (``MAX_STEPS_BYTES`` beside the queue)."""
@@ -149,6 +166,8 @@ def _scope(value: object) -> bool:
     )
 
 
+# The item of a source, named by the step: such a request has no source of its own (M12-111).
+_ITEM: Final = {"source": (_is_source, _REQUIRED), "item": (_is_collection, _REQUIRED)}
 _COLLECTION: Final = {"collection": (_is_collection, _REQUIRED)}
 _OPERATOR: Final = {"name": (_is_operator, _REQUIRED)}
 _AS_READ: Final = {**_OPERATOR, "expected_digest": (_is_digest, _REQUIRED)}
@@ -196,6 +215,15 @@ ACTIONS: Final[Mapping[str, Action]] = {
     ),
     "count_purge": Action(RUNNER, False, False),
     "purge": Action(RUNNER, True, False),
+    "count_revisions": Action(RUNNER, False, False, _ITEM),
+    "remove_revisions": Action(
+        *(RUNNER, True, False),
+        {
+            **_ITEM,
+            "revisions": (_is_revisions, _REQUIRED),
+            "expected_digest": (_is_digest, _REQUIRED),
+        },
+    ),
     "check_content_store": Action(RUNNER, False, False),
     "ensure_bucket": Action(RUNNER, False, False),
     "repair_content_store": Action(

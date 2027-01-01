@@ -27,6 +27,7 @@ _SELECT = (
     "SELECT a.external_id, a.path, a.deleted_at IS NOT NULL, r.source_revision, c.change_key, a.id "
     "FROM assets a "
     "LEFT JOIN asset_revisions r ON r.id = a.current_revision_id AND r.asset_id = a.id "
+    "AND r.crawl_status <> 'removed' "
     "LEFT JOIN LATERAL (SELECT l.change_key FROM asset_changes l "
     "WHERE l.asset_id = a.id AND l.kind <> 'ignored' ORDER BY l.seq DESC LIMIT 1) c ON true "
 )

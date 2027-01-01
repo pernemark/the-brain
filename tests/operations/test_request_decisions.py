@@ -229,6 +229,7 @@ def test_what_can_be_confirmed_is_what_somebody_carries_out() -> None:
     """Of an action that this version stores and that can need a person, a person can say yes; and
     whatever is stored has somebody who carries it out."""
     direct = {"reindex", "check_index", "count_purge", "check_content_store", "ensure_bucket"}
+    direct |= {"count_revisions"}
     assert CONFIRMABLE <= CARRIED_OUT <= set(ACTIONS)
     assert direct == CARRIED_OUT - CONFIRMABLE
     assert not any(ACTIONS[action].person for action in direct)

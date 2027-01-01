@@ -8,7 +8,7 @@ import { make, within } from "./dom.js";
 import { settingsShown, stamp } from "./format.js";
 import { card, count, facts, has, isCount, isRecord, isText, line, orNull, span,
 } from "./request_blocks.js";
-import { JOB_FORMS, isCounted } from "./request_job_parts.js";
+import { JOB_FORMS, isCounted, isListed } from "./request_job_parts.js";
 import { accessPart, boxed, credentialsPart, placesPart, settingsPart } from "./review_box.js";
 
 const TOO_MANY = "This request changes more than this page shows. Reject it, and make the change "
@@ -62,7 +62,8 @@ export const FORMS = new Map([
 export const isWhole = (form, value) => value !== null && FORMS.get(form)(value)
   && !(value.changes_more > 0) && !(form === "collection" && value.collection === null)
   && !(form === "reading" && !value.reading.current)
-  && !(form === "purge" && !isCounted(value));
+  && !(form === "purge" && !isCounted(value))
+  && !(form === "revisions" && !isListed(value));
 
 const windowWords = (seconds) => (seconds === null
   ? "The purge deletes its stored copies for good when this deployment's retention window is over. "

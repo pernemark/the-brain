@@ -272,8 +272,8 @@ one list of these rights, with the rows of the tables and their columns in `data
 | `brain_worker` | the worker |
 | `brain_console` | the console, and what its process answers over MCP. Since M13-20 it also reads what the gap report, the collections and the extraction stalls need: names of collections, states and reasons of items, no title, path or hash. Since M13-29 it adds and carries out requests (`operator_requests`), and cannot write who confirmed one. Run `apply` with the upgrade: without these rights those routes are 503, and the tool `check_database_roles` says which are missing |
 | `brain_metrics` | the metrics listener (`python -m brain.operations`): reads only |
-| `brain_operator` | the commands a person runs: `brain.worker.onboard`, `reindex` and `rebuild_index`, `brain.operations.retire`, `gaps` and `operator_identity` |
-| `brain_purge` | the purge and the bucket check, by their commands and by the request runner. Since M13-22 it reads the requests of an operator and the service identities' names and states, and writes how a request goes on: run `apply` with the upgrade. Whoever holds its login (the two scheduled jobs and the runner) can write a false result of `count_purge`, take queued requests out and withdraw a waiting one; he cannot confirm one, nor bring a waiting one to `queued` |
+| `brain_operator` | the commands a person runs: `brain.worker.onboard`, `reindex` and `rebuild_index`, `brain.operations.retire`, `gaps`, `operator_identity` and `revisions count` |
+| `brain_purge` | the purge and the bucket check, by their commands and by the request runner. Since M13-22 it reads the requests of an operator and the service identities' names and states, and writes how a request goes on: run `apply` with the upgrade. Since M12-111 it also removes earlier revisions. Whoever holds its login (the two scheduled jobs and the runner) can write a false result of `count_purge`, take queued requests out and withdraw a waiting one; he cannot confirm one, nor bring a waiting one to `queued` |
 
 Once, as a user who may create roles (PostgreSQL 16 or later). The prefix `brain` can be another one, `[a-z][a-z0-9_]{0,30}`, for
 several deployments on one server:
@@ -2140,9 +2140,9 @@ request that a person confirms in the console; then the console carries it out i
 - **A client that does not read its answers** holds places of `/mcp`, with no time limit, and nothing of the console. Switch `operator-mcp` off,
   and start the console again.
 
-These eight are for the index, the purge and the bucket (M13-33). Each asks for one request with one step, which the worker or the request
+These ten are for the index, the purge, the bucket (M13-33) and earlier revisions (M12-111). Each asks for one request with one step, which the worker or the request
 runner carries out ("The request runner"): the answer is the number of the request, never a result, and `get_request` says how it went. The
-first five need no person:
+first six need no person:
 
 | Tool | Arguments | Asks for | Carried out by |
 |---|---|---|---|
@@ -2151,17 +2151,19 @@ first five need no person:
 | `count_purge` | none | what a purge would remove now | runner |
 | `check_content_store` | none | the records of the stored files compared with the bucket | runner |
 | `ensure_bucket` | none | the bucket made when it is not there | runner |
+| `count_revisions` | `source`, `item`, both required | the earlier revisions of one item listed ("Removing an earlier revision") | runner |
 
-A person confirms these three in the console, and nothing is done until then:
+A person confirms these four in the console, and nothing is done until then:
 
 | Tool | Arguments | Asks for | Carried out by |
 |---|---|---|---|
 | `rebuild_index` | `lock_wait_seconds` (1 to 86400, default 600), `grace_seconds` (0 to 3600 or null) | the whole search index built anew | worker |
 | `purge` | none | what is due removed for good. It can be confirmed only while a count of the last 24 hours says what it would remove: `count_purge` first | runner |
 | `repair_content_store` | `allow_missing`, `allow_unknown`, both required | the records changed to match the bucket | runner |
+| `remove_revisions` | `source`, `item`, `expected_digest`, required; `revisions` (ids, or null for all earlier) | stored copies of earlier revisions removed for good. It can be confirmed only while a count of the last 24 hours fits: `count_revisions` first | runner |
 
 **A request that stays `queued`:** nobody is carrying it out. For `reindex_source`, `check_index` and `rebuild_index` look whether a worker
-runs, and at its log for `operator request loop` or `worker_requests_crashed`; for the other five whether `request-runner` runs ("The request
+runs, and at its log for `operator request loop` or `worker_requests_crashed`; for the other seven whether `request-runner` runs ("The request
 runner"; in a cluster it is off until somebody switches it on). After 24 hours it is `expired`: nothing was done, and it has to be asked for
 again. A second ask for the same direct action meanwhile is `already_waiting` with the number of the first.
 
@@ -3198,6 +3200,46 @@ uv run python -m brain.operations.purge [--json]
   - Backups, older versions in a bucket with versioning, and deleted documents in OpenSearch segments until they merge. Their
     retention is set where they are kept.
 
+## Removing an earlier revision
+
+`python -m brain.operations.revisions` (M12-111) counts and removes the stored copies of earlier revisions of **one item**: their
+text, extraction results and source blob. It needs no retention window and does not wait for one. **It cannot be undone.**
+
+```sh
+uv run python -m brain.operations.revisions count  --source NAME --item EXTERNAL_ID [--json]
+uv run python -m brain.operations.revisions remove --source NAME --item EXTERNAL_ID \
+  (--all-earlier | --revision ID [--revision ID ...]) --expected DIGEST [--json]
+```
+
+- **Count first.** It lists the earlier revisions (id, source revision, when fetched, size, how many other revisions hold the
+  same bytes, state) and prints a `digest` of that list. `remove` takes that digest: when the list has changed since, nothing is
+  removed (`refused: changed`). No title, text or hash is printed.
+- **What is removed.** The revision's row stays, emptied and marked removed: reading an old citation of it answers as for a
+  revision that never existed. At most 100 revisions in one removal. The current revision is never removed.
+- **Shared bytes stay.** Bytes that another revision holds, of this or another item, are kept and stay readable there; the
+  output says how many revisions hold them.
+- **A copy, not a ban.** If the source reports a removed revision as current again, it is fetched and stored as new.
+- **Three steps.** The rows are marked in one transaction, from which on nothing reads the text. Then the index, extraction and
+  blob are removed, and the rows are finished. A run that stopped, or ended with `not finished`, is completed by the same command
+  (a finishing run does not compare the digest).
+- **Exit codes.** 0 done; 1 something is left, or the database or a store failed (run the same command again); 2 usage or
+  settings; 3 refused, with nothing changed.
+- **Refusals.** `unknown_source`, `unknown_item`, `unknown_revision`; `current_revision` (also one that became current since the
+  count); `changed` (count again); `too_many`; `too_young, from TIME` (bytes put within the last 24 hours, as for the purge);
+  `busy` (a sync of the source holds the item); `index_behind` (the document index still has to take the item's current revision:
+  run it again after the worker has indexed it).
+- **Who can run it.** Whoever has the settings and secrets of the purge. With "Database roles" a removal needs a member of
+  `brain_purge`; `brain_operator` can count (sizes show as unknown) and cannot remove.
+- **A legal hold.** The platform has no hold of its own. While one is in force, do not run `remove`, keep the purge CronJob
+  suspended and the request runner off; `count` changes nothing.
+- **What is not reached.** The source and its history; the Git mirror, until it is made anew; clones, backups and old versions
+  of the bucket; and whoever has already read the text. **A password that was in a file must be changed; removing the copy is no
+  cure.** To make the mirror of a repository anew after its history was cleaned at the source: stop the worker, remove that
+  repository's mirror under `BRAIN_GIT_MIRROR_DIR` and start the worker; the next run clones it again. Code search shards made
+  before can hold old text until they are archived again; no search gives it.
+- **From an MCP client** the same is `count_revisions` and, after a person's confirmation, `remove_revisions`, which the request
+  runner carries out ("The request runner"). A confirmation needs a count of the item, of the last 24 hours, that still fits.
+
 ## Checking the bucket
 
 `python -m brain.core.content_check` (M12-32) compares the bucket with the ledger `content_objects`. An object without a row
@@ -3274,6 +3316,8 @@ takes no arguments and has no listener: it looks into the queue twice a minute, 
 | `check_content_store` | `python -m brain.core.content_check --dry-run` | no |
 | `repair_content_store` | `python -m brain.core.content_check`, with `--allow-missing` and `--allow-unknown` as the request says | **yes** |
 | `ensure_bucket` | `python -m brain.core.s3_content_store ensure-bucket` | no |
+| `count_revisions` | `python -m brain.operations.revisions count` ("Removing an earlier revision") | no |
+| `remove_revisions` | `python -m brain.operations.revisions remove` | **yes** |
 
 - **It deletes for good, as the purge does.** A purge is carried out only by the window that the last count before the confirmation was made
   with. Without such a count it is `not_counted`, and with another window since then `window_changed`; nothing is deleted in either case.
@@ -3284,6 +3328,7 @@ takes no arguments and has no listener: it looks into the queue twice a minute, 
   `refused` (a limit of the bucket check, "Checking the bucket"; nothing was written), `incomplete` (steps of a purge stopped, or the bucket
   changed during a repair: what was done stays done), `unavailable` (the database, the store or the index does not answer), `stopped`,
   `not_allowed` (whoever confirmed it, or asked for what needs nobody, is switched off), `error` with the class of the error.
+  Of the revisions (M12-111): `current_revision`, `too_young`, `list_changed`, `index_behind`, `too_many`.
 - **At most four hours for one request;** then it is cancelled and `stopped`. The next purge goes on where it was.
 - **At a stop** it cancels what runs, which has 20 seconds. Exit codes: 0 a clean stop; 1 work was left behind, which is `lost` in the queue and is
   never taken again, or an error; 2 arguments or settings. Give it 30 seconds before it is killed.

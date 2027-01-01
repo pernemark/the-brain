@@ -13,7 +13,7 @@ from uuid import UUID
 
 from brain.relationships.store_rows import AConn
 
-__all__ = ["forget", "hold"]
+__all__ = ["forget", "forget_revisions", "hold"]
 
 
 async def hold(conn: AConn, asset_ids: Sequence[UUID]) -> None:
@@ -45,3 +45,31 @@ async def forget(conn: AConn, asset_ids: Sequence[UUID]) -> int:
         (left,),
     )
     return subjects.rowcount + empty.rowcount
+
+
+_MADE_OF = (
+    "DELETE FROM relationship_links WHERE revision_id = ANY(%s)",
+    "DELETE FROM relationship_inferences WHERE revision_id = ANY(%s)",
+    "DELETE FROM relationship_vectors WHERE revision_id = ANY(%s)",
+)
+
+
+async def forget_revisions(conn: AConn, revision_ids: Sequence[UUID]) -> int:
+    """Under :func:`hold` of their item (M12-111): remove the evidence of these revisions, each
+    relationship that has none left, and what was parsed, inferred and computed from them; the
+    number of relationships removed."""
+    ids = (list(revision_ids),)
+    for statement in _MADE_OF:
+        await conn.execute(statement, ids)
+    cursor = await conn.execute(
+        "DELETE FROM relationship_evidence WHERE evidence_revision_id = ANY(%s) "
+        "RETURNING relationship_id",
+        ids,
+    )
+    left = [row[0] for row in await cursor.fetchall()]
+    empty = await conn.execute(
+        "DELETE FROM relationships r WHERE r.id = ANY(%s) AND NOT EXISTS "
+        "(SELECT 1 FROM relationship_evidence e WHERE e.relationship_id = r.id)",
+        (left,),
+    )
+    return empty.rowcount

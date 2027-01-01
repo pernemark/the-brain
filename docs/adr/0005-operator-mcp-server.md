@@ -59,6 +59,8 @@ None blocks anything. The owner can change each later.
 ## Consequences
 
 - Twelve actions need a click by a person. A client that nobody watches can prepare them and not finish them.
+  *Note 2027-01-01 (M12-111):* thirteen. Removing earlier revisions of an item deletes for good and needs one too; the
+  decision table above and `docs/work/M13-plan.md` are read with that.
 - **A client that runs on somebody else's servers cannot reach the endpoint,** since the operator listener is not for the internet. A client on the operator's machine or in the internal network can.
 - What the tools answer goes to the client and to the provider of its model: names of sources, their settings and addresses, names of collections, counts and error classes. No credential does.
 - **The right to delete stored copies is held all the time.** Today a process has it only while the scheduled purge or a command runs. The request runner always runs, so whoever takes it over has that right at any moment. It has no listener and takes nothing but the rows of its own actions. It is also one more process with its memory. A deployment that does not want it leaves the runner out; the purge and the work on the bucket are then the schedule's and the command line's, and a request for them ends after 24 hours. *Corrected 2026-12-25:* the runner is off until an owner switches it on, with one replica in the overlay (`docs/work/M13-22.md`, decision 4). Only from then on is that right held all the time.

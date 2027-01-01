@@ -143,9 +143,9 @@ Added 2026-12-24. The owner decided that The Brain has an MCP server and that ev
 |---|---|---|
 | R, reading | at once | everything that changes nothing |
 | D, direct | at once | adding a source (switched off); changing one that no person has confirmed yet; changing schedules; testing one whose settings a person has confirmed, on or off; syncing; switching off; taking an approval away; reindexing one source; making the bucket; counting what a purge or a bucket check would do |
-| P, with a person | a request, confirmed in the console | the twelve below |
+| P, with a person | a request, confirmed in the console | the thirteen below |
 
-| The twelve | Why |
+| The thirteen | Why |
 |---|---|
 | enter a credential | it must not pass through the model |
 | approve credentials | sends them to the address in the settings: with a changed address, to somebody else's machine |
@@ -159,8 +159,9 @@ Added 2026-12-24. The owner decided that The Brain has an MCP server and that ev
 | purge | deletes stored copies for good |
 | repair the bucket's records | the next purge can delete, for good, what it takes in |
 | add, enable or disable an operator identity | it decides who may do all of this, and can lock the person out |
+| remove earlier revisions of an item | deletes stored copies for good |
 
-Note 2026-12-28: M12-111 adds a thirteenth, "remove earlier revisions of an item" (deletes stored copies for good); its pull request puts the line here and the command below.
+Note 2026-12-28: M12-111 adds a thirteenth, "remove earlier revisions of an item" (deletes stored copies for good); its pull request puts the line here and the command below. *Done 2027-01-01 (M12-111):* both are in; the count that goes with it is direct.
 
 **That a person clicks for these is the Architect's default, not the owner's decision** (ADR 0005). The owner can take any of them out.
 
@@ -257,6 +258,8 @@ One `set_up_source` holds all the steps that a new source needs, in the order cr
 | `... rebuild --lock-wait-seconds --grace-seconds` | `rebuild_index` | P | M13-21, M13-33 |
 | `brain.operations.purge --dry-run` | `count_purge` | D | M13-22, M13-33 |
 | `brain.operations.purge` | `purge` | P | M13-22, M13-33 |
+| `brain.operations.revisions count --source --item` | `count_revisions` | D | M12-111 |
+| `brain.operations.revisions remove --revision --all-earlier --expected` | `remove_revisions` | P | M12-111 |
 | `brain.core.content_check --dry-run` | `check_content_store` | D | M13-22, M13-33 |
 | `brain.core.content_check --allow-missing --allow-unknown` | `repair_content_store` | P | M13-22, M13-33 |
 | `brain.core.s3_content_store ensure-bucket` | `ensure_bucket` | D | M13-22, M13-33 |

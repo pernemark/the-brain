@@ -81,6 +81,9 @@ SENTENCES = {
     "ensure_bucket": "Make the bucketMake the bucket of the content store, if it is not there.",
     "repair_content_store": "Repair the content storeCompare the records with the bucket, and "
     "change the records.",
+    "count_revisions": "Count earlier revisionsList the earlier revisions of one item of a source. "
+    "Nothing is removed.",
+    "remove_revisions": "Remove earlier revisionsRemove for good the stored copies of",
 }
 SERIES = (
     "These steps are done one after the other. The first that does not work ends the request, and "
@@ -116,6 +119,14 @@ CODES = {
     "not_counted": "Nobody had counted what this would remove. Nothing was done.",
     "window_changed": "The process that deletes has another retention window now than the one that "
     "was counted with. Nothing was done.",
+    "current_revision": "One of the named revisions is the current one. Nothing was removed.",
+    "list_changed": "The earlier revisions of the item changed after they were counted. Nothing "
+    "was removed. Count again.",
+    "too_young": "A stored copy was put less than 24 hours ago. Nothing was removed. Ask again "
+    "later.",
+    "index_behind": "The search index has not yet taken the current revision. Nothing was removed. "
+    "Ask again when it has.",
+    "too_many": "More than 100 revisions. Nothing was removed. Name at most 100.",
 }
 LEFT = (
     "A credential that was entered for it stays stored until it is replaced or the source is "
@@ -137,7 +148,7 @@ def test_the_tables_have_the_names_of_the_contract(reader: Reader, page: Page) -
     # How it is stopped may be left out only on purpose, and each says who carries it out.
     assert found["unstopped"] == [
         "credentials", "test", "remove", "operator_disable", "reindex", "check_index",
-        "rebuild_index", "count_purge", "check_content_store", "ensure_bucket",
+        "rebuild_index", "count_purge", "count_revisions", "check_content_store", "ensure_bucket",
     ]  # fmt: skip
     assert found["missing"] == []
 

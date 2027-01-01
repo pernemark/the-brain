@@ -42,6 +42,7 @@ KINDS: Final[Mapping[str, str]] = MappingProxyType(
         "reindex_source": DIRECT,
         "check_index": DIRECT,
         "count_purge": DIRECT,
+        "count_revisions": DIRECT,
         "check_content_store": DIRECT,
         "ensure_bucket": DIRECT,
         "disable_service_identity": DIRECT,
@@ -56,6 +57,7 @@ KINDS: Final[Mapping[str, str]] = MappingProxyType(
         "rebuild_index": PERSON,
         "purge": PERSON,
         "repair_content_store": PERSON,
+        "remove_revisions": PERSON,
     }
 )
 

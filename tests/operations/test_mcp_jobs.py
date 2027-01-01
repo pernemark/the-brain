@@ -24,7 +24,9 @@ NO_ARGUMENTS = (
     "purge",
 )
 REPAIR = {"allow_missing": False, "allow_unknown": True}
-CONFIRMED = ("rebuild_index", "purge", "repair_content_store")
+CONFIRMED = ("rebuild_index", "purge", "repair_content_store", "remove_revisions")
+COUNT = {"source": ID, "item": "docs/a.md"}
+REMOVE = {**COUNT, "revisions": None, "expected_digest": "0" * 64}
 
 
 def body(name: str, arguments: dict[str, Any]) -> Any:
@@ -39,7 +41,7 @@ def refusal(name: str, arguments: dict[str, Any]) -> str:
     return told.value.detail
 
 
-def test_the_eight_are_served_with_their_kinds() -> None:
+def test_the_ten_are_served_with_their_kinds() -> None:
     assert set(JOB_TOOLS) <= served_tools()
     assert {name for name in JOB_TOOLS if KINDS[name] == PERSON} == set(CONFIRMED)
     assert {KINDS[name] for name in set(JOB_TOOLS) - set(CONFIRMED)} == {DIRECT}
@@ -61,12 +63,16 @@ def test_each_call_is_one_request_with_one_step() -> None:
     assert body("repair_content_store", REPAIR)["steps"] == [
         {"action": "repair_content_store", **REPAIR}
     ]
+    for name, given in (("count_revisions", COUNT), ("remove_revisions", REMOVE)):
+        assert body(name, given)["steps"] == [{"action": name, **given}]
 
 
 @pytest.mark.parametrize("name", JOB_TOOLS)
 def test_an_argument_that_the_tool_does_not_have(name: str) -> None:
     given: dict[str, Any] = {"reindex_source": {"source": ID}, "repair_content_store": REPAIR}
-    arguments = {**given.get(name, {}), "expected_digest": "0" * 64}
+    given |= {"count_revisions": COUNT, "remove_revisions": REMOVE}
+    extra = "sample" if name == "remove_revisions" else "expected_digest"  # it has the latter
+    arguments = {**given.get(name, {}), extra: "0" * 64}
     assert refusal(name, arguments) == "invalid"
 
 
@@ -120,6 +126,7 @@ def test_what_the_texts_say() -> None:
     purge = tools["purge"].description or ""
     assert "a count of the last 24 hours" in purge
     assert "`count_purge` first" in purge
+    assert "`count_revisions` of the last 24 hours" in (tools["remove_revisions"].description or "")
     assert "Check first with `check_content_store`" in (
         tools["repair_content_store"].description or ""
     )

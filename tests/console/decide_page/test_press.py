@@ -299,7 +299,8 @@ def test_a_key_that_is_held_down(
 CLICKED = {"credentials", "approve", "test", "enable", "edit", "reinstate", "operator_add",
            "operator_enable", "rebuild_index", "identity_add", "identity_enable",
            "identity_set_sources", "identity_set_principals"}  # fmt: skip
-HELD = {"remove", "retire", "purge", "repair_content_store", "operator_disable"}
+HELD = {"remove", "retire", "purge", "repair_content_store", "operator_disable",
+        "remove_revisions"}  # fmt: skip
 WAYS = (
     "[...(await import('./static/request_actions.js')).ACTIONS]"
     ".map(([action, entry]) => [action, entry.confirm ?? null])"
