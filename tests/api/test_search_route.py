@@ -6,13 +6,12 @@ only.
 from __future__ import annotations
 
 import ast
-import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 from uuid import UUID, uuid4
 
 import httpx
@@ -23,6 +22,7 @@ from brain.api.run_identity import ConnectionFactory
 from brain.api.snapshot import Connection
 from brain.permissions import revision_facts
 from brain.search import code_search, combined_search
+from tests.api.loop_clock import LoopClock
 from tests.api.read_support import INVALID_REQUEST_BODY, query_text
 from tests.api.run_support import UNAVAILABLE_BODY, new_service, raw
 from tests.api.search_support import (
@@ -504,58 +504,73 @@ async def test_a_wrong_answer_of_zoekt_stays_the_503(w: SearchWorld, part: Part)
 
 
 class Slow(httpx.AsyncBaseTransport):
-    """``inner``, whose first answer takes ``seconds``."""
+    """``inner``, whose first answer takes ``seconds`` of the loop's clock."""
 
-    def __init__(self, inner: httpx.AsyncBaseTransport, seconds: float) -> None:
-        self.inner, self.seconds = inner, seconds
+    def __init__(self, inner: httpx.AsyncBaseTransport, clock: LoopClock, seconds: float) -> None:
+        self.inner, self.clock, self.seconds = inner, clock, seconds
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         seconds, self.seconds = self.seconds, 0.0
-        await asyncio.sleep(seconds)
+        self.clock.pass_seconds(seconds)
         return await self.inner.handle_async_request(request)
+
+
+# In the loop's clock, which the test moves on: only the statements take real time. The code part
+# ends at 15 of the 20 seconds of the bound, so the run has 7 real seconds to ask Zoekt in and
+# 5 for the answer. The bound is no longer: Zoekt's own time, 15 seconds from when it is asked,
+# must be past the end of a run that counts the code part from too late.
+HOLD: Final = 20.0
+SLOW: Final = 8.0
+CODE_OVER: Final = 15.0
 
 
 @pytest.mark.parametrize("part", PARTS)
 @pytest.mark.parametrize("slow", ["nothing", "the borrow", "the documents"])
 async def test_a_zoekt_that_never_answers_leaves_time_for_the_answer(
-    w: SearchWorld, part: Part, slow: str
+    w: SearchWorld, monkeypatch: pytest.MonkeyPatch, part: Part, slow: str
 ) -> None:
-    """5: within a bound of 2 seconds. A borrow or a document search of one second leaves the code
-    part half a second: with 1.5 seconds of its own the run would end first."""
+    """5: within the bound. A borrow or a document search of 8 of its 20 seconds leaves the code
+    part 7: with 15 of its own the run would end first."""
     source = await w.source()
     page = await w.page(source, "page.md")
     await w.repository(source, {"code.py": b"needle\n"})
-    w.reads.configure(run_timeout=2.0)
+    clock = LoopClock(monkeypatch)
+    began = 0.0
+
+    @asynccontextmanager
+    async def borrowed() -> AsyncIterator[Connection]:
+        nonlocal began
+        began = clock.time()  # the hold bound has just begun
+        if slow == "the borrow":
+            clock.pass_seconds(SLOW)
+        async with w.factory() as conn:
+            yield conn
+
+    async def to_the_end_of_the_code_part(asked: Part) -> httpx.Response:
+        clock.pass_to(began + CODE_OVER)
+        return await never(asked)
+
+    w.reads.configure(run_timeout=HOLD, connections=borrowed)
     if slow == "the documents":
-        w.documents.inner = Slow(httpx.MockTransport(w.node), 1)  # type: ignore[assignment]
-    if slow == "the borrow":
-
-        @asynccontextmanager
-        async def borrowed() -> AsyncIterator[Connection]:
-            await asyncio.sleep(1)
-            async with w.factory() as conn:
-                yield conn
-
-        w.reads.configure(connections=borrowed)
-    fails = stop(w, part, never)
+        w.documents.inner = Slow(httpx.MockTransport(w.node), clock, SLOW)  # type: ignore[assignment]
+    fails = stop(w, part, to_the_end_of_the_code_part)
     body = await w.answer()
+    assert fails.asked[-1:] == [part], f"Zoekt was asked {fails.asked}, the last not the {part}"
     assert (assets_of(body), body["warnings"]) == (names([page]), ["scope_incomplete"])
-    assert fails.asked[-1] == part
     assert w.factory.open == 0
     w.reads.configure(connections=w.factory)
     w.files.inner = httpx.MockTransport(w._zoekt)
     assert len((await w.answer())["results"]) == 2
 
 
-def slow_selection(w: SearchWorld, seconds: float) -> ConnectionFactory:
-    """Connections on which the statement that reads the manifests of the selection waits until
-    ``seconds`` after the run borrowed them."""
+def slow_selection(w: SearchWorld, clock: LoopClock, seconds: float) -> ConnectionFactory:
+    """Connections on which the statement that reads the manifests of the selection takes until
+    ``seconds`` after the run borrowed them, in the loop's clock."""
 
     class Waits(psycopg.AsyncCursor[Any]):
         async def execute(self, query: Any, *args: Any, **kwargs: Any) -> Any:
             if "code_index_files" in query_text(query).decode():
-                until = started + seconds
-                await asyncio.sleep(max(0.0, until - asyncio.get_running_loop().time()))
+                clock.pass_to(started + seconds)
             return await super().execute(query, *args, **kwargs)
 
     started = 0.0
@@ -563,7 +578,7 @@ def slow_selection(w: SearchWorld, seconds: float) -> ConnectionFactory:
     @asynccontextmanager
     async def connect() -> AsyncIterator[Connection]:
         nonlocal started
-        started = asyncio.get_running_loop().time()
+        started = clock.time()
         async with await psycopg.AsyncConnection.connect(
             w.world.connect.url, autocommit=True, cursor_factory=Waits
         ) as conn:
@@ -573,7 +588,7 @@ def slow_selection(w: SearchWorld, seconds: float) -> ConnectionFactory:
 
 
 async def test_a_selection_that_uses_the_time_up_asks_zoekt_nothing(
-    w: SearchWorld, caplog: pytest.LogCaptureFixture
+    w: SearchWorld, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """5, amendment: the caller with a readable repository gets the page and the warning, the one
     without gets what he gets without the delay."""
@@ -586,7 +601,9 @@ async def test_a_selection_that_uses_the_time_up_asks_zoekt_nothing(
     assert (assets_of(without.json()), without.json()["warnings"]) == (names([issue]), [])
     fails = stop(w, "list")
     said(caplog)
-    w.reads.configure(run_timeout=3.0, connections=slow_selection(w, 2.4))
+    clock = LoopClock(monkeypatch)
+    # The code part ends at 30 of the 40 seconds, and the selection takes 32.
+    w.reads.configure(run_timeout=40.0, connections=slow_selection(w, clock, 32.0))
     again = await w.search(sources=str(other))
     assert raw(again) == raw(without)
     assert said(caplog) == []

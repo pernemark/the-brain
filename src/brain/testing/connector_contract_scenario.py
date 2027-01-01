@@ -31,6 +31,10 @@ class Step:
     The evidence read gets a reported change's ``ref``; for an id stated but not reported, the ref
     of its last reported non-``deleted`` change; else ``ItemRef(external_id)``.
 
+    ``too_large_unread`` names ids of ``too_large`` whose size is refused before their metadata is
+    read, so there is no name to say (rule ``too-large-seen``). ``retitled`` names ids whose title
+    alone this step changes at the source (rule ``ref-names``).
+
     For an id that is a key of ``principals`` and not in ``unknown``, ``permissions`` must return
     exactly those principals: ``PermissionUnknown`` fails (``evidence-current``). For an id in
     ``unknown``, ``PermissionUnknown`` is required (``unknown-permission``).
@@ -44,6 +48,12 @@ class Step:
     denied: frozenset[str] = frozenset()
     failing: frozenset[str] = frozenset()
     too_large: frozenset[str] = frozenset()
+    too_large_unread: frozenset[str] = frozenset()
+    retitled: frozenset[str] = frozenset()
+
+
+def _last_segment(path: str) -> str:
+    return path.rsplit("/", 1)[-1]
 
 
 @dataclass(frozen=True)
@@ -54,6 +64,10 @@ class Scenario:
     rate_limit: LimitSwitch | None = None  # a source with a limit of its own: ``rate-limited``
     # ``still_gives`` answers from the answer that gave the permissions too: ``one-answer``
     one_answer: bool = False
+    # ``ref-names``: takes out of a link the part that names a fixed version at the source
+    link_without_version: Callable[[str], str] | None = None
+    # ``ref-names``: the title a path gives; a source with other titles has a ``retitled`` step
+    title_of_path: Callable[[str], str] = _last_segment
 
 
 @dataclass(frozen=True)

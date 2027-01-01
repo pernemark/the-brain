@@ -92,7 +92,7 @@ async def _one(items: Items, secrets: Path, name: str) -> tuple[int, float, floa
     secrets.mkdir()
     async with frozen_app(items.url, secrets, items.store) as app:
         sent = query(items.item)
-        assert (await app.get(path(items.item), **sent)).status_code == 200, name
+        await app.warm(path(items.item), **sent)
         freezing = _arm(app, state)
         status, seconds = await timed(app.proxy, app.get(path(items.item), **sent))
         for task in freezing:

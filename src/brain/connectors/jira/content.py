@@ -29,7 +29,7 @@ from brain.connectors.jira.items_policy import (
     project_url,
 )
 from brain.connectors.jira.listing import ISSUE_FIELDS, ProjectInfo, checked_project
-from brain.core.connector_api import FetchedItem, ItemGone, ItemRef, ItemTooLarge
+from brain.core.connector_api import FetchedItem, ItemGone, ItemRef, ItemTooLarge, SeenItem
 
 Clock = Callable[[], datetime]
 
@@ -79,7 +79,8 @@ async def _issue(
 
 def _item(built: Built, ref: ItemRef, url: str, at: datetime, limit: int) -> FetchedItem:
     if len(built.content) > limit:
-        raise ItemTooLarge("the Jira item is larger than the limit")
+        seen = SeenItem(built.external_id, built.path, built.revision, built.title, url)
+        raise ItemTooLarge("the Jira item is larger than the limit", seen=seen)
     return FetchedItem(
         ref=ItemRef(ref.external_id, built.path, built.revision),
         source_revision=built.revision,

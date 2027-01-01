@@ -23,7 +23,13 @@ from pathlib import Path
 
 import pytest
 
-from brain.connectors.files import FileShareConnector, access_calc, local_access, local_backend
+from brain.connectors.files import (
+    FileShareConnector,
+    access_calc,
+    local_access,
+    local_backend,
+    names_policy,
+)
 from brain.core import local_roots_policy
 from brain.core.connector_api import (
     Change,
@@ -354,3 +360,11 @@ def other_mechanism(
         return names
 
     monkeypatch.setattr(local_access, "list_attributes", list_attributes)
+
+
+def title_of_path(path: str) -> str:
+    """The file share's title is the leaf name, and its path holds that name escaped: path settles
+    title, so no step changes a title alone (kit rule ``ref-names``)."""
+    segment = path.rsplit("/", 1)[-1]
+    name = names_policy.decode(segment)
+    return segment if name is None else names_policy.title(name)
