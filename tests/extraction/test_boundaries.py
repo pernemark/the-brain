@@ -99,6 +99,7 @@ IO_ALLOWED: dict[str, tuple[str, ...]] = {
     # M07-5: the child that parses Office files, and the limits it puts on itself.
     "docling_child.py": ("os", "io", "docling", "docling_core", "PIL"),
     "docling_word.py": ("docling", "docling_core"),  # M07-11: the child's Word backend
+    "docling_slides.py": ("logging",),  # M07-19: the child reads Docling's records
     "docling_extractor.py": ("os", "signal"),  # to kill the child's process group
     "docling_sandbox.py": ("os", "socket"),
     "records.py": (

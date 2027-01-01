@@ -21,6 +21,7 @@ import httpx
 import brain.core.h11_patterns  # noqa: F401
 from brain.core.library_logs import quiet_library_logs
 from brain.extraction import docling_wire as wire
+from brain.extraction.docling_blocks_calc import NAME
 from brain.extraction.document import Document
 from brain.extraction.document_policy import MAX_ENCODED_BYTES
 from brain.extraction.errors import ExtractionError, ExtractorUnavailable
@@ -55,7 +56,7 @@ def _quiet_client_logs() -> None:
 class OfficeServiceExtractor:
     """An :class:`~brain.extraction.extractor.Extractor` over one service for Office files."""
 
-    name = "docling"
+    name = NAME
     version = wire.VERSION
     family = "office"
     media_types = wire.MEDIA_TYPES

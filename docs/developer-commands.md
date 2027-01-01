@@ -1263,11 +1263,28 @@ picture in a Word file, a mail or a web page among them, is answered as before a
   took 65 s. A picture inside a page of a PDF that is far larger than the page is drawn can still run the parsing heap of
   512 MiB out: that document's scanned pages are then `ocr_unreadable`.
 
-**Pages without text (M07-15, M07-6).** A page of a PDF, or an image, from which no text was read is a part failure: `no_text`
+**Pages without text (M07-15, M07-6, M07-19).** A page of a PDF, or an image, from which no text was read is a part failure: `no_text`
 ("the page gave no text") if it was read and there was none, as on a blank page or a drawing, and `ocr_unreadable` if it was not
 read (after the 50th page that needed OCR, or the preset did not answer in time or failed on the document). `read` lists them
 under `missing`, pages in a row of one reason as one entry (`page=2-5`), and the record counts the pages of both reasons
 (`extractions.pages_without_text`; NULL: not counted). A PDF without any text is `extracted` and is found by its title and path.
+
+**Slides.** A slide of a `.pptx` or `.ppt` from which no text was read is `no_text` too, at `slide=n`, one entry for each slide,
+and is counted in the same column and gap. A slide with a scan and a blank slide look the same, so a blank one is named as well.
+The speaker notes are not the slide: a slide with a picture and notes is `no_text`, and its notes are read at `slide=n/notes`.
+Slides are not looked at from the place where reading stopped (`too_large`). An `.odp` has no marked slides and no such entry.
+**Known limit:** a picture beside text, a title over a scan for one, is not noticed.
+
+**Charts on a slide of a `.pptx`.** The categories, series and values that the file holds for a chart are a table at the slide,
+where the chart stands, and its title is text; they are found by `search`. Nothing is drawn. A chart whose data cannot be read
+is `unsupported` at the slide; one of which only a part was read, past 100 000 cells or 16 levels of categories, gives that part
+and `too_large`. A broken chart can leave nothing at all, and then a slide with nothing else is `no_text`. Charts and pictures
+in Word files and workbooks are as before.
+
+**Upgrading to the version with slides (M07-19).** The versions of both the Tika and the Office adapter went up by one, so
+every current revision that either reads, PDFs with their OCR among them, is extracted and indexed once more with its source's
+next run, as described below. Run the Office service and the worker from the same image: a deck
+that an old service answers is recorded under the new version without its slides, and is not read again.
 
 **Upgrading to this version.** The Tika adapter's version went to `3`, so each current revision that Tika reads (**every type,
 not only PDF**) is extracted once more with its source's next run, one at a time in the background, and then indexed again as
@@ -3440,7 +3457,7 @@ uv run python -m brain.operations.gaps [SOURCE] [--only-gaps] [--json] [--timeou
 | `extraction_failed` | The extraction failed; `code` says how |
 | `not_indexed` | The index holds nothing of the item, or another revision. It also counts items that nobody may see (without known permission evidence): the index leaves them out on purpose. Not shown for a retired collection, whose items leave the index on purpose |
 | `index_incomplete` | Vectors or chunks are missing; `code` says why |
-| `pages_without_text` | Documents (not pages) of which the extraction read no text from at least one page, whether there was none or OCR did not read it ("Pages without text" below). The item is indexed and in no other state for it; no page or document is named |
+| `pages_without_text` | Documents (not pages) of which the extraction read no text from at least one page or slide, whether there was none or OCR did not read it ("Pages without text" below). The item is indexed and in no other state for it; no page or document is named |
 | `code_not_indexed` | Only for a source of GitHub: files that code search does not have (M08-31). The document index can have them all the same. Not shown for a retired collection. `code` says why |
 | `permission_unknown` | The connector could not establish the permissions from what the source says, or a late read contradicts the current one. Nobody sees the item (M12-50) |
 | `permission_error` | The read of the permissions failed, or a change of the item could not be applied and the platform hid it. Nobody sees the item |
