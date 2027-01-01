@@ -1,7 +1,6 @@
 """What each database role may do with each table and view (``docs/work/M12-36.md`` decisions 1 to
 3; moved here by ``docs/work/M13-20.md``). Pure data, which imports nothing of the platform.
-``database_grants_policy`` takes it from here for everybody else and has the sequences and the
-functions.
+``database_grants_policy`` takes it from here for everybody else and has sequences and functions.
 
 Every table and view of the platform's schema has a row here; a role without an entry has no right.
 
@@ -173,6 +172,7 @@ TABLES: Final[Mapping[str, Mapping[Role, Rights]]] = {
         CONSOLE: _on(SELECT, INSERT),
         METRICS: _read("kind", "payload", "idempotency_key", "state", "run_after", "updated_at"),
         OPERATOR: _on(SELECT, INSERT),
+        PURGE: _read("kind", "state", "payload"),  # a removal waits for a running job (M12-130)
     },
     "job_costs": {
         WORKER: _on(SELECT, INSERT, UPDATE),

@@ -740,6 +740,7 @@ JOB_REPORTS: dict[str, dict[str, Any]] = {
         "unfinished": console.array,
         "held_elsewhere": _count,
         "waits_until": _or_null(time),
+        "waits_for": _or_null(filled),
     },
 }
 

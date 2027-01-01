@@ -72,6 +72,8 @@ const ids = (value) => {
 const until = (value) => (value === null ? ["Nothing"]
   : isText(value) ? [`${stamp(value)} UTC`] : null);
 
+const job = (value) => (value === null ? ["None"] : text(value));
+
 const ITEMS = {
   removed: ["Items of removed sources", number],
   retired: ["Items of retired collections", number],
@@ -138,6 +140,7 @@ export const REPORTS = {
     unfinished: ["Nobody can read them, but their stored bytes are still there", ids],
     held_elsewhere: ["Revisions that hold the same bytes and stay readable", number],
     waits_until: ["What is left can go after", until],
+    waits_for: ["Before what is left can go, the worker has to run this job to its end", job],
   },
   check_content_store: CHECKED,
   repair_content_store: CHECKED,

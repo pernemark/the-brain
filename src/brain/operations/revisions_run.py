@@ -5,9 +5,12 @@ A removal is three steps, each safe to repeat, and the same call finishes one th
 
 1. One transaction with the locks of the purge: the rows become ``removed``, and what points at
    the revisions goes. The content hashes stay.
-2. Per blob that no revision needs: in one transaction its extraction records and what they name,
-   then the source blob, each by ``content_purge.purge_blob``, which looks for references under
-   its lock. The general purge is never called.
+2. Per blob of these rows, first: a running job that can have taken a revision before step 1
+   makes the removal wait (:data:`WAITED_FOR`; ``docs/work/M12-130.md``), and what such a job
+   wrote after step 1 is taken out. Then, for a blob that no revision needs: in one transaction
+   its extraction records and what they name, then the source blob, each by
+   ``content_purge.purge_blob``, which looks for references under its lock. The general purge is
+   never called.
 3. The hash of a row is cleared while the row is still ``removed`` with it, and the blob is gone
    or named by something else.
 
@@ -35,11 +38,17 @@ from brain.core.catalog import purge as catalog
 from brain.core.catalog import revision_removal as rows
 from brain.core.content_store import ContentStore
 from brain.core.s3_content_store import S3ContentStore
-from brain.extraction import extraction_purge
+from brain.extraction import extract_job, extraction_purge
 from brain.operations import purge
 from brain.operations import revisions_calc as calc
-from brain.relationships import store_purge
-from brain.search import code_manifest, index_purge
+from brain.relationships import infer_job, inference_store, store_purge
+from brain.search import (
+    code_index_job,
+    code_manifest,
+    index_job,
+    index_purge,
+    reindex_job,
+)
 
 Conn = psycopg.AsyncConnection[Any]
 
@@ -49,6 +58,15 @@ TOO_YOUNG = "too_young"
 BUSY = "busy"
 INDEX_BEHIND = "index_behind"
 _LOCKED = (psycopg.errors.LockNotAvailable, psycopg.errors.DeadlockDetected)
+# The jobs that can write the text of a revision, or what was made of it, after it was removed:
+# no statement of theirs asks under a lock whether it is still there (M12-130 decision 6).
+WAITED_FOR = (
+    extract_job.JOB_KIND,
+    infer_job.JOB_KIND,
+    code_index_job.JOB_KIND,
+    index_job.JOB_KIND,
+    reindex_job.JOB_KIND,
+)
 
 logger = logging.getLogger("brain.operations.revisions")
 
@@ -60,7 +78,8 @@ class _Waiting(Exception):
 @dataclass(frozen=True, slots=True)
 class Removal:
     """``unfinished``: rows that are removed, whose bytes are still there; ``waits_until``: from
-    when they can go, where that is what they wait for. ``held_elsewhere``: fetched revisions, of
+    when they can go, where that is what they wait for; ``waits_for``: the kind of job that has to
+    run to its end first. ``held_elsewhere``: fetched revisions, of
     other items or the current one, that hold the same bytes and stay readable."""
 
     source_id: UUID
@@ -69,6 +88,7 @@ class Removal:
     unfinished: Sequence[UUID]
     held_elsewhere: int
     waits_until: str | None
+    waits_for: str | None
 
     def report(self) -> dict[str, Any]:
         return {
@@ -78,6 +98,7 @@ class Removal:
             "unfinished": [str(each) for each in self.unfinished],
             "held_elsewhere": self.held_elsewhere,
             "waits_until": self.waits_until,
+            "waits_for": self.waits_for,
         }
 
 
@@ -151,6 +172,23 @@ async def _empty(
     return found, held, takes
 
 
+async def _late(conn: Conn, ids: Sequence[UUID], content_hash: str) -> str | None:
+    """Before one blob is touched, in transactions after step 1: the kind of job it waits for.
+    With none, what a job wrote of these revisions after step 1 goes."""
+    async with conn.transaction():
+        running = await rows.running_job(conn, content_hash, WAITED_FOR)
+    if running is not None:
+        return running
+    async with conn.transaction():
+        # A document that an index job wrote late stands until the next one writes the item.
+        if await index_purge.names_revision(conn, ids):
+            return index_job.JOB_KIND
+        for revision_id in ids:
+            await inference_store.delete_vectors(conn, revision_id)
+        await code_manifest.forget_revisions(conn, ids)
+    return None
+
+
 async def _stored(conn: Conn, store: ContentStore, content_hash: str) -> datetime | bool | None:
     """Steps 2 for one blob. True when nothing of it is left that only removed rows name; else
     when it was last put, or False when that is not what it waits for."""
@@ -215,10 +253,14 @@ async def remove(
         logger.info("revisions_removing", extra={"fields": record})
         waits: list[datetime] = []
         unfinished: list[UUID] = []
+        jobs: set[str] = set()
         for content_hash in hashes:
             holders = [each.id for each in takes if each.content_hash == content_hash]
             try:
-                left = await _stored(conn, store, content_hash)
+                running = await _late(conn, holders, content_hash)
+                if running is not None:
+                    jobs.add(running)
+                left = False if running else await _stored(conn, store, content_hash)
                 if left is True:
                     async with conn.transaction():
                         await rows.clear_hash(conn, holders, content_hash)
@@ -238,4 +280,5 @@ async def remove(
     }
     logger.info("revisions_removed", extra={"fields": fields})
     until = _from(max(waits)) if waits else None
-    return Removal(found.id, item, done, unfinished, elsewhere, until)
+    waits_for = next((kind for kind in WAITED_FOR if kind in jobs), None)
+    return Removal(found.id, item, done, unfinished, elsewhere, until, waits_for)
