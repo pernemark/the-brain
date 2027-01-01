@@ -54,8 +54,10 @@ _LIST_SOURCES: Final = f"""\
 List the sources, in a fixed order, removed ones too. For each: `id` (what the other tools take), \
 `name`, `connector_type`, `state` (`draft`: off and never synced; `on`; `off`; `removed`), \
 `credential_state` (`not_needed`, `missing`, `unapproved`, `outdated`: approved for other \
-settings, `ready`), `unconfirmed` (no person has confirmed its settings), the end and the error \
-class of the last sync, and when one last succeeded.
+settings, `ready`), `unconfirmed` (no person has confirmed its settings), `last_sync` and \
+`last_reconcile` (the end and the error class of the last sync and of the last reconcile; null \
+when there was none) and `last_sync_success_at` and `last_reconcile_success_at` (when one of each \
+last succeeded). A source fails when `last_sync` or `last_reconcile` has an `error_class`.
 
 `next` is null, or the name to give as `after` for the sources that follow. `get_source` gives \
 everything about one.

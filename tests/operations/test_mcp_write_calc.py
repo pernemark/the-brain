@@ -528,3 +528,7 @@ def test_each_tool_that_writes_says_its_kind_and_to_look_before_a_repeat() -> No
         assert said in texts["get_source"]
     assert "You cannot confirm anything with them" in texts["get_source"]
     assert "`unconfirmed`" in texts["list_sources"]
+    for said in ("`last_reconcile`", "`last_reconcile_success_at`"):
+        assert said in texts["list_sources"]
+    rule = "fails when `last_sync` or `last_reconcile` has an `error_class`"
+    assert rule in texts["list_sources"]

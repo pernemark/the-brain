@@ -188,13 +188,16 @@ async def test_each_tool_gives_what_its_route_gives(
         assert shown["next"] is None
         kept = (
             *("id", "name", "connector_type", "state", "credential_state", "unconfirmed"),
-            "last_sync_success_at",
+            *("last_sync_success_at", "last_reconcile_success_at"),
         )
+        cut = ("finished_at", "error_class")
         assert shown["sources"] == [
             {
                 **{key: each[key] for key in kept},
-                "last_sync": each["last_sync"]
-                and {key: each["last_sync"][key] for key in ("finished_at", "error_class")},
+                **{
+                    run: each[run] and {key: each[run][key] for key in cut}
+                    for run in ("last_sync", "last_reconcile")
+                },
             }
             for each in route
         ]
