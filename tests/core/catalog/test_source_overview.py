@@ -552,6 +552,31 @@ async def one_and_all(aconn: AConn) -> None:
 # --- states (docs/work/M13-20.md decision 7) ------------------------------------------------------
 
 
+async def test_the_last_runs_of_one_source_are_those_of_the_overview(aconn: AConn) -> None:
+    """M12-131: of that source alone, a removed one too."""
+    busy, idle = await add(aconn, "busy"), await add(aconn, "idle")
+    other = await add(aconn, "other")
+    await seed(
+        aconn,
+        busy.id,
+        [
+            run("incremental", "succeeded", 1, 2),
+            run("backfill", "failed", 3, 4, "Broke"),
+            run("reconcile", "running", 5),
+        ],
+    )
+    await seed(aconn, other.id, [run("incremental", "failed", 9, 10, "Other")])
+    for source in (busy, idle):
+        whole = await one_of(aconn, source.name)
+        found = await source_overview.last_runs(aconn, source.id)
+        assert found == (whole.last_sync, whole.last_reconcile)
+    await remove(aconn, busy.id)
+    sync, check = await source_overview.last_runs(aconn, busy.id)
+    assert sync == run("backfill", "failed", 3, 4, "Broke")
+    assert check == run("reconcile", "running", 5)
+    assert await source_overview.last_runs(aconn, uuid4()) == (None, None)
+
+
 async def test_the_states_are_those_of_the_overview_without_the_settings(aconn: AConn) -> None:
     """Of an unreadable source too, in the same order; and one source by its id."""
     names = ("Draft", "on", "\u00c5land", "off", "gone", "unreadable")

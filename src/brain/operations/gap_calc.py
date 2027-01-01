@@ -162,14 +162,24 @@ def has_gap(collection: Mapping[str, Any]) -> bool:
 
 
 def source_fields(
-    name: str, state: str, found: SourceGaps, collections: Sequence[Fields], *, only_gaps: bool
+    name: str,
+    state: str,
+    found: SourceGaps,
+    collections: Sequence[Fields],
+    *,
+    only_gaps: bool,
+    last_sync_error: str | None,
+    last_reconcile_error: str | None,
 ) -> Fields:
+    """The two errors are the class names of the latest sync and reconcile; None: no failure."""
     last = found.last_pass
     return {
         "name": name,
         "state": state,
         "last_pass": None if last is None else iso_utc(last.finished_at),
         "partial": None if last is None else last.partial,
+        "last_sync_error": last_sync_error,
+        "last_reconcile_error": last_reconcile_error,
         "collections": [each for each in collections if has_gap(each) or not only_gaps],
     }
 
@@ -202,6 +212,15 @@ def _collection_lines(fields: Fields) -> list[str]:
     ]
 
 
+_SOURCE_KEYS: Final = (
+    "state",
+    "last_pass",
+    "partial",
+    "last_sync_error",
+    "last_reconcile_error",
+)
+
+
 def text_lines(sources: Sequence[Fields]) -> list[str]:
     """One block per source, an empty line between two. A collection is one line, its fields
     separated by TAB (which no escaped text holds), then one line per reason and per gap."""
@@ -211,7 +230,7 @@ def text_lines(sources: Sequence[Fields]) -> list[str]:
             found.append("")
         found += [
             _line({"source": source["name"]}),
-            *(_line({key: source[key]}) for key in ("state", "last_pass", "partial")),
+            *(_line({key: source[key]}) for key in _SOURCE_KEYS),
         ]
         for collection in source["collections"]:
             found += _collection_lines(collection)

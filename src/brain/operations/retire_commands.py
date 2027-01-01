@@ -39,6 +39,8 @@ UNKNOWN_SOURCE = "unknown_source"
 UNKNOWN_COLLECTION = "unknown_collection"
 REINSTATE_NOTE = (
     "items are visible again only where their permission evidence is fresh; "
+    "search finds those that an index job took out meanwhile only after the next sync, reconcile "
+    "or reindex of the source; "
     "items that the source changed meanwhile, or all of them after a long retirement, stay hidden "
     "until their next change or a reconcile of the source, which only its reconcile_schedule "
     "starts: a source without one needs one; items that were purged "
