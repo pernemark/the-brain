@@ -57,60 +57,60 @@ class JiraConfig:
         return f"<JiraConfig {len(self.projects)} projects>"
 
 
-def _mapping(value: object) -> dict[str, object]:
+def _mapping(value: object, setting: str | None = None) -> dict[str, object]:
     if type(value) is not dict and type(value) is not MappingProxyType:
-        raise JiraConfigError("config")
+        raise JiraConfigError("config", setting)
     assert isinstance(value, dict | MappingProxyType)
     return dict(value)
 
 
-def _sequence(value: object) -> tuple[object, ...]:
+def _sequence(value: object, setting: str) -> tuple[object, ...]:
     if type(value) is not list and type(value) is not tuple:
-        raise JiraConfigError("config")
+        raise JiraConfigError("config", setting)
     assert isinstance(value, list | tuple)
     return tuple(value)
 
 
 def _base(value: object) -> tuple[str, str, str]:
     if type(value) is not str:
-        raise JiraConfigError("config")
+        raise JiraConfigError("config", "base_url")
     try:
         instance = instance_key(value)
     except InvalidValue:
-        raise JiraConfigError("config") from None
+        raise JiraConfigError("config", "base_url") from None
     parts = urlsplit(value)
     scheme = parts.scheme.lower()
     host = (parts.hostname or "").lower()
     port = parts.port
     path = parts.path.rstrip("/")
     if _PATH.fullmatch(path) is None or any(s in (".", "..") for s in path.split("/")[1:]):
-        raise JiraConfigError("config")
+        raise JiraConfigError("config", "base_url")
     if "//" in path:
-        raise JiraConfigError("config")
+        raise JiraConfigError("config", "base_url")
     authority = host if port is None or port == _DEFAULT_PORTS[scheme] else f"{host}:{port}"
     origin = f"{scheme}://{authority}"
     return origin + path, origin, instance
 
 
 def _projects(value: object) -> tuple[str, ...]:
-    entries = _sequence(value)
+    entries = _sequence(value, "projects")
     if not 1 <= len(entries) <= MAX_PROJECTS:
-        raise JiraConfigError("config")
+        raise JiraConfigError("config", "projects")
     keys: list[str] = []
     for raw in entries:
-        entry = _mapping(raw)
+        entry = _mapping(raw, "projects")
         if set(entry) != {"key"}:
-            raise JiraConfigError("config")
+            raise JiraConfigError("config", "projects")
         key = entry["key"]
         if type(key) is not str or PROJECT_KEY.fullmatch(key) is None or key in keys:
-            raise JiraConfigError("config")
+            raise JiraConfigError("config", "projects")
         keys.append(key)
     return tuple(keys)
 
 
-def _secret_name(value: object) -> None:
+def _secret_name(value: object, setting: str) -> None:
     if type(value) is not str or not value:
-        raise JiraConfigError("config")
+        raise JiraConfigError("config", setting)
 
 
 def parse_config(raw: object) -> JiraConfig:
@@ -118,16 +118,17 @@ def parse_config(raw: object) -> JiraConfig:
     config = _mapping(raw)
     username: str | None = None
     if set(config) == TOKEN_KEYS:
-        _secret_name(config["token_ref"])
+        _secret_name(config["token_ref"], "token_ref")
     elif set(config) == PASSWORD_KEYS:
-        _secret_name(config["password_ref"])
+        _secret_name(config["password_ref"], "password_ref")
         given = config["username"]
         if type(given) is not str or _USERNAME.fullmatch(given) is None:
-            raise JiraConfigError("config")
+            raise JiraConfigError("config", "username")
         username = given
-    else:
-        raise JiraConfigError("config")
+    else:  # a missing setting is named; an unknown key or a mixed sign-in is not
+        missing = (key for key in ("base_url", "projects") if key not in config)
+        raise JiraConfigError("config", next(missing, None))
     base_url, origin, instance = _base(config["base_url"])
     if username is not None and not origin.startswith("https://"):
-        raise JiraConfigError("config")
+        raise JiraConfigError("config", "base_url")
     return JiraConfig(base_url, origin, instance, _projects(config["projects"]), username)

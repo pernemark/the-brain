@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from types import MappingProxyType
 
-from brain.core.connector_api import ConnectorError
+from brain.core.connector_api import ConnectorError, SettingsRefused
 
 ERROR_REASONS = MappingProxyType(
     {
@@ -27,6 +27,9 @@ ERROR_REASONS = MappingProxyType(
     }
 )
 
+# The setting that a reason is about, where the reason says it.
+_SETTINGS = MappingProxyType({"project": "projects"})
+
 
 class JiraError(ConnectorError):
     """The Jira connector could not complete the call; ``reason`` is a key of
@@ -42,8 +45,17 @@ class JiraError(ConnectorError):
         return (type(self), (self.reason,))
 
 
-class JiraConfigError(JiraError):
+class JiraConfigError(JiraError, SettingsRefused):
     """The source configuration, or a configured project, is not valid (decision 1)."""
+
+    def __init__(self, reason: str, setting: object = None) -> None:
+        super().__init__(reason)
+        if setting is None:
+            setting = _SETTINGS.get(self.reason)
+        SettingsRefused.__init__(self, ERROR_REASONS[self.reason], setting)
+
+    def __reduce__(self) -> str | tuple[object, ...]:
+        return (type(self), (self.reason, self.setting))
 
 
 class JiraTransient(JiraError):
