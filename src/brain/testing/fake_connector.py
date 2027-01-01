@@ -13,6 +13,10 @@ It has the optional ``still_gives`` (``docs/work/M12-99.md``), answered from the
 content and path; :class:`FakeConnectorWithoutStillGives` is the variant without it, asked with
 ``fetch``.
 
+``fetch`` says beside ``ItemTooLarge`` under which name it read the item (M12-117). ``tell``
+changes what it says, for a test of the kit: it gets that value and the ref asked for, and gives
+the value to say, or None to say nothing.
+
 With ``partial`` (off by default) every discovery and batch says that the pass was partial.
 
 With ``backend.lists_links`` (off by default) every listed item has the link its ``fetch`` gives
@@ -53,6 +57,7 @@ from brain.core.connector_api import (
     PermissionEvidence,
     PermissionUnknown,
     RateLimited,
+    SeenItem,
     Source,
 )
 from brain.testing.fake_backend import FakeBackend, FakeEvent, FakeItem, revision_of
@@ -87,6 +92,7 @@ class FakeConnectorWithoutStillGives:
         clock: Callable[[], datetime] | None = None,
         use_known: bool = False,
         partial: bool = False,
+        tell: Callable[[SeenItem, ItemRef], SeenItem | None] | None = None,
     ) -> None:
         self.backend = backend
         self.connector_type = connector_type
@@ -95,6 +101,7 @@ class FakeConnectorWithoutStillGives:
         self.clock = clock or (lambda: datetime.now(UTC))
         self.use_known = use_known
         self.partial = partial  # reported on every discovery and batch; a test may change it
+        self.tell = tell
 
     def _check(self, source: Source) -> None:
         if source.connector_type != self.connector_type:
@@ -118,6 +125,7 @@ class FakeConnectorWithoutStillGives:
             key,
             event.path,
             event.revision,
+            title=event.title,
             collection_id=event.collection,
         )
 
@@ -132,7 +140,7 @@ class FakeConnectorWithoutStillGives:
             if item.deleted:
                 continue
             reason = self.backend.skipped.get(external_id)
-            ref = ItemRef(external_id, item.path, revision_of(item.content))
+            ref = ItemRef(external_id, item.path, item.revision)
             link = self.backend.link_of(external_id) if self.backend.lists_links else None
             status: Literal["available", "skipped"] = "skipped" if reason else "available"
             items.append(
@@ -182,17 +190,22 @@ class FakeConnectorWithoutStillGives:
         item = self._readable(external_id)
         if external_id in self.backend.failing:
             raise ConnectorError("the item could not be fetched")
+        revision = item.revision
+        title = item.path.rsplit("/", 1)[-1] if item.title is None else item.title
         if len(item.content) > source.limits.max_item_bytes:
             # What a real connector does when the source reports a size over the limit: raise
             # early, before reading the content (the core raises its own with fixed text).
-            raise ItemTooLarge("the item exceeds the size limit")
-        revision = revision_of(item.content)
+            link = self.backend.link_of(external_id)
+            name: SeenItem | None = SeenItem(external_id, item.path, revision, title, link)
+            if self.tell is not None and name is not None:
+                name = self.tell(name, item_ref)
+            raise ItemTooLarge("the item exceeds the size limit", seen=name)
         return FetchedItem(
             ref=ItemRef(external_id, item.path, revision),
             source_revision=revision,
             content=item.content,
             media_type="text/plain",
-            title=item.path.rsplit("/", 1)[-1],
+            title=title,
             path=item.path,
             canonical_url=self.backend.link_of(external_id),
             owner=None,
@@ -234,7 +247,7 @@ class FakeConnector(FakeConnectorWithoutStillGives):
         item = self.backend.items.get(ref.external_id)
         if item is None or item.deleted or ref.external_id in self.backend.denied:
             return False
-        return item.path == ref.path and revision_of(item.content) == ref.source_revision
+        return item.path == ref.path and item.revision == ref.source_revision
 
 
 class GroupedFakeConnector(FakeConnector):
