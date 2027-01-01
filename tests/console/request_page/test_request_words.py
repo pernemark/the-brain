@@ -205,6 +205,40 @@ def test_switch_on_says_what_the_sync_schedule_allows(
         assert page.texts("ol.steps > li")[-1].startswith(words)
 
 
+UNKNOWN = (
+    "Switch onSwitch the source on. With a sync schedule it is read by that schedule; without one "
+    "it is read only when somebody starts a sync. What is read can be found by everybody who may "
+    "see it."
+)
+
+
+@pytest.mark.parametrize("schedule", ["0 * * * *", None], ids=["a sync schedule", "none"])
+@pytest.mark.parametrize("state", contract.STATES[1:])
+def test_switch_on_of_a_request_that_does_not_wait_claims_no_schedule(
+    state: str, schedule: str | None, reader: Reader, page: Page, fake: RequestConsole
+) -> None:
+    """The page has no schedule then, whatever the source's is."""
+    fake.row("issue-tracker").schedule = schedule
+    for steps in ([ENABLE], SET_UP):
+        fake.asked.clear()
+        asked = fake.ask(steps=steps, failed_code="busy" if state == "failed" else None)
+        if state in ("done", "failed"):
+            outcome = "done" if state == "done" else "not_started"
+            asked.result = result(*((step["action"], outcome, None) for step in steps))
+        reader.request(asked.moved(state, None if state == "withdrawn" else BY))
+        assert page.texts("ol.steps > li")[-1] == UNKNOWN
+
+
+def test_switch_on_with_a_detail_without_a_schedule_claims_none(reader: Reader, page: Page) -> None:
+    """No server gives a source without the key, so the sentence is asked for directly."""
+    said = page.js(
+        "(async () => { const { ACTIONS } = await import('./static/request_actions.js');"
+        " const { sentence } = ACTIONS.get('enable');"
+        " return [undefined, null, {}].map(detail => sentence({}, null, detail)); })()"
+    )
+    assert said == [UNKNOWN.removeprefix("Switch on")] * 3
+
+
 def test_every_reader_is_said_from_the_review(
     reader: Reader, page: Page, fake: RequestConsole
 ) -> None:
