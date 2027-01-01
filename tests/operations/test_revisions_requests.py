@@ -10,13 +10,14 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+import psycopg
 import pytest
 
 from tests.core.operator_request_support import PERSON, put
 from tests.operations.console_write_support import ENTERED
 from tests.operations.purge_support import PurgeWorld, purge_world
 from tests.operations.request_tool_support import Bench, Json, Rig, requests
-from tests.operations.revisions_support import BETA, ITEM, OLD, history
+from tests.operations.revisions_support import BETA, ITEM, OLD, history, sha
 from tests.operations.runner_support import Site, report
 
 pytestmark = pytest.mark.anyio
@@ -138,6 +139,16 @@ async def test_the_runner_counts_and_removes(world: PurgeWorld, tmp_path: Path) 
         (refused,) = await site.carried(await site.ask(step))
         assert refused.failed_code == code, refused.result
         assert await made.held(BETA)
+
+    with pytest.MonkeyPatch.context() as patch:  # a lock that is not given after step 1
+        patch.setenv("PGOPTIONS", "-c lock_timeout=500")
+        async with await psycopg.AsyncConnection.connect(world.url) as holder:
+            await holder.execute(
+                "SELECT 1 FROM content_objects WHERE content_hash = %s FOR UPDATE", (sha(BETA),)
+            )
+            (left,) = await site.carried(await site.ask(remove))
+    assert left.failed_code == "incomplete", left.result
+    assert set(report(left)[2]["unfinished"]) == set(remove["revisions"])
 
     (done,) = await site.carried(await site.ask(remove))
     assert done.state == "done", done.result

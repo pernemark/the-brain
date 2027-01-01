@@ -21,7 +21,7 @@ READERS = {
     "core/catalog/links.py": "writes a link of no `removed` row",
     "core/catalog/lost_content.py": FETCHED,
     "core/catalog/purge.py": STATE,
-    "core/catalog/replays.py": CURRENT,
+    "core/catalog/replays.py": "compares a replayed change with the current row; gives no text",
     "core/catalog/revision_removal.py": REMOVAL,
     "core/catalog/revisions.py": "`record` and `is_fetched`: see the module",
     "core/catalog/snapshot.py": STATE,

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import re
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -467,3 +468,68 @@ async def test_without_a_retention_window_only_the_named_goes(world: PurgeWorld)
     assert orphan.content_hash in made.blobs()
     assert await made.held(ALPHA)
     assert not await made.held(BETA)
+
+
+# --- after step 1: the record, and no refusal ---------------------------------------------------
+
+
+def records(caplog: pytest.LogCaptureFixture, message: str) -> list[Any]:
+    return [each.__dict__["fields"] for each in caplog.records if each.getMessage() == message]
+
+
+async def test_a_run_that_stops_has_recorded_what_it_removed(
+    world: PurgeWorld, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    made = await history(world)
+    digest = await made.digest()
+    second = max(sha(ALPHA), sha(BETA))  # step 2 takes the blobs in the order of their hashes
+    real = content_purge.purge_blob
+
+    async def gone(conn: Any, store: Any, content_hash: str, before: Any) -> bool:
+        if content_hash == second:
+            raise ContentStoreUnavailable
+        return await real(conn, store, content_hash, before)
+
+    caplog.set_level(logging.INFO, logger="brain.operations.revisions")
+    with monkeypatch.context() as patch:
+        patch.setattr(content_purge, "purge_blob", gone)
+        with pytest.raises(ContentStoreUnavailable):
+            await revisions_run.remove(
+                world.settings, HOLD_SRC, ITEM, None, digest, operator="synthetic-operator"
+            )
+    (record,) = records(caplog, "revisions_removing")
+    assert set(record["revision_ids"]) == {str(each) for each in made.earlier}
+    assert (record["operator"], record["source_id"]) == (
+        "synthetic-operator",
+        str(world.source()),
+    )
+    assert record["asset_id"] == str(made.asset)
+    assert records(caplog, "revisions_removed") == []
+
+
+async def test_a_lock_that_is_not_given_after_step_one_is_not_a_refusal(
+    world: PurgeWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    made = await history(world)
+    digest = await made.digest()
+    monkeypatch.setenv("PGOPTIONS", "-c lock_timeout=500")
+    async with await psycopg.AsyncConnection.connect(world.url) as holder:
+        await holder.execute(
+            "SELECT 1 FROM content_objects WHERE content_hash = %s FOR UPDATE", (sha(BETA),)
+        )
+        done = await made.remove("beta", "retag", expected=digest)
+    assert list(done.removed) == []
+    assert set(done.unfinished) == {made.ids["beta"], made.ids["retag"]}
+    assert (await made.row("beta"))[0] == "removed"
+    assert await made.held(BETA)
+    await run_again(made, "beta", "retag")
+    assert not await made.held(BETA)
+
+
+async def test_a_revision_that_the_index_still_serves_waits(world: PurgeWorld) -> None:
+    made = await history(world)
+    world.put(ITEM, "# Heading\n\nThe delta text, which the index has not taken.\n")
+    await world.hold.rig.sync()  # no job of the index
+    digest = await made.digest()
+    await refused(world, "index_behind", lambda: made.remove("gamma", expected=digest))
+    assert (await made.row("gamma"))[0] == "fetched"

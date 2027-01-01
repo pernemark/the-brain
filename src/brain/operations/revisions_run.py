@@ -11,14 +11,17 @@ A removal is three steps, each safe to repeat, and the same call finishes one th
 3. The hash of a row is cleared while the row is still ``removed`` with it, and the blob is gone
    or named by something else.
 
+The record of who removed which revisions is logged as soon as step 1 has committed, and again
+with the numbers at the end. After step 1 nothing is a refusal: a lock that is not given leaves
+the removal unfinished.
+
 Nothing here decides who may see content (ADR 0003).
 """
 
 from __future__ import annotations
 
-import contextlib
 import logging
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -177,14 +180,6 @@ async def _stored(conn: Conn, store: ContentStore, content_hash: str) -> datetim
         )
 
 
-@contextlib.asynccontextmanager
-async def _busy() -> AsyncIterator[None]:
-    try:
-        yield
-    except _LOCKED:
-        raise calc.Refused(BUSY) from None
-
-
 async def remove(
     settings: Settings,
     source: str | UUID,
@@ -196,43 +191,50 @@ async def remove(
 ) -> Removal:
     """Remove the named earlier revisions, or with ``named`` None all of them. ``operator``: who
     is said to have done it, else the database role. :class:`calc.Refused` with nothing changed;
-    ``ContentStoreUnavailable`` leaves a removal that the same call finishes."""
+    ``ContentStoreUnavailable`` or a blob under ``unfinished`` leaves a removal that the same call
+    finishes."""
     connect = purge.connections(settings)
     store = S3ContentStore(settings, connect)
     async with connect() as conn:
         await conn.set_autocommit(True)
-        async with _busy():
+        if operator is None:
+            row = await (await conn.execute("SELECT current_user")).fetchone()
+            operator = "" if row is None else str(row[0])
+        try:
             found, held, takes = await _empty(conn, source, item, named, expected)
+        except _LOCKED:
+            raise calc.Refused(BUSY) from None
         ids = [each.id for each in takes]
         hashes = _hashes(takes)
-        elsewhere = 0
+        record = {
+            "source_id": str(found.id),
+            "asset_id": str(held.asset_id),
+            "revision_ids": [str(each) for each in ids],
+            "operator": operator,
+        }
+        logger.info("revisions_removing", extra={"fields": record})
         waits: list[datetime] = []
         unfinished: list[UUID] = []
         for content_hash in hashes:
             holders = [each.id for each in takes if each.content_hash == content_hash]
-            async with _busy():
+            try:
                 left = await _stored(conn, store, content_hash)
                 if left is True:
                     async with conn.transaction():
                         await rows.clear_hash(conn, holders, content_hash)
                     continue
+            except _LOCKED:  # step 1 has committed: not finished, and never a refusal
+                left = False
             unfinished.extend(holders)
             if isinstance(left, datetime):
                 waits.append(left)
         async with conn.transaction():
             elsewhere = await rows.held_elsewhere(conn, hashes, ids)
-            if operator is None:
-                row = await (await conn.execute("SELECT current_user")).fetchone()
-                operator = "" if row is None else str(row[0])
     done = [each for each in ids if each not in unfinished]
-    fields = {
-        "source_id": str(found.id),
-        "asset_id": str(held.asset_id),
-        "revision_ids": [str(each) for each in ids],
+    fields = record | {
         "removed": len(done),
         "unfinished": len(unfinished),
         "held_elsewhere": elsewhere,
-        "operator": operator,
     }
     logger.info("revisions_removed", extra={"fields": fields})
     until = _from(max(waits)) if waits else None

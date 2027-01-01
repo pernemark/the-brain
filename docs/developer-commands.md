@@ -3222,11 +3222,14 @@ uv run python -m brain.operations.revisions remove --source NAME --item EXTERNAL
 - **Three steps.** The rows are marked in one transaction, from which on nothing reads the text. Then the index, extraction and
   blob are removed, and the rows are finished. A run that stopped, or ended with `not finished`, is completed by the same command
   (a finishing run does not compare the digest).
+- **The record.** As soon as the first step has committed, the log has `revisions_removing` with the source, item and revision
+  ids and who asked; `revisions_removed` follows with the numbers when the run ends. A lock or deadlock after the first step
+  leaves the removal `not finished` (exit 1; over MCP `incomplete`).
 - **Exit codes.** 0 done; 1 something is left, or the database or a store failed (run the same command again); 2 usage or
   settings; 3 refused, with nothing changed.
 - **Refusals.** `unknown_source`, `unknown_item`, `unknown_revision`; `current_revision` (also one that became current since the
   count); `changed` (count again); `too_many`; `too_young, from TIME` (bytes put within the last 24 hours, as for the purge);
-  `busy` (a sync of the source holds the item); `index_behind` (the document index still has to take the item's current revision:
+  `busy` (a sync of the source holds the item, and the first step changed nothing); `index_behind` (the document index still has to take the item's current revision:
   run it again after the worker has indexed it).
 - **Who can run it.** Whoever has the settings and secrets of the purge. With "Database roles" a removal needs a member of
   `brain_purge`; `brain_operator` can count (sizes show as unknown) and cannot remove.
@@ -3236,7 +3239,9 @@ uv run python -m brain.operations.revisions remove --source NAME --item EXTERNAL
   of the bucket; and whoever has already read the text. **A password that was in a file must be changed; removing the copy is no
   cure.** To make the mirror of a repository anew after its history was cleaned at the source: stop the worker, remove that
   repository's mirror under `BRAIN_GIT_MIRROR_DIR` and start the worker; the next run clones it again. Code search shards made
-  before can hold old text until they are archived again; no search gives it.
+  before can hold old text until they are archived again; no search gives it. An `extract` job that took a revision before it
+  was replaced, and finishes after the removal, can store its extraction result again: nothing reads it and no count shows it,
+  and only the general purge collects it ("Purging deleted content").
 - **From an MCP client** the same is `count_revisions` and, after a person's confirmation, `remove_revisions`, which the request
   runner carries out ("The request runner"). A confirmation needs a count of the item, of the last 24 hours, that still fits.
 
