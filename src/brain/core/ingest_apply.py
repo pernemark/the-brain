@@ -15,7 +15,6 @@ from brain.core.content_writes import (
     hold_back,
     holds_back,
     record_confirmed,
-    renamed_unproven,
     shown,
 )
 from brain.core.engine_counts import Counts
@@ -99,7 +98,7 @@ async def _apply(
     behind = await behind_source(
         conn, ctx.source_id, change.external_id, change.source_revision, fetch
     )
-    was = await shown(conn, ctx.source_id, change.external_id, read)
+    was = await shown(conn, ctx.source_id, change.external_id)
     applied = await assets.apply_change(
         conn,
         assets.Change(
@@ -125,8 +124,8 @@ async def _apply(
     counts.add(applied.kind)
     after = await snapshot.lock_asset(conn, ctx.source_id, change.external_id)
     if after is not None and after.live:
-        if not await renamed_unproven(conn, ctx.source_id, after, was, read, counts):
-            await record_confirmed(conn, before, after, confirmed, read, counts)
+        names = was, await shown(conn, ctx.source_id, change.external_id)
+        await record_confirmed(conn, before, after, confirmed, read, counts, names=names)
     else:
         await record_read(conn, applied.asset_id, read, counts)
     await record_outcome(

@@ -15,6 +15,7 @@ from brain.core.connector_api import ConnectorError, ItemRef, ItemTooLarge, Sour
 from brain.core.content_store import ContentStoreUnavailable
 from tests.core.confirm_support import CLEAN, SECRET, text_of
 from tests.core.engine_support import Rig, reconcile_between
+from tests.core.levels_support import refuse
 from tests.core.retired_support import B1, B2, Callless, HoldRig, hold_rig
 from tests.core.store_refusal_support import HANDLERS, Refusing, Tries
 from tests.core.text_support import Scripted
@@ -244,7 +245,7 @@ async def test_the_collection_is_written_where_the_content_is_not(
     one of ``B`` does not. Mutation: the collection not written."""
     hold.rig.backend.items[B1].principals = (hold.rig.principal("g"),)
     if why == "too large":
-        hold.connector.fail_fetch[B1] = ItemTooLarge("synthetic")
+        refuse(hold.rig, B1, ItemTooLarge)
     else:
         hold.connector.lagging[B1] = SECRET
     hold.move(B1, "A")

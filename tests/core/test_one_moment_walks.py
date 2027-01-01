@@ -7,8 +7,8 @@ level that was read is closed first, and then one that is not yet read is opened
 renamed, or deleted and made anew under its id. The ledger holds what every level said after every
 step, so it knows who had an item at some moment of a run. Some items are without content, too
 large or not to be had: their path is what is seen. Nobody sees a path that is newer than the last
-moment at which he had the item; an older one than he ever had can be seen until the next run, as
-the listing is older than the read (counted).
+moment at which he had the item, and nobody sees a path under which he never had it
+(``docs/work/M12-118.md``): the source is asked for the path after the read of the permissions.
 
 After a run nobody else sees an item, but in the two accepted cases, which are checked one by one
 and counted:
@@ -38,10 +38,13 @@ from brain.permissions.permission_policy import Freshness
 from tests.core.engine_support import Rig, make_rig
 from tests.core.levels_support import (
     KINDS,
+    LayeredCallless,
     Levelled,
+    answers,
     in_all,
     levels_of,
     publish,
+    refuse,
     set_level,
     set_levels,
 )
@@ -83,8 +86,9 @@ class Walk:
         self.depth = 2 + seed % 2
         self.history: list[dict[str, tuple[frozenset[str], ...]]] = []
         self.remade: set[str] = set()  # deleted and made anew
+        self.synced = 0  # events that a sync has surely read
         self.given: set[tuple[str, str, str]] = set()  # (item, hash of a text, user)
-        self.born: dict[tuple[str, str], int] = {}  # (item, path) to the version it appeared at
+        self.in_play: dict[str, set[str]] = {}  # the paths of each item that a run could meet
         self.reads: dict[str, list[Read]] = {}  # of the run
         self.steps, self.busy, self.faults, self.writes = 0, 0.0, 0.0, 0
         self.counted: Counter[str] = Counter()
@@ -114,8 +118,7 @@ class Walk:
         return f"docs/{name}-{self.writes}.txt"
 
     def lose_text(self, name: str) -> None:
-        error = self.random.choice([ItemTooLarge, ConnectorError])
-        self.connector.fail_fetch[name] = error("synthetic")
+        refuse(self.rig, name, self.random.choice([ItemTooLarge, ConnectorError]))
 
     def level(self) -> str | list[str]:
         names = self.random.choice(LEVELS)
@@ -135,20 +138,11 @@ class Walk:
         held = levels_of(self.rig)
         self.history.append({n: tuple(frozenset(level) for level in held[n]) for n in self.names})
         for name in self.names:
-            shown_as = NO_TEXT + self.rig.backend.items[name].path
-            self.born.setdefault((name, shown_as), len(self.history) - 1)
+            self.in_play.setdefault(name, set()).add(self.rig.backend.items[name].path)
             digest = hashlib.sha256(self.rig.backend.items[name].content).hexdigest()
             for u in self.readers(len(self.history) - 1, name):
                 path = self.rig.backend.items[name].path
                 self.given.update([(name, digest, u), (name, NO_TEXT + path, u)])
-
-    def older_name(self, name: str, shown_as: str, u: str) -> bool:
-        """Whether ``u`` sees a name that the item had before he could read it: the listing is
-        older than the read, and an item without content is not asked about."""
-        born = self.born.get((name, shown_as))
-        return born is not None and any(
-            u in self.readers(v, name) for v in range(born, len(self.history))
-        )
 
     def step(self) -> None:
         name = self.random.choice(self.names)
@@ -276,27 +270,48 @@ class Walk:
                 return True
         return False
 
+    def unanswered(self, name: str) -> bool:
+        """Whether the run could be given a no about ``name``, an item without text: it met more
+        than one path of it, or its ``fetch`` names nothing (``docs/work/M12-118.md``)."""
+        if name not in self.connector.fail_fetch:
+            return False
+        error = type(self.connector.fail_fetch[name])
+        return len(self.in_play[name]) > 1 or not answers(self.rig, error)
+
     # --- the runs ---------------------------------------------------------------------------
 
     async def run(self, kind: str, busy: float, faults: float) -> None:
         start = len(self.history) - 1
         before, named = await self.seen(), await self.named()
+        # the paths a run can meet: the source's, the stored ones and those of its events
+        self.in_play = {n: {self.rig.backend.items[n].path} for n in self.names}
+        for name, path in await self.query(
+            "SELECT external_id, path FROM assets WHERE source_id = %s", self.rig.source_id
+        ):
+            self.in_play[name].add(path)
+        for event in self.rig.backend.events[self.synced :]:
+            if event.external_id in self.in_play:
+                self.in_play[event.external_id].add(event.path)
         self.reads = {}
         self.busy, self.faults, self.steps = busy, faults, STEPS
         try:
             with contextlib.suppress(RateLimited):
                 await (self.rig.sync() if kind == "sync" else self.rig.reconcile())
+                if kind == "sync" and not faults:
+                    self.synced = len(self.rig.backend.events)
         finally:
             self.busy, self.faults = 0.0, 0.0
         moments = range(start, len(self.history))
         now = await self.seen()
         self.counted["textless seen"] += sum(d.startswith(NO_TEXT) for d in now.values())
+        self.counted["withheld"] += sum(
+            self.unanswered(n) and not any(item == n for item, _ in now)
+            for n in self.names
+            if self.readers(len(self.history) - 1, n)
+        )
         for (name, u), digest in now.items():
             had = any(u in self.readers(v, name) for v in moments)
-            given = (name, digest, u) in self.given
-            if not given and self.older_name(name, digest, u):
-                self.counted["older name"] += 1
-                given = True
+            given = (name, digest, u) in self.given  # of an item without text, its path
             if had and given:
                 continue
             if (name, u) in named and given:
@@ -312,6 +327,9 @@ class Walk:
         for name, u in before:
             # a deleted text is not brought back by an item without content (M12-100)
             if name in self.remade and name in self.connector.fail_fetch:
+                continue
+            if self.unanswered(name):
+                self.counted["unanswered"] += 1
                 continue
             if all(u in self.readers(v, name) for v in moments):
                 assert (name, u) in now, f"{kind}: {u} no longer sees {name}, which he had"
@@ -360,4 +378,6 @@ async def test_nobody_sees_what_he_never_had(
                 if walk.reader is not None:
                     await walk.reader.close()
     print(f"accepted cases, {kind.__name__}, part {part}: {dict(counted)}")
-    assert counted["textless seen"] or not textless
+    # without the call a textless item that is renamed every time is rightly shown to nobody
+    withheld = kind is LayeredCallless and counted["withheld"] > 0
+    assert counted["textless seen"] or withheld or not textless

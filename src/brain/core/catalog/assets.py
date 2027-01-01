@@ -24,6 +24,9 @@ Idempotency (D8): every change that reaches an asset row, applied or ignored, le
 no-op forever, whatever happened to the asset since. A key is scoped to its asset. Nothing is
 stored for a change that raises, so the connector may retry it.
 
+A title and link that a change does not name are kept, except where the change moves the path or
+revision of an item that keeps no text (``catalog.asset_row``, ``docs/work/M12-118.md``).
+
 This module decides nothing about who may see content; the deletion mark is data for
 ``brain.permissions`` (ADR 0003, D5).
 """
@@ -38,7 +41,7 @@ from uuid import UUID
 import psycopg
 
 from brain.core import text_policy
-from brain.core.catalog import revisions, text_checks
+from brain.core.catalog import asset_row, revisions, text_checks
 from brain.core.catalog.errors import CatalogError, InvalidInput, UnknownAsset
 from brain.core.catalog.revisions import RevisionInput
 
@@ -239,21 +242,7 @@ async def _apply(conn: psycopg.AsyncConnection[Any], change: Change) -> AppliedC
                 change.collection_id,
             )
         )
-        await conn.execute(
-            "UPDATE assets SET path = coalesce(%s, path), "
-            "title = nullif(coalesce(%s, title), ''), canonical_url = coalesce(%s, canonical_url), "
-            "collection_id = coalesce(%s, collection_id), "
-            "current_revision_id = coalesce(%s, current_revision_id), "
-            "deleted_at = CASE WHEN %s THEN now() WHEN %s THEN NULL ELSE deleted_at END "
-            "WHERE id = %s",
-            (
-                *fields,
-                revision_id,
-                kind == "deleted",
-                kind == "restored",
-                asset.id,
-            ),
-        )
+        await asset_row.write(conn, asset.id, kind, asset.path, fields, revision_id)
         logged_id = await _log(conn, asset.id, kind, source_revision, old_path, new_path, change)
         current = await conn.execute(
             "SELECT current_revision_id FROM assets WHERE id = %s", (asset.id,)
