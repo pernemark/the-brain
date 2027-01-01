@@ -95,6 +95,7 @@ REPORTS: dict[str, dict[str, Any]] = {
         "unfinished": [],
         "held_elsewhere": 2,
         "waits_until": None,
+        "waits_for": "extract",
     },
 }
 REVISIONS = {
@@ -123,7 +124,7 @@ WORDS = {
     "check_content_store": ["Objects without a record2", "RefusedToo much is missing"],
     "repair_content_store": ["Records in the database901", "RefusedNothing"],
     "count_revisions": ["Stored, fetched 2026-12-01 08:15 UTC. 120 bytes.", "More revisions"],
-    "remove_revisions": ["stay readable2"],
+    "remove_revisions": ["stay readable2", "has to run this job to its endextract"],
 }
 
 
