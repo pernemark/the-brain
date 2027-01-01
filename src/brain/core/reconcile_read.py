@@ -14,11 +14,15 @@ end of each slice the source is asked whether it still gives the content the rea
 connector without ``still_gives`` is asked at once. A limit, there or at a later read, leaves a unit
 with an open question as not reached: of its read only what it takes away is written.
 
-**What a limit does to the run** is decided once, by the item that met it: the first one that was
-not read, in the order of the reads. That is the first of a part without an answer, or, when all
-were answered, the next item that would have been read (one a retired collection holds would not).
-If it is covered, what is not read is ``kept`` and the run succeeds; else it is ``left_out`` and the
-run fails after its writes. If nothing was left to be read, nothing was missed.
+**What a limit does to the run** is decided for the items not read once, by the item that met it:
+the first one that was not read, in the order of the reads. That is the first of a part without an
+answer, or, when all were answered, the next item that would have been read (one a retired
+collection holds would not). If it is covered, what is not read is ``kept``; else it is
+``left_out`` and the run fails after its writes. If nothing was left to be read, nothing was missed.
+
+**A question that a limit leaves open** fails the run too, whatever else was found, since somebody
+may wait to be let in (``docs/work/M12-127.md``). Its item is ``left_out``, covered or not, and
+counted ``left_open``.
 
 **An item a limit keeps from being read**, in the slice where the limit was met, gets the
 collection it is listed in all the same, if that is another than in the snapshot
@@ -45,6 +49,7 @@ from brain.core.connector_api import RateLimited
 from brain.core.connector_evidence_group import MAX_EVIDENCE_GROUP
 from brain.core.connector_values import DiscoveredItem
 from brain.core.content_confirm import Asker, resolve
+from brain.core.engine_counts import LEFT_OPEN
 from brain.core.group_size_calc import GroupSize
 from brain.core.item_reads import (
     Read,
@@ -79,9 +84,11 @@ class Reader(ItemReading):
 
     @property
     def failure(self) -> Exception | None:
-        """What fails the run after its writes: a limit, if an item that is not covered was not read
-        or one waits for its content; else the store's error, if one waits."""
-        if self.limit is not None and (self.unread == LEFT_OUT or self._waiting):
+        """What fails the run after its writes: a limit, if it left a question open, an item that is
+        not covered was not read or one waits for its content; else the store's error, if one
+        waits."""
+        missed = self.unread == LEFT_OUT or self.totals.get(LEFT_OPEN) > 0
+        if self.limit is not None and (missed or self._waiting):
             return self.limit
         return self.refusals.error if self._waiting else None
 
@@ -133,7 +140,7 @@ class Reader(ItemReading):
                     continue
                 if claim.answer is None and not claim.not_stored:  # the limit
                     unit.waiting, unit.read = True, claim.read
-                    self._missed(place)
+                    self._left_open(place)
                     continue
                 if claim.not_stored and not unit.recheck:
                     self.totals.add(NOT_STORED)
@@ -146,6 +153,14 @@ class Reader(ItemReading):
         if self.unread is None:
             self.unread = KEPT if place >= self.covered_from else LEFT_OUT
         self.totals.add(self.unread)
+
+    def _left_open(self, place: int) -> None:
+        """The item at ``place`` was read, and a limit left its question open."""
+        self.totals.add(LEFT_OPEN)
+        if place < self.covered_from:
+            self._missed(place)
+        else:  # it says nothing of the covered items that are not read
+            self.totals.add(LEFT_OUT)
 
     async def _alone(self, item: DiscoveredItem, place: int) -> list[Unit]:
         ext = item.ref.external_id

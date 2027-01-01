@@ -37,8 +37,9 @@ are still written as below; the others are not written, counted ``left_out``, an
 
 The items read for this job already (**covered**, ``docs/work/M05-22.md`` decisions 2 and 3) come
 last. A limit at one of them does not fail the run: every other item has been read. Those not read
-again keep what they have and are counted ``kept``, and the run ends as one that met no limit. How a
-limit beside the answers of ``permissions_of`` counts is ``brain.core.reconcile_read``'s.
+again keep what they have and are counted ``kept``, and the run ends as one that met no limit,
+unless the limit left a question open (``docs/work/M12-127.md``). How a limit beside the answers of
+``permissions_of`` counts is ``brain.core.reconcile_read``'s.
 
 The content store's refusal of a ``put`` (``docs/work/M12-95.md``) holds up nothing else: the item
 keeps what it has, of its permissions only what they take away is written, and the next content is

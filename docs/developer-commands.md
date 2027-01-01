@@ -685,6 +685,15 @@ content is not stored. Its bytes cross the network all the same and count as fet
   at once, whatever the earlier attempt failed for, and double the number after each group that was asked for and written. So a
   source with a small request limit still gets gains written. A source whose window does not hold one item with its reads and its
   question stays at `RateLimited`: it needs a larger budget.
+- **An open question fails a reconcile (M12-127).** An item whose question the limit left open counts `left_out` and `left_open`,
+  also when this job had read it before, so the next attempt asks for a smaller group, and a job that gets nowhere ends with the
+  limit as its error. Not remembered: a limit that comes before such an item is read again counts it `kept`, the run can succeed,
+  and the gain waits for the next job.
+- **What that delays.** A failed run queues no `extract` and what follows, except in the last attempt of a job that ends with an
+  open question (or with content not stored, M12-95): then it does. So the texts that the run stored wait for the job's attempts
+  (the ordinary waits, about eight minutes in all, and the source's `Retry-After` where it is longer). If the last attempt fails
+  otherwise (a limit that leaves no question open, or a killed worker), they wait until the next `sync` or `reconcile` of the
+  source that succeeds, or whose last attempt queues them.
 
 - **Read twice (M12-104).** Directly before the question the permissions are read a second time, and only those whom both reads
   name are recorded, unless the connector says that a read was true at one moment (the web connector, and GitHub where its items
