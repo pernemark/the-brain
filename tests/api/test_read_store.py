@@ -8,7 +8,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
-import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -35,6 +34,7 @@ from tests.api.item_support import (
     fake,
     item_world,
 )
+from tests.api.loop_clock import LoopClock
 from tests.api.read_support import NOT_FOUND_BODY, Reads, pool_settings, reads_app
 from tests.api.run_support import UNAVAILABLE_BODY, raw
 from tests.core.conftest import S3Env
@@ -44,7 +44,7 @@ pytestmark = pytest.mark.anyio
 
 ROOT = Path(__file__).parents[2]
 HOLD_BOUND = 60.0  # seconds, of the tests that move the clock on
-MARGIN = 3.0  # seconds a loaded machine may take beyond a wait
+MARGIN = 5.0  # seconds a loaded machine may take beyond a wait
 
 
 # ---- the client the app opens --------------------------------------------------------------------
@@ -129,14 +129,16 @@ async def test_a_given_store_is_wrapped_and_stays() -> None:
 
 
 @asynccontextmanager
-async def failing(answer: bytes | None) -> AsyncIterator[str]:
-    """A loopback server that gives every request ``answer``, or none at all; its URL."""
+async def failing(answer: bytes | None, asked: asyncio.Event) -> AsyncIterator[str]:
+    """A loopback server that gives every request ``answer``, or none at all; its URL. ``asked``
+    is set when it has read one."""
     open_ones: set[asyncio.StreamWriter] = set()
 
     async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         open_ones.add(writer)
         try:
             await reader.readuntil(b"\r\n\r\n")
+            asked.set()
             if answer is not None:
                 writer.write(answer)
                 await writer.drain()
@@ -171,18 +173,25 @@ async def test_a_store_that_fails_is_the_fixed_503(
     item: Item,
     how: str,
     caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """11: the pool of one connection serves the next run at once."""
-    async with failing(ERROR if how == "error 500" else None) as url:
+    asked = asyncio.Event()
+    async with failing(ERROR if how == "error 500" else None, asked) as url:
         endpoint = "http://127.0.0.1:1" if how == "refused" else url
         reads = app_of(
             db_url, tmp_path, s3_env, content_store_endpoint=endpoint, api_run_timeout_seconds=12
         )
-        if how == "silent":
-            reads.configure(run_timeout=1.0)
+        if how == "silent":  # the clock is moved on once the store was asked
+            reads.configure(run_timeout=HOLD_BOUND)
         async with reads.app.router.lifespan_context(reads.app):
             with caplog.at_level(logging.DEBUG):
-                response = await ask(reads, item)
+                clock = LoopClock(monkeypatch)
+                sent = asyncio.create_task(ask(reads, item))
+                if how == "silent":
+                    await asyncio.wait_for(asked.wait(), 20)
+                    clock.pass_seconds(HOLD_BOUND + 1)
+                response = await sent
             related = await ask(reads, item, "related")
     assert (response.status_code, response.content) == (503, UNAVAILABLE_BODY)
     assert response.headers["Cache-Control"] == "no-store"
@@ -217,35 +226,29 @@ async def until(condition: Any) -> None:
             await asyncio.sleep(0)
 
 
-class Clock:
-    """The running loop's own clock, which a test can move on. So a hold bound passes when the
-    reads are where the test wants them, not when a slow machine lets it."""
-
-    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        self.ahead = 0.0
-        loop = asyncio.get_running_loop()
-        real = loop.time
-        monkeypatch.setattr(loop, "time", lambda: real() + self.ahead)
-
-    def pass_hold_bound(self) -> None:
-        self.ahead += HOLD_BOUND + 1
-
-
-async def test_two_reads_at_a_time_hold_a_connection_and_a_third_does_not(db_url: str) -> None:
-    async with held(db_url, api_run_timeout_seconds=8) as (w, item):
+async def test_two_reads_at_a_time_hold_a_connection_and_a_third_does_not(
+    db_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with held(db_url, api_run_timeout_seconds=40) as (w, item):  # a slot wait: 10 s
+        clock = LoopClock(monkeypatch)
         assert w.store.gate is not None
         running = [asyncio.create_task(w.get(item.asset)) for _ in range(READS_MAX)]
         await until(lambda: w.store.inside == READS_MAX)
         borrowed = w.factory.borrowed
-        started = time.monotonic()
-        third = await w.get(item.asset)
-        waited = time.monotonic() - started
-        assert (third.status_code, third.content) == (503, UNAVAILABLE_BODY)
-        assert 1.9 <= waited < 2 + MARGIN  # a quarter of the hold bound
-        assert w.factory.borrowed == borrowed
-        assert w.factory.open == READS_MAX
+        calls = w.reads.authenticator.calls
+        third = asyncio.create_task(w.get(item.asset))
+        await until(lambda: w.reads.authenticator.calls > calls)
         related = await w.reads.get(f"/related/{item.asset}", w.reads.token("user", "alice"))
-        assert related.status_code == 200
+        assert related.status_code == 200  # a whole run: the third has had its turns
+        clock.pass_seconds(5)  # the wait is a quarter of the hold bound, 10 seconds
+        done, _ = await asyncio.wait([third], timeout=0.05)
+        assert not done
+        clock.pass_seconds(5)
+        done, _ = await asyncio.wait([third], timeout=MARGIN)
+        assert done, "the wait for a slot did not end"
+        assert (third.result().status_code, third.result().content) == (503, UNAVAILABLE_BODY)
+        assert w.factory.borrowed == borrowed + 1  # the run of ``related``
+        assert w.factory.open == READS_MAX
         w.store.gate.set()
         assert [one.status_code for one in await asyncio.gather(*running)] == [200, 200]
         assert w.factory.open == 0
@@ -261,7 +264,7 @@ async def test_requests_left_behind_still_count(
     holds a thread until it has ended, and no more than two do."""
     async with held(db_url, api_run_timeout_seconds=HOLD_BOUND) as (w, item):
         assert w.store.gate is not None
-        clock = Clock(monkeypatch)
+        clock = LoopClock(monkeypatch)
         asked: list[str] = []
         get = ReadOnlyStore.get
 
@@ -274,7 +277,7 @@ async def test_requests_left_behind_still_count(
             running = [asyncio.create_task(w.get(item.asset)) for _ in range(READS_MAX)]
             reached = turn * READS_MAX
             await until(lambda want=reached: len(asked) == want and w.store.inside == READS_MAX)
-            clock.pass_hold_bound()
+            clock.pass_seconds(HOLD_BOUND + 1)
             answers = await asyncio.gather(*running)
             assert [one.status_code for one in answers] == [503] * READS_MAX
             assert w.factory.open == 0
@@ -391,12 +394,12 @@ async def test_a_wait_for_the_turn_ends_at_the_hold_bound(
     async with item_world(db_url, api_run_timeout_seconds=HOLD_BOUND) as w:
         item = await one_document(w)
         decoding = Decoding(monkeypatch)
-        clock = Clock(monkeypatch)
+        clock = LoopClock(monkeypatch)
         running = [asyncio.create_task(w.get(item.asset)) for _ in range(2)]
         try:
             await until(lambda: decoding.started == 1 and len(w.store.gets) == 2)
             await until(lambda: w.store.inside == 0)  # one decodes, the other waits for its turn
-            clock.pass_hold_bound()
+            clock.pass_seconds(HOLD_BOUND + 1)
             for response in await asyncio.gather(*running):
                 assert (response.status_code, response.content) == (503, UNAVAILABLE_BODY)
             assert (decoding.started, decoding.inside, w.factory.open) == (1, 1, 0)

@@ -134,7 +134,8 @@ async def test_a_silent_embeddings_service_leaves_the_keyword_hits(
         running(
             world,
             tmp_path,
-            api_run_timeout_seconds=2,
+            api_run_timeout_seconds=20,  # what is left after the embedder's 0.5 s
+            embeddings_timeout_seconds=0.5,
             embeddings_endpoint=embeddings.url,
             **EMBEDDINGS,
         ) as reads,
@@ -158,6 +159,7 @@ async def test_a_silent_index_ends_with_the_run_and_frees_the_connection(
         assert (response.status_code, response.content) == (503, UNAVAILABLE_BODY)
         assert time.monotonic() - started < 4
         node.answers = True  # the alias has no index
+        reads.configure(run_timeout=30.0)  # only the run above is to end at its bound
         again = await get(reads)  # the pool holds one connection
         assert again.status_code == 200, again.text
         assert again.json()["results"] == []

@@ -21,6 +21,7 @@ from brain.api import related_route
 from brain.api.walk_turns import STEP, Left, Turns
 from brain.core.identity import AuthenticationUndecided
 from brain.relationships import traversal
+from tests.api.loop_clock import LoopClock
 from tests.api.read_support import (
     INVALID_REQUEST_BODY,
     NOT_FOUND_BODY,
@@ -304,18 +305,24 @@ async def test_a_waiting_request_holds_no_connection(held: Held) -> None:
     assert (await held.at_step(second, 2)).status_code == 200
 
 
-async def test_the_wait_does_not_count_to_the_hold_bound_of_the_run(held: Held) -> None:
-    held.world.reads.configure(run_timeout=1.0)
+async def test_the_wait_does_not_count_to_the_hold_bound_of_the_run(
+    held: Held, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    held.world.reads.configure(run_timeout=30.0)
+    loop_clock = LoopClock(monkeypatch)
     sent = held.send()
     await until(lambda: bool(held.turns.holding))
-    await asyncio.sleep(1.5)  # longer than the bound, on the real clock
+    loop_clock.pass_seconds(31)  # longer than the bound, in the loop's clock
+    await asyncio.sleep(0.05)
     assert not sent.done()
     await held.clock.move_to(STEP)
     assert (await held.at_once(sent)).status_code == 200
 
 
 async def test_a_wait_past_the_hold_bound_is_a_503_at_a_step(held: Held) -> None:
-    held.world.reads.configure(run_timeout=2.0)  # eight steps: the tenth request waits for nine
+    # 5 seconds for each run, in real time, and 20 steps: the last request waits for 21 turns.
+    held.world.reads.configure(run_timeout=5.0)
+    steps = round(5.0 / STEP)
     sent = [held.send()]
     await until(lambda: bool(held.turns.holding))
 
@@ -323,24 +330,24 @@ async def test_a_wait_past_the_hold_bound_is_a_503_at_a_step(held: Held) -> None
         sent.append(held.send())
         await until(lambda: held.turns.queued == queued)
 
-    for queued in range(1, 10):
+    for queued in range(1, steps + 2):
         await one_more(queued)
 
     async def next_walk(step: int) -> None:
         await held.clock.move_to(step * STEP)
         await until(lambda: len(held.turns.holding) == step + 1)
 
-    for step in range(1, 8):
+    for step in range(1, steps):
         await next_walk(step)
-    assert not sent[9].done()
-    await held.clock.move_to(8 * STEP)
-    late = await held.at_once(sent[9])
+    assert not sent[steps + 1].done()
+    await held.clock.move_to(steps * STEP)
+    late = await held.at_once(sent[steps + 1])
     assert (late.status_code, late.content) == (503, UNAVAILABLE_BODY)
-    await held.clock.move_to(10 * STEP)
-    statuses = [(await held.at_once(one)).status_code for one in sent[:8]]
-    assert statuses == [200] * 8
-    await held.clock.move_to(12 * STEP)
-    await asyncio.wait_for(sent[8], 20)
+    await held.clock.move_to((steps + 2) * STEP)
+    statuses = [(await held.at_once(one)).status_code for one in sent[:steps]]
+    assert statuses == [200] * steps
+    await held.clock.move_to((steps + 4) * STEP)
+    await asyncio.wait_for(sent[steps], 20)
     assert held.turns._lines == {}
 
 

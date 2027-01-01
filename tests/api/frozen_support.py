@@ -82,6 +82,15 @@ class Frozen:
     async def get(self, path: str, **params: str) -> httpx.Response:
         return await self.reads.get(path, self.token, params=params)
 
+    async def warm(self, path: str, **params: str) -> None:
+        """A run on the open path, which has to answer: with time to spare on a slow machine,
+        not under the hold bound that the frozen runs are about."""
+        bound = self.reads.config.run_timeout
+        self.reads.configure(run_timeout=30.0)
+        response = await self.get(path, **params)
+        assert response.status_code == 200, path
+        self.reads.configure(run_timeout=bound)
+
     def timeouts(self) -> float:
         return sum(
             value
@@ -139,7 +148,7 @@ async def frozen_app(
             factory = CountingFactory(reads.config.connections)
             reads.configure(connections=factory)
             made = Frozen(proxy, reads, factory, stuck, metrics, served)
-            assert (await made.get(TEST_ROUTE)).status_code == 200
+            await made.warm(TEST_ROUTE)
             try:
                 yield made
             finally:
