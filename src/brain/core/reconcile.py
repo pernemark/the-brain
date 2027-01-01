@@ -46,8 +46,8 @@ keeps what it has, of its permissions only what they take away is written, and t
 tried, until three in a row or ten in all were refused. It is logged once, with the count and the
 error's class. If one of these items waits for new content (``not_stored``), the covered items are
 not read again, every write is made, and then the store's error is raised: no pass note, and the run
-ends ``failed``. The last attempt of a job that ends so enqueues the jobs behind the run
-(``brain.core.engine_finish``).
+ends ``failed``. The last attempt of a job that ends so, or with a question open at a rate limit
+(``docs/work/M12-127.md``), enqueues the jobs behind the run (``brain.core.engine_finish``).
 
 Everything reconcile writes comes from the snapshot's comparison under the lock: an item a sync
 changed since is left to that sync, counted ``skipped_concurrent`` and logged once per run with

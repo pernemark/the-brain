@@ -3,10 +3,10 @@
 ``enqueue_after_run`` enqueues, for each kind, one job for an ended run with the key
 ``pipeline:<kind>:<run id>`` (the first enqueue of a key wins, so a retried reconcile that reuses
 its run row adds nothing). The core calls it in the transaction that marks the run ``succeeded``
-or, for the last attempt of a job that left an item without its new content, ``failed``
-(``brain.core.engine_finish``), and the worker calls it for the followers of a kind in the
-transaction that completes that kind's job. The payload is exactly ``{"source_id", "run_id"}``: two
-canonical lower-case UUIDs, nothing a connector chose.
+or, for the last attempt of a job that left an item without its new content or a question open at a
+rate limit, ``failed`` (``brain.core.engine_finish``), and the worker calls it for the followers of
+a kind in the transaction that completes that kind's job. The payload is exactly
+``{"source_id", "run_id"}``: two canonical lower-case UUIDs, nothing a connector chose.
 
 ``trigger_payload`` is the one parser for it, and every pipeline handler uses it (a binding rule,
 see ``brain.core.job_registry``). It refuses with fixed text that holds no payload value.

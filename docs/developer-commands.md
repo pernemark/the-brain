@@ -439,7 +439,7 @@ the registrations the composition root (M04-12, `src/brain/worker/registry.py`) 
 `engine.run_worker(...)`; the core never imports a pipeline package. `kind` matches `[a-z][a-z0-9_]{0,62}` and is not `sync`,
 `reconcile` or `run`. `after` is `"run"` (enqueued when a sync or reconcile run succeeds, in the transaction that marks it
 `succeeded`; and by the last attempt of a job that leaves an item without its new content, with the run that it marks `failed`: "A
-content store that refuses writes" below), the kind of another registered handler (enqueued in the transaction that completes that kind's job, for the same run), or
+content store that refuses writes" below; or a question open at a rate limit: "An open question fails a reconcile"), the kind of another registered handler (enqueued in the transaction that completes that kind's job, for the same run), or
 `None` (enqueued by its owner). `job_registry.build` refuses a duplicate kind, a core kind, an unknown `after` and a cycle with
 `InvalidRegistration`, before anything is leased. The worker leases exactly the registered kinds.
 
