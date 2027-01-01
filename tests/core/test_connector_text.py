@@ -28,6 +28,7 @@ from brain.core.connector_api import (
     InvalidValue,
     ItemRef,
     Registry,
+    SeenItem,
     Source,
 )
 from brain.core.connector_refusals import RefusedChange, RefusedCollection, RefusedItem
@@ -520,6 +521,14 @@ CRITERION_2 = {
         "path": 4 * 4096,
         "canonical_url": 4 * 2048,
         "owner": 1024,
+    },
+    # Beside the table of M02-15: the name beside a refused size (M12-117).
+    SeenItem: {
+        "external_id": 2048,
+        "path": 4 * 4096,
+        "source_revision": 2048,
+        "title": 4096,
+        "canonical_url": 4 * 2048,
     },
 }
 TABLE_CASES = [

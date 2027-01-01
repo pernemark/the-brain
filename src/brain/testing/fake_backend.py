@@ -28,6 +28,15 @@ class FakeItem:
     principals: tuple[str, ...]
     collection: str | None
     deleted: bool = False
+    title: str | None = None  # a title of its own; None: the last segment of the path
+
+    @property
+    def revision(self) -> str:
+        """Of the content, and of the title where the item has one of its own: path and revision
+        settle the title (M12-117)."""
+        if self.title is None:
+            return revision_of(self.content)
+        return revision_of(self.content + b"\x00" + self.title.encode())
 
 
 Kind = Literal["added", "changed", "renamed", "deleted"]
@@ -41,6 +50,7 @@ class FakeEvent:
     path: str
     revision: str | None
     collection: str | None
+    title: str | None = None
 
 
 class FakeBackend:
@@ -65,9 +75,12 @@ class FakeBackend:
         return self.links.get(external_id, f"https://example.invalid/items/{external_id}")
 
     def _log(self, kind: Kind, external_id: str, item: FakeItem) -> None:
-        revision = None if kind == "deleted" else revision_of(item.content)
+        revision = None if kind == "deleted" else item.revision
         seq = len(self.events) + 1
-        self.events.append(FakeEvent(seq, kind, external_id, item.path, revision, item.collection))
+        event = FakeEvent(
+            seq, kind, external_id, item.path, revision, item.collection, title=item.title
+        )
+        self.events.append(event)
 
     def _live(self, external_id: str) -> FakeItem:
         item = self.items.get(external_id)
@@ -98,6 +111,12 @@ class FakeBackend:
     def change(self, external_id: str, content: bytes) -> None:
         item = self._live(external_id)
         item.content = content
+        self._log("changed", external_id, item)
+
+    def retitle(self, external_id: str, title: str) -> None:
+        """The title alone changes: the path and the content stay."""
+        item = self._live(external_id)
+        item.title = title
         self._log("changed", external_id, item)
 
     def rename(self, external_id: str, path: str) -> None:

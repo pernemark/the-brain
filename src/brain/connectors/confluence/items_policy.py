@@ -10,6 +10,8 @@ decisions 4 to 6 and 10). Pure: no I/O.
   ``<space>/<external id>``.
 - **Revisions:** the version number as decimal text. **Change keys:** ``<id>:<version>``.
 - **Links:** built from the configured base URL only, never from a response.
+- **Downloads:** an answer that is HTML is not the file, unless the attachment is recorded as
+  HTML or has no usable type (:func:`page_for_file`, ``docs/work/M06-24.md``).
 - **CQL:** fixed type names and double-quoted strings with ``\\`` and ``"`` escaped.
 """
 
@@ -28,6 +30,7 @@ ATTACHMENT_ID = re.compile(r"att[0-9]{1,19}", re.ASCII)
 MEDIA_TYPE = re.compile(r"[!-~]{1,255}", re.ASCII)
 FALLBACK_MEDIA_TYPE = "application/octet-stream"
 PAGE_MEDIA_TYPE = "text/html; charset=utf-8"
+HTML_MEDIA_TYPES = frozenset({"text/html", "application/xhtml+xml"})
 INVALID_PREFIX = "invalid:"
 TYPES = ("page", "blogpost", "attachment")
 CONTAINER_TYPES = ("page", "blogpost")
@@ -156,6 +159,17 @@ def media_type(value: object) -> str:
     if type(value) is str and MEDIA_TYPE.fullmatch(value) is not None and "/" in value:
         return value
     return FALLBACK_MEDIA_TYPE
+
+
+def page_for_file(recorded: str, answered: str | None) -> bool:
+    """Whether a download answered as ``answered`` is a page in place of the attachment recorded
+    as ``recorded``: a sign-in page, for one. ``answered`` is the answer's type and subtype in
+    lower case, None where it gives no single valid one; ``recorded`` is :func:`media_type`'s,
+    with any parameters and capitals of the source."""
+    kind = recorded.split(";", 1)[0].lower()
+    if kind == FALLBACK_MEDIA_TYPE or kind in HTML_MEDIA_TYPES:
+        return False  # the file itself may be HTML: the two cannot be told apart
+    return answered in HTML_MEDIA_TYPES
 
 
 def encoded(value: str) -> str:

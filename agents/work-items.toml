@@ -279,7 +279,6 @@ lane = "agents"
 depends = []
 title = "chore(agents): one review for each pull request"
 
-
 [[item]]
 key = "M02-13"
 issue = 51
@@ -1079,6 +1078,14 @@ issue = 928
 lane = "extraction"
 depends = ["M07-6", "M07-15", "M07-17"]
 title = "feat(extraction): a slide without text is recorded, and the figures of a chart on a slide are read"
+
+# From the review of M07-19. Before the first real source: it raises the version of the Tika adapter.
+[[item]]
+key = "M07-20"
+issue = 942
+lane = "extraction"
+depends = ["M07-19"]
+title = "fix(extraction): a slide of an old deck is named without text although its master has some"
 
 [[item]]
 key = "M07-7"
@@ -3352,6 +3359,23 @@ lane = "search"
 depends = ["M12-122"]
 title = "fix(search): a snippet shows a word as it was written in the query"
 
+# Rule (a), as M12-116. Low; after M12-118, which changes the same module.
+[[item]]
+key = "M12-127"
+issue = 943
+lane = "core"
+depends = ["M12-116", "M12-118"]
+security_critical = true
+title = "fix(core): a reconcile does not succeed while a gain that it read is left open by a limit"
+
+# Tests only, from a red CI run. Best before M12-121 merges.
+[[item]]
+key = "M12-128"
+issue = 946
+lane = "api"
+depends = ["M08-23"]
+title = "test: the time bound tests of search do not depend on how busy the machine is"
+
 # After M07-17, which has the lane.
 [[item]]
 key = "M12-115"
@@ -3395,3 +3419,19 @@ issue = 921
 lane = "console"
 depends = ["M13-24"]
 title = "fix(console): the page does not say that a source without a sync schedule starts by itself"
+
+# From the second verification of M13. One field of core and the contract of the page are authorised by name.
+[[item]]
+key = "M13-45"
+issue = 940
+lane = "operations"
+depends = ["M13-42", "M13-43"]
+title = "fix(operations): get_source says which secret names the approval holds"
+
+# Words of the page, from the review of M13-44.
+[[item]]
+key = "M13-46"
+issue = 944
+lane = "console"
+depends = ["M13-44"]
+title = "fix(console): a request that no longer waits does not say that a first sync starts shortly"

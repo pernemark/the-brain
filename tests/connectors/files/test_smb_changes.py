@@ -269,7 +269,8 @@ async def test_the_kit_passes_over_smb(area: NtArea, stage: NtArea) -> None:
     steps = _steps(world)
     src = area.source(limit=LIMIT)
     bare = Source(src.id, "files", src.config, src.secrets, src.limits, fetcher=src.fetcher)
-    report = await run_contract(FileShareConnector, Scenario(bare, steps, snapshot=True))
+    given = Scenario(bare, steps, snapshot=True, title_of_path=support.title_of_path)
+    report = await run_contract(FileShareConnector, given)
     assert report.steps == len(steps)
     assert report.kinds == {"added", "changed", "renamed", "deleted"}
     assert report.too_large >= 1

@@ -179,6 +179,11 @@ async def test_a_pass_reads_it_once(tmp_path: Path) -> None:
 # --- criterion 2: confirmed before use --------------------------------------------------------
 
 
+def unnamed(batches: list[ChangeBatch]) -> list[ChangeBatch]:
+    """``batches`` with one name for every history: each mirror makes a name of its own."""
+    return [replace(b, histories=tuple((c, "0" * 32) for c, _ in b.histories)) for b in batches]
+
+
 def changed(**fields: Any) -> Mutate:
     def apply(made: World) -> None:
         made.model.changed[BETA] = fields
@@ -241,7 +246,7 @@ async def through(tmp_path: Path, name: str, mutate: Mutate, *, fresh: bool) -> 
 async def test_a_changed_repository_is_read_again(tmp_path: Path, field_name: str) -> None:
     kept = await through(tmp_path, "kept", CHANGES[field_name], fresh=False)
     fresh = await through(tmp_path, "fresh", CHANGES[field_name], fresh=True)
-    assert kept.batches == fresh.batches
+    assert unnamed(kept.batches) == unnamed(fresh.batches)
     assert kept.readings() == 2
     assert fresh.readings() == len(fresh.batches)
     reported = [change.external_id for batch in kept.batches for change in batch.changes]
@@ -270,7 +275,7 @@ async def test_an_answer_that_confirms_nothing(tmp_path: Path, status: int | str
 
     kept = await through(tmp_path, "kept", answers, fresh=False)
     fresh = await through(tmp_path, "fresh", lambda _: None, fresh=True)
-    assert kept.batches == fresh.batches
+    assert unnamed(kept.batches) == unnamed(fresh.batches)
     assert kept.readings() == 2
 
 
@@ -308,7 +313,7 @@ async def test_a_record_that_always_differs(tmp_path: Path) -> None:
 
     kept = await through(tmp_path, "kept", differs, fresh=False)
     fresh = await through(tmp_path, "fresh", differs, fresh=True)
-    assert kept.batches == fresh.batches
+    assert unnamed(kept.batches) == unnamed(fresh.batches)
     assert kept.readings() <= len(kept.batches)
     changes = [change for batch in kept.batches for change in batch.changes]
     reported = {c.external_id: c.source_revision for c in changes if c.external_id.count("/") == 1}

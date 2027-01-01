@@ -5,13 +5,16 @@ decisions 6, 8 and 9; ``docs/work/M05-10.md`` decisions 1 to 3;
 - :func:`discovered_git`: the tree marker ``repo/<id>/tree`` (``skipped``, with its reason, at
   M05-3's repository revision) when the repository has a marker; nothing when the checked head is
   None (an empty repository, or the branch missing on the remote); otherwise every file and
-  commit item at the head this call's own sync returned.
+  commit item at the head this call's own sync returned, and the name of that head's history
+  (``Mirror.history``, ``docs/work/M05-26.md`` decision 2).
 - :func:`resumed_list`: the Git list of a ``changes`` pass, from the two SHAs of a ``v3:git:``
   checkpoint, the full one for a ``:full`` suffix (no sync; None when the mirror no longer holds
   them, so the caller syncs again). Without a mirror the list is empty: the Git part is over for
-  this pass, and the next pass syncs with no ``old`` and lists every file. Within a run only
+  this pass, and the next pass syncs with no ``old`` and lists every file. It has the name of the
+  history of ``new``, none for an empty list or when the mirror has moved on. Within a run only
   ``fetch`` and a failed sync remove a mirror, so a sync here could repeat without end.
-- :func:`synced_heads`: one checked sync of a ``changes`` pass, and only its heads: nothing is
+- :func:`synced_heads`: one checked sync of a ``changes`` pass, and only its heads and the name of
+  the new one's history: nothing is
   listed from it in the batch that synced (``docs/work/M05-11.md`` decision 1). The caller ends
   the batch at a checkpoint from which the next batch lists without a sync.
 
@@ -50,14 +53,28 @@ LISTING_MARKERS = frozenset({TOO_MANY, INTEGRITY})
 
 
 @dataclass(frozen=True, repr=False)
+class SyncedHeads:
+    """What a sync of a ``changes`` pass found: ``(old, new)``, None for a marker or a gone
+    repository, and the name of the history of ``new``."""
+
+    heads: tuple[str | None, str | None] | None
+    history: str | None = None
+
+    def __repr__(self) -> str:
+        return "<SyncedHeads>"
+
+
+@dataclass(frozen=True, repr=False)
 class GitList:
     """A repository's Git list for ``(old, new)``, the full one with ``full``; empty with a marker
-    reason."""
+    reason. ``history`` is the name of the history of ``new``, None to tell the core nothing, as
+    for an empty list, which reads no name (``docs/work/M05-26.md`` decision 10)."""
 
     old: str | None
     new: str | None
     changes: list[Change]
     full: bool = False
+    history: str | None = None
 
     def __repr__(self) -> str:
         return "<GitList>"
@@ -80,35 +97,41 @@ async def discovered_git(
     found: GitTarget | str,
     credentials: GitCredentials,
     settings: SyncSettings,
-) -> list[DiscoveredItem]:
-    """The Git part of ``repository`` in ``discover`` (module docstring)."""
+) -> tuple[list[DiscoveredItem], str | None]:
+    """The Git part of ``repository`` in ``discover``, and the history of the files listed
+    (module docstring)."""
     web_origin = settings.web_origin
     if isinstance(found, str):
-        return [marker(repository, web_origin, found)]
+        return [marker(repository, web_origin, found)], None
     synced = await sync_checked(source, client, found, credentials, settings)
     if isinstance(synced, str):
-        return [marker(repository, web_origin, synced)]
+        return [marker(repository, web_origin, synced)], None
     if synced.new is None:
-        return []
+        return [], None
+    history = await synced.mirror.history(synced.new)  # of the head that is listed
     reason: str | None = None
     try:
-        return await discovered(synced.mirror, found, synced.new)
+        return await discovered(synced.mirror, found, synced.new), history
     except MirrorFailed as error:
         reason = listing_marker(error)
         if reason is None:
             raise
-    return [marker(repository, web_origin, reason)]
+    return [marker(repository, web_origin, reason)], None
 
 
 async def _listed(
     mirror: Mirror, found: GitTarget, old: str | None, new: str | None, full: bool
 ) -> GitList:
     try:
-        return GitList(old, new, await git_list(mirror, found, old, new, full=full), full)
+        listed = await git_list(mirror, found, old, new, full=full)
     except MirrorFailed as error:
         if listing_marker(error) is None:
             raise
-    return GitList(old, new, [], full)
+        return GitList(old, new, [], full)
+    history = None
+    if new is not None and listed:  # of the batch's head; an empty list has no link to name
+        history = await mirror.history(new)
+    return GitList(old, new, listed, full, history)
 
 
 async def resumed_list(
@@ -131,13 +154,14 @@ async def synced_heads(
     found: GitTarget,
     credentials: GitCredentials,
     settings: SyncSettings,
-) -> tuple[str | None, str | None] | None:
-    """``(old, new)`` of a new checked sync; None when the sync gave a decision 9 marker or
-    found the repository gone."""
+) -> SyncedHeads:
+    """``(old, new)`` of a new checked sync and the history of ``new``; no heads when the sync gave
+    a decision 9 marker or found the repository gone."""
     try:
         synced = await sync_checked(source, client, found, credentials, settings)
     except RepositoryGone:
-        return None
+        return SyncedHeads(None)
     if isinstance(synced, str):
-        return None
-    return synced.old, synced.new
+        return SyncedHeads(None)
+    history = None if synced.new is None else await synced.mirror.history(synced.new)
+    return SyncedHeads((synced.old, synced.new), history)

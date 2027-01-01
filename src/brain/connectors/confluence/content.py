@@ -9,7 +9,10 @@ The item is read with the platform clock taken before the read (``fetched_at``).
   a storage body raises; it never falls back.
 - **Attachments:** the bytes of the attachment's accepted ``_links.download`` reference
   (:func:`items_policy.download_path`), requested on the base origin with no ``Accept`` header;
-  any other link raises before a download is asked.
+  any other link raises before a download is asked. An HTML answer for an attachment that is
+  not HTML (a sign-in page, for one) is the error ``attachment_type`` of this item and nothing of
+  it is kept (:func:`items_policy.page_for_file`). It is no refused sign-in: one page may answer
+  one file only, and the read of the item, with the same credential, has just been answered.
 - **Gone:** a 404 or 410 on the item's own read, a status other than ``current``, a type other
   than the one its id names, and a space that is not configured (moved out), or for an
   attachment a container that fails discover's rule. Content above ``max_item_bytes`` is
@@ -19,6 +22,7 @@ The item is read with the platform clock taken before the read (``fetched_at``).
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import suppress
 from datetime import datetime
 
 from brain.connectors.confluence.client import Client
@@ -31,9 +35,10 @@ from brain.connectors.confluence.items_policy import (
     attachment_id,
     attachments_url,
     content_id,
+    page_for_file,
     page_url,
 )
-from brain.core.connector_api import FetchedItem, ItemGone, ItemRef, ItemTooLarge
+from brain.core.connector_api import FetchedItem, ItemGone, ItemRef, ItemTooLarge, SeenItem
 
 Clock = Callable[[], datetime]
 PAGE_EXPAND = "body.storage,version,space"
@@ -44,8 +49,10 @@ def _gone() -> ItemGone:
     return ItemGone("the Confluence item is gone or no longer synced")
 
 
-def _too_large() -> ItemTooLarge:
-    return ItemTooLarge("the Confluence item is larger than the limit")
+def _too_large(built: Built, url: str) -> ItemTooLarge:
+    """The refusal, with the name the metadata of this call gave (M12-117)."""
+    seen = SeenItem(built.external_id, built.path, built.revision, built.title, url)
+    return ItemTooLarge("the Confluence item is larger than the limit", seen=seen)
 
 
 def _built(body: object, ident: str, config: ConfluenceConfig, kinds: tuple[str, ...]) -> Built:
@@ -97,9 +104,10 @@ async def fetch(
         body = await client.get(("content", ident), (("expand", PAGE_EXPAND),), item=True)
         built = _built(body, ident, config, CONTAINER_TYPES)
         data = _storage(body)
+        url = page_url(config.base_url, ident)
         if len(data) > limit:
-            raise _too_large()
-        return _item(built, data, PAGE_MEDIA_TYPE, page_url(config.base_url, ident), at)
+            raise _too_large(built, url)
+        return _item(built, data, PAGE_MEDIA_TYPE, url, at)
     ident = attachment_id(ref.external_id)
     if ident is None:
         raise ConfluenceError("ref")
@@ -107,8 +115,14 @@ async def fetch(
     built = _built(body, ident, config, ("attachment",))
     assert built.download is not None
     assert built.container_id is not None
-    data = await client.download(built.download, limit)
-    if len(data) > limit:
-        raise _too_large()
     url = attachments_url(config.base_url, built.container_id)
-    return _item(built, data, built.media_type, url, at)
+    found: tuple[bytes, str | None] | None = None
+    # Over the transport's bound ``found`` stays None: the metadata is read all the same.
+    with suppress(ItemTooLarge):
+        found = await client.download(built.download, limit)
+    if found is None or len(found[0]) > limit:
+        raise _too_large(built, url)
+    file, answered = found
+    if page_for_file(built.media_type, answered):
+        raise ConfluenceError("attachment_type")
+    return _item(built, file, built.media_type, url, at)

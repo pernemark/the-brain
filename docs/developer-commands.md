@@ -2061,7 +2061,7 @@ uv run python -m brain.operations.service_identity disable NAME
 - **A new identity signs in only with a line for it in the caller tokens file** ("Caller tokens").
 - `disable`, and a set that takes away or gives nothing new, also end the requests that would give something or switch the identity on
   ("How to stop a confirmed request"), also when the set changes nothing: setting an identity to what it holds, nothing included, ends a
-  confirmed request that would widen it. A set that gives and takes away nothing leaves them.
+  confirmed request that would widen it. A set that only gives something new leaves them.
 - Exit codes: 0 success, 1 failed (with "could not be ended": run it again until it ends with 0), 2 usage, 3 refused. `--json` prints
   one object.
 
@@ -2794,9 +2794,19 @@ spaces = [{ key = "EXAMPLE" }]
 - **Which answers end the use of the password:** a `401`; Confluence's login reason header; a redirect (a sign-in page, for
   one); an answer that cannot be decoded or whose headers are too large; and a `200` of the REST API that is not JSON. A
   network fault, a time-out, an answer over the size bound and a `5xx` do not: the next item is read. A download of an
-  attachment may be any type of file, so its type alone says nothing.
+  attachment may be any type of file, so its type never ends the use of the password.
 - **Attachments** are asked for with `os_authType=basic`, without which Confluence does not read a password outside its REST
   API.
+- **A page in place of an attachment.** Where a sign-in stands before the pages but not before the REST API, a download can be
+  answered with the sign-in page. A download answered as `text/html` or `application/xhtml+xml`, for an attachment that
+  Confluence records as another type, is an error of that item: nothing of the answer is stored and the other items are
+  read. As after any other failed read, the item is in no search result and cannot be read, in an earlier revision either,
+  until a reconcile or a later version reads it; the earlier revision is kept, not shown. The worker's log has
+  `confluence download refused` with the reason `attachment_type`; the run records only the class of the error. With a token
+  and with a password. **The limit:** for an attachment recorded as HTML, or as `application/octet-stream` (also where
+  Confluence records no usable type), a sign-in page cannot be told from the file and is stored as it. Neither can a page
+  whose answer has no single valid `Content-Type`. What was stored before this check stays until the attachment has a new
+  version.
 - **Older versions.** The resources the connector reads were compared with the REST reference of Confluence 7.4, from the
   documentation only: no installation was tried. Versions before 7.4 are not covered.
 
@@ -2895,6 +2905,31 @@ spaces = [{ key = "EXAMPLE" }]           # global and collaboration spaces; no p
   deactivated or has no access to Confluence on the site (no licence, unless it is a guest), and it gives the `licensed`
   principal to nobody without a licence and to no guest.
 - **Not tried on a real site.** The requests and answers follow the vendor's published documentation only.
+
+### A GitHub history that was rewritten (M05-26)
+
+After a force-push that takes commits out of a branch, the next sync sees that the history of the repository is another one. From
+that batch on an older revision is not cited at a commit of the former history, and a reconcile of the source is asked for at once.
+That reconcile gives every file the link of the new head and deletes the commits and files that are gone. Nothing has to be started
+by hand. An ordinary push asks for no reconcile.
+
+- **What is accepted: until that reconcile reaches an item,** a current citation has the former link, for whoever could read the
+  item before and for whoever joins their team. The item of a commit that was removed is still found until then.
+- **To end it at once when something was removed on purpose.** No command starts a reconcile. Two ways exist:
+  - **A sync** (the console's "Sync now", or the next one of the schedule). While no whole reconcile has listed the new history,
+    the end of each pass asks for one again, at most one in a clock hour. This is the way after a reconcile that failed or whose
+    listing was not whole.
+  - **Another `reconcile_schedule`,** set back afterwards (`onboard update`, or the console; a change of only the schedules keeps
+    the binding). The scheduler takes the latest due time that is past, so a time of day that was not in the schedule before gives
+    a job at the next tick, for its last due time, and one more when it comes.
+
+  Neither adds a job beside a reconcile that is queued, runs or waits for the end of a rate limit: that one does the same work.
+  Then look at the source's runs: only a reconcile that **succeeded** has reached everything. One that is held back by a rate
+  limit, or whose listing was not whole, has not.
+- **Removing something needs more than this.** GitHub's documentation ("Removing sensitive data from a repository") says that
+  after a rewrite the commits may still be reached by their ids in cached views at GitHub and through pull requests that refer to
+  them, until GitHub Support removes them. Follow that page. The platform also keeps the removed text in its mirror and content
+  store, for older revisions and for nobody new, until the purge ("Purging deleted content").
 
 ### Exclude rules of a web source (M12-47, M12-55, M12-59)
 
