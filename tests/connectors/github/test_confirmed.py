@@ -20,6 +20,7 @@ from tests.connectors.files.moved_scene import place
 from tests.connectors.github.org_engine_support import OrgRig, org_rig
 from tests.connectors.github.support import team, user
 from tests.connectors.opened_between import before_permissions
+from tests.connectors.over_limit import not_under_its_earlier_name, seen_when_not_renamed
 
 from .kit_scenario import README
 from .org_fake import ALPHA
@@ -197,3 +198,49 @@ async def test_a_repository_renamed_and_opened_and_not_fetched(
     assert await rig.visible(README, NEW)
     assert await rig.visible(README, READER)
     assert (await rig.asset(README))[1] != before[0]
+
+
+# --- a file over the size limit (docs/work/M12-118.md criteria 3 and 4) ------------------------
+
+
+LIMIT = 50_000  # of one answer of the REST API too
+
+
+async def grow(rig: OrgRig) -> None:
+    await add_commits(rig.model.git[ALPHA], [{b"README.md": b"x" * (2 * LIMIT)}])
+    rig.model.touch()
+
+
+async def test_a_file_over_the_limit_that_was_not_renamed_is_seen(rig: OrgRig) -> None:
+    await grow(rig)
+    await seen_when_not_renamed(
+        rig, README, lambda: rig.visible(README, NEW), lambda: make_public(rig), LIMIT
+    )
+
+
+@pytest.mark.parametrize("handler", ["sync", "reconcile"])
+async def test_a_file_over_the_limit_is_not_seen_under_its_earlier_name(
+    rig: OrgRig, monkeypatch: pytest.MonkeyPatch, handler: str
+) -> None:
+    def rename() -> None:
+        repo = rig.model.repos[ALPHA]
+        urls = rig.remotes.urls
+        urls[f"https://github.com/{repo.owner}/renamed.git"] = urls[
+            f"https://github.com/{repo.owner}/{repo.name}.git"
+        ]
+        repo.name = "renamed"
+        rig.model.touch()
+
+    await grow(rig)
+    await not_under_its_earlier_name(
+        rig,
+        monkeypatch,
+        GitHubConnector,
+        handler,
+        README,
+        lambda: rig.visible(README, NEW),
+        lambda: make_public(rig),
+        rename,
+        rig.model.touch,
+        LIMIT,
+    )

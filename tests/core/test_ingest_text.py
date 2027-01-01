@@ -120,7 +120,7 @@ async def test_one_batch_with_refused_text_applies_every_deletion_and_hides_the_
                 rig.source_id,
                 ext,
             )
-        ) == f"{ext}.txt"  # unchanged: never the refused title
+        ) is None  # never the refused title, and no old one beside a new revision (M12-118)
     assert coverage["k2"] == ("failed", "contract_violation")
     assert "k1" not in coverage
     assert "x" not in coverage

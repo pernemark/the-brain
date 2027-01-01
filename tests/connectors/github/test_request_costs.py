@@ -140,8 +140,14 @@ async def test_the_cost_of_an_idle_pass_and_a_reconcile(rig: OrgRig, app: bool) 
     rates = {1001: 7, 1002: 1, 1003: 3, 1004: 3, 1005: 1, 1006: 1, 2001: 5}
     evidence = 2 * sum(rates.values()) + len(threads)
     assert len(threads) == 4
-    assert split(rig.transport, before) == (inventory + 6 + listings + evidence, token)
+    # two items without text are new here: the name of each is asked once (M12-118)
+    asked = 2
+    assert split(rig.transport, before) == (inventory + 6 + listings + evidence + asked, token)
     assert inventory + 6 + listings + evidence == 68
+
+    before = len(rig.transport.sent)
+    await rig.reconcile()  # at rest nothing is asked
+    assert split(rig.transport, before) == (inventory + 6 + listings + evidence, token)
 
 
 @pytest.mark.parametrize("access", list(PERMISSIONS))

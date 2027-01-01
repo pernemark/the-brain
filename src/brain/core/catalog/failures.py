@@ -66,7 +66,7 @@ async def record_failed(
     )
     try:
         async with conn.transaction():
-            await conn.execute(
+            inserted = await conn.execute(
                 "INSERT INTO assets (source_id, collection_id, external_id, path, title) "
                 "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (source_id, external_id) DO NOTHING",
                 (source_id, collection_id, external_id, path, title or None),
@@ -87,9 +87,17 @@ async def record_failed(
                 return FailureRecord(asset_id, deleted, False)
             if failed is not None and not deleted:
                 revision_id = await revisions.record(conn, asset_id, failed)
+                # an asset that was there keeps no title or link of another revision, unless it
+                # keeps a text (``docs/work/M12-118.md`` decision 8)
                 await conn.execute(
-                    "UPDATE assets SET current_revision_id = %s WHERE id = %s",
-                    (revision_id, asset_id),
+                    "UPDATE assets a SET current_revision_id = r.id, "
+                    "title = CASE WHEN %(drop)s AND a.current_revision_id IS DISTINCT FROM r.id "
+                    "AND r.crawl_status <> 'fetched' THEN NULL ELSE a.title END, "
+                    "canonical_url = CASE WHEN %(drop)s AND a.current_revision_id "
+                    "IS DISTINCT FROM r.id AND r.crawl_status <> 'fetched' THEN NULL "
+                    "ELSE a.canonical_url END "
+                    "FROM asset_revisions r WHERE r.id = %(revision)s AND a.id = %(asset)s",
+                    {"drop": not inserted.rowcount, "revision": revision_id, "asset": asset_id},
                 )
             await conn.execute(
                 "INSERT INTO asset_changes (asset_id, kind, source_revision, change_key) "
