@@ -220,6 +220,7 @@ class Row:
         value = {
             **self.source(entry),
             "settings": self.settings,
+            "approved_names": [] if self.approved is None else sorted(self.approved[1]),
             "references": [
                 {
                     "name": name,

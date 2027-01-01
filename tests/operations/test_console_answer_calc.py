@@ -8,6 +8,7 @@ from uuid import UUID
 
 import pytest
 
+from brain.core.catalog.source_overview import SourceOverview
 from brain.core.secret_binding_policy import (
     Binding,
     binding_state,
@@ -17,7 +18,9 @@ from brain.core.source_secret_names_policy import source_secret_name
 from brain.core.source_secrets import Held
 from brain.operations.console_answer_calc import (
     Directory,
+    SourceFacts,
     credential_state,
+    detail_answer,
     next_due,
     shown_time,
 )
@@ -145,3 +148,34 @@ def test_only_a_read_that_worked_proves_that_nothing_is_left() -> None:
     assert (unset.readable, unset.fields(A), unset.left(A)) == (False, frozenset(), False)
     unasked = Directory(True, {})  # an id the read was not for
     assert (unasked.fields(A), unasked.left(A)) == (frozenset(), True)
+
+
+def test_an_approval_s_names_are_in_the_form_of_the_page() -> None:
+    """Each shown form once, sorted (M13-45): the id of another source is in no answer."""
+    moment = datetime(2026, 6, 1, tzinfo=UTC)
+    approved = (FOREIGN, source_secret_name(B, "other"), STORED, PLACED)
+    source = SourceOverview(
+        id=A,
+        name="synthetic",
+        connector_type="web",
+        schedule=None,
+        reconcile_schedule=None,
+        state="off",
+        removed_at=None,
+        secret_names=(),
+        binding_state=None,
+        last_sync=None,
+        last_reconcile=None,
+        last_sync_success_at=None,
+        last_reconcile_success_at=None,
+        updated_at=moment,
+        approved_at=None,
+        approved_names=approved,
+    )
+    answer = detail_answer(SourceFacts(source, {}, {}), moment, Directory(False, None))
+    assert answer["source"]["approved_names"] == [
+        PLACED,
+        "console:(not usable)",
+        "console:stored",
+    ]
+    assert str(B) not in str(answer)
