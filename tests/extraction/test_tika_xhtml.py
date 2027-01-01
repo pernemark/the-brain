@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from brain.extraction import tika_blocks_calc, tika_xhtml
+from brain.extraction import tika_blocks_calc, tika_table_calc, tika_xhtml
 from brain.extraction.anchor_calc import anchor_text
 from brain.extraction.document import Document
 from brain.extraction.document_codec import encode
@@ -259,7 +259,7 @@ async def test_too_many_part_failures_end_the_document(monkeypatch: pytest.Monke
 async def test_a_block_over_the_element_bound_is_a_part_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(tika_blocks_calc, "MAX_ELEMENT_CHARS", 5)
+    monkeypatch.setattr(tika_table_calc, "MAX_ELEMENT_CHARS", 5)
     document = await read(
         "<p>short</p><p>much too long</p><table><tr><td>much too long</td></tr></table><p>z</p>"
     )
