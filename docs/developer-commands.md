@@ -273,7 +273,7 @@ one list of these rights, with the rows of the tables and their columns in `data
 | `brain_console` | the console, and what its process answers over MCP. Since M13-20 it also reads what the gap report, the collections and the extraction stalls need: names of collections, states and reasons of items, no title, path or hash. Since M13-29 it adds and carries out requests (`operator_requests`), and cannot write who confirmed one. Run `apply` with the upgrade: without these rights those routes are 503, and the tool `check_database_roles` says which are missing |
 | `brain_metrics` | the metrics listener (`python -m brain.operations`): reads only |
 | `brain_operator` | the commands a person runs: `brain.worker.onboard`, `reindex` and `rebuild_index`, `brain.operations.retire`, `gaps`, `operator_identity` and `revisions count` |
-| `brain_purge` | the purge and the bucket check, by their commands and by the request runner. Since M13-22 it reads the requests of an operator and the service identities' names and states, and writes how a request goes on: run `apply` with the upgrade. Since M12-111 it also removes earlier revisions. Whoever holds its login (the two scheduled jobs and the runner) can write a false result of `count_purge`, take queued requests out and withdraw a waiting one; he cannot confirm one, nor bring a waiting one to `queued` |
+| `brain_purge` | the purge and the bucket check, by their commands and by the request runner. Since M13-22 it reads the requests of an operator and the service identities' names and states, and writes how a request goes on: run `apply` with the upgrade. Since M12-111 it also removes earlier revisions, and since M12-130 reads which jobs run: their kind, state and payload. Whoever holds its login (the two scheduled jobs and the runner) can write a false result of `count_purge`, take queued requests out and withdraw a waiting one; he cannot confirm one, nor bring a waiting one to `queued` |
 
 Once, as a user who may create roles (PostgreSQL 16 or later). The prefix `brain` can be another one, `[a-z][a-z0-9_]{0,30}`, for
 several deployments on one server:
@@ -308,6 +308,8 @@ release takes away only what the release before it no longer used: the old proce
 release with migration `0030` takes more (M08-31): a purge of the release before that is still at work can then fail in its step `code`, and the
 next purge does it. The release with migration `0031` needs a right more (M10-17): without `apply`, a `/read` that names a revision is
 a `503`, and every other answer is as before.
+The release with M12-130 needs one too: without `apply`, `revisions remove` and the request `remove_revisions` stop after their
+first step (`InsufficientPrivilege`, exit 1) until `apply` has run and the same command is given again.
 Then let a reconcile of each source finish: the text of an item that changes before its first one is lost for older citations. What `apply` cannot repair it refuses and names, with nothing changed: a role
 that is missing or has an attribute, a second membership, an object that a role owns, a right that somebody else gave, a table or a
 function that the list does not name. Exit codes: 0 applied or no difference, 1 the database failed, 2 usage, settings or a server
@@ -3233,6 +3235,15 @@ uv run python -m brain.operations.revisions remove --source NAME --item EXTERNAL
 - **Three steps.** The rows are marked in one transaction, from which on nothing reads the text. Then the index, extraction and
   blob are removed, and the rows are finished. A run that stopped, or ended with `not finished`, is completed by the same command
   (a finishing run does not compare the digest).
+- **It waits for jobs (M12-130).** An `extract`, `infer_relationships`, `code_index`, `index` or `reindex` job that took a
+  revision before it was replaced can write its text, or what was made of it, after the first step. While such a job is
+  `running` for a source that has a revision with the same bytes, those bytes are not touched: the revision is `not finished`,
+  the report has `waits_for` with the kind of job, and the same command finishes once the job has ended. A later job of that
+  source makes it wait too, and every `running` job counts, also one whose lease has ended, since a worker stops a handler
+  only at the next beat that reaches the database: **after a worker was killed, start it** so that its job is run again and
+  ends. What the ended job stored is then taken out like the rest, so a result it has just put makes the command wait 24 hours
+  more (`waits_until`). A document that an `index` job wrote late stands until the next `index` job of the source
+  (`waits_for: index`).
 - **The record.** As soon as the first step has committed, the log has `revisions_removing` with the source, item and revision
   ids and who asked; `revisions_removed` follows with the numbers when the run ends. A lock or deadlock after the first step
   leaves the removal `not finished` (exit 1; over MCP `incomplete`).
@@ -3250,9 +3261,10 @@ uv run python -m brain.operations.revisions remove --source NAME --item EXTERNAL
   of the bucket; and whoever has already read the text. **A password that was in a file must be changed; removing the copy is no
   cure.** To make the mirror of a repository anew after its history was cleaned at the source: stop the worker, remove that
   repository's mirror under `BRAIN_GIT_MIRROR_DIR` and start the worker; the next run clones it again. Code search shards made
-  before can hold old text until they are archived again; no search gives it. An `extract` job that took a revision before it
-  was replaced, and finishes after the removal, can store its extraction result again: nothing reads it and no count shows it,
-  and only the general purge collects it ("Purging deleted content"; M12-130).
+  before can hold old text until they are archived again; no search gives it. An `extract` job that ends **between storing a
+  result, or its parts, and recording it** (its worker killed, the database lost, a statement that did not go through) leaves a
+  blob with that text which no record names: the removal finishes without it, nothing reads it and no count shows it, and only
+  the general purge collects it ("Purging deleted content"), which needs a retention window.
 - **From an MCP client** the same is `count_revisions` and, after a person's confirmation, `remove_revisions`, which the request
   runner carries out ("The request runner"). A confirmation needs a count of the item, of the last 24 hours, that still fits.
 

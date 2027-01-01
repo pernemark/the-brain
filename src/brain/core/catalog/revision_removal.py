@@ -4,7 +4,9 @@
 A ``removed`` row keeps its id, its item and its source revision, and loses the media type, the
 owner and the link; no reader of content takes it for ``fetched``. Its content hash stays until
 the stored bytes are gone or another row names them, and it is no reference to a blob meanwhile
-(``content_purge``). Nothing here reads content or decides who may see it.
+(``content_purge``). A job that took a revision before it was removed can still write what it made
+of it, so the removal asks for such jobs first (:func:`running_job`, M12-130). Nothing here reads
+content or decides who may see it.
 
 Every write runs in the caller's transaction, which holds the item (``catalog.purge.hold``), but
 :func:`clear_hash`, which changes only a row that is still ``removed`` with that hash.
@@ -50,6 +52,13 @@ _NEEDED = (
 _CLEAR = (
     "UPDATE asset_revisions SET content_hash = NULL WHERE id = ANY(%s) "
     "AND crawl_status = 'removed' AND content_hash = %s"
+)
+# Whatever its lease says: a handler writes on until the next beat that tells it the lease is lost.
+_RUNNING = (
+    "SELECT j.kind FROM jobs j WHERE j.state = 'running' AND j.kind = ANY(%(kinds)s) "
+    "AND j.payload->>'source_id' IN (SELECT a.source_id::text FROM assets a "
+    "JOIN asset_revisions r ON r.asset_id = a.id WHERE r.content_hash = %(hash)s) "
+    "ORDER BY array_position(%(kinds)s::text[], j.kind) LIMIT 1"
 )
 _MAY_SIZE = "SELECT has_table_privilege('content_objects', 'SELECT')"
 _STORED = "SELECT content_hash, size FROM content_objects WHERE content_hash = ANY(%s)"
@@ -130,6 +139,14 @@ async def needed(conn: Conn, content_hash: str) -> bool:
     """Whether a revision that is not removed names the blob."""
     row = await (await conn.execute(_NEEDED, (content_hash,))).fetchone()
     return row is None or row[0] is True
+
+
+async def running_job(conn: Conn, content_hash: str, kinds: Sequence[str]) -> str | None:
+    """Of ``kinds``, the first that has a running job for a source with a revision, in any state,
+    of these bytes."""
+    bound = {"hash": content_hash, "kinds": list(kinds)}
+    row = await (await conn.execute(_RUNNING, bound)).fetchone()
+    return None if row is None else str(row[0])
 
 
 async def clear_hash(conn: Conn, ids: Sequence[UUID], content_hash: str) -> None:

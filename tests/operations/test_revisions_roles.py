@@ -9,6 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import psycopg
 import pytest
 
 from brain.operations import database_roles
@@ -45,6 +46,30 @@ def test_who_may_write_the_revisions() -> None:
         "reason",
     ]
     assert set(map(tuple, writes.values())) == {()}
+
+
+def test_the_columns_of_the_jobs_that_the_purge_reads() -> None:
+    """M12-130: to see that a job runs, and for which source; nothing else and no write."""
+    with (
+        role_set() as roles,
+        granted_database(roles) as url,
+        psycopg.connect(roles.url(url, Role.PURGE), autocommit=True) as conn,
+    ):
+        may = (
+            "SELECT column_name FROM information_schema.columns WHERE table_name = 'jobs' "
+            "AND has_column_privilege('jobs', column_name, %s)"
+        )
+        assert {row[0] for row in conn.execute(may, ("SELECT",))} == {
+            "kind",
+            "payload",
+            "state",
+        }
+        for privilege in ("INSERT", "UPDATE"):
+            assert conn.execute(may, (privilege,)).fetchall() == []
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("SELECT lease_owner FROM jobs")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("DELETE FROM jobs")
 
 
 async def test_the_command_as_each_role(tmp_path: Path) -> None:

@@ -34,6 +34,10 @@ NOT_REACHED: Final = (
 SHARED: Final = (
     "The same bytes are held by other revisions, of this or another item, and stay readable there."
 )
+WAITS_FOR: Final = (
+    "What was made of them waits for a job of kind `{}`: it has to run to its end first, for "
+    "which the worker has to run."
+)
 NOT_A_BAN: Final = (
     "If the source reports a removed revision as current again, it is fetched and stored as new."
 )
@@ -81,6 +85,8 @@ def _removed(report: dict[str, Any]) -> list[str]:
     if report["unfinished"]:
         when = report["waits_until"]
         again = "" if when is None else f" after {when}"
+        if report["waits_for"] is not None:
+            lines.append(WAITS_FOR.format(report["waits_for"]))
         lines.append(f"Nobody can read them. Run the same command again{again} to finish.")
     if not lines:
         return ["Nothing to remove."]
