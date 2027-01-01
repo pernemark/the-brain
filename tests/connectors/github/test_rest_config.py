@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from brain.connectors.github import ConfigInvalid, GitHubClient
+from brain.connectors.github import CallInvalid, ConfigInvalid, GitHubClient
 from brain.connectors.github.api_config_policy import (
     ApiBase,
     api_base,
@@ -168,14 +168,14 @@ class Segment(str):
     ],
 )
 def test_segments_refused(segment: object) -> None:
-    with pytest.raises(ConfigInvalid) as raised:
+    with pytest.raises(CallInvalid) as raised:
         url(GITHUB, ("repositories", segment))
     assert raised.value.reason == "path"
 
 
 def test_path_must_be_a_non_empty_tuple() -> None:
     for path in ((), ["repositories"], "repositories"):
-        with pytest.raises(ConfigInvalid):
+        with pytest.raises(CallInvalid):
             url(GITHUB, path)
 
 
@@ -210,7 +210,7 @@ def test_segment_bounds() -> None:
     ],
 )
 def test_query_refused(query: object) -> None:
-    with pytest.raises(ConfigInvalid) as raised:
+    with pytest.raises(CallInvalid) as raised:
         url(GITHUB, ("repositories",), query)
     assert raised.value.reason == "query"
 

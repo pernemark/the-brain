@@ -103,6 +103,7 @@ from brain.connectors.github.rest_errors import (
     ApiUnavailable,
     AppAuthFailed,
     AuthFailed,
+    CallInvalid,
     ConfigInvalid,
 )
 from brain.connectors.github.rest_values import ApiObject, NotModified
@@ -144,6 +145,7 @@ __all__ = [
     "AppCredentials",
     "AppGitCredentials",
     "AuthFailed",
+    "CallInvalid",
     "ConfigInvalid",
     "CredentialProvider",
     "GitCredentials",

@@ -11,8 +11,8 @@ Exactly one mode is configured, decided by the top-level keys present:
 ``app_id`` and ``installation_id`` are each exactly ``int`` (never ``bool``) from 1 to 2^53 - 1,
 else ``ConfigInvalid("app_id")`` or ``ConfigInvalid("installation_id")``. ``private_key_ref`` is a
 secret name like ``token_ref``: only the core's reader resolves it. It must be exactly a ``str``
-(it keys the token cache); any other value is ``ConfigInvalid("auth")``. There is no fallback
-from one mode to the other.
+(it keys the token cache); any other value is ``ConfigInvalid("auth")`` naming it. There is no
+fallback from one mode to the other.
 """
 
 from __future__ import annotations
@@ -64,7 +64,7 @@ def auth_mode(config: Mapping[str, object]) -> AppSettings | None:
         raise ConfigInvalid("installation_id")
     key_ref = config[PRIVATE_KEY_REF]
     if type(key_ref) is not str:
-        raise ConfigInvalid("auth")
+        raise ConfigInvalid("auth", PRIVATE_KEY_REF)
     assert type(app_id) is int  # for the type checker: checked above
     assert type(installation_id) is int
     return AppSettings(app_id, installation_id, key_ref)

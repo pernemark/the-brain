@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from types import MappingProxyType
 
-from brain.core.connector_api import ConnectorError
+from brain.core.connector_api import ConnectorError, SettingsRefused
 
 ERROR_REASONS = MappingProxyType(
     {
@@ -30,6 +30,9 @@ ERROR_REASONS = MappingProxyType(
     }
 )
 
+# The setting that a reason is about, where the reason says it.
+_SETTINGS = MappingProxyType({"space": "spaces"})
+
 
 class ConfluenceError(ConnectorError):
     """The Confluence connector could not complete the call; ``reason`` is a key of
@@ -45,8 +48,17 @@ class ConfluenceError(ConnectorError):
         return (type(self), (self.reason,))
 
 
-class ConfluenceConfigError(ConfluenceError):
+class ConfluenceConfigError(ConfluenceError, SettingsRefused):
     """The source configuration, or a configured space, is not valid (decision 1)."""
+
+    def __init__(self, reason: str, setting: object = None) -> None:
+        super().__init__(reason)
+        if setting is None:
+            setting = _SETTINGS.get(self.reason)
+        SettingsRefused.__init__(self, ERROR_REASONS[self.reason], setting)
+
+    def __reduce__(self) -> str | tuple[object, ...]:
+        return (type(self), (self.reason, self.setting))
 
 
 class ConfluenceTransient(ConfluenceError):

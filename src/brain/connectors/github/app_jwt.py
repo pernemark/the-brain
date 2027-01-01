@@ -4,7 +4,7 @@ The only module of the package that reveals a secret, and the only one that impo
 ``cryptography`` (only from ``cryptography.hazmat.primitives``). :func:`load_key` reads the
 source's ``private_key_ref`` secret through the core's reader and loads it as a PEM private key
 without a password. Accepted: an unencrypted RSA key (PKCS#1 or PKCS#8) of 2048 to 4096 bits with
-public exponent 65537. Anything else is ``ConfigInvalid("private_key")``, raised ``from None``
+public exponent 65537. Anything else is ``CallInvalid("private_key")``, raised ``from None``
 and outside any ``except`` block, so no error is chained to one that could hold key material.
 The revealed text is not kept; :class:`AppKey` holds the key object and shows nothing in its
 ``repr``.
@@ -20,7 +20,7 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from brain.connectors.github import jwt_policy
 from brain.connectors.github.app_config_policy import PRIVATE_KEY_REF
-from brain.connectors.github.rest_errors import ConfigInvalid
+from brain.connectors.github.rest_errors import CallInvalid
 from brain.core.connector_api import Secret, Source
 
 MIN_KEY_BITS = 2048
@@ -66,10 +66,10 @@ def _checked(data: bytes) -> rsa.RSAPrivateKey | None:
 
 def load_key(source: Source) -> AppKey:
     """The App private key named by the source's ``private_key_ref``. ``SecretUnavailable`` from
-    the reader propagates unchanged; a key that is not accepted is ``ConfigInvalid``."""
+    the reader propagates unchanged; a key that is not accepted is ``CallInvalid``."""
     key = _checked(source.secret(PRIVATE_KEY_REF).reveal().encode("utf-8"))
     if key is None:
-        raise ConfigInvalid("private_key") from None
+        raise CallInvalid("private_key") from None
     return AppKey(key)
 
 

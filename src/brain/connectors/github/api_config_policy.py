@@ -24,7 +24,7 @@ import re
 from dataclasses import dataclass
 
 from brain.connectors.github.principal_ids_policy import valid_host
-from brain.connectors.github.rest_errors import ConfigInvalid
+from brain.connectors.github.rest_errors import CallInvalid, ConfigInvalid
 
 MAX_API_URL_LENGTH = 300
 MAX_NEXT_URL_LENGTH = 2048
@@ -111,11 +111,11 @@ def url(base: ApiBase, segments: object, query: object = ()) -> str:
     if type(base) is not ApiBase:
         raise ConfigInvalid("api_url")
     if type(segments) is not tuple or not segments:
-        raise ConfigInvalid("path")
+        raise CallInvalid("path")
     if not all(segment_ok(segment) for segment in segments):
-        raise ConfigInvalid("path")
+        raise CallInvalid("path")
     if not query_ok(query):
-        raise ConfigInvalid("query")
+        raise CallInvalid("query")
     assert isinstance(query, tuple)  # for the type checker: query_ok checked the exact type
     text = base.base + "/" + "/".join(str(segment) for segment in segments)
     if query:

@@ -38,7 +38,7 @@ from brain.connectors.confluence.client import (
     Unrequestable,
 )
 from brain.connectors.confluence.config import ConfluenceConfig, parse_config
-from brain.connectors.confluence.errors import ConfluenceError
+from brain.connectors.confluence.errors import ConfluenceConfigError, ConfluenceError
 from brain.connectors.confluence.principal_policy import NAMESPACE
 from brain.connectors.confluence.space_reads import DocumentedReads
 from brain.core.connector_api import (
@@ -51,6 +51,7 @@ from brain.core.connector_api import (
     ItemGone,
     ItemRef,
     PermissionEvidence,
+    PermissionSettingsRefused,
     PermissionUnknown,
     RateLimited,
     Source,
@@ -179,6 +180,8 @@ class ConfluenceConnector:
             result = await access_reads.permissions(
                 client, config, self._reads, source, item_ref.external_id, self._clock
             )
+        except PermissionSettingsRefused:
+            raise  # of the settings alone, before any request: it keeps the setting's name
         except (ItemGone, ItemDenied, PermissionUnknown) as error:
             failure = type(error)(*error.args)
         except RateLimited:
@@ -204,13 +207,12 @@ class ConfluenceConnector:
 
 
 def _config_or_unknown(source: Source) -> ConfluenceConfig:
-    failed = False
+    setting: str | None = None
     try:
         return parse_config(source.config)
-    except ConfluenceError:
-        failed = True
-    assert failed
-    raise PermissionUnknown("the Confluence source config is not valid")
+    except ConfluenceConfigError as error:
+        setting = error.setting
+    raise PermissionSettingsRefused("the Confluence source config is not valid", setting)
 
 
 def factory() -> Connector:

@@ -13,13 +13,18 @@ from brain.core.connector_api import (
     ItemDenied,
     ItemGone,
     ItemTooLarge,
+    PermissionSettingsRefused,
     PermissionUnknown,
+    SettingsRefused,
 )
 
 
-class ConfigError(ConnectorError):
-    def __init__(self) -> None:
-        super().__init__("the file share configuration is not valid")
+class ConfigError(SettingsRefused):
+    def __init__(self, setting: object = None) -> None:
+        super().__init__("the file share configuration is not valid", setting)
+
+    def __reduce__(self) -> str | tuple[object, ...]:
+        return (type(self), (self.setting,))
 
 
 class RootUnavailable(ConnectorError):
@@ -65,8 +70,15 @@ def denied() -> ItemDenied:
     return ItemDenied("the platform may not read the file")
 
 
+NO_EVIDENCE = "the file share connector reports no permission evidence"
+
+
 def no_evidence() -> PermissionUnknown:
-    return PermissionUnknown("the file share connector reports no permission evidence")
+    return PermissionUnknown(NO_EVIDENCE)
+
+
+def no_evidence_settings(setting: str | None) -> PermissionSettingsRefused:
+    return PermissionSettingsRefused(NO_EVIDENCE, setting)
 
 
 def gone() -> ItemGone:

@@ -15,7 +15,7 @@ The web host is derived, never configured: ``github.com`` for exactly ``https://
 otherwise the API host, which must be a canonical host name (M05-1's rule) whose last label starts
 with a letter, so an IPv4 literal is refused. The web origin is ``https://github.com`` or the API
 origin (its port kept) (``api_config_policy.web``). Anything else is :class:`ConfigInvalid` with
-fixed text.
+fixed text and the name of the setting, where one is.
 """
 
 from __future__ import annotations
