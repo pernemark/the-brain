@@ -23,7 +23,8 @@ checkpoint, or completes the pass, starts the count again.
 A **read of the permissions counts for a content only if the source still gave it after the read**
 (``docs/work/M12-100.md``), and a read that does not say ``at_one_moment`` is made twice before it
 (``docs/work/M12-104.md``). An entry with fetched content waits for that question
-(``brain.core.ingest_item.flush``), at the latest until the batch ends.
+(``brain.core.ingest_item.flush``), at the latest until the batch ends. How many wait follows from
+the attempt of the job (``brain.core.group_size_calc``).
 
 A **rate limit** of the source (``RateLimited``, ``docs/work/M12-20.md`` decision 4) in ``fetch`` or
 ``permissions()`` ends the reads of the batch, not the batch: what was read, and what needs no
@@ -76,6 +77,7 @@ from brain.core.connector_refusals import RefusedChange
 from brain.core.engine_counts import Counts, log_refused
 from brain.core.engine_env import Env, job_source
 from brain.core.engine_errors import BatchTooLarge, NoProgress
+from brain.core.group_size_calc import GroupSize
 from brain.core.ingest_item import flush, handle, handle_refused
 from brain.core.ingest_writes import Context
 from brain.core.item_reads import FetchMeter
@@ -109,6 +111,7 @@ async def sync(env: Env, job: Job, *, after_run: tuple[str, ...] = ()) -> None:
         env.store,
         env.clock,
         Counts(),
+        group=GroupSize(job.attempts),
     )
     try:
         standstills = 0  # consecutive batches of this run that stood still

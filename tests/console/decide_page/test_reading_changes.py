@@ -71,3 +71,35 @@ def test_an_identity_that_has_changed_cannot_be_confirmed(
     person.shows(about_identity(fake, "identity_enable", current=False))
     assert STALE in view(person)
     assert person.offered()["confirm"] is None
+
+
+def test_five_thousand_added_and_taken_away_are_named_and_counted(
+    person: Decider, page: Page, fake: RequestConsole
+) -> None:
+    """No list is cut without saying so (M13-42): each side has its number and every name."""
+    adds = [f"fake:group/new-{number:04d}" for number in range(5000)]
+    takes = [f"fake:group/old-{number:04d}" for number in range(5000)]
+    step = {
+        "action": "identity_set_principals",
+        "name": "helper",
+        "expected_digest": DIGEST,
+        "principals": adds,
+    }
+    reading = {
+        "name": "helper",
+        "state": "enabled",
+        "current": True,
+        "principals": takes,
+        "principal_count": len(takes),
+        "sources": [],
+        "adds": {"sources": [], "principals": adds},
+        "takes": {"sources": [], "principals": takes},
+    }
+    person.shows(fake.ask(None, steps=[step], shown={"proposed": {"reading": reading}}))
+    text = view(person)
+    assert "This adds 5000 principals" in text
+    assert "This takes away 5000 principals" in text
+    for name in (adds[0], adds[-1], takes[0], takes[-1]):
+        assert name in text
+    person.confirm()
+    person.says("Request 42 is confirmed.")

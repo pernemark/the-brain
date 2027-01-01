@@ -24,9 +24,10 @@ def text(value: str, anchor: str = "section=0") -> Block:
 
 def test_blank_blocks_are_dropped_and_bad_text_is_lost() -> None:
     table = Block("table", "section=0", None, None, "", (("",),))
-    blocks, lost = bounded([text("  "), table, text("\x00"), text("\ud800"), text("kept")])
+    blocks, lost, cut = bounded([text("  "), table, text("\x00"), text("\ud800"), text("kept")])
     assert [b.text for b in blocks] == ["kept"]
     assert [p.reason for p in lost] == ["unsupported", "unsupported"]
+    assert cut is None
 
 
 @pytest.mark.parametrize(
@@ -45,8 +46,9 @@ def test_a_bound_of_the_document_stops_with_one_trailing_failure(
             anchor = f"slide={number}"
             yield Lost(anchor, "unreadable") if name == "MAX_PART_FAILURES" else text("ab", anchor)
 
-    blocks, lost = bounded(items())
+    blocks, lost, cut = bounded(items())
     assert lost[-1] == Lost(f"slide={len(pulled)}", "too_large")
+    assert cut == f"slide={len(pulled)}"
     assert len(pulled) < 9  # read no further
     assert len(blocks) + len(lost) - 1 == len(pulled) - 1
 
@@ -54,7 +56,7 @@ def test_a_bound_of_the_document_stops_with_one_trailing_failure(
 def test_a_table_over_the_cell_bound_is_lost(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(docling_blocks_calc, "MAX_TABLE_CELLS", 1)
     table = Block("table", "section=0", None, None, "", (("a", "b"),))
-    assert bounded([table]) == ([], [Lost("section=0", "too_large")])
+    assert bounded([table]) == ([], [Lost("section=0", "too_large")], None)
 
 
 def test_the_wire_builds_the_document_it_was_given() -> None:

@@ -23,6 +23,9 @@ from brain.extraction.document_policy import (
     MAX_TABLE_CELLS,
 )
 
+NAME = "docling"
+"""The adapter's name."""
+
 MAX_DOCUMENT_CELLS = 500_000
 """Table and sheet cells of one document, repeats of merged cells included (M07-5). It does not
 keep the parent inside the worker's 768 MiB share: for a stub child's answer at 500 000 cells and
@@ -107,13 +110,14 @@ def _blank(block: Block) -> bool:
     return not block.text.strip() and not any(cell for row in block.rows or () for cell in row)
 
 
-def bounded(items: Iterable[Block | Lost]) -> tuple[list[Block], list[Lost]]:
+def bounded(items: Iterable[Block | Lost]) -> tuple[list[Block], list[Lost], str | None]:
     """The elements and part failures of ``items``, within the bounds. ``items`` is read lazily
-    and no further than the first block past a bound of the document. Raises
-    :class:`TooManyCells` past the cell bound."""
+    and no further than the first block past a bound of the document; the third value is the
+    anchor where it stopped, else ``None``. Raises :class:`TooManyCells` past the cell bound."""
     blocks: list[Block] = []
     lost: list[Lost] = []
     characters = cells = 0
+    cut: str | None = None
     for item in items:
         if type(item) is Block:
             if _blank(item):
@@ -124,7 +128,8 @@ def bounded(items: Iterable[Block | Lost]) -> tuple[list[Block], list[Lost]]:
         if type(item) is Block:
             size = len(item.text) + sum(len(cell) for row in item.rows or () for cell in row)
             if len(blocks) >= MAX_ELEMENTS or characters + size > MAX_DOCUMENT_CHARS:
-                lost.append(Lost(item.anchor, "too_large"))
+                cut = item.anchor
+                lost.append(Lost(cut, "too_large"))
                 break
             cells += sum(map(_cells_of, item.rows or ()))
             if cells > MAX_DOCUMENT_CELLS:
@@ -134,7 +139,8 @@ def bounded(items: Iterable[Block | Lost]) -> tuple[list[Block], list[Lost]]:
         else:
             assert type(item) is Lost
             if len(lost) >= MAX_PART_FAILURES - 1:
-                lost.append(Lost(item.anchor, "too_large"))  # the last place is for the rest
+                cut = item.anchor
+                lost.append(Lost(cut, "too_large"))  # the last place is for the rest
                 break
             lost.append(item)
-    return blocks, lost
+    return blocks, lost, cut

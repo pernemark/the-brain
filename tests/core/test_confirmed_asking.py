@@ -145,7 +145,8 @@ async def test_each_attempt_records_what_it_has_confirmed(engine_url: str) -> No
                 await reconcile.reconcile(rig.env, dataclasses.replace(job, attempts=attempt))
                 break
             except RateLimited:
-                assert len(await seen_by_h(rig, names)) >= 50 * attempt
+                # the second attempt asks for 12 at once, then 24 (M12-116)
+                assert len(await seen_by_h(rig, names)) >= (50, 50 + 12 + 24)[attempt - 1]
         assert await seen_by_h(rig, names) == names
 
 

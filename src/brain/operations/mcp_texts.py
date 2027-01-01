@@ -54,8 +54,10 @@ _LIST_SOURCES: Final = f"""\
 List the sources, in a fixed order, removed ones too. For each: `id` (what the other tools take), \
 `name`, `connector_type`, `state` (`draft`: off and never synced; `on`; `off`; `removed`), \
 `credential_state` (`not_needed`, `missing`, `unapproved`, `outdated`: approved for other \
-settings, `ready`), `unconfirmed` (no person has confirmed its settings), the end and the error \
-class of the last sync, and when one last succeeded.
+settings, `ready`), `unconfirmed` (no person has confirmed its settings), `last_sync` and \
+`last_reconcile` (the end and the error class of the last sync and of the last reconcile; null \
+when there was none) and `last_sync_success_at` and `last_reconcile_success_at` (when one of each \
+last succeeded). A source fails when `last_sync` or `last_reconcile` has an `error_class`.
 
 `next` is null, or the name to give as `after` for the sources that follow. `get_source` gives \
 everything about one.
@@ -101,8 +103,9 @@ What each source holds, what is missing and why, as numbers for each collection.
 `id`, `name`, `state`, `last_pass` (when a sync last went through all of it) and `partial`; for \
 each collection the items by state, `reasons` (why an item was denied, skipped or failed) and \
 `gaps`: `not_extracted`, `no_extractor`, `extraction_failed`, `not_indexed`, `index_incomplete`, \
-`pages_without_text` (documents, not pages, with a page from which no text was read: a page \
-with none to read, blank pages among them, and a scanned page or image that OCR did not read), \
+`pages_without_text` (documents, not pages, with a page or slide from which no text was read: \
+one with none to read, blank ones among them, and a scanned page or image that OCR did not \
+read), \
 `code_not_indexed`, `permission_unknown`, `permission_error`, \
 `permission_missing`. A collection whose `external_id` is null stands for the items without one.
 

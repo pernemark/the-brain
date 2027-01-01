@@ -144,6 +144,7 @@ def row(name: str, state: str = "on", **more: Any) -> dict[str, Any]:
         "last_sync": RUN,
         "last_reconcile": RUN,
         "last_sync_success_at": "S",
+        "last_reconcile_success_at": "R",
         **more,
     }
 
@@ -163,7 +164,8 @@ def test_a_row_keeps_what_the_work_file_names_and_no_digest() -> None:
     assert text == (
         '{"sources":[{"id":"id of a\u00e9","name":"a\u00e9","connector_type":"web","state":"on",'
         '"credential_state":"ready","unconfirmed":false,"last_sync":{"finished_at":"F","error_class":"E"},'
-        '"last_sync_success_at":"S"}],"next":"a\u00e9"}'
+        '"last_sync_success_at":"S","last_reconcile":{"finished_at":"F","error_class":"E"},'
+        '"last_reconcile_success_at":"R"}],"next":"a\u00e9"}'
     )
     assert json.loads(sources_page(body(row("b", last_sync=None)), None, None, 1)) == {
         "sources": [
@@ -176,10 +178,24 @@ def test_a_row_keeps_what_the_work_file_names_and_no_digest() -> None:
                 "unconfirmed": True,
                 "last_sync": None,
                 "last_sync_success_at": "S",
+                "last_reconcile": {"finished_at": "F", "error_class": "E"},
+                "last_reconcile_success_at": "R",
             }
         ],
         "next": None,
     }
+
+
+def test_the_last_reconcile_adds_less_than_200_bytes_to_a_row() -> None:
+    """``docs/work/M13-43.md`` criterion 4: with times as the route writes them and the longest
+    name of an exception class that the platform has today."""
+    moment = "2026-12-31T23:59:59.999999Z"
+    reconcile = {**RUN, "finished_at": moment, "error_class": "ConfluenceCloudConfigError"}
+    given = row("a", last_reconcile=reconcile, last_reconcile_success_at=moment)
+    (grown,) = json.loads(sources_page(body(given), None, None, 1))["sources"]
+    before = {key: grown[key] for key in grown if not key.startswith("last_reconcile")}
+    sizes = [len(json.dumps(each, separators=(",", ":")).encode()) for each in (before, grown)]
+    assert 0 < sizes[1] - sizes[0] < 200
 
 
 def test_the_place_of_after_is_that_of_the_list_and_not_of_its_letters() -> None:

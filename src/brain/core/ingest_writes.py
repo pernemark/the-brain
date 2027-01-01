@@ -26,6 +26,7 @@ from brain.core.connector_api import Change, CheckedConnector, RateLimited, Sour
 from brain.core.content_confirm import Claim
 from brain.core.content_store import ContentStore
 from brain.core.engine_counts import Counts
+from brain.core.group_size_calc import GroupSize
 from brain.core.item_reads import Fetch, FetchMeter, ItemCalls, Read, read_permissions
 from brain.core.item_writes import (
     NEWER,
@@ -66,6 +67,7 @@ class Context:
     meter: FetchMeter = field(default_factory=FetchMeter)  # of the attempt, over its batches
     waiting: list[Waiting] = field(default_factory=list)  # entries whose question is open
     histories: dict[str, str] = field(default_factory=dict)  # named by this batch (M12-106)
+    group: GroupSize = field(default_factory=lambda: GroupSize(1))  # of the attempt (M12-116)
 
     @property
     def failure(self) -> Exception | None:

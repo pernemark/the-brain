@@ -13,7 +13,8 @@ from dataclasses import dataclass
 from typing import Literal
 
 from brain.core.exact_types import is_exactly
-from brain.extraction.anchors import PageAnchor
+from brain.extraction.anchors import PageAnchor, SlideAnchor
+from brain.extraction.docling_blocks_calc import NAME as DOCLING
 from brain.extraction.document import Document
 from brain.extraction.document_policy import (
     FAILURE_REASONS,
@@ -24,6 +25,9 @@ from brain.extraction.document_policy import (
 )
 from brain.extraction.errors import InvalidDocument
 from brain.extraction.tika_policy import NAME as TIKA
+
+# The adapters that say of a page or slide that it gave no text, by the document's layout.
+_COUNTING = {"paged": (TIKA,), "slides": (TIKA, DOCLING)}
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,18 +64,24 @@ class ExtractionResult:
 
     @property
     def pages_without_text(self) -> int | None:
-        """How many pages of a paged document of the ``tika`` adapter gave no text, the ones that
+        """How many pages of a paged document, or slides of a deck, gave no text, the pages that
         OCR did not read among them; ``None`` where nobody counts them (another adapter, another
         layout, a failure)."""
         document = self.outcome
-        if self.extractor != TIKA or type(document) is not Document or document.layout != "paged":
+        if type(document) is not Document or self.extractor not in _COUNTING.get(
+            document.layout, ()
+        ):
             return None
-        return sum(
-            failure.anchor.last - failure.anchor.first + 1
-            for failure in document.part_failures
-            if failure.reason in ("no_text", "ocr_unreadable")
-            and isinstance(failure.anchor, PageAnchor)
-        )
+        count = 0
+        for failure in document.part_failures:
+            anchor = failure.anchor
+            if failure.reason not in ("no_text", "ocr_unreadable"):
+                continue
+            if isinstance(anchor, PageAnchor):
+                count += anchor.last - anchor.first + 1
+            elif isinstance(anchor, SlideAnchor) and not anchor.notes:
+                count += 1
+        return count
 
     @property
     def ok(self) -> bool:

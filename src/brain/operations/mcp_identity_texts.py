@@ -30,7 +30,6 @@ IDENTITY_TOOLS: Final = (
     *(SET_IDENTITY_SOURCES, SET_IDENTITY_PRINCIPALS, CHANGE_IDENTITY),
 )
 
-_MOST: Final = 256
 _LIMIT: Final = "At most 10 calls a minute that write, for all clients together."
 _TELL: Final = """\
 The answer is then a request with a `number` and nothing is changed: a person confirms it under \
@@ -79,6 +78,12 @@ given means none, never all. Sending only some of what it holds takes the rest a
 the answer says how many were `removed`. **Anything that gives it something that it does not hold, \
 also together with taking something away, waits for a person.** {_TELL}
 
+The {kind} may be as many as fit 256 KiB of JSON with the name and the digest: about 6,000 \
+principals of 40 characters. A larger set is `too_large` and nothing is changed; a person makes it \
+with the command `python -m brain.operations.service_identity`. The one exception: a call whose \
+body is over 320 KiB is answered 413 `too_large` before any tool is known, so write names plainly, \
+not as `\\u` escapes.
+
 `expected_digest` is the `digest` from `get_service_identity`. After `changed`, read it again. \
 `not_ended`: it is written, but requests that would undo that were not ended; read the identity \
 and send the set again. After `unavailable`, or a call without an answer, nobody knows whether it \
@@ -87,8 +92,8 @@ it. {_LIMIT}
 
 {DATA}
 
-{ERRORS}, `not_found` (no such identity), `removed` (a source), `changed`, `already_waiting` \
-(`number`), `too_many_requests` (`retry_after`: seconds)."""
+{ERRORS}, `not_found` (no such identity), `removed` (a source), `changed`, `too_large` (the \
+set), `already_waiting` (`number`), `too_many_requests` (`retry_after`: seconds)."""
 
 
 _CHANGE: Final = f"""\
@@ -113,7 +118,6 @@ def _values(description: str) -> dict[str, Any]:
         "type": "array",
         "description": description,
         "minItems": 0,
-        "maxItems": _MOST,
         "items": {"type": "string"},
     }
 

@@ -12,6 +12,8 @@ with one that refuses every image, and no image decoder reads the content.
 The mapping: Word headings give section paths (``section=0`` before the first); headers, footers,
 footnotes, comments, hidden text and pictures are not body content and are left out. Slide *n* is
 the *n*-th of the slide list, hidden slides and hidden shapes included, with its speaker notes.
+The figures of a chart are a table at its slide, and a slide from which no block came is
+``no_text`` (M07-19, ``docling_slides``).
 A sheet element is a table region Docling found (or the section label it split off one), with the
 cell range Docling gives as its position; values are the cached ones as Excel displays them.
 Merged cells are repeated in each row and column they span. A Word table Docling cannot read is
@@ -27,9 +29,15 @@ from collections.abc import Iterator
 from typing import Any, NoReturn
 
 from brain.extraction.anchor_calc import SectionNumbering, anchor_text
-from brain.extraction.anchors import MAX_SLIDE, SectionAnchor, SheetAnchor, SlideAnchor
+from brain.extraction.anchors import SectionAnchor, SheetAnchor
 from brain.extraction.docling_blocks_calc import Block, Lost, bounded, lost_table
 from brain.extraction.docling_sandbox import confine, memory_exhausted
+from brain.extraction.docling_slides import (
+    marking_charts,
+    slide_blocks,
+    table_rows,
+    textless_slides,
+)
 from brain.extraction.docling_wire import (
     DOCX,
     MEDIA_TYPES,
@@ -38,7 +46,7 @@ from brain.extraction.docling_wire import (
     encode_failure,
 )
 from brain.extraction.document import PREAMBLE
-from brain.extraction.document_policy import MAX_HEADING_LEVEL, MAX_TABLE_CELLS
+from brain.extraction.document_policy import MAX_HEADING_LEVEL
 from brain.extraction.errors import InvalidAnchor
 
 _TOO_LARGE = encode_failure("too_large")  # made before there may be no memory to make it
@@ -75,7 +83,8 @@ def _refuse_images() -> None:
 
 
 def _convert(essence: str, content: bytes) -> Any:
-    """The ``DoclingDocument`` of the content, with no fetch and no chart parsing."""
+    """The ``DoclingDocument`` of the content, with no fetch and no chart parsing of workbooks."""
+    from docling.backend.mspowerpoint_backend import MsPowerpointDocumentBackend
     from docling.datamodel.backend_options import (
         MsExcelBackendOptions,
         MsPowerpointBackendOptions,
@@ -100,7 +109,9 @@ def _convert(essence: str, content: bytes) -> Any:
         allowed_formats=[InputFormat.DOCX, InputFormat.PPTX, InputFormat.XLSX],
         format_options={
             InputFormat.DOCX: WordFormatOption(backend=MarkingWordBackend, backend_options=word),
-            InputFormat.PPTX: PowerpointFormatOption(backend_options=powerpoint),
+            InputFormat.PPTX: PowerpointFormatOption(
+                backend=marking_charts(MsPowerpointDocumentBackend), backend_options=powerpoint
+            ),
             InputFormat.XLSX: ExcelFormatOption(backend_options=excel),
         },
     )
@@ -139,30 +150,34 @@ def _walk(document: Any, node: Any, group: Any, pictures: bool) -> Iterator[tupl
             continue
         if isinstance(item, PictureItem) and not pictures:
             continue
-        if not isinstance(item, PictureItem):
-            yield item, group, getattr(item, "text", "")
+        yield item, group, getattr(item, "text", "")
         below = _walk(document, item, group, pictures)
         if isinstance(item, TableItem):  # its cells hold their text
             below = (found for found in below if lost_table(found[0]))
         yield from below
 
 
-def _rows(table: Any) -> tuple[tuple[str, ...], ...] | None:
-    """The table's rows, or ``None`` if its grid is over the cell bound."""
-    if table.data.num_rows * table.data.num_cols > MAX_TABLE_CELLS:
-        return None
-    return tuple(tuple(cell.text for cell in row) for row in table.data.grid)
+def _table(item: Any) -> Any:
+    """The data of the table that the item is, or of the chart it shows; else ``None``."""
+    from docling_core.types.doc.items.picture.picture import PictureItem
+    from docling_core.types.doc.items.table.table import TableItem
+
+    if isinstance(item, TableItem):
+        return item.data
+    chart = item.meta.tabular_chart if isinstance(item, PictureItem) and item.meta else None
+    return None if chart is None else chart.chart_data
 
 
 def _word(document: Any) -> Iterator[Block | Lost]:
     from docling_core.types.doc.common.content_layer import ContentLayer
+    from docling_core.types.doc.items.picture.picture import PictureItem
     from docling_core.types.doc.items.table.table import TableItem
     from docling_core.types.doc.labels import DocItemLabel
 
     numbering = SectionNumbering()
     section: str | None = None
     for item, _, text in _walk(document, document.body, None, True):
-        if item.content_layer != ContentLayer.BODY:
+        if item.content_layer != ContentLayer.BODY or isinstance(item, PictureItem):
             continue
         level = None
         if item.label in (DocItemLabel.TITLE, DocItemLabel.SECTION_HEADER) and text.strip():
@@ -174,39 +189,13 @@ def _word(document: Any) -> Iterator[Block | Lost]:
         if (reason := lost_table(item)) is not None:
             yield Lost(anchor, reason)
         elif isinstance(item, TableItem):
-            rows = _rows(item)
+            rows = table_rows(item.data)
             if rows is None:
                 yield Lost(anchor, "too_large")
             else:
                 yield Block("table", anchor, section, None, "", rows)
         else:
             yield Block("heading" if level else "text", anchor, section, level, text)
-
-
-def _slides(document: Any) -> Iterator[Block | Lost]:
-    from docling_core.types.doc.common.content_layer import ContentLayer
-    from docling_core.types.doc.items.table.table import TableItem
-    from docling_core.types.doc.labels import DocItemLabel
-
-    for item, group, text in _walk(document, document.body, None, True):
-        if item.content_layer == ContentLayer.FURNITURE:
-            continue
-        # Docling's page number is the slide's place in the slide list.
-        number = item.prov[0].page_no if item.prov else int(group.name.rsplit("-", 1)[1]) + 1
-        notes = item.content_layer == ContentLayer.NOTES
-        anchor = anchor_text(SlideAnchor(min(number, MAX_SLIDE), notes))
-        if isinstance(item, TableItem):
-            rows = _rows(item)
-            if rows is None:
-                yield Lost(anchor, "too_large")
-            else:
-                yield Block("table", anchor, None, None, "", rows)
-        elif notes:
-            yield Block("notes", anchor, None, None, text)
-        elif item.label == DocItemLabel.TITLE:
-            yield Block("heading", anchor, None, 1, text)
-        else:
-            yield Block("text", anchor, None, None, text)
 
 
 def _cells(sheet: str, item: Any) -> str | None:
@@ -241,7 +230,7 @@ def _sheets(document: Any) -> Iterator[Block | Lost]:
     for item, group, text in _walk(document, document.body, None, False):
         if item.content_layer == ContentLayer.NOTES:
             continue
-        rows = _rows(item) if isinstance(item, TableItem) else ((text,),)
+        rows = table_rows(item.data) if isinstance(item, TableItem) else ((text,),)
         anchor = _cells(group.name, item)
         if anchor is None:
             first = _first_cell(group.name)
@@ -265,10 +254,14 @@ def _answer(essence: str, content: bytes) -> bytes:
         if essence == DOCX:
             layout, items = "sections", _word(document)
         elif essence == PPTX:
-            layout, items = "slides", _slides(document)
+            walked = _walk(document, document.body, None, True)
+            layout, items = "slides", slide_blocks(walked, _table)
         else:
             layout, items = "sheets", _sheets(document)
-        answer = encode_document(layout, *bounded(items))
+        blocks, lost, cut = bounded(items)
+        if layout == "slides":
+            lost = textless_slides(blocks, lost, len(document.pages), cut)
+        answer = encode_document(layout, blocks, lost)
     except Exception as error:
         if memory_exhausted():
             return _TOO_LARGE

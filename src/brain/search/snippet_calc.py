@@ -23,6 +23,10 @@ SNIPPET_CHARS: Final = 300
 SNIPPET_LEAD: Final = 100
 MAX_QUERY_TOKENS: Final = 32
 
+# What stands around a word in a sentence and is no part of it as written (``M12-126``).
+_QUOTES: Final = "\"'`"
+_SENTENCE_MARKS: Final = ".,;:!?\u2026"
+
 
 def _bare(word: str) -> str:
     """``word`` without the punctuation and symbols at its two ends."""
@@ -34,13 +38,34 @@ def _bare(word: str) -> str:
     return word[first:end]
 
 
+def _around(mark: str) -> bool:
+    """Whether ``mark`` is a quotation mark or a bracket."""
+    return mark in _QUOTES or unicodedata.category(mark) in ("Ps", "Pe", "Pi", "Pf")
+
+
+def _written(token: str) -> str:
+    """``token`` without the quotation marks and brackets at its two ends and the marks of a
+    sentence at its end."""
+    first, end = 0, len(token)
+    while first < end:
+        if _around(token[first]):
+            first += 1
+        elif _around(token[end - 1]) or token[end - 1] in _SENTENCE_MARKS:
+            end -= 1
+        else:
+            break
+    return token[first:end]
+
+
 def query_words(text: str) -> list[str]:
     """The words of the query that choose a place and a window, in its order, none twice in any
-    case."""
+    case. A word is also looked for as it was written, where that is another text: its
+    punctuation and symbols may carry its meaning (``C++``). Those alone are no word."""
     words: dict[str, str] = {}
     for token in text.split()[:MAX_QUERY_TOKENS]:
-        if word := _bare(token):
-            words.setdefault(word.lower(), word)
+        if bare := _bare(token):
+            for word in (bare, _written(token)):
+                words.setdefault(word.lower(), word)
     return list(words.values())
 
 

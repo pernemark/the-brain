@@ -681,6 +681,11 @@ permissions, then the question. It is asked where somebody could get what they h
 that names somebody new), of up to 50 items at once by a connector that can answer, else by one more `fetch` of each item, whose
 content is not stored. Its bytes cross the network all the same and count as fetched.
 
+- **Fewer at once after a failed attempt (M12-116).** The attempts of a `sync` or `reconcile` job ask for 50, 12, 3, 1 and 1 items
+  at once, whatever the earlier attempt failed for, and double the number after each group that was asked for and written. So a
+  source with a small request limit still gets gains written. A source whose window does not hold one item with its reads and its
+  question stays at `RateLimited`: it needs a larger budget.
+
 - **Read twice (M12-104).** Directly before the question the permissions are read a second time, and only those whom both reads
   name are recorded, unless the connector says that a read was true at one moment (the web connector, and GitHub where its items
   made it so). So a first sync costs one more read of the permissions for each item: by the figures of `docs/work/M12-104.md`
@@ -1263,11 +1268,28 @@ picture in a Word file, a mail or a web page among them, is answered as before a
   took 65 s. A picture inside a page of a PDF that is far larger than the page is drawn can still run the parsing heap of
   512 MiB out: that document's scanned pages are then `ocr_unreadable`.
 
-**Pages without text (M07-15, M07-6).** A page of a PDF, or an image, from which no text was read is a part failure: `no_text`
+**Pages without text (M07-15, M07-6, M07-19).** A page of a PDF, or an image, from which no text was read is a part failure: `no_text`
 ("the page gave no text") if it was read and there was none, as on a blank page or a drawing, and `ocr_unreadable` if it was not
 read (after the 50th page that needed OCR, or the preset did not answer in time or failed on the document). `read` lists them
 under `missing`, pages in a row of one reason as one entry (`page=2-5`), and the record counts the pages of both reasons
 (`extractions.pages_without_text`; NULL: not counted). A PDF without any text is `extracted` and is found by its title and path.
+
+**Slides.** A slide of a `.pptx` or `.ppt` from which no text was read is `no_text` too, at `slide=n`, one entry for each slide,
+and is counted in the same column and gap. A slide with a scan and a blank slide look the same, so a blank one is named as well.
+The speaker notes are not the slide: a slide with a picture and notes is `no_text`, and its notes are read at `slide=n/notes`.
+Slides are not looked at from the place where reading stopped (`too_large`). An `.odp` has no marked slides and no such entry.
+**Known limit:** a picture beside text, a title over a scan for one, is not noticed.
+
+**Charts on a slide of a `.pptx`.** The categories, series and values that the file holds for a chart are a table at the slide,
+where the chart stands, and its title is text; they are found by `search`. Nothing is drawn. A chart whose data cannot be read
+is `unsupported` at the slide; one of which only a part was read, past 100 000 cells or 16 levels of categories, gives that part
+and `too_large`. A broken chart can leave nothing at all, and then a slide with nothing else is `no_text`. Charts and pictures
+in Word files and workbooks are as before.
+
+**Upgrading to the version with slides (M07-19).** The versions of both the Tika and the Office adapter went up by one, so
+every current revision that either reads, PDFs with their OCR among them, is extracted and indexed once more with its source's
+next run, as described below. Run the Office service and the worker from the same image: a deck
+that an old service answers is recorded under the new version without its slides, and is not read again.
 
 **Upgrading to this version.** The Tika adapter's version went to `3`, so each current revision that Tika reads (**every type,
 not only PDF**) is extracted once more with its source's next run, one at a time in the background, and then indexed again as
@@ -2029,6 +2051,10 @@ uv run python -m brain.operations.service_identity disable NAME
 
 - **A set replaces the whole set,** and prints what it took away and added. With no `--source` or `--principal` the identity holds none:
   no source is never every source. A removed source is refused; one that is switched off can be named.
+- **The command takes any number. A call over MCP takes a set as large as 256 KiB of JSON** with the name and the digest (M13-42):
+  about 6,000 principals of 40 characters, about 24,000 of the shortest. A larger one is `too_large` with the field and nothing is
+  changed: use the command. The exception: a call whose body is over 320 KiB is 413 `too_large` with no field, whatever the tool;
+  names written with JSON escapes can meet that while the set would fit.
 - **`enable` takes the digest of what `show` printed,** so what is switched on is what you looked at. The digest is made from
   random values of the stored rows, so nothing that is held can be worked out from it, and a set that is written again gives another one.
 - **An operator's name is given nothing:** `operator`, `operator-mcp` and every name in `BRAIN_OPERATOR_IDENTITIES` can only be looked at.
@@ -2063,7 +2089,7 @@ where your deployment does not take it from here, and the new address in each cl
 
 | Tool | Arguments | Gives |
 |---|---|---|
-| `list_sources` | `state`, `after` (a name), `limit` (1 to 500, default 100) | a short row for each source, removed ones too; `next` is the name to go on after |
+| `list_sources` | `state`, `after` (a name), `limit` (1 to 500, default 100) | a short row for each source, removed ones too, with `last_sync` and `last_reconcile` (end and error class) and when each last succeeded (`last_sync_success_at`, `last_reconcile_success_at`); a source fails when one of the two has an `error_class`; `next` is the name to go on after |
 | `get_source` | `source` (its id, required) | the answer of `GET /api/sources/{id}`: settings, digest, names of credentials and since when each is stored (`stored_at`), runs. Its `source_state` is another one when somebody has stored a credential |
 | `get_metrics` | `names` (a list) | the text of `/metrics`, or the metrics named |
 | `list_gaps` | `source` (its id), `only_gaps`, `after`, `limit` (1 to 500 collections, default 100), `timeout_seconds` (1 to 120) | `GET /api/gaps`: what each source and collection holds, what is missing and why ("Finding gaps") |
@@ -2089,7 +2115,7 @@ These five change something, at once and without a person. Each is the console's
 | `sync_source` | `source` | queues a sync of a source that is on |
 | `unapprove_source` | `source` | takes the approval of its credentials away |
 | `disable_service_identity` | `name` | switches a reading identity off, and ends what would switch it on again |
-| `set_identity_sources`, `set_identity_principals` | `name`, `expected_digest`, `sources` or `principals`, all required | the whole new set. One that gives nothing new is made at once, and ends the requests that would widen the identity, also when it changes nothing; one that gives anything, also beside taking away, waits for a person |
+| `set_identity_sources`, `set_identity_principals` | `name`, `expected_digest`, `sources` or `principals`, all required | the whole new set. One that gives nothing new is made at once, and ends the requests that would widen the identity, also when it changes nothing; one that gives anything, also beside taking away, waits for a person. A set is at most 256 KiB of JSON ("Service identities that read content") |
 
 These four, and `edit_source` for settings that a person has confirmed, change nothing when they are called (M13-25). The answer is a
 request that a person confirms in the console; then the console carries it out in that person's name:
@@ -3436,7 +3462,7 @@ uv run python -m brain.operations.gaps [SOURCE] [--only-gaps] [--json] [--timeou
 | `extraction_failed` | The extraction failed; `code` says how |
 | `not_indexed` | The index holds nothing of the item, or another revision. It also counts items that nobody may see (without known permission evidence): the index leaves them out on purpose. Not shown for a retired collection, whose items leave the index on purpose |
 | `index_incomplete` | Vectors or chunks are missing; `code` says why |
-| `pages_without_text` | Documents (not pages) of which the extraction read no text from at least one page, whether there was none or OCR did not read it ("Pages without text" below). The item is indexed and in no other state for it; no page or document is named |
+| `pages_without_text` | Documents (not pages) of which the extraction read no text from at least one page or slide, whether there was none or OCR did not read it ("Pages without text" below). The item is indexed and in no other state for it; no page or document is named |
 | `code_not_indexed` | Only for a source of GitHub: files that code search does not have (M08-31). The document index can have them all the same. Not shown for a retired collection. `code` says why |
 | `permission_unknown` | The connector could not establish the permissions from what the source says, or a late read contradicts the current one. Nobody sees the item (M12-50) |
 | `permission_error` | The read of the permissions failed, or a change of the item could not be applied and the platform hid it. Nobody sees the item |

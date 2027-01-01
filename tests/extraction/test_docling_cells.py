@@ -81,7 +81,7 @@ def _table(rows: int, width: int) -> Block:
 
 def test_the_cells_of_all_tables_are_counted_together() -> None:
     half = MAX_DOCUMENT_CELLS // 2
-    blocks, lost = bounded([_table(half // 100, 100), _table(half // 100, 100)])
+    blocks, lost, _ = bounded([_table(half // 100, 100), _table(half // 100, 100)])
     assert (len(blocks), lost) == (2, [])
     with pytest.raises(TooManyCells):
         bounded([_table(half // 100, 100), _table(half // 100, 100), _table(1, 1)])

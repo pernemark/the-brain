@@ -24,7 +24,7 @@ from typing import Any
 import psycopg
 import pytest
 
-from brain.core import content_confirm, ingest_item, reconcile_read
+from brain.core import content_confirm, group_size_calc
 from brain.core.connector_api import (
     ConnectorError,
     ItemDenied,
@@ -502,7 +502,7 @@ async def run_walks(
         monkeypatch.setattr(module, "revision_of", lambda c: "sha256-" + same_until_the_mark(c))
     for seed in range(part * EACH, (part + 1) * EACH):
         size = (1, 3, 50)[seed % 3]
-        for module in (content_confirm, ingest_item, reconcile_read):
+        for module in (content_confirm, group_size_calc):
             monkeypatch.setattr(module, "MOST", size)
         async with make_rig(engine_url, connector_cls=CONNECTORS[connector]) as rig:
             walk = Walk(rig, seed, copy=connector == "from a copy")

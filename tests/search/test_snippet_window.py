@@ -1,5 +1,6 @@
 """The snippet of a passage is the window that shows most of the query (M12-122 criteria 1 to 3, 6
-and 7). Pure; every text is invented."""
+and 7), also with the words as they were written (M12-126 criteria 2 and 5). Pure; every text is
+invented."""
 
 from __future__ import annotations
 
@@ -66,6 +67,46 @@ def test_the_window_from_a_token_as_it_stands_is_shown_when_no_other_shows_as_mu
     # "(pear)" holds all three words, and none that begins 100 before a word does.
     body = "n" * 100 + "fig" + "z" * 97 + "(pear)" + "z" * 188 + "medlar" + "n" * 400
     assert snippet(body, "(fig) (pear) medlar") == body[100:400]
+
+
+@pytest.mark.parametrize(
+    ("token", "words"),
+    [
+        ("C++?", ["C", "C++"]),
+        ("(C++)", ["C", "C++"]),
+        ('"C#",', ["C", "C#"]),
+        (".NET.", ["NET", ".NET"]),
+        ("`C++`\u2026", ["C", "C++"]),
+        ("\u00abC#\u00bb!;:", ["C", "C#"]),
+        ("harvest?", ["harvest"]),
+        ("(pear)", ["pear"]),
+        ("foo()", ["foo"]),
+        ("?!", []),
+    ],
+)
+def test_the_words_of_a_token_as_it_was_written(token: str, words: list[str]) -> None:
+    assert query_words(token) == words
+
+
+@pytest.mark.parametrize(
+    ("body", "query", "start"),
+    [
+        # The written form, with the bare word earlier: the place that has both.
+        ("int c; " + FILL + "C++ " + FILL, "Is it built with C++?", 308),
+        ("a c " + FILL + "C# " + FILL, '("C#")', 305),
+        ("net " + FILL + "the .NET " + FILL, ".NET.", 309),
+        # The written form absent: the first, as for the bare word.
+        ("int c; " + FILL + "c " + FILL, "C++", 0),
+        ("a c " + FILL + "c " + FILL, "C#", 0),
+        ("net " + FILL + "net " + FILL, ".NET", 0),
+        # Both close together: the first window holds both.
+        (FILL + "int c; C++ " + FILL, "C++", 305),
+        (FILL + "a c C# " + FILL, "C#", 303),
+        (FILL + "a net .NET " + FILL, ".NET", 303),
+    ],
+)
+def test_a_word_is_also_looked_for_as_it_was_written(body: str, query: str, start: int) -> None:
+    assert snippet(body, query) == body[start : start + 300]
 
 
 def _occurrences(body: str, word: str) -> list[int]:
@@ -162,7 +203,13 @@ def test_the_work_grows_with_the_occurrences_not_with_them_times_the_windows() -
     # The worst texts of a chunk: 32 words that all stand everywhere, 4,000 windows to choose from.
     nested = ["a" * length for length in range(1, 33)]
     letters = "abcdefghijklmnopqrstuvwxyz012345"
-    for body, words in (("a" * 4000, nested), (letters * 125, list(letters))):
+    # 64 words: each letter as a word and as it was written.
+    written = [f"{letter}+" for letter in letters]
+    for body, words in (
+        ("a" * 4000, nested),
+        (letters * 125, list(letters)),
+        ("".join(written) * 62, [*letters, *written]),
+    ):
         occurrences = sum(len(_occurrences(body, word)) for word in words)
         assert 3_900 < occurrences < 17_000
         assert _lines(body, words) < 5 * occurrences + 2 * len(body) + 20 * len(words)
