@@ -30,6 +30,20 @@ const isNames = (value) => Array.isArray(value) && value.length > 0
 const isPositive = (value) => Number.isSafeInteger(value) && value > 0;
 
 const isText = (value) => typeof value === "string";
+
+/** What reads the source. `schedule` is its sync schedule on the screen, null for none; undefined
+ * when the page does not have it, as for a request that no longer waits: neither is claimed. */
+function readBy(schedule) {
+  if (schedule === undefined) {
+    return "With a sync schedule it is read by that schedule; without one it is read only when "
+      + "somebody starts a sync.";
+  }
+  if (schedule === null) {
+    return "It has no sync schedule: it is read only when somebody starts a sync.";
+  }
+  return "If it was never read, its first sync starts shortly; from then on it is read by its "
+    + "schedule.";
+}
 /** A whole set, each once. It may be empty: then nothing of the kind is left. */
 const isSet = (value) => Array.isArray(value) && value.every(isText)
   && new Set(value).size === value.length;
@@ -88,11 +102,8 @@ export const ACTIONS = new Map([
   ["enable", {
     name: "Switch on",
     keys: {},
-    // Only a schedule that is on the screen as null is known to be missing.
-    sentence: (step, proposed, detail) => `Switch the source on. ${detail?.schedule === null
-      ? "It has no sync schedule: it is read only when somebody starts a sync."
-      : "If it was never read, its first sync starts shortly; from then on it is read by its "
-        + "schedule."} What is read can be found by everybody who may see it.`,
+    sentence: (step, proposed, detail) => `Switch the source on. ${readBy(detail?.schedule)} `
+      + "What is read can be found by everybody who may see it.",
     shows: { schedules: true, access: true },
     by: "console",
     source: true,
