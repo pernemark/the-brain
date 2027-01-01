@@ -29,6 +29,8 @@ FAILURES = (
     "fetch-refused",
     "contract-violation",
     "connector-error",
+    "settings-refused",
+    "root-refused",
 )
 OUTCOMES = (
     "evidence",
@@ -41,6 +43,8 @@ OUTCOMES = (
     "fetch-refused",
     "contract-violation",
     "connector-error",
+    "settings-refused",
+    "root-refused",
 )
 CODES = {
     404: ("not_found",),
@@ -147,6 +151,7 @@ REPORT: dict[str, Check] = {
     "passed": flag,
     "failed_call": _or_null(_one_of(CALLS)),
     "failed_code": _or_null(_one_of(FAILURES)),
+    "failed_setting": _or_null(filled),
     "collections": _or_null(number),
     "items": _counts(),
     "refused": _counts(),

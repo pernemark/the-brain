@@ -10,7 +10,17 @@ const CAUSES = new Map([
   ["contract-violation", "The connector gave an answer that the platform does not accept."],
   ["connector-error", "The connector could not read the source. Check the settings and the "
     + "credential."],
+  ["root-refused", "This deployment does not allow this folder: BRAIN_LOCAL_ROOTS."],
 ]);
+
+/** The sentence of a code. The refused setting's name stands only where the report has one. */
+function causeOf({ failed_code: code, failed_setting: setting }) {
+  if (code === null || code === undefined) return "Some sampled items could not be read.";
+  if (code !== "settings-refused") return CAUSES.get(code) ?? text(code);
+  const named = typeof setting === "string" && setting !== "";
+  return "The connector refuses the settings of this source"
+    + (named ? `: look at ${inSentence(setting)}.` : ".");
+}
 
 const MOST = 5;
 
@@ -52,10 +62,7 @@ export function reportText(report) {
       text: `Test passed${parts.length ? `: ${parts.join(", ")}` : ""}.${refused}`
         + " Nothing was stored." };
   }
-  const code = report.failed_code;
-  const cause = code === null || code === undefined ? "Some sampled items could not be read."
-    : CAUSES.get(code) ?? text(code);
-  return { className: "report is-bad", text: `Test failed. ${cause}` };
+  return { className: "report is-bad", text: `Test failed. ${causeOf(report)}` };
 }
 
 /** The place where a test's progress and result show, as a live region. */

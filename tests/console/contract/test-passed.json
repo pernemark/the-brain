@@ -7,6 +7,7 @@
       "passed": true,
       "failed_call": null,
       "failed_code": null,
+      "failed_setting": null,
       "collections": 12,
       "items": {
         "available": 40,

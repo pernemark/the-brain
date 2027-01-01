@@ -146,6 +146,45 @@ def test_the_connection_test(operator: Operator, page: Page, stub: Stub, fake: F
     assert page.text(".report") == ""
 
 
+@pytest.mark.parametrize(
+    ("code", "setting", "sentence"),
+    [
+        (
+            "settings-refused",
+            "base_url",
+            "The connector refuses the settings of this source: look at base_url.",
+        ),
+        ("settings-refused", None, "The connector refuses the settings of this source."),
+        ("root-refused", None, "This deployment does not allow this folder: BRAIN_LOCAL_ROOTS."),
+        (  # a name with markup, which only a stub gives, is text
+            "settings-refused",
+            "<img src=x onerror=alert(1)>",
+            "The connector refuses the settings of this source: look at "
+            "<img src=x onerror=alert(1)>.",
+        ),
+        (
+            "connector-error",
+            "base_url",
+            "The connector could not read the source. Check the settings and the credential.",
+        ),
+    ],
+)
+def test_refused_settings(
+    operator: Operator,
+    page: Page,
+    fake: FakeConsole,
+    code: str,
+    setting: str | None,
+    sentence: str,
+) -> None:
+    operator.detail(fake.row("team-share"))
+    fake.report = {**FAILED, "failed_code": code, "failed_setting": setting}
+    page.click("Test connection")
+    page.wait("document.querySelector('.report.is-bad')")
+    assert page.text(".report") == f"Test failed. {sentence}"
+    assert page.js("document.querySelector('.report img')") is None
+
+
 def test_a_removed_source(operator: Operator, page: Page, fake: FakeConsole) -> None:
     row = fake.row("team-share")
     row.state, row.removed_at = "removed", "2026-12-20T14:39:00Z"

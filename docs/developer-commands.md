@@ -2755,6 +2755,18 @@ uv run python -m brain.worker.onboard disable team-wiki               # switch i
 - **A limit of `check`.** It applies the platform's own rules. A connector checks its settings when it runs, so use the dry run for that.
 - **Exit codes.** 0 success; 2 usage; 3 refused (validation, an unknown or removed source, the enable gate); 4 the dry run did not pass;
   1 anything else, with fixed text on stderr.
+- **`failed_code` of a dry run,** in the command, the console's test and the report over MCP. `failed_call` is the call that failed. A
+  sampled item that could not be read is counted under `outcomes` by the same codes.
+
+  | `failed_code` | What it means | What to do |
+  |---|---|---|
+  | `settings-refused` | the connector cannot read the source with these settings, by their form or because they name something the source does not have. `failed_setting` is the setting it refuses, when it knows it and the settings have it | correct that setting, or look at all of them (one may be missing), and run the dry run again |
+  | `root-refused` | the local folder of a file share is not under the folders the operator allows (`BRAIN_LOCAL_ROOTS`), or is not in canonical form | name a folder under them, or have the operator list it in `BRAIN_LOCAL_ROOTS` for the process that runs the test and for the worker |
+  | `secret-unavailable` | a credential could not be read | check that it is stored, and approved or bound for the current settings |
+  | `fetch-refused` | the platform's network rules do not allow the address | check the address and `BRAIN_FETCH_ALLOW` |
+  | `contract-violation` | the connector gave an answer the platform does not accept | report it: it is a fault of the connector |
+  | `connector-error` | the connector could not read the source, for any other reason (no answer, a refused sign-in, a folder that is not there) | check that the source answers, the credential and the settings |
+  | `timeout` | the dry run did not end in `--timeout` seconds | check the source, or run it with a longer `--timeout` |
 
 ### A self-hosted Jira without access tokens (M06-17)
 
@@ -2994,7 +3006,7 @@ by hand. An ordinary push asks for no reconcile.
   sync does not remove them, and a reconcile that a passing failure cuts deletes nothing.
 - **A rule that covers a seed, or an address of `sitemaps`,** contradicts the settings: from then on every sync and reconcile fails
   (`WebConfigError`) and nothing is deleted. Storing the settings does not check this; the dry run does (`discover` fails with
-  `connector-error`). A sitemap that robots.txt or a sitemap index names is only left out.
+  `settings-refused`). A sitemap that robots.txt or a sitemap index names is only left out.
 - **Upgrade:** up to M12-47 an exclude rule without `port` covered the default port only. A stored source with such a rule and pages on
   another port excludes more after the upgrade. Up to M12-55 `path_prefix` was a plain, case-sensitive prefix. A stored source whose seed
   or `sitemaps` address is another spelling of an excluded path (`/Docs/` excluded, `/docs/` the seed) fails from then on; one whose other
@@ -3114,7 +3126,7 @@ There is no setting for it.
   with a label of more than 63.
 - **In a page or a sitemap** such an address is counted as `link_invalid` or `sitemap_url_invalid` and left out; the others are followed.
   **In the settings** (`seeds`, `include`, `exclude`, `sitemaps`) it is an invalid entry: every sync fails with `WebConfigError`
-  and "Test connection" with `connector-error`, never with the text itself.
+  and "Test connection" with `settings-refused`, never with the text itself.
 - **Upgrade:** nothing that is indexed changes, because stored addresses are in ASCII.
 
 ## Retiring a collection

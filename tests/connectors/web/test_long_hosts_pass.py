@@ -103,5 +103,5 @@ async def test_test_connection_answers_as_before(tmp_path: Path) -> None:
                 none_reached(asked)
                 assert found["passed"] is False
                 failed = (found["failed_call"], found["failed_code"])
-                assert failed == ("discover", "connector-error")
+                assert failed == ("discover", "settings-refused")
                 assert host not in str(found)

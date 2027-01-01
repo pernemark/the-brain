@@ -7,6 +7,7 @@
       "passed": false,
       "failed_call": "discover",
       "failed_code": "connector-error",
+      "failed_setting": null,
       "collections": 3,
       "items": {},
       "refused": {},

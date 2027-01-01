@@ -7,6 +7,7 @@
       "passed": false,
       "failed_call": "collections",
       "failed_code": "secret-unavailable",
+      "failed_setting": null,
       "collections": null,
       "items": {},
       "refused": {},
