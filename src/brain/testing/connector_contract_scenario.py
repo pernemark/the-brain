@@ -62,6 +62,7 @@ class Scenario:
     steps: Sequence[Step]
     snapshot: bool = False  # a source that sees only its present state: ``replay-present``
     rate_limit: LimitSwitch | None = None  # a source with a limit of its own: ``rate-limited``
+    refused: Source | None = None  # settings the connector refuses: ``settings-refused``
     # ``still_gives`` answers from the answer that gave the permissions too: ``one-answer``
     one_answer: bool = False
     # ``ref-names``: takes out of a link the part that names a fixed version at the source
