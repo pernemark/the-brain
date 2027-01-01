@@ -35,16 +35,20 @@
 #
 # The mark (M12-121, amended twice on 2027-01-01): by medians over five green runs or more, no job
 # with services takes over 1000 s and a run's median job at most 800 s; no single job over 1100 s.
-# 750 s for every shard is the aim and is not met (M12-129: the slowest files).
+# 750 s for every shard is the aim and is not met: by five runs of M12-129 the jobs `oper` (968 s),
+# `core` (899) and `conn` (855) were over it by their medians.
 #
-# The numbers (M12-121). Seconds of test time per process under this map, the sum over its files
-# of each file's median in the five green attempts of run 53080297274 (a file that came later
-# counts nothing), as first / second / alone: conn 501/415/33, core 520/458/10, extr 440/439/76,
-# ghcyc 431/430/110, ghmore 218/240/293, ghwork 231/234/280, github 340/331/194, misc 453/432/81,
-# office 286/296/212, oper 370/371/157, page 307/308/229, purge 282/280/247, rest 396/352/135,
-# search 322/314/205, srcs 184/145/235; corpus, one process, about 394. The set-up of a job with
-# services was 140 to 200 s by medians. The five runs of this map itself, with the jobs' times,
-# are in the body of the pull request of M12-121.
+# The numbers (M12-129). Seconds of test time per process under this map, the sum over its files
+# of each file's median in the five green attempts of run 53139131084, as first / second / alone:
+# conn 613/482/41, core 654/474/10, extr 332/335/68, ghcyc 265/282/107, ghmore 229/232/267, ghwork
+# 234/239/285, github 295/316/209, misc 338/242/162, office 281/292/214, oper 564/428/172, page
+# 315/298/227, purge 249/254/221, rest 327/292/118, search 247/240/179, srcs 210/165/271; corpus,
+# one process, about 367. The set-up of a job with services was 140 to 200 s by medians (M12-121).
+#
+# M12-129: a case of the GitHub connector copies the repositories that the process built once, and
+# `brain.testing.fake_git` starts one `hash-object` for each kind of object. By the medians of five
+# runs before and five after, the nine slowest files of that connector took 1484 s and take 1135 s
+# (a third was the aim). What is left is chiefly the Git processes of the product's own sync.
 #
 # The lever of M12-101: the tests' stand-in of the Zoekt indexer looks into its spool five times a
 # second, not every 2 s (scripts/dev/test-services.sh). The files whose tests reach the real indexer
