@@ -2061,7 +2061,7 @@ uv run python -m brain.operations.service_identity disable NAME
 - **A new identity signs in only with a line for it in the caller tokens file** ("Caller tokens").
 - `disable`, and a set that takes away or gives nothing new, also end the requests that would give something or switch the identity on
   ("How to stop a confirmed request"), also when the set changes nothing: setting an identity to what it holds, nothing included, ends a
-  confirmed request that would widen it. A set that gives and takes away nothing leaves them.
+  confirmed request that would widen it. A set that only gives something new leaves them.
 - Exit codes: 0 success, 1 failed (with "could not be ended": run it again until it ends with 0), 2 usage, 3 refused. `--json` prints
   one object.
 
