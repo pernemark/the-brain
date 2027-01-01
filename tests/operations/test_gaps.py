@@ -211,7 +211,12 @@ async def test_the_pass_states_are_told_apart(
     for name, partly, end in zip(names[1:], (True, False), ends, strict=True):
         assert found[name]["partial"] is partly
         assert found[name]["last_pass"][:16] == end.isoformat()[:16]
-    assert out.splitlines()[2:] == ["last_pass: -", "partial: -"]
+    assert out.splitlines()[2:] == [
+        "last_pass: -",
+        "partial: -",
+        "last_sync_error: -",
+        "last_reconcile_error: -",
+    ]
 
 
 async def test_extraction_and_index_gaps(
