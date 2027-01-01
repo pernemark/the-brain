@@ -36,13 +36,13 @@
 # more, and no run has one over 1100 s.
 #
 # The numbers (M12-121). Seconds of test time per process under this map, the sum over its files
-# of each file's median in ten green attempts: five of run 53040370622 and five of run 53053393207
-# (a file in none of them counts nothing), as first / second / alone: conn 424/438/68, core
-# 514/458/10, extr 444/483/81, ghcyc 388/388/109, ghmore 252/284/182, ghwork 233/213/281, github
-# 260/295/182, misc 329/387/130, office 257/275/223, oper 352/324/155, page 338/239/209, purge
-# 340/342/175, rest 316/294/193, search 285/283/208, srcs 223/169/253; corpus, one process, about
-# 429. The set-up of a job with services was 140 to 200 s by medians. The five runs of this map
-# itself, with the jobs' times, are in the body of the pull request of M12-121.
+# of each file's median in the five green attempts of run 53067583047 (a file that came later
+# counts nothing), as first / second / alone: conn 359/368/62, core 549/346/10, extr 453/446/78,
+# ghcyc 413/398/109, ghmore 222/224/261, ghwork 243/230/286, github 312/286/203, misc 381/414/139,
+# office 279/290/237, oper 330/301/140, page 299/232/200, purge 315/315/167, rest 229/249/207,
+# search 288/284/197, srcs 182/152/230; corpus, one process, about 410. The set-up of a job with
+# services was 140 to 200 s by medians. The five runs of this map itself, with the jobs' times,
+# are in the body of the pull request of M12-121.
 #
 # The lever of M12-101: the tests' stand-in of the Zoekt indexer looks into its spool five times a
 # second, not every 2 s (scripts/dev/test-services.sh). The files whose tests reach the real indexer
@@ -164,6 +164,7 @@ beside = [
 ]
 alone = [
   "tests/api/leak/test_related.py",
+  "tests/api/test_search_route.py",
 ]
 
 # The rest of the GitHub connector and most of the worker, whose tests start real processes. A new
@@ -269,7 +270,6 @@ beside = [
   "tests/worker/test_console_mcp_dialog.py",
   "tests/worker/test_console_mcp_large.py",
   "tests/worker/test_console_mcp_reads.py",
-  "tests/worker/test_console_process.py",
   "tests/worker/test_free_ports.py",
   "tests/worker/test_package.py",
   "tests/worker/test_rebuild_index.py",
@@ -283,6 +283,7 @@ alone = [
   "tests/worker/test_database_roles.py",
   "tests/worker/test_main.py",
   "tests/worker/test_console_leaving.py",
+  "tests/worker/test_console_process.py",
 ]
 
 # The other connectors without the web memory tests and the files that other shards run. A new file
@@ -1249,6 +1250,7 @@ ignore = [
   "tests/api/test_read_end_to_end.py",  # `page` runs it (M12-83)
   "tests/api/test_read_parts_real.py",  # `page` runs it (M12-83)
   "tests/api/leak/test_between_requests.py",  # `ghcyc` runs it (M12-121)
+  "tests/api/test_search_route.py",  # `ghmore` runs it (M12-121)
 ]
 beside = [
   "tests/api/test_api_rules.py",
@@ -1267,7 +1269,6 @@ beside = [
   "tests/api/test_read_parts_work.py",
   "tests/api/test_read_query_policy.py",
   "tests/api/test_read_route.py",
-  "tests/api/test_read_store.py",
   "tests/api/test_related_calc.py",
   "tests/api/test_related_query_policy.py",
   "tests/api/test_related_route.py",
@@ -1278,7 +1279,6 @@ beside = [
   "tests/api/test_run_rate_limit.py",
   "tests/api/test_run_rate_limit_concurrency.py",
   "tests/api/test_run_snapshot.py",
-  "tests/api/test_search_bound.py",
   "tests/api/test_walk_timer.py",
   "tests/api/test_walk_turns.py",
   "tests/api/test_warning_policy.py",
@@ -1325,6 +1325,9 @@ alone = [
   "tests/permissions/leak/test_search_hit_leaks.py",
   "tests/permissions/leak/test_snapshot.py",
   "tests/worker/test_listeners.py",
+  "tests/api/test_search_bound.py",
+  "tests/api/test_read_store.py",
+  "tests/api/test_related_turns.py",
 ]
 
 # The two shards below name every file (M12-82): nothing lands in them unless it is named. They took
