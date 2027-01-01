@@ -660,14 +660,18 @@ def test_bad_beside_and_alone_are_refused(tmp_path: Path, text: str) -> None:
         ci_shards.load_map(write_map(tmp_path, text))
 
 
-@pytest.mark.parametrize(("key", "refused"), [("beside", True), ("alone", False)])
-def test_a_leak_suite_has_no_neighbour(tmp_path: Path, key: str, refused: bool) -> None:
-    text = (
-        '[[shard]]\nslug = "a"\npaths = ["tests/a"]\n'
-        f'beside = ["tests/a/test_two.py"]\n{key} = ["tests/a/leak/test_l.py"]\n'
-        if key == "alone"
-        else '[[shard]]\nslug = "a"\npaths = ["tests/a"]\nbeside = ["tests/a/leak/test_l.py"]\n'
-    )
+@pytest.mark.parametrize(
+    ("lists", "refused"),
+    [
+        # nothing names it: a new file of a leak suite lands in the first process
+        ('beside = ["tests/a/test_two.py"]\n', True),
+        ('beside = ["tests/a/leak/test_l.py"]\n', True),
+        ('beside = ["tests/a/test_two.py"]\nalone = ["tests/a/leak/test_l.py"]\n', False),
+    ],
+    ids=["first", "beside", "alone"],
+)
+def test_a_leak_suite_has_no_neighbour(tmp_path: Path, lists: str, refused: bool) -> None:
+    text = '[[shard]]\nslug = "a"\npaths = ["tests/a"]\n' + lists
     every = ["tests/a/test_one.py::t", "tests/a/test_two.py::t", "tests/a/leak/test_l.py::t"]
 
     def collect(selection: Sequence[str]) -> list[str]:

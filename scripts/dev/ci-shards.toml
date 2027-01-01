@@ -16,7 +16,8 @@
 # - `beside` runs in a second pytest process next to it, with PostgreSQL, OpenSearch, object store
 #   and stand-ins of its own (`BESIDE_BRAIN_TEST_*`), so the two share the runner and no service;
 # - `alone` runs after both, with no neighbour: leak suites (`check` refuses one with a neighbour),
-#   files with a limit on time or memory and files that stop a process. A file of `alone` may come
+#   files with a limit on time or memory, files that need the machine to themselves (an inode of a
+#   deleted file, reused) and files that stop a process. A file of `alone` may come
 #   from another shard's directory: ignore it there.
 # A new test file lands in the first process of the shard that holds its directory. `times` shows a
 # line for each process: `<slug>`, `<slug>-2` and `<slug>-alone`; a job takes its set-up, then the
@@ -467,6 +468,7 @@ alone = [
   "tests/connectors/web/test_url_refusals.py",
   "tests/operations/test_frozen_path.py",
   "tests/worker/test_h11_patterns_listeners.py",
+  "tests/connectors/files/test_engine_keys.py",
 ]
 
 # Search, without what `rest`, `ghcyc`, `ghmore`, `extr`, `office`, `srcs`, `ghwork` and `misc` run.
@@ -608,6 +610,8 @@ alone = [
   "tests/mcp/test_frozen_path.py",
   "tests/mcp/test_limits_and_failures.py",
   "tests/mcp/test_main.py",
+  "tests/api/test_read_bounds.py",
+  "tests/api/test_read_parts_work.py",
 ]
 
 # Extraction without the files of `exfree`, some files of the core and a search file. The lists
@@ -677,7 +681,6 @@ beside = [
   "tests/core/test_retired_rights.py",
   "tests/extraction/test_boundaries.py",
   "tests/extraction/test_codec_changed.py",
-  "tests/extraction/test_codec_memory.py",
   "tests/extraction/test_document.py",
   "tests/extraction/test_excerpt_calc.py",
   "tests/extraction/test_excerpts.py",
@@ -707,6 +710,7 @@ alone = [
   "tests/extraction/test_tika_ocr.py",
   "tests/extraction/test_tika_xhtml.py",
   "tests/operations/test_request_runner.py",
+  "tests/extraction/test_codec_memory.py",
 ]
 
 # The rest of the core. A new file of the core lands here.
@@ -1259,6 +1263,8 @@ ignore = [
   "tests/api/leak/test_between_requests.py",  # `ghcyc` runs it (M12-121)
   "tests/api/test_search_route.py",  # `ghmore` runs it (M12-121)
   "tests/api/leak/test_read.py",  # `purge` runs it (M12-121)
+  "tests/api/test_read_bounds.py",  # `srcs` runs it (M12-121)
+  "tests/api/test_read_parts_work.py",  # `srcs` runs it (M12-121)
 ]
 beside = [
   "tests/api/test_api_rules.py",
@@ -1274,7 +1280,6 @@ beside = [
   "tests/api/test_read_isolation.py",
   "tests/api/test_read_leaks.py",
   "tests/api/test_read_older_revisions.py",
-  "tests/api/test_read_parts_work.py",
   "tests/api/test_read_query_policy.py",
   "tests/api/test_read_route.py",
   "tests/api/test_related_calc.py",
@@ -1314,7 +1319,6 @@ beside = [
   "tests/permissions/test_revocation_and_cache.py",
   "tests/permissions/test_source_notes.py",
   "tests/test_package.py",
-  "tests/api/test_read_bounds.py",
   "tests/api/test_read_slides_without_text.py",
   "tests/api/test_read_parts.py",
   "tests/api/test_read_pages_without_text.py",
@@ -1408,7 +1412,6 @@ paths = [
   "tests/search/test_document_search.py",
   "tests/worker/test_console_shown_state.py",
   # The service for Office files (M07-16), about 80 s: `extr`, where they would land, had no room.
-  "tests/extraction/test_office_service.py",
   # From `purge` (M12-115).
   "tests/search/test_code_index_job.py",
   # The confirmed reads of M12-100, shared out: `core` had no room for them.
@@ -1420,7 +1423,6 @@ beside = [
   "tests/core/test_confirmed_limits_call.py",
   "tests/core/test_content_delete_requests.py",
   "tests/core/test_embeddings_leaks.py",
-  "tests/extraction/test_office_service.py",
   "tests/search/test_code_index_job.py",
   "tests/search/test_combined_without_code.py",
   "tests/core/test_one_moment.py",
@@ -1431,6 +1433,7 @@ alone = [
   "tests/connectors/files/test_smb_limits.py",
   "tests/operations/test_gap_permissions.py",
   "tests/core/test_git_history_faults.py",
+  "tests/extraction/test_office_service.py",
 ]
 
 # The shards below use no service (M12-83). `ghfree` and `pgfree` run side by side in the job
