@@ -2906,6 +2906,31 @@ spaces = [{ key = "EXAMPLE" }]           # global and collaboration spaces; no p
   principal to nobody without a licence and to no guest.
 - **Not tried on a real site.** The requests and answers follow the vendor's published documentation only.
 
+### A GitHub history that was rewritten (M05-26)
+
+After a force-push that takes commits out of a branch, the next sync sees that the history of the repository is another one. From
+that batch on an older revision is not cited at a commit of the former history, and a reconcile of the source is asked for at once.
+That reconcile gives every file the link of the new head and deletes the commits and files that are gone. Nothing has to be started
+by hand. An ordinary push asks for no reconcile.
+
+- **What is accepted: until that reconcile reaches an item,** a current citation has the former link, for whoever could read the
+  item before and for whoever joins their team. The item of a commit that was removed is still found until then.
+- **To end it at once when something was removed on purpose.** No command starts a reconcile. Two ways exist:
+  - **A sync** (the console's "Sync now", or the next one of the schedule). While no whole reconcile has listed the new history,
+    the end of each pass asks for one again, at most one in a clock hour. This is the way after a reconcile that failed or whose
+    listing was not whole.
+  - **Another `reconcile_schedule`,** set back afterwards (`onboard update`, or the console; a change of only the schedules keeps
+    the binding). The scheduler takes the latest due time that is past, so a time of day that was not in the schedule before gives
+    a job at the next tick, for its last due time, and one more when it comes.
+
+  Neither adds a job beside a reconcile that is queued, runs or waits for the end of a rate limit: that one does the same work.
+  Then look at the source's runs: only a reconcile that **succeeded** has reached everything. One that is held back by a rate
+  limit, or whose listing was not whole, has not.
+- **Removing something needs more than this.** GitHub's documentation ("Removing sensitive data from a repository") says that
+  after a rewrite the commits may still be reached by their ids in cached views at GitHub and through pull requests that refer to
+  them, until GitHub Support removes them. Follow that page. The platform also keeps the removed text in its mirror and content
+  store, for older revisions and for nobody new, until the purge ("Purging deleted content").
+
 ### Exclude rules of a web source (M12-47, M12-55, M12-59)
 
 `exclude` of a `web` source is a list of rules, each with at least one of `host` and `path_prefix`, and optionally `scheme`, `port` and

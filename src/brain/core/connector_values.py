@@ -115,7 +115,8 @@ class DiscoveredItem:
 class Discovery:
     """Collections and items; each item's ``collection_id`` names one of ``collections``, and no
     two items share an external id. ``partial`` is True when the connector knows that the pass did
-    not observe the whole source."""
+    not observe the whole source. A connector that names a history for a collection does not leave
+    part of it out and only say ``partial``, as the reconcile asked for then counts as done."""
 
     collections: Sequence[DiscoveredCollection]
     items: Sequence[DiscoveredItem]

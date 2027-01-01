@@ -8,11 +8,15 @@ import contextlib
 import dataclasses
 import logging
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from typing import Any
+from uuid import uuid4
 
 import pytest
 
+from brain.api.citation_policy import cite
 from brain.core.connector_api import (
+    Change,
     ChangeBatch,
     Checkpoint,
     ContractViolation,
@@ -21,6 +25,7 @@ from brain.core.connector_api import (
 )
 from brain.testing import connector_contract
 from brain.testing.connector_contract import ContractFailure, run_contract
+from brain.testing.connector_contract_links import HistoryRule, names_commit
 from brain.testing.fake_connector import FakeBackend, FakeConnector
 from brain.testing.fake_scenario import standard_scenario
 from tests.core.engine_support import HookedConnector, Rig, make_rig
@@ -128,14 +133,102 @@ async def test_the_fake_that_names_histories_passes() -> None:
     await run_contract(lambda: FakeConnector(backend, page_size=2), standard_scenario(backend))
 
 
-async def test_the_kit_finds_a_batch_from_a_checkpoint_that_names_none() -> None:
+BLOB = "https://github.com/octo/docs/blob/" + "a" * 40 + "/x.md"
+COMMIT = "https://github.com/octo/docs/commit/" + "a" * 40
+
+
+def linked(links: dict[str, str]) -> FakeBackend:
     backend = named_backend()
+    backend.links.update(links)
+    return backend
+
+
+async def names_none(backend: FakeBackend) -> None:
+    await run_contract(
+        lambda: NamesNoneAfterACheckpoint(backend, page_size=2), standard_scenario(backend)
+    )
+
+
+@pytest.mark.parametrize(
+    "links",
+    [
+        dict.fromkeys(("a", "b", "d"), BLOB),
+        dict.fromkeys(("a", "b", "d"), COMMIT),
+        {"d": BLOB},  # one item of several, in a batch from a checkpoint
+    ],
+    ids=["files", "commits", "one"],
+)
+async def test_the_kit_finds_a_batch_from_a_checkpoint_that_names_none(
+    links: dict[str, str],
+) -> None:
     with pytest.raises(ContractFailure) as info:
-        await run_contract(
-            lambda: NamesNoneAfterACheckpoint(backend, page_size=2), standard_scenario(backend)
-        )
+        await names_none(linked(links))
     assert info.value.rule == "history-named"
     assert "``history-named``" in (connector_contract.__doc__ or "")
+
+
+async def test_a_batch_without_a_name_passes_where_no_link_names_a_commit() -> None:
+    await names_none(named_backend())
+
+
+def entry(external_id: str) -> Change:
+    return Change("added", external_id, f"key-{external_id}", f"{external_id}.md", "1", "t", "c1")
+
+
+def test_a_step_is_not_judged_by_the_notes_of_the_one_before() -> None:
+    rule = HistoryRule()
+    rule.step()
+    rule.batch([entry("a")], [("c1", "h")])
+    rule.batch([entry("a"), entry("b")], [])
+    with pytest.raises(ContractFailure):
+        rule.fetched("b", BLOB)
+    rule.step()
+    rule.batch([entry("c")], [("c1", "h")])
+    rule.fetched("a", BLOB)
+    rule.fetched("b", BLOB)
+    rule.fetched("c", BLOB)
+
+
+OLD = "f" * 40  # the commit of the other link, which no link of the table has
+REPOSITORY = "https://github.com/octo/docs"
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        BLOB,
+        COMMIT,
+        f"{REPOSITORY}/blob/{'b' * 64}/dir/x.md",
+        f"{REPOSITORY}/commit/{'b' * 64}",
+        f"{REPOSITORY}/blob/main/x.md",
+        f"{REPOSITORY}/blob/abc1234/x.md",
+        f"{REPOSITORY}/blob/{'a' * 39}/x.md",
+        f"{REPOSITORY}/blob/{'a' * 41}/x.md",
+        f"{REPOSITORY}/commit/{'A' * 40}",
+        f"{REPOSITORY}/blob/{'a' * 40}",
+        f"{BLOB}?plain=1",
+        f"{BLOB}#L1",
+        f"{COMMIT}/x",
+        f"{REPOSITORY}/issues/1",
+        REPOSITORY,
+    ],
+)
+def test_the_kit_and_the_citation_agree_on_which_link_names_a_commit(link: str) -> None:
+    def takes(asset: str) -> bool:
+        found = cite(
+            revision_link=link,
+            asset_link=asset,
+            source_revision="1",
+            revision_id=uuid4(),
+            captured_at=datetime(2026, 1, 1, tzinfo=UTC),
+            anchor=None,
+            current=False,
+        )
+        assert found is not None
+        return found.link != asset
+
+    taken = takes(f"{REPOSITORY}/blob/{OLD}/x.md") or takes(f"{REPOSITORY}/commit/{OLD}")
+    assert names_commit(link) is taken
 
 
 @pytest.mark.parametrize(

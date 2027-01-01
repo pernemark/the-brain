@@ -87,7 +87,8 @@ the `revision` of the citation, and with `form` again if you gave it.
 place: without `revision` you get the current text, if you may see it); `not_ready` (not extracted \
 yet, try later); `unreadable` (no text can be had from it); `too_large`; `no_such_range` (the item \
 has no such place). Without a text the citation's `link` still leads to the item. `missing` names \
-parts that could not be read.
+parts that could not be read. The `link` of an older revision is the item as it is \
+now, for code at the commit of the cited text while its history still has it.
 
 {_CITE}
 
