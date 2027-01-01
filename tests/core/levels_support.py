@@ -11,7 +11,14 @@ from __future__ import annotations
 from collections.abc import Collection
 from typing import Any
 
-from brain.core.connector_api import ItemRef, PermissionEvidence, Source
+from brain.core.connector_api import (
+    ConnectorError,
+    ItemRef,
+    ItemTooLarge,
+    PermissionEvidence,
+    SeenItem,
+    Source,
+)
 from tests.core.confirm_support import Calling, Callless, Grouping
 from tests.core.engine_support import Rig
 
@@ -93,3 +100,36 @@ def set_level(rig: Rig, ext: str, number: int, names: str | list[str]) -> None:
 def add(rig: Rig, ext: str, *levels: str, content: bytes = b"one") -> None:
     rig.add(ext, content)
     set_levels(rig, ext, *levels)
+
+
+class _Refusals(dict[str, Exception]):
+    """``fail_fetch`` whose ``ItemTooLarge`` says under which name the source has the item now, as
+    a connector without ``still_gives`` must for a read of it to count (M12-118)."""
+
+    def __init__(self, connector: Any, held: dict[str, Exception]) -> None:
+        super().__init__(held)
+        self.connector = connector
+
+    def __getitem__(self, ext: str) -> Exception:
+        held = super().__getitem__(ext)
+        item = self.connector.backend.items.get(ext)
+        if item is None or not isinstance(held, ItemTooLarge):
+            return held
+        title = item.title or item.path.rsplit("/", 1)[-1]
+        title = getattr(self.connector, "titles", {}).get(ext, title)
+        link = getattr(self.connector, "links", {}).get(ext, self.connector.backend.link_of(ext))
+        seen = SeenItem(ext, item.path, item.revision, title, link)
+        return ItemTooLarge("synthetic", seen=seen)
+
+
+def refuse(rig: Rig, ext: str, error: type[ConnectorError]) -> None:
+    """``fetch`` of ``ext`` fails with ``error`` from here on."""
+    if not isinstance(rig.connector.fail_fetch, _Refusals):
+        rig.connector.fail_fetch = _Refusals(rig.connector, rig.connector.fail_fetch)
+    rig.connector.fail_fetch[ext] = error("synthetic")
+
+
+def answers(rig: Rig, error: type[ConnectorError]) -> bool:
+    """Whether a read of an item that fails so can count: without ``still_gives`` only a refused
+    size names anything (M12-118)."""
+    return error is ItemTooLarge or hasattr(rig.connector, "still_gives")

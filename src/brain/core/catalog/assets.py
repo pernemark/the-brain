@@ -38,7 +38,7 @@ from uuid import UUID
 import psycopg
 
 from brain.core import text_policy
-from brain.core.catalog import revisions, text_checks
+from brain.core.catalog import asset_row, revisions, text_checks
 from brain.core.catalog.errors import CatalogError, InvalidInput, UnknownAsset
 from brain.core.catalog.revisions import RevisionInput
 
@@ -239,6 +239,7 @@ async def _apply(conn: psycopg.AsyncConnection[Any], change: Change) -> AppliedC
                 change.collection_id,
             )
         )
+        await asset_row.drop_old_name(conn, asset.id, fields, revision_id)
         await conn.execute(
             "UPDATE assets SET path = coalesce(%s, path), "
             "title = nullif(coalesce(%s, title), ''), canonical_url = coalesce(%s, canonical_url), "

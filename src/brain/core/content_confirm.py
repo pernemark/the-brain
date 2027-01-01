@@ -20,10 +20,12 @@ question. With ``permissions_of`` the second read of up to ``MOST`` claims is on
 rest is not asked where nobody new is left, and nothing is asked where the second read is not
 ``known``. A second read that is a kept answer is handled as a question that got a no.
 
-**An item without content** (too large, its fetch failed, listed as skipped) has no question, but
-where its read would let somebody in it is read twice all the same: its claim has no
-``content_hash`` and its answer is a no. There is no exception to D5 for it: its title and path
-are shown.
+**An item without content** (too large, its fetch failed, listed as skipped) shows a name, its
+path, title and link (``docs/work/M12-118.md``). Its claim has no ``content_hash``, and where
+somebody could gain it has the ``name`` that the item shows after the write, which is asked about
+like a content: ``still_gives`` with that path and revision, or one more ``fetch``, whose
+``ItemTooLarge.seen`` or returned item must name the same revision, path, title and link. A claim
+without a ``name`` is read twice and answered no. There is no exception to D5 for it.
 
 **Content that was just fetched and gets a no** is read once more: ``fetch``, stored, then the
 permissions, the permissions again, then one question for the second content. With the call, first
@@ -45,30 +47,23 @@ from typing import Final
 
 from brain.core.catalog.evidence_values import lacks_a_principal
 from brain.core.connector_api import (
-    ConnectorError,
-    ItemDenied,
-    ItemGone,
     ItemRef,
     RateLimited,
     Source,
 )
 from brain.core.connector_still_gives import MAX_STILL_GIVES, NoAnswer
 from brain.core.content_store import ContentStore
+from brain.core.fetch_question import DENIED, FAILED, GONE, NO, YES, same_content, same_name
 from brain.core.item_reads import DENIED as FETCH_DENIED
 from brain.core.item_reads import GONE as FETCH_GONE
 from brain.core.item_reads import KNOWN, Fetch, FetchMeter, Read, Reads, read_many
 from brain.core.job_types import Clock
 from brain.core.known_binding import BoundConnector
+from brain.core.name_calc import Name
 from brain.core.second_read import agreed
 from brain.core.store_refusals import Refusals
 
 MOST: Final = MAX_STILL_GIVES
-
-YES = "yes"  # the source gave the content after the read
-NO = "no"  # it gives something else: the content moved
-FAILED = "failed"  # no answer
-GONE = "gone"
-DENIED = "denied"
 
 
 @dataclass
@@ -76,7 +71,9 @@ class Claim:
     """One item whose read waits for its question. ``ref`` names the item as the event or listing
     did, for a second fetch; ``asked`` and ``content_hash`` are the content in question. ``fetch``
     is None for an item at rest, whose content was not fetched. ``content_hash`` is None for an
-    item without content: its permissions are read again and nothing is asked."""
+    item without content: ``name`` is then what is asked about (None: nothing can be), and
+    ``changes`` says that the write shows another name, so that it is asked whomever the read
+    names."""
 
     ref: ItemRef
     fetch: Fetch | None
@@ -86,12 +83,16 @@ class Claim:
     held: tuple[str, ...] = ()  # at rest: whom the current known evidence names
     answer: str | None = None  # None: not answered
     not_stored: bool = False  # the store did not take the content of the second fetch
+    name: Name | None = None
+    changes: bool = True
 
     @property
-    def confirmed(self) -> tuple[str, str] | None:
-        """The revision and path the read counts for."""
+    def confirmed(self) -> tuple[str, str] | Name | None:
+        """What the read counts for: the revision and path of a content, or a name."""
         if self.answer != YES:
             return None
+        if self.content_hash is None:
+            return self.name
         assert self.asked.source_revision is not None
         assert self.asked.path is not None
         return self.asked.source_revision, self.asked.path
@@ -134,7 +135,7 @@ async def resolve(asker: Asker, claims: Sequence[Claim]) -> RateLimited | None:
 async def _confirm(asker: Asker, claims: Sequence[Claim]) -> None:
     kept = await _read_again(asker, claims)
     for claim in claims:
-        if claim.content_hash is None:  # no content to ask about
+        if claim.content_hash is None and claim.name is None:  # nothing to ask about
             claim.answer = NO
     asked = [claim for claim in claims if claim.answer is None and claim not in kept]
     size = MOST if asker.connector.answers_still_gives else 1
@@ -149,7 +150,7 @@ async def _settle(asker: Asker, answered: Sequence[tuple[Claim, str]]) -> None:
     """Keep the answers, and read once more the fetched content that got a no."""
     moved: list[Claim] = []
     for claim, answer in answered:
-        if answer == NO and claim.fetch is not None:
+        if answer == NO and claim.fetch is not None and claim.content_hash is not None:
             moved.append(claim)
         else:
             claim.answer = answer
@@ -202,9 +203,8 @@ async def _read_again(asker: Asker, claims: Sequence[Claim]) -> list[Claim]:
             kept.append(claim)
             continue
         claim.read = read
-        if read.status != KNOWN or (
-            claim.fetch is None and not lacks_a_principal(claim.held, read.principals)
-        ):
+        at_rest = claim.fetch is None or (claim.content_hash is None and not claim.changes)
+        if read.status != KNOWN or (at_rest and not lacks_a_principal(claim.held, read.principals)):
             claim.answer = NO
     if reads.limit is not None:
         raise reads.limit
@@ -245,23 +245,11 @@ async def _ask(asker: Asker, claims: Sequence[Claim]) -> list[str]:
 
 
 async def _fetched(asker: Asker, claim: Claim) -> str:
-    try:
-        item = await asker.connector.fetch(asker.source, claim.asked)
-    except RateLimited:
-        raise
-    except ItemGone:
-        return GONE
-    except ItemDenied:
-        return DENIED
-    except ConnectorError:  # also a content that is too large
-        return FAILED
-    asker.meter.fetched += len(item.content)
-    same = (item.source_revision, item.path, item.content_hash) == (
-        claim.asked.source_revision,
-        claim.asked.path,
-        claim.content_hash,
-    )
-    if claim.fetch is not None and claim.fetch.content is not None:
-        content = claim.fetch.content
-        same = same and (item.title, item.canonical_url) == (content.title, content.canonical_url)
-    return YES if same else NO
+    """The answer of one more ``fetch``: for the name of an item without content, else for the
+    content."""
+    connector, source, meter = asker.connector, asker.source, asker.meter
+    if claim.content_hash is None:
+        assert claim.name is not None
+        return await same_name(connector, source, claim.asked, claim.name, meter)
+    content = None if claim.fetch is None else claim.fetch.content
+    return await same_content(connector, source, claim.asked, claim.content_hash, content, meter)
