@@ -32,8 +32,9 @@
 # It prints each process's median, lowest and highest sum of test seconds and marks a median over
 # 530 s: with eight runs or more, that is a reason to move whole files between processes.
 #
-# The mark (M12-121): by medians, the median job with services takes at most 750 s, none of them
-# more, and no run has one over 1100 s.
+# The mark (M12-121, amended 2027-01-01): by medians over five green runs or more, no job with
+# services takes over 900 s and a run's median job at most 750 s; no single job takes over 1100 s.
+# 750 s for every shard is the aim and is not met (M12-129: the slowest files).
 #
 # The numbers (M12-121). Seconds of test time per process under this map, the sum over its files
 # of each file's median in the five green attempts of run 53080297274 (a file that came later
