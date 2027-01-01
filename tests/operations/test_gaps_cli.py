@@ -112,11 +112,13 @@ async def test_untrusted_names_are_escaped(db_url: str, capsys: pytest.CaptureFi
             "state",
             "last_pass",
             "partial",
+            "last_sync_error",
+            "last_reconcile_error",
             "collection",
             "gap",
             "gap",
         ]
-        assert lines[4].count("\t") == 10  # eleven fields
+        assert lines[6].count("\t") == 10  # eleven fields
         assert found[HOSTILE]["collections"][0]["name"] == HOSTILE
         assert found[HOSTILE]["collections"][0]["external_id"] == HOSTILE
         code, _, err = await run(capsys, db_url, "--x\x1b[2J\u202e")
@@ -137,6 +139,8 @@ async def test_the_lines(db_url: str, capsys: pytest.CaptureFixture[str]) -> Non
     assert lines[2].startswith("last_pass: 20")
     assert lines[3:] == [
         "partial: false",
+        "last_sync_error: -",
+        "last_reconcile_error: -",
         "collection: A\tname: First\tretired: false\tdiscovered: 0\tindexed: 1\tstale: 0\t"
         "denied: 2\tskipped: 0\tfailed: 0\ttotal: 3\twithout_state: 0",
         "reason: denied\tstate: denied\titems: 2",
@@ -149,6 +153,8 @@ async def test_the_lines(db_url: str, capsys: pytest.CaptureFixture[str]) -> Non
         "state: on",
         "last_pass: -",
         "partial: -",
+        "last_sync_error: -",
+        "last_reconcile_error: -",
     ]
 
 

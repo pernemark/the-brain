@@ -3611,8 +3611,10 @@ uv run python -m brain.operations.gaps [SOURCE] [--only-gaps] [--json] [--timeou
   shown; a removed one only when named (`state: removed`).
 - **Per source**: `name` (`source` in the lines), `state` (`on`, `off`, `draft`, `removed`), `last_pass` (when the latest sync or
   reconcile that **succeeded** ended) and `partial` (that pass did not observe the whole source). Both are `-` (`null`) if none has.
-  **The report does not say that syncs fail:** then `last_pass` only stays at an old time. Look at `last_sync` and `last_reconcile`
-  of `list_sources` or `get_source` ("Operator MCP server"), at the console, or at `brain_sync_runs{status="failed"}` of `/metrics`.
+  Then `last_sync_error` and `last_reconcile_error` (M12-131): the error class of the latest sync and of the latest reconcile,
+  `-` (`null`) when that run succeeded, goes on, or there was none. **Both are of the latest run only:** while the next attempt
+  of a source that always fails goes on, the field is empty, and `last_pass` is still old. For the times of the runs, see
+  `get_source` ("Operator MCP server") or the console.
 - **Per collection** that has a live item: its external id and name (`-` for the items without one), `retired`, the items in the
   states `discovered`, `indexed` (fetched and stored), `stale`, `denied`, `skipped` and `failed`, `total` (the live items) and
   `without_state` (live items in none of the six; it should be 0). Deleted items count nowhere.

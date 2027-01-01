@@ -113,7 +113,16 @@ async def _source(conn: Connection, source: SourceState, only_gaps: bool) -> Sou
         fields = collection_fields(each, groups.get(key, ()), code.get(key, ()))
         if has_gap(fields) or not only_gaps:
             rows.append((key, fields))
-    head = source_fields(source.name, source.state, held, (), only_gaps=only_gaps)
+    sync, check = await source_overview.last_runs(conn, source.id)
+    head = source_fields(
+        source.name,
+        source.state,
+        held,
+        (),
+        only_gaps=only_gaps,
+        last_sync_error=None if sync is None else sync.error_class,
+        last_reconcile_error=None if check is None else check.error_class,
+    )
     del head["collections"]
     return SourceRows(source.id, head, rows)
 

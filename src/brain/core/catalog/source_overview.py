@@ -41,7 +41,15 @@ from brain.core.secret_binding_policy import (
     effective_names,
 )
 
-__all__ = ["Run", "SourceOverview", "SourceState", "overview", "recent_runs", "states"]
+__all__ = [
+    "Run",
+    "SourceOverview",
+    "SourceState",
+    "last_runs",
+    "overview",
+    "recent_runs",
+    "states",
+]
 
 DRAFT = "draft"
 ON = "on"
@@ -189,6 +197,23 @@ async def _latest_runs(
     }
 
 
+def _of_kinds(
+    latest: Mapping[tuple[UUID, str], Latest], source_id: UUID, kinds: tuple[str, ...]
+) -> tuple[Run | None, datetime | None]:
+    return newest(latest[source_id, kind] for kind in kinds if (source_id, kind) in latest)
+
+
+async def last_runs(
+    conn: psycopg.AsyncConnection[Any], source_id: UUID
+) -> tuple[Run | None, Run | None]:
+    """The latest sync and the latest reconcile of one source, as :func:`overview` has them. One
+    statement, which reads no settings."""
+    latest = await _latest_runs(conn, {"removed": True, "id": source_id})
+    sync, _ = _of_kinds(latest, source_id, SYNC_KINDS)
+    check, _ = _of_kinds(latest, source_id, RECONCILE_KINDS)
+    return sync, check
+
+
 async def overview(
     conn: psycopg.AsyncConnection[Any],
     *,
@@ -215,12 +240,8 @@ async def overview(
     for row in rows:
         each, name, connector_type, schedule, reconcile, enabled, removed_at, *marks, _ = row
         unconfirmed, updated_at = marks
-        sync, sync_success = newest(
-            latest[each, kind] for kind in SYNC_KINDS if (each, kind) in latest
-        )
-        check, check_success = newest(
-            latest[each, kind] for kind in RECONCILE_KINDS if (each, kind) in latest
-        )
+        sync, sync_success = _of_kinds(latest, each, SYNC_KINDS)
+        check, check_success = _of_kinds(latest, each, RECONCILE_KINDS)
         found.append(
             SourceOverview(
                 id=each,
