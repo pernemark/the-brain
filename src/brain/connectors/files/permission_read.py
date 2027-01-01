@@ -25,23 +25,31 @@ from datetime import UTC, datetime
 
 from brain.connectors.files import config_policy, evidence_read, fetching, groups, known_ref
 from brain.connectors.files.backend import open_backend
-from brain.connectors.files.errors import no_evidence
+from brain.connectors.files.errors import no_evidence, no_evidence_settings
 from brain.core.connector_api import (
     ConnectorError,
     InvalidPrincipal,
     InvalidValue,
     ItemRef,
     PermissionEvidence,
+    SettingsRefused,
     Source,
 )
 
 
-def evidence_config(source: Source) -> config_policy.ShareConfig | None:
-    """The configuration if evidence can be read with it at all, else ``None``; no I/O."""
+def _parsed(source: Source) -> config_policy.ShareConfig:
+    setting: str | None = None
     try:
-        config = config_policy.parse(source.config)
-    except ConnectorError:
-        return None
+        return config_policy.parse(source.config)
+    except SettingsRefused as refused:
+        setting = refused.setting
+    raise no_evidence_settings(setting)
+
+
+def evidence_config(source: Source) -> config_policy.ShareConfig | None:
+    """The configuration if evidence can be read with it at all, else ``None``; no I/O. One that
+    is refused raises ``PermissionSettingsRefused``."""
+    config = _parsed(source)
     if config.principal_host is None:
         return None
     if config.smb is not None and config.smb.share_access is None:

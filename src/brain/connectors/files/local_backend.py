@@ -133,7 +133,7 @@ async def open_local(root: str, covering_depth: int) -> AsyncIterator[LocalBacke
     if canonical is None:
         raise RootUnavailable
     if not canonical:
-        raise ConfigError
+        raise ConfigError("root")
     opened = await _open_root(root, covering_depth)
     try:
         yield LocalBackend(opened)
