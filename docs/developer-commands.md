@@ -3264,7 +3264,8 @@ uv run python -m brain.operations.revisions remove --source NAME --item EXTERNAL
   only at the next beat that reaches the database: **after a worker was killed, start it** so that its job is run again and
   ends. What the ended job stored is then taken out like the rest, so a result it has just put makes the command wait 24 hours
   more (`waits_until`). A document that an `index` job wrote late stands until the next `index` job of the source
-  (`waits_for: index`).
+  (`waits_for: index`). An `index` job does nothing for a source that is
+  switched off, so then the removal ends only after the source is on again.
 - **The record.** As soon as the first step has committed, the log has `revisions_removing` with the source, item and revision
   ids and who asked; `revisions_removed` follows with the numbers when the run ends. A lock or deadlock after the first step
   leaves the removal `not finished` (exit 1; over MCP `incomplete`).
@@ -3285,7 +3286,9 @@ uv run python -m brain.operations.revisions remove --source NAME --item EXTERNAL
   before can hold old text until they are archived again; no search gives it. An `extract` job that ends **between storing a
   result, or its parts, and recording it** (its worker killed, the database lost, a statement that did not go through) leaves a
   blob with that text which no record names: the removal finishes without it, nothing reads it and no count shows it, and only
-  the general purge collects it ("Purging deleted content"), which needs a retention window.
+  the general purge collects it ("Purging deleted content"), which needs a retention window. An `index` job that is stopped
+  between writing its documents and noting them can in the same way leave one in the index that the removal does not see; no
+  search gives it, and the next `index` job of the source takes it out.
 - **From an MCP client** the same is `count_revisions` and, after a person's confirmation, `remove_revisions`, which the request
   runner carries out ("The request runner"). A confirmation needs a count of the item, of the last 24 hours, that still fits.
 
