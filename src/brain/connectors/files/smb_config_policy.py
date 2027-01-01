@@ -32,6 +32,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from brain.connectors.files import sd_calc, smb_names_policy
+from brain.connectors.files.errors import ConfigError
 from brain.core import connector_api
 
 KEYS = frozenset(
@@ -135,22 +136,34 @@ def _domain(value: object) -> str | None:
     return text if text is not None and _DOMAIN.fullmatch(text) is not None else None
 
 
-def parse(config: Mapping[str, object], dns_ok: bool) -> SmbConfig | None:
-    """The SMB part of a configuration whose keys ``config_policy`` already checked, or None."""
-    if not set(config) >= REQUIRED:
-        return None
+def parse(config: Mapping[str, object], dns_ok: bool) -> SmbConfig:
+    """The SMB part of a configuration whose keys ``config_policy`` already checked, else
+    :class:`ConfigError` with the setting that is missing or wrong."""
+    for key in ("host", "share", "username_ref", "password_ref"):  # those of ``REQUIRED``
+        if key not in config:
+            raise ConfigError(key)
     host = _text(config["host"]) if host_ok(config["host"], dns_ok) else None
+    if host is None:
+        raise ConfigError("host")
     port = _port(config.get("port", DEFAULT_PORT))
+    if port is None:
+        raise ConfigError("port")
     share = _text(config["share"]) if share_ok(config["share"]) else None
+    if share is None:
+        raise ConfigError("share")
     path = share_path(config["share_path"]) if "share_path" in config else ()
+    if path is None:
+        raise ConfigError("share_path")
     username = _secret_ref(config["username_ref"])
+    if username is None:
+        raise ConfigError("username_ref")
     password = _secret_ref(config["password_ref"])
+    if password is None:
+        raise ConfigError("password_ref")
     domain = _domain(config["domain"]) if "domain" in config else None
+    if "domain" in config and domain is None:
+        raise ConfigError("domain")
     access = share_access(config["share_access"]) if "share_access" in config else None
-    if host is None or port is None or share is None or path is None:
-        return None
-    if username is None or password is None:
-        return None
-    if ("domain" in config and domain is None) or ("share_access" in config and access is None):
-        return None
+    if "share_access" in config and access is None:
+        raise ConfigError("share_access")
     return SmbConfig(host, port, share, path, username, password, domain, access)

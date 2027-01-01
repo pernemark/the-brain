@@ -64,6 +64,12 @@ first. A limit on one part of the source that the others do not share (one host 
 not this error. The one exception is ``permissions_of`` below, whose answers each stand by
 themselves.
 
+Refused settings (``docs/work/M12-124.md``): a configuration that a connector refuses, by its form
+or because it names something the source does not have, ends every call in
+:class:`SettingsRefused`, with the name of the setting where the connector knows it. From
+``permissions`` and ``permissions_of`` of a connector that answers their errors with
+:class:`PermissionUnknown` it is a :class:`PermissionSettingsRefused`, which is both.
+
 Refused sizes (``docs/work/M12-117.md``): ``ItemTooLarge`` may say in ``seen``
 (:class:`SeenItem`) under which name the item was read: external id, path, revision, title and
 link, all as the source gave them in the call that ends in the error; None says nothing. It is
@@ -114,12 +120,14 @@ from brain.core.connector_errors import (
     KnownItemsUnavailable,
     LocalRootRefused,
     MirrorFailed,
+    PermissionSettingsRefused,
     PermissionUnknown,
     RateLimited,
     RegistryError,
     ResponseTooLarge,
     SecretUnavailable,
     SeenItem,
+    SettingsRefused,
 )
 from brain.core.connector_evidence import PermissionEvidence, check_namespaces
 from brain.core.connector_evidence_group import (
@@ -250,6 +258,7 @@ __all__ = [
     "MirrorFailed",
     "MirrorStore",
     "PermissionEvidence",
+    "PermissionSettingsRefused",
     "PermissionUnknown",
     "PinnedTarget",
     "Principal",
@@ -261,6 +270,7 @@ __all__ = [
     "SecretReader",
     "SecretUnavailable",
     "SeenItem",
+    "SettingsRefused",
     "Source",
     "SourceLimits",
     "StillGives",

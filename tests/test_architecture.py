@@ -5294,6 +5294,8 @@ LISTENERS_BAD = {
     "uvicorn.run(a, **server_options(s), backlog=BACKLOG)\n",
     "a queue of another module": f"from x import BACKLOG\n{OPTIONS_LINE}"
     "uvicorn.run(a, **{**server_options(s), 'backlog': BACKLOG})\n",
+    "a queue of another module as the argument": "from x import BACKLOG\n"
+    f"{OPTIONS_LINE}uvicorn.run(a, **server_options(s), backlog=BACKLOG)\n",
     "others behind the queue": READS_LINE
     + "uvicorn.run(a, **{'http': ReadsOnDemand, 'backlog': BACKLOG, **o})\n",
 }

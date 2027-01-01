@@ -99,6 +99,9 @@ Rules:
 - ``too-large-seen``, ``ref-names``: under which name a refused size was read, and that path and
   revision settle an item's title and link for a connector with ``still_gives``
   (``brain.testing.connector_contract_names``; M12-117).
+- ``settings-refused``: only for a scenario with ``refused``, a source whose configuration the
+  connector refuses: every call ends in ``SettingsRefused``
+  (``brain.testing.connector_contract_settings``; M12-124).
 - ``vacuous``: a run that reported changes fetched at least one item and checked at least one
   piece of evidence.
 """
@@ -108,7 +111,14 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 
-from brain.core.connector_api import Change, Checkpoint, Connector, KnownItems, Source
+from brain.core.connector_api import (
+    Change,
+    Checkpoint,
+    Connector,
+    ItemRef,
+    KnownItems,
+    Source,
+)
 from brain.testing import connector_contract_discovery as discovery_rules
 from brain.testing import connector_contract_limit as limit_rules
 from brain.testing.connector_contract_checks import Checks, ContractFailure, declared
@@ -125,6 +135,7 @@ from brain.testing.connector_contract_replay import (
     signature,
 )
 from brain.testing.connector_contract_scenario import ContractReport, Scenario, Step
+from brain.testing.connector_contract_settings import check_refused
 from brain.testing.connector_contract_still import StillRule
 
 __all__ = ["ContractFailure", "ContractReport", "LimitSwitch", "Scenario", "Step", "run_contract"]
@@ -242,6 +253,9 @@ async def run_contract(
         limited = await limit_rules.check_limit(
             checks, make_connector, scenario.rate_limit, checkpoint
         )
+    if scenario.refused is not None:
+        ref = next(iter(checks.ref_of.values()), ItemRef("an-item"))
+        await check_refused(make_connector(), scenario.refused, ref)
     await group.end(scenario.rate_limit, final)
     await still.end(scenario.rate_limit)
     names.end()

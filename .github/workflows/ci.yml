@@ -325,7 +325,10 @@ jobs:
         run: uv run python scripts/dev/audit.py
 
   # One job per shard with services, each on its own runner with its own service containers and
-  # stand-ins. The job names are `tests-<slug>`; none is named `ci`.
+  # stand-ins. The job names are `tests-<slug>`; none is named `ci`. A shard with `beside` runs two
+  # pytest processes side by side (M12-121), each on services and stand-ins of its own: the second
+  # set is the services `*_2` and the BESIDE_BRAIN_TEST_* variables. A service with an empty image
+  # is not started.
   tests:
     name: ${{ matrix.name }}
     needs: plan
@@ -378,12 +381,49 @@ jobs:
         options: >-
           --health-cmd "wget -q -O /dev/null http://localhost:9333/cluster/status && nc -z localhost 8333"
           --health-interval 5s --health-timeout 5s --health-retries 12 --health-start-period 10s
+      # The same three once more, for the second process of a shard that has one.
+      postgres_2:
+        image: ${{ matrix.split && 'postgres:16.16-bookworm' || '' }}
+        env:
+          POSTGRES_USER: brain_ci
+          POSTGRES_PASSWORD: ci-synthetic-postgres-password
+          POSTGRES_DB: brain_ci
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U brain_ci -d brain_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+      opensearch_2:
+        image: ${{ matrix.split && 'opensearchproject/opensearch:3.10.1' || '' }}
+        env:
+          discovery.type: single-node
+          DISABLE_SECURITY_PLUGIN: "true"
+          DISABLE_INSTALL_DEMO_CONFIG: "true"
+          OPENSEARCH_JAVA_OPTS: "-Xms512m -Xmx512m"
+        ports:
+          - 9201:9200
+        options: >-
+          --health-cmd "curl -fsS http://localhost:9200/_cluster/health"
+          --health-interval 10s --health-timeout 10s --health-retries 18 --health-start-period 20s
+      s3_2:
+        image: ${{ matrix.split && 'chrislusf/seaweedfs:4.58' || '' }}
+        env:
+          AWS_ACCESS_KEY_ID: ci-synthetic-s3-access-key
+          AWS_SECRET_ACCESS_KEY: ci-synthetic-s3-secret-key-0123456789
+        ports:
+          - 8334:8333
+        options: >-
+          --health-cmd "wget -q -O /dev/null http://localhost:9333/cluster/status && nc -z localhost 8333"
+          --health-interval 5s --health-timeout 5s --health-retries 12 --health-start-period 10s
     env:
       BRAIN_TEST_DATABASE_URL: postgresql://brain_ci:ci-synthetic-postgres-password@127.0.0.1:5432/brain_ci
       BRAIN_TEST_OPENSEARCH_URL: http://127.0.0.1:9200
       BRAIN_TEST_S3_ENDPOINT: http://127.0.0.1:8333
       BRAIN_TEST_S3_ACCESS_KEY: ci-synthetic-s3-access-key
       BRAIN_TEST_S3_SECRET_KEY: ci-synthetic-s3-secret-key-0123456789
+      BESIDE_BRAIN_TEST_DATABASE_URL: postgresql://brain_ci:ci-synthetic-postgres-password@127.0.0.1:5433/brain_ci
+      BESIDE_BRAIN_TEST_OPENSEARCH_URL: http://127.0.0.1:9201
+      BESIDE_BRAIN_TEST_S3_ENDPOINT: http://127.0.0.1:8334
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         id: checkout
@@ -391,9 +431,20 @@ jobs:
       # project of this run and shard with ephemeral loopback ports and a password file in a
       # temporary directory. Their BRAIN_TEST_* variables go to the environment of the later steps.
       - name: Start the Samba, Tika and Zoekt stand-ins
+        env:
+          SPLIT: ${{ matrix.split }}
         run: |
           set -euo pipefail
-          scripts/dev/test-services.sh up "ci${GITHUB_RUN_ID}-${{ matrix.slug }}" | sed -n 's/^export \(BRAIN_TEST_[A-Z_]*\)=\(.*\)$/\1=\2/p' >>"$GITHUB_ENV"
+          start() { # start <suffix> <prefix of the variables' names>
+            scripts/dev/test-services.sh up "$1" | sed -n "s/^export \(BRAIN_TEST_[A-Z_]*\)=\(.*\)$/$2\1=\2/p" >>"$GITHUB_ENV"
+          }
+          start "ci${GITHUB_RUN_ID}-${{ matrix.slug }}" "" &
+          first=$!
+          if [ "$SPLIT" = true ]; then
+            # The second process's own, started at the same time.
+            start "cb${GITHUB_RUN_ID}-${{ matrix.slug }}" BESIDE_
+          fi
+          wait "$first"
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
         with:
           python-version: "3.12"
@@ -402,24 +453,31 @@ jobs:
       - name: Sync locked dependencies
         run: uv sync --locked
       - name: Stand-ins answer
-        run: scripts/dev/check-test-env.sh
+        env:
+          SPLIT: ${{ matrix.split }}
+        run: |
+          set -euo pipefail
+          scripts/dev/check-test-env.sh
+          if [ "$SPLIT" = true ]; then
+            (
+              for name in $(compgen -e BESIDE_BRAIN_TEST_); do export "${name#BESIDE_}=${!name}"; done
+              scripts/dev/check-test-env.sh
+            )
+          fi
       # No `|| true`: pytest exits 5 when it collects nothing, and then the job
       # fails.
       - name: Pytest
         env:
-          SHARD_ARGS: ${{ matrix.args }}
           # Where the run over the public corpus is left for the job `scorecard` (M11-4).
           SCORECARD_RUN_DIR: ${{ runner.temp }}/scorecard-run
         run: |
           set -euo pipefail
-          : "${SHARD_ARGS:?the shard has no pytest selection}"
-          uv run pytest $SHARD_ARGS -rs --durations=30 \
-            --junitxml="$RUNNER_TEMP/junit-${{ matrix.slug }}.xml"
+          uv run python scripts/dev/ci_shards.py run-shard ${{ matrix.slug }} --junit-dir "$RUNNER_TEMP/junit"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         if: always()
         with:
           name: junit-${{ matrix.slug }}
-          path: ${{ runner.temp }}/junit-${{ matrix.slug }}.xml
+          path: ${{ runner.temp }}/junit/junit-*.xml
           retention-days: 14
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         if: always() && matrix.slug == 'corpus'
@@ -431,7 +489,14 @@ jobs:
       # step that failed, and is not made red a second time by this one.
       - name: Remove the stand-ins
         if: always() && steps.checkout.outcome == 'success'
-        run: scripts/dev/test-services.sh down "ci${GITHUB_RUN_ID}-${{ matrix.slug }}"
+        env:
+          SPLIT: ${{ matrix.split }}
+        run: |
+          set -euo pipefail
+          scripts/dev/test-services.sh down "ci${GITHUB_RUN_ID}-${{ matrix.slug }}"
+          if [ "$SPLIT" = true ]; then
+            scripts/dev/test-services.sh down "cb${GITHUB_RUN_ID}-${{ matrix.slug }}"
+          fi
 
   # The jobs without service containers and stand-ins (M12-83): one for each `job` name of the
   # map. `ci_shards.py run` starts the job's shards side by side, each a pytest process of its own,

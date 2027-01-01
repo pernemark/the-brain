@@ -17,6 +17,9 @@ content and path; :class:`FakeConnectorWithoutStillGives` is the variant without
 changes what it says, for a test of the kit: it gets that value and the ref asked for, and gives
 the value to say, or None to say nothing.
 
+A source whose configuration holds the key ``refused`` is refused by every call with
+``SettingsRefused`` naming that key (M12-124).
+
 With ``partial`` (off by default) every discovery and batch says that the pass was partial.
 
 With ``backend.lists_links`` (off by default) every listed item has the link its ``fetch`` gives
@@ -55,9 +58,11 @@ from brain.core.connector_api import (
     ItemTooLarge,
     KnownItemsUnavailable,
     PermissionEvidence,
+    PermissionSettingsRefused,
     PermissionUnknown,
     RateLimited,
     SeenItem,
+    SettingsRefused,
     Source,
 )
 from brain.testing.fake_backend import FakeBackend, FakeEvent, FakeItem, revision_of
@@ -77,6 +82,7 @@ __all__ = [
 ]
 
 FAKE_NAMESPACE = "fake"
+REFUSED = "the fake's settings are refused"
 
 
 class FakeConnectorWithoutStillGives:
@@ -103,7 +109,12 @@ class FakeConnectorWithoutStillGives:
         self.partial = partial  # reported on every discovery and batch; a test may change it
         self.tell = tell
 
+    def _check_settings(self, source: Source) -> None:
+        if "refused" in source.config:
+            raise SettingsRefused(REFUSED, "refused")
+
     def _check(self, source: Source) -> None:
+        self._check_settings(source)
         if source.connector_type != self.connector_type:
             raise ConnectorError("the source is of another connector type")
         if self.backend.limited:  # the first thing any of the four calls meets
@@ -224,6 +235,8 @@ class FakeConnectorWithoutStillGives:
             raise PermissionUnknown("the item's path is not known")
 
     async def permissions(self, source: Source, item_ref: ItemRef) -> PermissionEvidence:
+        if "refused" in source.config:
+            raise PermissionSettingsRefused(REFUSED, "refused")
         self._check(source)
         if self.use_known and item_ref.path is None:
             await self._check_known_path(source, item_ref.external_id)
@@ -255,6 +268,8 @@ class GroupedFakeConnector(FakeConnector):
     order asked, up to a rate limit. A subclass that overrides ``permissions`` changes both."""
 
     async def permissions_of(self, source: Source, refs: tuple[ItemRef, ...]) -> EvidenceBatch:
+        if "refused" in source.config:
+            raise PermissionSettingsRefused(REFUSED, "refused")
         answers: list[EvidenceAnswer] = []
         for ref in refs:
             try:

@@ -17,7 +17,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.x509.oid import NameOID
 
-from brain.connectors.github import ConfigInvalid
+from brain.connectors.github import CallInvalid
 from brain.connectors.github.app_jwt import AppKey, load_key, sign_jwt
 from brain.connectors.github.jwt_policy import assemble, claims, signing_input
 from brain.core.connector_api import SecretUnavailable
@@ -112,7 +112,7 @@ def test_accepted_keys(make: Any) -> None:
 def test_refused_keys(make: Any) -> None:
     text = make()
     built = app_rig([], reads=KeyReads(key=text))
-    with pytest.raises(ConfigInvalid) as raised:
+    with pytest.raises(CallInvalid) as raised:
         load_key(built.source)
     error = raised.value
     assert error.reason == "private_key"

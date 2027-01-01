@@ -15,7 +15,13 @@ from __future__ import annotations
 from collections.abc import Mapping
 from types import MappingProxyType
 
-from brain.core.connector_api import ConnectorError, ItemDenied, ItemGone, RateLimited
+from brain.core.connector_api import (
+    ConnectorError,
+    ItemDenied,
+    ItemGone,
+    RateLimited,
+    SettingsRefused,
+)
 
 CONFIG_REASONS: Mapping[str, str] = MappingProxyType(
     {
@@ -72,11 +78,44 @@ class _Reasoned(ConnectorError):
         return (type(self), (self.reason,))
 
 
-class ConfigInvalid(_Reasoned):
-    """A setting (``api_url``), a request part (path segment, query) or the provider's credential
-    (bound to another origin than the API's) is outside the rules."""
+# The reasons that are not about the settings: a part of a request, a credential bound to another
+# origin, and a private key that cannot be used (a secret).
+_CALL_REASONS = frozenset({"path", "query", "credential", "private_key"})
+# The setting each refusal of the settings is about, or None where it names none.
+_REFUSED_SETTINGS: Mapping[str, str | None] = MappingProxyType(
+    {
+        "api_url": "api_url",
+        "host": "api_url",  # the web host is derived from it
+        "settings": None,
+        "anonymous_public": "anonymous_public",
+        "organisations": "organisations",
+        "auth": None,  # several settings together
+        "app_id": "app_id",
+        "installation_id": "installation_id",
+    }
+)
 
-    table = CONFIG_REASONS
+
+class ConfigInvalid(_Reasoned, SettingsRefused):
+    """The source settings are outside the rules."""
+
+    table = MappingProxyType({key: CONFIG_REASONS[key] for key in _REFUSED_SETTINGS})
+
+    def __init__(self, reason: str, setting: object = None) -> None:
+        super().__init__(reason)
+        if setting is None:
+            setting = _REFUSED_SETTINGS[reason]
+        SettingsRefused.__init__(self, self.table[reason], setting)
+
+    def __reduce__(self) -> str | tuple[object, ...]:
+        return (type(self), (self.reason, self.setting))
+
+
+class CallInvalid(_Reasoned):
+    """A request part (path segment, query), the provider's credential (bound to another origin
+    than the API's) or the App's private key is outside the rules."""
+
+    table = MappingProxyType({key: CONFIG_REASONS[key] for key in _CALL_REASONS})
 
 
 class ApiError(_Reasoned):

@@ -32,7 +32,7 @@ from brain.connectors.jira.changes import REQUEST_BUDGET
 from brain.connectors.jira.checkpoint_policy import CheckpointRefused, first_pass, parse
 from brain.connectors.jira.client import Client, SignIn, Sleep, Unrequestable, Waits
 from brain.connectors.jira.config import JiraConfig, parse_config
-from brain.connectors.jira.errors import JiraError
+from brain.connectors.jira.errors import JiraConfigError, JiraError
 from brain.connectors.jira.principal_policy import NAMESPACE
 from brain.core.connector_api import (
     ChangeBatch,
@@ -42,6 +42,7 @@ from brain.core.connector_api import (
     FetchedItem,
     ItemRef,
     PermissionEvidence,
+    PermissionSettingsRefused,
     PermissionUnknown,
     Source,
 )
@@ -203,13 +204,12 @@ class JiraConnector:
 
 
 def _config_or_unknown(source: Source) -> JiraConfig:
-    failed = False
+    setting: str | None = None
     try:
         return parse_config(source.config)
-    except JiraError:
-        failed = True
-    assert failed
-    raise PermissionUnknown("the Jira source config is not valid")
+    except JiraConfigError as error:
+        setting = error.setting
+    raise PermissionSettingsRefused("the Jira source config is not valid", setting)
 
 
 def factory() -> Connector:

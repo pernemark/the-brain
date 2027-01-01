@@ -317,6 +317,7 @@ def test_client_exports() -> None:
         "GitHubClient",
         "TokenCredentials",
         "NotModified",
+        "CallInvalid",
         "ConfigInvalid",
         "AuthFailed",
         "RateLimited",

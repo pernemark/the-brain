@@ -21,7 +21,9 @@ Read from ``source.config`` on every call, never cached. Keys (ASCII):
 
 Anything else (an unknown key, a missing required key, a value of the wrong exact type or one that
 fails its rule) raises :class:`~brain.connectors.files.errors.ConfigError`, whose fixed text names
-no value. The root must also lie under the operator's local roots (``source.local_roots``,
+no value; its ``setting`` names the key of this table that is wrong or missing, where one is.
+
+The root must also lie under the operator's local roots (``source.local_roots``,
 ``BRAIN_LOCAL_ROOTS``, M04-16): ``backend.open_backend`` checks it with exactly the string parsed
 here before any I/O on it, and the local backend refuses a mount point below the covering allowed
 root (``docs/work/M04-10.md`` decisions 2 and 3).
@@ -104,11 +106,13 @@ def _page_size(value: object) -> int | None:
     return value
 
 
-def _root(backend: str, config: Mapping[str, object]) -> str | None:
+def _root(backend: str, config: Mapping[str, object]) -> str:
     if backend == "smb":
         return ""  # the share's root is the SMB configuration's
     root = config["root"]
-    return root if type(root) is str and root_ok(root) else None
+    if type(root) is not str or not root_ok(root):
+        raise ConfigError("root")
+    return root
 
 
 def _smb(backend: str, config: Mapping[str, object]) -> smb_config_policy.SmbConfig | None:
@@ -117,34 +121,39 @@ def _smb(backend: str, config: Mapping[str, object]) -> smb_config_policy.SmbCon
     return smb_config_policy.parse(config, host_ok(config.get("host")))
 
 
-def _parse(config: Mapping[str, object]) -> ShareConfig | None:
+def _backend(config: Mapping[str, object]) -> str:
+    """The backend, once the keys are those it takes and holds those it needs."""
     keys = set(config)
     if not all(type(key) is str and key.isascii() for key in keys):
-        return None
+        raise ConfigError
     backend = config.get("backend")
     if type(backend) is not str or backend not in BACKENDS:
-        return None
-    if not keys <= KEYS[backend] or not REQUIRED[backend] <= keys:
-        return None
-    root = _root(backend, config)
-    smb = _smb(backend, config)
-    base_url = config["base_url"]
-    name = _name(config["name"]) if "name" in keys else DEFAULT_NAME
-    page_size = _page_size(config["page_size"]) if "page_size" in keys else DEFAULT_PAGE_SIZE
-    if root is None or (backend == "smb" and smb is None):
-        return None
-    if type(base_url) is not str or not links_policy.base_url_ok(base_url):
-        return None
-    host = config["principal_host"] if "principal_host" in keys else None
-    if name is None or page_size is None or ("principal_host" in keys and not host_ok(host)):
-        return None
-    principal_host = host if type(host) is str else None
-    return ShareConfig(backend, root, base_url, name, page_size, principal_host, smb)
+        raise ConfigError("backend")
+    for required in ("root", "base_url"):  # a missing setting is named
+        if required in REQUIRED[backend] and required not in keys:
+            raise ConfigError(required)
+    if not keys <= KEYS[backend]:  # unknown, or the other backend's: which is wrong is not known
+        raise ConfigError
+    return backend
 
 
 def parse(config: Mapping[str, object]) -> ShareConfig:
-    """The validated configuration, or :class:`ConfigError` (fixed text)."""
-    parsed = _parse(config)
-    if parsed is None:
-        raise ConfigError
-    return parsed
+    """The validated configuration, or :class:`ConfigError` (fixed text, with the setting)."""
+    keys = set(config)
+    backend = _backend(config)
+    root = _root(backend, config)
+    smb = _smb(backend, config)
+    base_url = config["base_url"]
+    if type(base_url) is not str or not links_policy.base_url_ok(base_url):
+        raise ConfigError("base_url")
+    name = _name(config["name"]) if "name" in keys else DEFAULT_NAME
+    if name is None:
+        raise ConfigError("name")
+    page_size = _page_size(config["page_size"]) if "page_size" in keys else DEFAULT_PAGE_SIZE
+    if page_size is None:
+        raise ConfigError("page_size")
+    host = config["principal_host"] if "principal_host" in keys else None
+    if "principal_host" in keys and not host_ok(host):
+        raise ConfigError("principal_host")
+    principal_host = host if type(host) is str else None
+    return ShareConfig(backend, root, base_url, name, page_size, principal_host, smb)

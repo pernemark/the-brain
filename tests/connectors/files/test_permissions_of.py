@@ -23,6 +23,8 @@ from brain.core.connector_api import (
     KnownItem,
     KnownItemsUnavailable,
     LocalRootRefused,
+    PermissionSettingsRefused,
+    PermissionUnknown,
     Source,
     no_local_roots,
 )
@@ -71,8 +73,13 @@ async def test_a_configuration_without_evidence_makes_every_file_unknown(
     without_access = Source(
         without_access.id, "files", smb, without_access.secrets, without_access.limits
     )
-    for src in (support.source(root), _src(root, base_url="file:///x/"), without_access):
+    for src in (support.source(root), without_access):
         assert await together(src, refs) == {ref.external_id: "unknown" for ref in refs}
+    # Refused settings say so, still as unknown evidence (M12-124); the core then asks file by file.
+    with pytest.raises(PermissionSettingsRefused) as raised:
+        await together(_src(root, base_url="file:///x/"), refs)
+    assert isinstance(raised.value, PermissionUnknown)
+    assert raised.value.setting == "base_url"
     assert recorder.calls == []
 
 

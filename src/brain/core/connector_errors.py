@@ -6,6 +6,7 @@ A connector that wraps a library error raises one of these ``from None``.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
@@ -32,6 +33,34 @@ class ItemGone(ConnectorError):
 class PermissionUnknown(ConnectorError):
     """The connector cannot establish the item's permission evidence. Unknown evidence is never
     access (spec D5): there is no fallback, default or ``public`` in its place."""
+
+
+_SETTING = re.compile(r"[a-z][a-z0-9_]{0,63}")
+
+
+class SettingsRefused(ConnectorError):
+    """The source cannot be read with these settings, whether by their form or because they name
+    something that the source does not have (``docs/work/M12-124.md``). Trying again without
+    another setting does not help. A secret, a rate limit, a refused sign-in, a refused address
+    and a root that is not there are not this error.
+
+    ``setting`` is the name of the setting, from a fixed table in the connector's code, or None:
+    never a key that the connector found and does not know, never a value. The constructor never
+    raises for it: exactly a ``str`` that matches ``[a-z][a-z0-9_]{0,63}`` is kept, anything else
+    becomes None. ``message`` is fixed text of the connector.
+    """
+
+    def __init__(self, message: str, setting: object = None) -> None:
+        super().__init__(message)
+        self.setting: str | None = None
+        if type(setting) is str and _SETTING.fullmatch(setting) is not None:
+            self.setting = setting
+
+
+class PermissionSettingsRefused(PermissionUnknown, SettingsRefused):
+    """:class:`SettingsRefused` from ``permissions`` or ``permissions_of`` of a connector that
+    answers an error of these calls with :class:`PermissionUnknown`: the evidence stays unknown,
+    and the caller still sees that the settings are the reason."""
 
 
 MAX_RETRY_AFTER = 86_400
